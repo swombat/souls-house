@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Souls House</string>
+    <string name="title_activity_main">Souls House</string>
+    <string name="package_name">house.souls.app</string>
+    <string name="custom_url_scheme">house.souls.app</string>
+</resources>

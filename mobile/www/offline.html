@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Offline — Souls House</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #faf9f6;
+      color: #1c1917;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #141312; color: #f5f5f4; }
+      .card { background: #1c1b19; border-color: #2e2c29; }
+    }
+    .card {
+      max-width: 360px;
+      width: 100%;
+      padding: 24px;
+      border-radius: 16px;
+      border: 1px solid #e7e5e4;
+      background: #ffffff;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.2rem; font-weight: 600; }
+    p { margin: 0 0 20px; font-size: 0.95rem; line-height: 1.5; opacity: 0.78; }
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      padding: 11px 22px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      background: #0f766e;
+      color: #ffffff;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>You’re offline</h1>
+    <p>Couldn’t reach your house right now. Check your connection and try again.</p>
+    <button type="button" onclick="window.location.reload()">Try again</button>
+  </main>
+</body>
+</html>
