@@ -48,6 +48,7 @@ class Message < ApplicationRecord
   has_one :account, through: :chat
   has_one :message_dispatch
   has_many :handoffs, class_name: "MessageHandoff", dependent: :delete_all
+  has_many :phone_photo_requests, dependent: :nullify
   has_one :rhythm_occurrence
   has_many :message_stone_revisions, dependent: :destroy
   has_many :stone_revisions, through: :message_stone_revisions

@@ -287,4 +287,50 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_not stone.reload.mic_enabled
   end
 
+  test "Devices page hides private phone grant associations from ordinary members and gives admins an opaque revoke handle" do
+    team = accounts(:team_account)
+    owner = users(:user_1)
+    admin_user = users(:regular_user)
+    member_user = users(:existing_user) # team_member: confirmed, role member
+    Membership.create!(account: team, user: admin_user, role: "admin", confirmed_at: 1.day.ago)
+
+    agent = Agent.create!(account: team, name: "Private Resident", system_prompt: "test", active: true, runtime: "external")
+    private_chat = team.chats.create_with_message!(
+      { title: "Owner Private Chat", private: true, manual_responses: true },
+      user: owner, agent_ids: [ agent.id ], automatic_response: false
+    )
+
+    secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: team, user: owner, installation_digest: PhoneEnrollment.digest(secret),
+      name: "Owner Phone", request_id: "priv-phone-1")
+    credential = PhoneEnrollment.redeem!(token, secret, "priv-phone-1").fetch("device_credential")
+    phone = CompanionDevice.authenticate(credential)
+    phone.grant_phone_action!(agent: agent, action: "photo", chat: private_chat, actor: owner)
+
+    # Ordinary confirmed member sees no private grant details at all.
+    sign_in member_user
+    get account_companion_devices_path(team), headers: inertia
+    member_card = inertia_shared_props.fetch("devices").find { |d| d["id"] == phone.to_param }
+    assert_equal [], member_card.dig("phone", "grants")
+
+    # Account admin who isn't in the private chat sees only an opaque revoke handle (no resident/chat IDs).
+    sign_in admin_user
+    get account_companion_devices_path(team), headers: inertia
+    admin_card = inertia_shared_props.fetch("devices").find { |d| d["id"] == phone.to_param }
+    admin_grants = admin_card.dig("phone", "grants")
+    assert_equal 1, admin_grants.size
+    opaque = admin_grants.first
+    assert_equal true, opaque["opaque"]
+    assert_nil opaque["resident_id"]
+    assert_nil opaque["resident_name"]
+    assert_nil opaque["chat_id"]
+    assert opaque["revoke_handle"].present?
+
+    # Admin turns off the hidden grant using the opaque handle.
+    patch account_companion_device_path(team, phone),
+      params: { control: "phone_grant", grant_action: "remove", revoke_handle: opaque["revoke_handle"] }
+    assert_redirected_to account_companion_devices_path(team)
+    assert_equal [], phone.reload.phone_grants
+  end
+
 end

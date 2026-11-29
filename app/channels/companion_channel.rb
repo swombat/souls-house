@@ -15,17 +15,30 @@ class CompanionChannel < ApplicationCable::Channel
         AuditLog.create!(account: device.account, auditable: device,
           action: "companion.device.epoch_takeover", data: { device_id: device.obfuscated_id, level: "info" })
       end
-      CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES).update_all(state: "lost", outcome: "changed")
+      if device.computer?
+        CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES)
+          .update_all(state: "lost", outcome: "changed")
+      end
       @epoch = SecureRandom.uuid
       device.update!(connection_epoch: @epoch)
       stream_for(device, coder: ActiveSupport::JSON) { |message| relay(message) }
       ready = { type: "ready", device_id: device.obfuscated_id, connection_epoch: @epoch,
-        grant_revision: device.grant_revision, policy: device.policy, paused: device.paused? }
+        grant_revision: device.grant_revision, paused: device.paused? }
+      ready[:policy] = device.policy unless device.phone?
       ready.merge!(kind: "pocket", **device.consent_state) if device.pocket?
+      ready.merge!(kind: "phone") if device.phone?
       transmit(ready)
       # Each reply's voice that finished while the device was away follows
       # "ready" (CompanionDevice::Pocket); the firmware plays each clip once.
       device.pocket_audio_payloads(@epoch).each { |audio| transmit(audio) } if device.pocket?
+      # A phone photo request survives brief mobile camera socket reconnects
+      # until its deadline or revocation; re-announce active ones on reconnect.
+      if device.phone?
+        PhonePhotoRequest.where(companion_device: device, state: PhonePhotoRequest::ACTIVE_STATES)
+          .where("deadline > ?", Time.current).includes(:agent, :chat).order(:id).each do |req|
+          transmit(req.cable_payload) if req.deliverable_on?(device)
+        end
+      end
     end
   end
 
@@ -45,8 +58,10 @@ class CompanionChannel < ApplicationCable::Channel
     current_companion_device.with_lock do
       if current_companion_device.connection_epoch == @epoch
         current_companion_device.update!(connection_epoch: nil)
-        CompanionOperation.where(companion_device: current_companion_device, state: CompanionOperation::ACTIVE_STATES)
-          .update_all(state: "lost", outcome: "changed")
+        if current_companion_device.computer?
+          CompanionOperation.where(companion_device: current_companion_device, state: CompanionOperation::ACTIVE_STATES)
+            .update_all(state: "lost", outcome: "changed")
+        end
       end
     end
     stop_all_streams
@@ -70,6 +85,26 @@ class CompanionChannel < ApplicationCable::Channel
       # stone's current replies, in the conversation it points at now, with
       # its owner still able to read that conversation (eKmnrJ, Mira #1089).
       return if device.pocket? && %w[reply audio].include?(message["type"]) && !device.pocket_reply(message["message_id"])
+    elsif message.is_a?(Hash) && message["type"] == "phone_photo_request"
+      return unless @epoch
+
+      device = CompanionDevice.find_by(id: current_companion_device.id)
+      return unless device
+
+      device.with_lock do
+        device.reload
+        return unless device.phone? && device.active? && device.connection_epoch == @epoch
+
+        req = begin
+          PhonePhotoRequest.includes(:agent, :chat).find_by(id: PhonePhotoRequest.decode_id(message["request_id"].to_s))
+        rescue Hashids::InputError
+          nil
+        end
+        return unless req&.deliverable_on?(device)
+
+        transmit(req.cable_payload)
+      end
+      return
     end
     transmit(message)
   end

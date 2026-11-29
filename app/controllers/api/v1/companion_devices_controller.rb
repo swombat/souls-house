@@ -28,7 +28,19 @@ module Api
             desktop: mine["desktop"] == true
           }
         end
-        render json: { computers: computers }
+        phones = CompanionDevice.where(account_id: agent.account_id, kind: "phone", revoked_at: nil).order(:id).filter_map do |device|
+          grants = device.phone_grants_for(agent)
+          next if grants.empty?
+
+          {
+            id: device.to_param,
+            name: device.name,
+            connected: device.connection_epoch.present?,
+            paused: device.paused?,
+            grants: grants.map { |g| g.slice("action", "chat_id") }
+          }
+        end
+        render json: { computers: computers, phones: phones }
       end
 
       def update
