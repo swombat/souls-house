@@ -1,0 +1,324 @@
+package house.souls.app;
+
+import android.util.Log;
+import java.io.File;
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import org.json.JSONObject;
+
+/**
+ * Native HTTP + ActionCable CompanionChannel client.
+ * Owns device credential rotation, WebSocket lifecycle, and photo request actions.
+ */
+final class CompanionSocketClient {
+    private static final String TAG = "HousePhoneSocket";
+    private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
+    private static final MediaType JPEG_TYPE = MediaType.get("image/jpeg");
+
+    interface Listener {
+        void onConnectionStateChanged(boolean connected);
+        void onPhotoRequest(PhotoRequestPrompt prompt);
+        void onPhotoRequestCancelled(String requestId);
+        void onDeviceRevokedOrPaused(String reason);
+    }
+
+    static final class PhotoRequestPrompt {
+        final String requestId;
+        final String residentName;
+        final String chatTitle;
+        final String reason;
+
+        PhotoRequestPrompt(String requestId, String residentName, String chatTitle, String reason) {
+            this.requestId = requestId;
+            this.residentName = residentName;
+            this.chatTitle = chatTitle;
+            this.reason = reason;
+        }
+    }
+
+    static final class ApiResult {
+        final boolean ok;
+        final int statusCode;
+        final String code;
+
+        ApiResult(boolean ok, int statusCode, String code) {
+            this.ok = ok;
+            this.statusCode = statusCode;
+            this.code = code;
+        }
+    }
+
+    private final HousePhoneStore store;
+    private final Listener listener;
+    private final OkHttpClient http;
+    private WebSocket socket;
+    private volatile boolean connected = false;
+
+    CompanionSocketClient(HousePhoneStore store, Listener listener) {
+        this.store = store;
+        this.listener = listener;
+        this.http = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
+            .build();
+    }
+
+    boolean isConnected() {
+        return connected;
+    }
+
+    String redeemEnrollment(String serverOrigin, String enrollmentToken, String deviceRequestId) throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("enrollment_token", enrollmentToken);
+        payload.put("installation_secret", store.getOrCreateInstallationSecret());
+        payload.put("device_request_id", deviceRequestId);
+
+        Request req = new Request.Builder()
+            .url(serverOrigin + "/api/v1/companion/phone/enroll")
+            .post(RequestBody.create(payload.toString(), JSON_TYPE))
+            .build();
+        try (Response resp = http.newCall(req).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            if (!resp.isSuccessful()) {
+                throw new IOException("Enrollment failed with HTTP " + resp.code());
+            }
+            JSONObject json = new JSONObject(body);
+            String deviceId = json.getString("device_id");
+            String credential = json.getString("device_credential");
+            store.saveDeviceBinding(deviceId, credential, serverOrigin);
+            return deviceId;
+        }
+    }
+
+    void revokeOnSignOut() {
+        disconnect();
+        String credential = store.getDeviceCredential();
+        String origin = store.getServerOrigin();
+        store.clearDeviceBinding();
+        if (credential == null || origin == null) {
+            return;
+        }
+        Request req = new Request.Builder()
+            .url(origin + "/api/v1/companion/revoke")
+            .header("Authorization", "Bearer " + credential)
+            .post(RequestBody.create("", JSON_TYPE))
+            .build();
+        try (Response ignored = http.newCall(req).execute()) {
+            // Best-effort server-side sign-out revocation.
+        } catch (Exception e) {
+            Log.w(TAG, "Best-effort sign-out revoke failed", e);
+        }
+    }
+
+    synchronized void connect() {
+        if (socket != null || !store.isEnrolled()) {
+            return;
+        }
+        String origin = store.getServerOrigin();
+        String credential = store.getDeviceCredential();
+        if (origin == null || credential == null) {
+            return;
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("request_id", UUID.randomUUID().toString());
+            Request sessionReq = new Request.Builder()
+                .url(origin + "/api/v1/companion/session")
+                .header("Authorization", "Bearer " + credential)
+                .post(RequestBody.create(payload.toString(), JSON_TYPE))
+                .build();
+            String ticket;
+            try (Response resp = http.newCall(sessionReq).execute()) {
+                String body = resp.body() != null ? resp.body().string() : "";
+                if (resp.code() == 401) {
+                    store.clearDeviceBinding();
+                    listener.onDeviceRevokedOrPaused("revoked");
+                    return;
+                }
+                if (resp.code() == 423) {
+                    listener.onDeviceRevokedOrPaused("paused");
+                    return;
+                }
+                if (!resp.isSuccessful()) {
+                    Log.w(TAG, "Session creation failed: HTTP " + resp.code());
+                    return;
+                }
+                JSONObject json = new JSONObject(body);
+                String rotated = json.getString("device_credential");
+                ticket = json.getString("cable_ticket");
+                // Persist rotated credential immediately before opening the socket.
+                store.updateDeviceCredential(rotated);
+            }
+
+            String wsUrl = origin.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://") + "/cable";
+            Request wsReq = new Request.Builder()
+                .url(wsUrl)
+                .header("Sec-WebSocket-Protocol", "actioncable-v1-json, souls-house.companion." + ticket)
+                .build();
+            socket = http.newWebSocket(wsReq, new WebSocketListener() {
+                @Override
+                public void onOpen(WebSocket webSocket, Response response) {
+                    try {
+                        JSONObject sub = new JSONObject();
+                        sub.put("command", "subscribe");
+                        sub.put("identifier", "{\"channel\":\"CompanionChannel\"}");
+                        webSocket.send(sub.toString());
+                    } catch (Exception e) {
+                        Log.w(TAG, "Subscribe send failed", e);
+                    }
+                }
+
+                @Override
+                public void onMessage(WebSocket webSocket, String text) {
+                    handleCableFrame(text);
+                }
+
+                @Override
+                public void onClosed(WebSocket webSocket, int code, String reason) {
+                    markDisconnected(webSocket);
+                }
+
+                @Override
+                public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                    Log.w(TAG, "Companion socket failure", t);
+                    markDisconnected(webSocket);
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "Companion connect error", e);
+        }
+    }
+
+    synchronized void disconnect() {
+        if (socket != null) {
+            WebSocket ws = socket;
+            socket = null;
+            ws.close(1000, "foreground_closed");
+        }
+        if (connected) {
+            connected = false;
+            listener.onConnectionStateChanged(false);
+        }
+    }
+
+    private synchronized void markDisconnected(WebSocket ws) {
+        if (socket == ws) {
+            socket = null;
+        }
+        if (connected) {
+            connected = false;
+            listener.onConnectionStateChanged(false);
+        }
+    }
+
+    private void handleCableFrame(String text) {
+        try {
+            JSONObject frame = new JSONObject(text);
+            String frameType = frame.optString("type", "");
+            if ("ping".equals(frameType) || "welcome".equals(frameType) || "confirm_subscription".equals(frameType)) {
+                return;
+            }
+            if ("reject_subscription".equals(frameType)) {
+                disconnect();
+                return;
+            }
+            JSONObject message = frame.optJSONObject("message");
+            if (message == null) {
+                return;
+            }
+            String type = message.optString("type", "");
+            if ("ready".equals(type)) {
+                connected = true;
+                listener.onConnectionStateChanged(true);
+            } else if ("phone_photo_request".equals(type)) {
+                String requestId = message.optString("request_id", "");
+                if (!requestId.isEmpty()) {
+                    listener.onPhotoRequest(new PhotoRequestPrompt(
+                        requestId,
+                        message.optString("resident_name", "A resident"),
+                        message.optString("chat_title", "this conversation"),
+                        message.optString("reason", "")
+                    ));
+                }
+            } else if ("phone_request_cancelled".equals(type)) {
+                listener.onPhotoRequestCancelled(message.optString("request_id", ""));
+            } else if ("pause".equals(type) || "revoke".equals(type)) {
+                listener.onDeviceRevokedOrPaused(type);
+                if ("revoke".equals(type)) {
+                    store.clearDeviceBinding();
+                    disconnect();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to parse ActionCable frame", e);
+        }
+    }
+
+    ApiResult ackPhotoRequest(String requestId) {
+        return postEmpty("/api/v1/companion/phone/photo_requests/" + requestId + "/ack");
+    }
+
+    ApiResult declinePhotoRequest(String requestId) {
+        return postEmpty("/api/v1/companion/phone/photo_requests/" + requestId + "/decline");
+    }
+
+    ApiResult uploadPhoto(String requestId, File jpegFile) {
+        String origin = store.getServerOrigin();
+        String credential = store.getDeviceCredential();
+        if (origin == null || credential == null) {
+            return new ApiResult(false, 401, "unauthorized");
+        }
+        RequestBody body = new MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "photo.jpg", RequestBody.create(jpegFile, JPEG_TYPE))
+            .build();
+        Request req = new Request.Builder()
+            .url(origin + "/api/v1/companion/phone/photo_requests/" + requestId + "/photo")
+            .header("Authorization", "Bearer " + credential)
+            .post(body)
+            .build();
+        return executeApiCall(req);
+    }
+
+    private ApiResult postEmpty(String path) {
+        String origin = store.getServerOrigin();
+        String credential = store.getDeviceCredential();
+        if (origin == null || credential == null) {
+            return new ApiResult(false, 401, "unauthorized");
+        }
+        Request req = new Request.Builder()
+            .url(origin + path)
+            .header("Authorization", "Bearer " + credential)
+            .post(RequestBody.create("", JSON_TYPE))
+            .build();
+        return executeApiCall(req);
+    }
+
+    private ApiResult executeApiCall(Request req) {
+        try (Response resp = http.newCall(req).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            String code = "";
+            if (!body.isEmpty()) {
+                try {
+                    code = new JSONObject(body).optString("code", "");
+                } catch (Exception ignored) {
+                    // Non-JSON error body
+                }
+            }
+            return new ApiResult(resp.isSuccessful(), resp.code(), code);
+        } catch (Exception e) {
+            Log.w(TAG, "Photo request API call failed", e);
+            return new ApiResult(false, 0, "network_error");
+        }
+    }
+}

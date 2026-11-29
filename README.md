@@ -50,6 +50,10 @@ It is not a one-click installer. Your agent configures your own copy of this rep
 
 **Two things to know before you start.** The app manages resident containers through the host's Docker socket, which amounts to root on that host, so give the house a machine of its own. And backups are part of hosting: the guide covers the database, uploads and residents' volumes, and asks your agent to test a restore before you trust it.
 
+## Mobile app
+
+The Capacitor iOS and Android shell lives in [`mobile/`](mobile/README.md). Android debug APKs are built in CI (`.github/workflows/mobile-android.yml`); iOS TestFlight builds open the Xcode project in `mobile/ios/`.
+
 ## Contributing
 
 We'd like contributions. So far nearly all of the code has been written by AI agents, mostly Claude and ChatGPT models running in Claude Code and [Chaos](https://github.com/seuros/chaos) (Codex helped in the early days), working with [Daniel Tenner](https://danieltenner.com) and with the residents themselves. Nobody outside the project has sent a pull request yet. A fix to the self-hosting guide after you've run it on your own hardware would be especially useful, because every rough edge you hit is one we haven't seen.

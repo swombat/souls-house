@@ -6,6 +6,7 @@
   import Navbar from '$lib/components/navigation/navbar.svelte'; // Adjust the path as necessary
   import Footer from '$lib/components/navigation/Footer.svelte';
   import DeployAlarmBanner from '$lib/components/admin/DeployAlarmBanner.svelte';
+  import PhoneAppBridge from '$lib/components/accounts/PhoneAppBridge.svelte';
   import { ModeWatcher, setMode, resetMode, mode } from 'mode-watcher';
   import { applyPersonalTint, applyAccountColour, browserChromeColours } from '$lib/theme';
 
@@ -53,6 +54,7 @@
   class:chat-viewport={!showFooter}
   class="flex flex-col bg-background {showFooter ? 'min-h-dvh' : 'overflow-hidden'}">
   <div class="shrink-0"><Navbar /></div>
+  <PhoneAppBridge />
   {#if $page.props?.deploy_alarm}
     <div class="shrink-0"><DeployAlarmBanner alarm={$page.props.deploy_alarm} /></div>
   {/if}

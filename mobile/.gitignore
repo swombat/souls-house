@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Never commit mobile signing credentials, keystores, or push keys
+*.keystore
+*.jks
+*.p12
+*.p8
+*.cer
+*.pem
+*.mobileprovision
+keystore.properties
+local.properties
+google-services.json
+GoogleService-Info.plist
+
+# Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/.idea/
+android/*.iml
+android/local.properties
+
+# iOS build outputs & Xcode user state
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Misc
+.DS_Store
+dist/
