@@ -1,8 +1,9 @@
-import Capacitor
 import Foundation
 import UIKit
+import WebKit
 
-/// Exact origin policy (scheme, host, effective port; HTTPS mandatory in release).
+/// Exact origin & caller-frame policy (isMainFrame, scheme, host, effective port;
+/// HTTPS mandatory in release builds).
 enum HousePhoneOriginPolicy {
     struct ParsedOrigin: Equatable {
         let scheme: String
@@ -44,6 +45,34 @@ enum HousePhoneOriginPolicy {
         return allowed.scheme == current.scheme
             && allowed.host == current.host
             && allowed.effectivePort == current.effectivePort
+    }
+
+    /// Verifies the calling WKFrameInfo at native message ingress before any
+    /// HousePhone method is invoked.
+    static func isAllowedCallerFrame(
+        isMainFrame: Bool,
+        securityOriginProtocol: String,
+        securityOriginHost: String,
+        securityOriginPort: Int,
+        frameURL: URL?,
+        configuredURL: String?,
+        requireHTTPS: Bool
+    ) -> Bool {
+        guard isMainFrame,
+              let allowed = parseOrigin(configuredURL, requireHTTPS: requireHTTPS) else {
+            return false
+        }
+        let callerScheme = securityOriginProtocol.lowercased()
+        let callerHost = securityOriginHost.lowercased()
+        if requireHTTPS && callerScheme != "https" { return false }
+        let defaultPort = (callerScheme == "https") ? 443 : 80
+        let callerPort = (securityOriginPort == 0) ? defaultPort : securityOriginPort
+        guard callerScheme == allowed.scheme,
+              callerHost == allowed.host,
+              callerPort == allowed.effectivePort else {
+            return false
+        }
+        return isAllowedDocumentURL(frameURL, configuredURL: configuredURL, requireHTTPS: requireHTTPS)
     }
 }
 
@@ -243,21 +272,16 @@ private final class PhotoPreviewViewController: UIViewController {
     }
 }
 
-/// Custom Capacitor plugin for phone enrolment and native photo capture on iOS.
-/// Credentials stay in Keychain and camera capture + preview + Send confirmation
-/// are owned entirely by native UIKit controllers.
-@objc(HousePhonePlugin)
-public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClientDelegate,
-                               UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    public let identifier = "HousePhonePlugin"
-    public let jsName = "HousePhone"
-    public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "getInstallationInfo", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "completeEnrollment", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "signOut", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
-    ]
-
+/// Native controller for phone enrolment and photo capture on iOS.
+/// Reachable ONLY via HouseBridgeViewController's verified WKScriptMessageHandlerWithReply
+/// ("housePhoneIngress"), which checks WKFrameInfo.isMainFrame, securityOrigin, and frame URL
+/// before dispatching any method.
+final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
+                              UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private weak var viewController: UIViewController?
+    private let configuredOrigin: String
+    private let configuredURL: String
+    private let requireHTTPS: Bool
     private let store = HousePhoneStore()
     private lazy var client = CompanionSocketClient(store: store)
     private let coordinator = HousePhonePromptCoordinator()
@@ -265,7 +289,12 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
     private var pendingCaptureSession: HousePhonePromptCoordinator.CaptureSession?
     private var cameraCaptureInFlight = false
 
-    public override func load() {
+    init(viewController: UIViewController, configuredOrigin: String, configuredURL: String, requireHTTPS: Bool) {
+        self.viewController = viewController
+        self.configuredOrigin = configuredOrigin
+        self.configuredURL = configuredURL
+        self.requireHTTPS = requireHTTPS
+        super.init()
         client.delegate = self
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleWillEnterForeground),
@@ -297,92 +326,92 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
         }
     }
 
-    @objc func getInstallationInfo(_ call: CAPPluginCall) {
-        guard requireTrustedOrigin(call) != nil else { return }
-        call.resolve([
-            "platform": "ios",
-            "installationDigest": store.getInstallationDigest(),
-            "deviceName": UIDevice.current.name,
-            "enrolled": store.isEnrolled,
-            "deviceId": store.deviceId as Any,
-        ])
-    }
-
-    @objc func completeEnrollment(_ call: CAPPluginCall) {
-        guard let configuredOrigin = requireTrustedOrigin(call) else { return }
-        guard let token = call.getString("enrollmentToken"), !token.isEmpty,
-              let requestId = call.getString("deviceRequestId"), !requestId.isEmpty else {
-            call.reject("Missing enrollment parameters")
+    /// Native message ingress verifying WKFrameInfo (main frame + securityOrigin + frame URL)
+    /// before invoking any HousePhone method.
+    func handleIngressMessage(_ message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        guard HousePhoneOriginPolicy.isAllowedCallerFrame(
+            isMainFrame: frame.isMainFrame,
+            securityOriginProtocol: origin.protocol,
+            securityOriginHost: origin.host,
+            securityOriginPort: origin.port,
+            frameURL: frame.request.url,
+            configuredURL: configuredURL,
+            requireHTTPS: requireHTTPS
+        ) else {
+            replyHandler(nil, "Bridge unavailable for this frame or origin")
             return
         }
 
-        // Always redeem against the native configured origin, never a JS-provided URL.
-        client.redeemEnrollment(serverOrigin: configuredOrigin, enrollmentToken: token, deviceRequestId: requestId) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let deviceId):
-                self.client.disconnect()
-                self.client.connect()
-                call.resolve(["enrolled": true, "deviceId": deviceId])
-            case .failure(let error):
-                call.reject("Enrollment redemption failed", nil, error)
+        guard let body = message.body as? [String: Any],
+              let method = body["method"] as? String else {
+            replyHandler(nil, "Invalid bridge request")
+            return
+        }
+        let params = (body["params"] as? [String: Any]) ?? [:]
+
+        switch method {
+        case "getInstallationInfo":
+            replyHandler([
+                "platform": "ios",
+                "installationDigest": store.getInstallationDigest(),
+                "deviceName": UIDevice.current.name,
+                "enrolled": store.isEnrolled,
+                "deviceId": store.deviceId ?? NSNull(),
+            ], nil)
+
+        case "completeEnrollment":
+            guard let token = params["enrollmentToken"] as? String, !token.isEmpty,
+                  let requestId = params["deviceRequestId"] as? String, !requestId.isEmpty else {
+                replyHandler(nil, "Missing enrollment parameters")
+                return
             }
-        }
-    }
-
-    @objc func signOut(_ call: CAPPluginCall) {
-        guard requireTrustedOrigin(call) != nil else { return }
-        DispatchQueue.main.async { self.dismissActiveUi() }
-        client.revokeOnSignOut {
-            call.resolve(["signedOut": true])
-        }
-    }
-
-    @objc func getStatus(_ call: CAPPluginCall) {
-        guard requireTrustedOrigin(call) != nil else { return }
-        call.resolve([
-            "enrolled": store.isEnrolled,
-            "connected": client.isConnected,
-            "deviceId": store.deviceId as Any,
-        ])
-    }
-
-    private func requireTrustedOrigin(_ call: CAPPluginCall) -> String? {
-        #if DEBUG
-        let requireHTTPS = false
-        #else
-        let requireHTTPS = true
-        #endif
-
-        guard let configured = bridge?.config.serverURL,
-              let parsedConfigured = HousePhoneOriginPolicy.parseOrigin(configured, requireHTTPS: requireHTTPS) else {
-            call.reject("App server URL not configured")
-            return nil
-        }
-
-        var currentURL: URL?
-        if Thread.isMainThread {
-            currentURL = bridge?.webView?.url
-        } else {
-            DispatchQueue.main.sync {
-                currentURL = self.bridge?.webView?.url
+            // Always redeem against the native configured origin, never a JS-provided URL.
+            client.redeemEnrollment(serverOrigin: configuredOrigin, enrollmentToken: token, deviceRequestId: requestId) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else {
+                        replyHandler(nil, "Bridge unavailable")
+                        return
+                    }
+                    switch result {
+                    case .success(let deviceId):
+                        self.client.disconnect()
+                        self.client.connect()
+                        replyHandler(["enrolled": true, "deviceId": deviceId], nil)
+                    case .failure(let error):
+                        replyHandler(nil, "Enrollment redemption failed: \(error.localizedDescription)")
+                    }
+                }
             }
-        }
 
-        guard HousePhoneOriginPolicy.isAllowedDocumentURL(currentURL, configuredURL: configured, requireHTTPS: requireHTTPS) else {
-            call.reject("Bridge unavailable for this origin")
-            return nil
+        case "signOut":
+            DispatchQueue.main.async { self.dismissActiveUi() }
+            client.revokeOnSignOut {
+                DispatchQueue.main.async {
+                    replyHandler(["signedOut": true], nil)
+                }
+            }
+
+        case "getStatus":
+            replyHandler([
+                "enrolled": store.isEnrolled,
+                "connected": client.isConnected,
+                "deviceId": store.deviceId ?? NSNull(),
+            ], nil)
+
+        default:
+            replyHandler(nil, "Unknown method")
         }
-        return parsedConfigured.normalized
     }
 
     func companionClient(_ client: CompanionSocketClient, didChangeConnection connected: Bool) {
-        notifyListeners("connectionState", data: ["connected": connected])
+        // Native foreground socket state; JS reads status on demand via verified ingress.
     }
 
     func companionClient(_ client: CompanionSocketClient, didReceivePhotoRequest prompt: PhotoRequestPrompt) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let presenter = self.bridge?.viewController else { return }
+            guard let self = self, let presenter = self.viewController else { return }
             guard !prompt.isExpired() else { return }
             if self.coordinator.isSameActivePrompt(prompt.requestId) { return }
 
@@ -429,7 +458,7 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
 
     private func presentNativeCamera(for requestId: String) {
         guard let session = coordinator.beginCapture(requestId: requestId) else { return }
-        guard let presenter = bridge?.viewController,
+        guard let presenter = viewController,
               UIImagePickerController.isSourceTypeAvailable(.camera) else {
             declineSession(session)
             return
@@ -452,7 +481,6 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
             if self.activePresentedController === picker {
                 self.activePresentedController = nil
             }
-            // Only decline if the picker still belonged to the active request.
             if let session = session, self.coordinator.validateSession(session) != nil {
                 self.declineSession(session)
             }
@@ -470,7 +498,6 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
             if self.activePresentedController === picker {
                 self.activePresentedController = nil
             }
-            // Discard capture if cancelled, replaced, or expired while camera was open.
             guard let session = session,
                   let prompt = self.coordinator.validateSession(session) else {
                 return
@@ -485,7 +512,7 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
                                       session: HousePhonePromptCoordinator.CaptureSession,
                                       jpegData: Data?,
                                       previewImage: UIImage?) {
-        guard let presenter = bridge?.viewController else { return }
+        guard let presenter = viewController else { return }
         guard coordinator.validateSession(session) != nil else { return }
 
         let previewVC = PhotoPreviewViewController(
@@ -500,7 +527,7 @@ public class HousePhonePlugin: CAPPlugin, CAPBridgedPlugin, CompanionSocketClien
                 self.client.uploadPhoto(requestId: prompt.requestId, jpegData: jpeg) { ok in
                     DispatchQueue.main.async {
                         self.coordinator.clearIfMatches(requestId: prompt.requestId, token: session.token)
-                        if !ok, let vc = self.bridge?.viewController {
+                        if !ok, let vc = self.viewController {
                             let notice = UIAlertController(
                                 title: "Photo not sent",
                                 message: "This request was cancelled, revoked, or expired. Your photo was not sent.",

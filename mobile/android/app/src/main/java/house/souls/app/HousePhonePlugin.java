@@ -2,57 +2,52 @@ package house.souls.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Looper;
 import android.provider.MediaStore;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
+import androidx.webkit.JavaScriptReplyProxy;
 import java.io.File;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONObject;
 
 /**
- * Custom Capacitor plugin for phone enrolment and native photo capture.
+ * Native controller for phone enrolment and photo capture on Android.
  *
  * Security boundaries:
- * - Installation secret and device credential never leave Keystore / native code.
- * - Every JS method verifies the WebView document's full origin (scheme, host,
- *   effective port; HTTPS required in release builds) against native config.
- * - All credential-bearing native HTTP/WebSocket URLs are constructed strictly
- *   from native configuration, never from JS-provided URLs.
- * - Confirmation, camera capture, preview, and Send are owned by native UI and
- *   bound to the initiating request; preview decode failure blocks Send.
+ * - Not registered on Capacitor's shared bridge; reachable ONLY through MainActivity's
+ *   verified WebViewCompat.WebMessageListener ("housePhoneIngress") which enforces
+ *   isMainFrame == true and exact caller sourceOrigin at native message ingress.
+ * - Unavailable when WEB_MESSAGE_LISTENER is unsupported or legacy bridge is active.
+ * - All credential-bearing native HTTP/WebSocket URLs use configuredOrigin from native config.
+ * - Confirmation, camera capture, preview, and Send are owned by native UI and bound to
+ *   the initiating request; preview decode failure blocks Send.
  */
-@CapacitorPlugin(name = "HousePhone")
-public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Listener {
-    private HousePhoneStore store;
-    private CompanionSocketClient client;
+final class HousePhonePlugin implements CompanionSocketClient.Listener {
+    private final ComponentActivity activity;
+    private final String configuredOrigin;
+    private final HousePhoneStore store;
+    private final CompanionSocketClient client;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final HousePhoneGuard.PromptCoordinator coordinator = new HousePhoneGuard.PromptCoordinator();
 
-    private ActivityResultLauncher<String> cameraPermissionLauncher;
-    private ActivityResultLauncher<Intent> cameraCaptureLauncher;
+    private final ActivityResultLauncher<String> cameraPermissionLauncher;
+    private final ActivityResultLauncher<Intent> cameraCaptureLauncher;
 
     private volatile boolean cameraCaptureInFlight = false;
     private HousePhoneGuard.CaptureSession pendingPermissionSession;
@@ -60,83 +55,110 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
     private File pendingPhotoFile;
     private AlertDialog activeDialog;
 
-    @Override
-    public void load() {
+    HousePhonePlugin(ComponentActivity activity, String configuredOrigin) {
+        this.activity = activity;
+        this.configuredOrigin = configuredOrigin;
         try {
-            store = new HousePhoneStore(getContext());
-            client = new CompanionSocketClient(store, this);
+            this.store = new HousePhoneStore(activity.getApplicationContext());
+            this.client = new CompanionSocketClient(store, this);
         } catch (Exception e) {
             throw new RuntimeException("Failed to initialize HousePhoneStore", e);
         }
 
-        Activity activity = getActivity();
-        if (activity instanceof androidx.activity.ComponentActivity) {
-            androidx.activity.ComponentActivity comp = (androidx.activity.ComponentActivity) activity;
-            cameraPermissionLauncher = comp.registerForActivityResult(
-                new ActivityResultContracts.RequestPermission(),
-                this::handleCameraPermissionResult
-            );
-            cameraCaptureLauncher = comp.registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(),
-                this::handleCameraResult
-            );
+        this.cameraPermissionLauncher = activity.registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            this::handleCameraPermissionResult
+        );
+        this.cameraCaptureLauncher = activity.registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            this::handleCameraResult
+        );
+    }
+
+    private Context getContext() {
+        return activity.getApplicationContext();
+    }
+
+    void onStart() {
+        if (store.isEnrolled()) {
+            io.execute(client::connect);
         }
     }
 
-    @Override
-    protected void handleOnStart() {
-        super.handleOnStart();
-        if (store != null && store.isEnrolled()) {
-            io.execute(() -> client.connect());
-        }
-    }
-
-    @Override
-    protected void handleOnStop() {
-        super.handleOnStop();
+    void onStop() {
         // Keep the foreground binding alive while the OS camera Activity is open;
         // disconnect on normal backgrounding so residents see phone_unavailable.
-        if (!cameraCaptureInFlight && client != null) {
-            io.execute(() -> client.disconnect());
+        if (!cameraCaptureInFlight) {
+            io.execute(client::disconnect);
         }
     }
 
-    @Override
-    protected void handleOnDestroy() {
-        super.handleOnDestroy();
+    void onDestroy() {
         coordinator.clearAll();
         cleanupPendingPhoto();
-        if (client != null) {
-            io.execute(() -> client.disconnect());
-        }
+        io.execute(client::disconnect);
         io.shutdown();
     }
 
-    @PluginMethod
-    public void getInstallationInfo(PluginCall call) {
-        if (requireTrustedOrigin(call) == null) return;
+    void rejectIngress(String rawJson, JavaScriptReplyProxy replyProxy, String errorMessage) {
+        String id = "";
         try {
-            JSObject ret = new JSObject();
+            if (rawJson != null) id = new JSONObject(rawJson).optString("id", "");
+        } catch (Exception ignored) {}
+        sendError(replyProxy, id, errorMessage);
+    }
+
+    void handleIngressMessage(String rawJson, JavaScriptReplyProxy replyProxy) {
+        String id = "";
+        try {
+            JSONObject envelope = new JSONObject(rawJson != null ? rawJson : "{}");
+            id = envelope.optString("id", "");
+            String method = envelope.optString("method", "");
+            JSONObject params = envelope.optJSONObject("params");
+            if (params == null) params = new JSONObject();
+
+            final String callId = id;
+            switch (method) {
+                case "getInstallationInfo":
+                    handleGetInstallationInfo(callId, replyProxy);
+                    break;
+                case "completeEnrollment":
+                    handleCompleteEnrollment(callId, params, replyProxy);
+                    break;
+                case "signOut":
+                    handleSignOut(callId, replyProxy);
+                    break;
+                case "getStatus":
+                    handleGetStatus(callId, replyProxy);
+                    break;
+                default:
+                    sendError(replyProxy, callId, "Unknown method");
+                    break;
+            }
+        } catch (Exception e) {
+            sendError(replyProxy, id, "Invalid bridge request");
+        }
+    }
+
+    private void handleGetInstallationInfo(String callId, JavaScriptReplyProxy replyProxy) {
+        try {
+            JSONObject ret = new JSONObject();
             ret.put("platform", "android");
             ret.put("installationDigest", store.getInstallationDigest());
             ret.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);
             ret.put("enrolled", store.isEnrolled());
             ret.put("deviceId", store.getDeviceId());
-            call.resolve(ret);
+            sendSuccess(replyProxy, callId, ret);
         } catch (Exception e) {
-            call.reject("Could not read installation info", e);
+            sendError(replyProxy, callId, "Could not read installation info");
         }
     }
 
-    @PluginMethod
-    public void completeEnrollment(PluginCall call) {
-        String configuredOrigin = requireTrustedOrigin(call);
-        if (configuredOrigin == null) return;
-
-        String token = call.getString("enrollmentToken");
-        String requestId = call.getString("deviceRequestId");
-        if (token == null || token.isEmpty() || requestId == null || requestId.isEmpty()) {
-            call.reject("Missing enrollment parameters");
+    private void handleCompleteEnrollment(String callId, JSONObject params, JavaScriptReplyProxy replyProxy) {
+        String token = params.optString("enrollmentToken", "");
+        String requestId = params.optString("deviceRequestId", "");
+        if (token.isEmpty() || requestId.isEmpty()) {
+            sendError(replyProxy, callId, "Missing enrollment parameters");
             return;
         }
 
@@ -146,103 +168,70 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
                 String deviceId = client.redeemEnrollment(configuredOrigin, token, requestId);
                 client.disconnect();
                 client.connect();
-                JSObject ret = new JSObject();
+                JSONObject ret = new JSONObject();
                 ret.put("enrolled", true);
                 ret.put("deviceId", deviceId);
-                call.resolve(ret);
+                sendSuccess(replyProxy, callId, ret);
             } catch (Exception e) {
-                call.reject("Enrollment redemption failed", e);
+                sendError(replyProxy, callId, "Enrollment redemption failed");
             }
         });
     }
 
-    @PluginMethod
-    public void signOut(PluginCall call) {
-        if (requireTrustedOrigin(call) == null) return;
-        dismissActiveUi();
+    private void handleSignOut(String callId, JavaScriptReplyProxy replyProxy) {
+        activity.runOnUiThread(this::dismissActiveUi);
         io.execute(() -> {
             client.revokeOnSignOut();
-            JSObject ret = new JSObject();
-            ret.put("signedOut", true);
-            call.resolve(ret);
-        });
-    }
-
-    @PluginMethod
-    public void getStatus(PluginCall call) {
-        if (requireTrustedOrigin(call) == null) return;
-        JSObject ret = new JSObject();
-        ret.put("enrolled", store.isEnrolled());
-        ret.put("connected", client.isConnected());
-        ret.put("deviceId", store.getDeviceId());
-        call.resolve(ret);
-    }
-
-    private boolean isDebuggableBuild() {
-        return (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-    }
-
-    private String readWebViewUrlOnMainThread() {
-        if (getBridge() == null || getBridge().getWebView() == null) return null;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return getBridge().getWebView().getUrl();
-        }
-        Activity activity = getActivity();
-        if (activity == null) return null;
-        AtomicReference<String> ref = new AtomicReference<>(null);
-        CountDownLatch latch = new CountDownLatch(1);
-        activity.runOnUiThread(() -> {
             try {
-                ref.set(getBridge().getWebView().getUrl());
-            } finally {
-                latch.countDown();
-            }
+                JSONObject ret = new JSONObject();
+                ret.put("signedOut", true);
+                sendSuccess(replyProxy, callId, ret);
+            } catch (Exception ignored) {}
         });
-        try {
-            latch.await(2, TimeUnit.SECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        return ref.get();
     }
 
-    /**
-     * Verifies the WebView top-level document's exact origin (scheme, host, effective port)
-     * matches the native Capacitor server.url (HTTPS mandatory in release builds) and returns
-     * the normalized native origin for credential-bearing requests.
-     */
-    private String requireTrustedOrigin(PluginCall call) {
+    private void handleGetStatus(String callId, JavaScriptReplyProxy replyProxy) {
         try {
-            boolean requireHttps = !isDebuggableBuild();
-            String configuredUrl = getBridge() != null ? getBridge().getConfig().getServerUrl() : null;
-            String normalizedOrigin = HousePhoneGuard.configuredNormalizedOrigin(configuredUrl, requireHttps);
-            if (normalizedOrigin == null) {
-                call.reject("App server URL not configured");
-                return null;
-            }
-            String currentUrl = readWebViewUrlOnMainThread();
-            if (!HousePhoneGuard.isAllowedDocumentUrl(currentUrl, configuredUrl, requireHttps)) {
-                call.reject("Bridge unavailable for this origin");
-                return null;
-            }
-            return normalizedOrigin;
+            JSONObject ret = new JSONObject();
+            ret.put("enrolled", store.isEnrolled());
+            ret.put("connected", client.isConnected());
+            ret.put("deviceId", store.getDeviceId());
+            sendSuccess(replyProxy, callId, ret);
         } catch (Exception e) {
-            call.reject("Origin verification failed", e);
-            return null;
+            sendError(replyProxy, callId, "Could not read status");
         }
+    }
+
+    private void sendSuccess(JavaScriptReplyProxy replyProxy, String callId, JSONObject data) {
+        if (replyProxy == null) return;
+        try {
+            JSONObject resp = new JSONObject();
+            resp.put("id", callId);
+            resp.put("ok", true);
+            resp.put("data", data);
+            activity.runOnUiThread(() -> replyProxy.postMessage(resp.toString()));
+        } catch (Exception ignored) {}
+    }
+
+    private void sendError(JavaScriptReplyProxy replyProxy, String callId, String error) {
+        if (replyProxy == null) return;
+        try {
+            JSONObject resp = new JSONObject();
+            resp.put("id", callId);
+            resp.put("ok", false);
+            resp.put("error", error);
+            activity.runOnUiThread(() -> replyProxy.postMessage(resp.toString()));
+        } catch (Exception ignored) {}
     }
 
     @Override
     public void onConnectionStateChanged(boolean connected) {
-        JSObject payload = new JSObject();
-        payload.put("connected", connected);
-        notifyListeners("connectionState", payload);
+        // Native foreground socket state; JS reads status on demand via verified ingress.
     }
 
     @Override
     public void onPhotoRequest(CompanionSocketClient.PhotoRequestPrompt prompt) {
-        Activity activity = getActivity();
-        if (activity == null || activity.isFinishing()) return;
+        if (activity.isFinishing()) return;
 
         activity.runOnUiThread(() -> {
             if (prompt.isExpiredAt(System.currentTimeMillis())) return;
@@ -280,8 +269,6 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @Override
     public void onPhotoRequestCancelled(String requestId) {
-        Activity activity = getActivity();
-        if (activity == null) return;
         activity.runOnUiThread(() -> {
             if (coordinator.cancel(requestId)) {
                 dismissDialogOnly();
@@ -294,8 +281,6 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @Override
     public void onDeviceRevokedOrPaused(String reason) {
-        Activity activity = getActivity();
-        if (activity == null) return;
         activity.runOnUiThread(this::dismissActiveUi);
     }
 
@@ -308,11 +293,9 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED) {
             launchNativeCamera(session);
-        } else if (cameraPermissionLauncher != null) {
+        } else {
             pendingPermissionSession = session;
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
-        } else {
-            declineSession(session);
         }
     }
 
@@ -333,8 +316,6 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
     }
 
     private void launchNativeCamera(HousePhoneGuard.CaptureSession session) {
-        Activity activity = getActivity();
-        if (activity == null || cameraCaptureLauncher == null) return;
         if (coordinator.validateSession(session, System.currentTimeMillis()) == null) return;
 
         try {
@@ -392,8 +373,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         HousePhoneGuard.CaptureSession session,
         File photoFile
     ) {
-        Activity activity = getActivity();
-        if (activity == null || activity.isFinishing()) return;
+        if (activity.isFinishing()) return;
         if (coordinator.validateSession(session, System.currentTimeMillis()) == null) {
             cleanupPendingPhoto();
             return;
@@ -454,23 +434,17 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
             CompanionSocketClient.ApiResult res = client.uploadPhoto(prompt.requestId, photoFile);
             //noinspection ResultOfMethodCallIgnored
             photoFile.delete();
-            Activity activity = getActivity();
-            if (activity != null) {
-                activity.runOnUiThread(() -> {
-                    if (pendingPhotoFile == photoFile) pendingPhotoFile = null;
-                    coordinator.clearIfMatches(prompt.requestId, session.token);
-                    if (!res.ok && !activity.isFinishing()) {
-                        new AlertDialog.Builder(activity)
-                            .setTitle("Photo not sent")
-                            .setMessage("This request was cancelled, revoked, or expired. Your photo was not sent.")
-                            .setPositiveButton("OK", null)
-                            .show();
-                    }
-                });
-            } else {
+            activity.runOnUiThread(() -> {
                 if (pendingPhotoFile == photoFile) pendingPhotoFile = null;
                 coordinator.clearIfMatches(prompt.requestId, session.token);
-            }
+                if (!res.ok && !activity.isFinishing()) {
+                    new AlertDialog.Builder(activity)
+                        .setTitle("Photo not sent")
+                        .setMessage("This request was cancelled, revoked, or expired. Your photo was not sent.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                }
+            });
         });
     }
 

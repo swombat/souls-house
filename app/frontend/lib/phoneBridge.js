@@ -1,16 +1,66 @@
 // WebView bridge for the native phone shell (mobile/).
 //
-// The native plugin signal is used only to detect the app shell and coordinate
-// code-free enrolment: the installation secret and device credential never
-// cross into JavaScript, and the server never trusts this bridge for
-// authorization.
+// Communicates strictly through the verified native ingress channel
+// ("housePhoneIngress" via WKScriptMessageHandlerWithReply on iOS or
+// WebViewCompat.WebMessageListener on Android), never through Capacitor's
+// shared unverified bridge. Installation secrets and device credentials
+// never cross into JavaScript.
 
-function getPlugin(win = typeof window !== 'undefined' ? window : null) {
-  return win?.Capacitor?.Plugins?.HousePhone ?? null;
+let nextCallId = 1;
+const androidPending = new WeakMap();
+
+function getAndroidIngress(win) {
+  const ingress = win?.housePhoneIngress;
+  return ingress && typeof ingress.postMessage === 'function' ? ingress : null;
+}
+
+function getIosIngress(win) {
+  const handler = win?.webkit?.messageHandlers?.housePhoneIngress;
+  return handler && typeof handler.postMessage === 'function' ? handler : null;
 }
 
 export function isPhoneApp(win = typeof window !== 'undefined' ? window : null) {
-  return Boolean(getPlugin(win));
+  return Boolean(getIosIngress(win) || getAndroidIngress(win));
+}
+
+function invokeNative(win, method, params = {}) {
+  const ios = getIosIngress(win);
+  if (ios) {
+    return Promise.resolve(ios.postMessage({ method, params }));
+  }
+
+  const android = getAndroidIngress(win);
+  if (android) {
+    let pending = androidPending.get(android);
+    if (!pending) {
+      pending = new Map();
+      androidPending.set(android, pending);
+      android.onmessage = (event) => {
+        let msg;
+        try {
+          msg = typeof event?.data === 'string' ? JSON.parse(event.data) : event?.data;
+        } catch {
+          return;
+        }
+        const entry = pending.get(msg?.id);
+        if (!entry) return;
+        pending.delete(msg.id);
+        if (msg.ok) {
+          entry.resolve(msg.data);
+        } else {
+          entry.reject(new Error(msg.error || 'Native bridge error'));
+        }
+      };
+    }
+
+    const id = `hp-${nextCallId++}`;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      android.postMessage(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  return Promise.reject(new Error('Not running inside native phone app'));
 }
 
 function readCsrfToken(doc = typeof document !== 'undefined' ? document : null) {
@@ -42,12 +92,11 @@ export async function syncPhoneEnrollment({
   doc = typeof document !== 'undefined' ? document : null,
   fetchImpl = typeof fetch !== 'undefined' ? fetch : null,
 } = {}) {
-  const plugin = getPlugin(win);
-  if (!plugin || !accountId || !fetchImpl) {
+  if (!isPhoneApp(win) || !accountId || !fetchImpl) {
     return { status: 'not_app' };
   }
 
-  const info = await plugin.getInstallationInfo();
+  const info = await invokeNative(win, 'getInstallationInfo');
   if (info.enrolled && !readd) {
     return { status: 'already_enrolled', deviceId: info.deviceId ?? null };
   }
@@ -83,7 +132,7 @@ export async function syncPhoneEnrollment({
   }
 
   const grant = await response.json();
-  const completed = await plugin.completeEnrollment({
+  const completed = await invokeNative(win, 'completeEnrollment', {
     enrollmentToken: grant.enrollment_token,
     deviceRequestId: grant.device_request_id,
   });
@@ -96,8 +145,7 @@ export async function syncPhoneEnrollment({
 }
 
 export async function signOutPhoneApp(win = typeof window !== 'undefined' ? window : null) {
-  const plugin = getPlugin(win);
-  if (!plugin) return false;
-  await plugin.signOut();
+  if (!isPhoneApp(win)) return false;
+  await invokeNative(win, 'signOut');
   return true;
 }

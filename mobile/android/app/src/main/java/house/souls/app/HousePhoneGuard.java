@@ -71,6 +71,36 @@ final class HousePhoneGuard {
         return allowed != null ? allowed.normalized : null;
     }
 
+    /**
+     * HousePhone ingress is installed ONLY when AndroidX WebMessageListener is supported,
+     * Capacitor is not using the unverified legacy JavascriptInterface bridge, and the
+     * native server.url parses to a valid origin (HTTPS mandatory in release builds).
+     */
+    static boolean shouldInstallIngress(
+        boolean webMessageListenerSupported,
+        boolean usingLegacyBridge,
+        String configuredUrl,
+        boolean requireHttps
+    ) {
+        if (!webMessageListenerSupported || usingLegacyBridge) return false;
+        return parseOrigin(configuredUrl, requireHttps) != null;
+    }
+
+    /**
+     * Enforces the trusted top-frame boundary at native message ingress using the
+     * caller frame provenance supplied by Chromium (isMainFrame + sourceOrigin),
+     * not merely the WebView's current top-level URL.
+     */
+    static boolean isAllowedIngressCaller(
+        boolean isMainFrame,
+        String sourceOrigin,
+        String configuredUrl,
+        boolean requireHttps
+    ) {
+        if (!isMainFrame) return false;
+        return isAllowedDocumentUrl(sourceOrigin, configuredUrl, requireHttps);
+    }
+
     static final class CaptureSession {
         final String requestId;
         final long token;

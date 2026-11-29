@@ -1,10 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isPhoneApp, signOutPhoneApp, syncPhoneEnrollment } from './phoneBridge.js';
 
-function makeWindow(plugin) {
+function makeIosWindow(postMessage) {
   return {
     location: { origin: 'https://example.test' },
-    Capacitor: plugin ? { Plugins: { HousePhone: plugin } } : undefined,
+    webkit: postMessage ? { messageHandlers: { housePhoneIngress: { postMessage } } } : undefined,
+  };
+}
+
+function makeAndroidWindow(responder) {
+  const ingress = {
+    onmessage: null,
+    postMessage: vi.fn((raw) => {
+      const msg = JSON.parse(raw);
+      const reply = responder(msg);
+      ingress.onmessage?.({ data: JSON.stringify({ id: msg.id, ...reply }) });
+    }),
+  };
+  return {
+    location: { origin: 'https://example.test' },
+    housePhoneIngress: ingress,
   };
 }
 
@@ -15,23 +30,30 @@ function makeDoc(token = 'csrf-123') {
 }
 
 describe('phoneBridge', () => {
-  it('returns not_app outside the native shell', async () => {
-    expect(isPhoneApp(makeWindow(null))).toBe(false);
-    const result = await syncPhoneEnrollment({ accountId: 'acc_1', win: makeWindow(null), fetchImpl: vi.fn() });
+  it('returns not_app outside the verified native ingress', async () => {
+    // Even if Capacitor.Plugins.HousePhone existed on an unverified bridge, it is ignored.
+    const unverifiedWin = { Capacitor: { Plugins: { HousePhone: { getInstallationInfo: vi.fn() } } } };
+    expect(isPhoneApp(unverifiedWin)).toBe(false);
+    const result = await syncPhoneEnrollment({ accountId: 'acc_1', win: unverifiedWin, fetchImpl: vi.fn() });
     expect(result).toEqual({ status: 'not_app' });
   });
 
-  it('opens a grant with the installation digest and hands it to native code to redeem', async () => {
-    const plugin = {
-      getInstallationInfo: vi.fn().mockResolvedValue({
-        platform: 'ios',
-        installationDigest: 'a'.repeat(64),
-        deviceName: 'Daniel iPhone',
-        enrolled: false,
-        deviceId: null,
-      }),
-      completeEnrollment: vi.fn().mockResolvedValue({ enrolled: true, deviceId: 'dev_1' }),
-    };
+  it('opens a grant with the installation digest and redeems via iOS verified ingress without passing serverOrigin', async () => {
+    const postMessage = vi.fn(async ({ method }) => {
+      if (method === 'getInstallationInfo') {
+        return {
+          platform: 'ios',
+          installationDigest: 'a'.repeat(64),
+          deviceName: 'Daniel iPhone',
+          enrolled: false,
+          deviceId: null,
+        };
+      }
+      if (method === 'completeEnrollment') {
+        return { enrolled: true, deviceId: 'dev_1' };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,
       status: 201,
@@ -43,7 +65,7 @@ describe('phoneBridge', () => {
 
     const result = await syncPhoneEnrollment({
       accountId: 'acc_1',
-      win: makeWindow(plugin),
+      win: makeIosWindow(postMessage),
       doc: makeDoc('csrf-xyz'),
       fetchImpl,
     });
@@ -56,21 +78,28 @@ describe('phoneBridge', () => {
         headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-xyz' }),
       }),
     );
-    expect(plugin.completeEnrollment).toHaveBeenCalledWith({
-      enrollmentToken: 'shpe_token',
-      deviceRequestId: 'req-1',
+    expect(postMessage).toHaveBeenCalledWith({
+      method: 'completeEnrollment',
+      params: {
+        enrollmentToken: 'shpe_token',
+        deviceRequestId: 'req-1',
+      },
     });
   });
 
-  it('respects 409 removed without calling completeEnrollment', async () => {
-    const plugin = {
-      getInstallationInfo: vi.fn().mockResolvedValue({
-        installationDigest: 'b'.repeat(64),
-        deviceName: 'Pixel',
-        enrolled: false,
-      }),
-      completeEnrollment: vi.fn(),
-    };
+  it('respects 409 removed on Android WebMessageListener ingress without calling completeEnrollment', async () => {
+    const calls = [];
+    const win = makeAndroidWindow((msg) => {
+      calls.push(msg.method);
+      return {
+        ok: true,
+        data: {
+          installationDigest: 'b'.repeat(64),
+          deviceName: 'Pixel',
+          enrolled: false,
+        },
+      };
+    });
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: false,
       status: 409,
@@ -79,18 +108,18 @@ describe('phoneBridge', () => {
 
     const result = await syncPhoneEnrollment({
       accountId: 'acc_1',
-      win: makeWindow(plugin),
+      win,
       doc: makeDoc(),
       fetchImpl,
     });
 
     expect(result).toEqual({ status: 'removed' });
-    expect(plugin.completeEnrollment).not.toHaveBeenCalled();
+    expect(calls).toEqual(['getInstallationInfo']);
   });
 
-  it('delegates sign-out revocation to the native plugin', async () => {
-    const plugin = { signOut: vi.fn().mockResolvedValue({ signedOut: true }) };
-    expect(await signOutPhoneApp(makeWindow(plugin))).toBe(true);
-    expect(plugin.signOut).toHaveBeenCalledTimes(1);
+  it('delegates sign-out revocation to the verified native ingress', async () => {
+    const postMessage = vi.fn().mockResolvedValue({ signedOut: true });
+    expect(await signOutPhoneApp(makeIosWindow(postMessage))).toBe(true);
+    expect(postMessage).toHaveBeenCalledWith({ method: 'signOut', params: {} });
   });
 });

@@ -68,4 +68,28 @@ public class HousePhoneGuardTest {
         assertNull("expired request must be rejected", coord.validateSession(s2, now + 61_000L));
         assertFalse(coord.canSend(s2, true, now + 61_000L));
     }
+
+    @Test
+    public void ingressRequiresMainFrameExactOriginAndVerifiedBridge() {
+        // Legacy bridge or missing WEB_MESSAGE_LISTENER keeps HousePhone unavailable.
+        assertFalse(HousePhoneGuard.shouldInstallIngress(false, false, CONFIGURED, true));
+        assertFalse(HousePhoneGuard.shouldInstallIngress(true, true, CONFIGURED, true));
+        assertFalse(HousePhoneGuard.shouldInstallIngress(true, false, "http://example.test", true));
+        assertTrue(HousePhoneGuard.shouldInstallIngress(true, false, CONFIGURED, true));
+
+        // Subframe (iframe) is rejected at native ingress even when on the exact trusted origin.
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(false, "https://example.test", CONFIGURED, true));
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(false, "https://example.test:443", CONFIGURED, true));
+
+        // Main frame with wrong caller origin (scheme, port, host, capacitor://, null) is rejected.
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(true, "http://example.test", CONFIGURED, true));
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(true, "https://example.test:8443", CONFIGURED, true));
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(true, "https://stone.example.test", CONFIGURED, true));
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(true, "capacitor://localhost", CONFIGURED, true));
+        assertFalse(HousePhoneGuard.isAllowedIngressCaller(true, null, CONFIGURED, true));
+
+        // Only the configured top frame is allowed at native ingress.
+        assertTrue(HousePhoneGuard.isAllowedIngressCaller(true, "https://example.test", CONFIGURED, true));
+        assertTrue(HousePhoneGuard.isAllowedIngressCaller(true, "https://example.test:443", CONFIGURED, true));
+    }
 }
