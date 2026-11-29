@@ -89,14 +89,16 @@ class PhonePhotoRequest < ApplicationRecord
   end
 
   def acknowledge!(device:)
-    device.with_lock do
+    expired = false
+    result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
       raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
       if ACTIVE_STATES.include?(state) && deadline <= Time.current
         update!(state: "expired", completed_at: Time.current)
-        raise Refused.new("expired", :gone)
+        expired = true
+        next
       end
       raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
       raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
@@ -104,19 +106,23 @@ class PhonePhotoRequest < ApplicationRecord
       update!(state: "shown", shown_at: Time.current) if state == "pending"
       self
     end
+    raise Refused.new("expired", :gone) if expired
+    result
   end
 
   def decline!(device:)
-    device.with_lock do
+    expired = false
+    result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
       raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
       if ACTIVE_STATES.include?(state) && deadline <= Time.current
         update!(state: "expired", completed_at: Time.current)
-        raise Refused.new("expired", :gone)
+        expired = true
+        next
       end
-      return self if state == "declined"
+      next self if state == "declined"
       raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
 
       update!(state: "declined", completed_at: Time.current)
@@ -125,13 +131,16 @@ class PhonePhotoRequest < ApplicationRecord
         data: { request_id: obfuscated_id, device_id: device.obfuscated_id })
       self
     end
+    raise Refused.new("expired", :gone) if expired
+    result
   end
 
   # Authoritative publication gate under the device lock: revocation, pause,
   # expiry, or loss of access after capture and before Send prevents any
   # attachment from reaching the conversation.
   def publish_photo!(device:, file:, caption: nil)
-    device.with_lock do
+    expired = false
+    result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
@@ -140,30 +149,33 @@ class PhonePhotoRequest < ApplicationRecord
       if state == "completed" && message_id.present?
         raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
 
-        return Messages::PostFromHuman::Result.new(status: :duplicate, message: message, sole_resident: false)
+        next Messages::PostFromHuman::Result.new(status: :duplicate, message: message, sole_resident: false)
       end
 
       if ACTIVE_STATES.include?(state) && deadline <= Time.current
         update!(state: "expired", completed_at: Time.current)
-        raise Refused.new("expired", :gone)
+        expired = true
+        next
       end
       raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
       raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
 
-      result = Messages::PostFromHuman.new(chat: chat, user: device.phone_owner, content: caption.to_s.strip,
+      post_result = Messages::PostFromHuman.new(chat: chat, user: device.phone_owner, content: caption.to_s.strip,
         files: [ file ], client_message_id: "phone-photo:#{device.to_param}:#{obfuscated_id}",
         companion_device: device).call
-      unless result.created? || (result.duplicate? && result.message&.persisted?)
+      unless post_result.created? || (post_result.duplicate? && post_result.message&.persisted?)
         raise Refused.new("not_accepted", :service_unavailable)
       end
 
-      update!(state: "completed", message: result.message, completed_at: Time.current)
+      update!(state: "completed", message: post_result.message, completed_at: Time.current)
       AuditLog.create!(user: device.phone_owner, account: account, auditable: self,
         action: "companion.phone.photo_sent",
         data: { request_id: obfuscated_id, device_id: device.obfuscated_id, chat_id: chat.to_param,
-          message_id: result.message.to_param })
-      result
+          message_id: post_result.message.to_param })
+      post_result
     end
+    raise Refused.new("expired", :gone) if expired
+    result
   end
 
   def cable_payload

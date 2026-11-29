@@ -5,8 +5,8 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
   setup do
     @account = accounts(:team_account)
     @owner = users(:user_1)
-    @agent = Agent.create!(account: @account, name: "Mira Photo", system_prompt: "test", active: true)
-    @other_agent = Agent.create!(account: @account, name: "Other Resident", system_prompt: "test", active: true)
+    @agent = Agent.create!(account: @account, name: "Mira Photo", system_prompt: "test", active: true, runtime: "external")
+    @other_agent = Agent.create!(account: @account, name: "Other Resident", system_prompt: "test", active: true, runtime: "external")
     @agent_key = ApiKey.generate_for(@owner, name: "Mira Key", agent: @agent)
     @other_key = ApiKey.generate_for(@owner, name: "Other Key", agent: @other_agent)
     @chat = Chat.create!(account: @account, title: "Photo Room")
