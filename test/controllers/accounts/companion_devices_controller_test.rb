@@ -290,7 +290,7 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
   test "Devices page hides private phone grant associations from ordinary members and gives admins an opaque revoke handle" do
     team = accounts(:team_account)
     owner = users(:user_1)
-    admin_user = users(:no_password_user)
+    admin_user = users(:regular_user)
     member_user = users(:existing_user) # team_member: confirmed, role member
     Membership.create!(account: team, user: admin_user, role: "admin", confirmed_at: 1.day.ago)
 
