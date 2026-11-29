@@ -21,6 +21,7 @@
   import ResidentFolders from '$lib/components/accounts/ResidentFolders.svelte';
   import AddComputer from '$lib/components/accounts/AddComputer.svelte';
   import PocketCard from '$lib/components/accounts/PocketCard.svelte';
+  import PhoneCard from '$lib/components/accounts/PhoneCard.svelte';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
   import { diskName } from '$lib/companion-volumes.js';
   import { createDynamicSync } from '$lib/use-sync';
@@ -107,7 +108,9 @@
   function platform(device) {
     const kinds = [
       ...device.residents.flatMap((r) => r.volumes.map((v) => String(v.volume).split(':')[0])),
-      ...Object.values(device.ceiling?.residents ?? {}).flatMap((vols) => vols.map((v) => String(v.volume).split(':')[0])),
+      ...Object.values(device.ceiling?.residents ?? {}).flatMap((vols) =>
+        vols.map((v) => String(v.volume).split(':')[0])
+      ),
     ];
     if (kinds.includes('darwin-volume')) return 'mac';
     if (kinds.includes('linux-volume')) return 'linux';
@@ -248,6 +251,14 @@
         {@const resident = device.residents[0]}
         <PocketCard
           {account}
+          {device}
+          {state}
+          manages={manages(device)}
+          {busy}
+          onsend={(data) => send(device, data)}
+          onremove={() => remove(device)} />
+      {:else if device.kind === 'phone'}
+        <PhoneCard
           {device}
           {state}
           manages={manages(device)}
@@ -418,12 +429,16 @@
                         <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground" data-testid="commands-off-locally">
                           <WarningCircle size={14} class="mt-px shrink-0" />
                           {#if platform(device) === 'mac'}
-                            This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
+                            This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in
+                            its menu bar.
                           {:else if platform(device) === 'linux'}
                             {#if device.commands_off_locally === false && resident.commands_off_locally}
-                              Commands are on for other residents here, but not for {resident.name}. Update that resident with <code class="font-mono">souls-house-companion policy apply</code> (<code class="font-mono">commands on --all</code> would allow every resident).
+                              Commands are on for other residents here, but not for {resident.name}. Update that
+                              resident with <code class="font-mono">souls-house-companion policy apply</code> (<code
+                                class="font-mono">commands on --all</code> would allow every resident).
                             {:else}
-                              This computer hasn't allowed commands yet. Run <code class="font-mono">souls-house-companion commands on</code> there (or use the tray icon).
+                              This computer hasn't allowed commands yet. Run <code class="font-mono"
+                                >souls-house-companion commands on</code> there (or use the tray icon).
                             {/if}
                           {:else}
                             This computer hasn't allowed commands yet. Allow commands in the companion on that computer.

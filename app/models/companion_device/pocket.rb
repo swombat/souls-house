@@ -34,7 +34,7 @@ module CompanionDevice::Pocket
 
   extend ActiveSupport::Concern
 
-  KINDS = %w[computer pocket].freeze
+  KINDS = %w[computer pocket phone].freeze
   OPEN_WINDOW = 10.minutes
   # Clips one open run may hold before the stone has to wait for a reply.
   MAX_QUEUED_CLIPS = 5
@@ -100,6 +100,9 @@ module CompanionDevice::Pocket
 
   def pocket? = kind == "pocket"
   def computer? = kind == "computer"
+  # A phone (PhoneEnrollment) runs no operations and is bound to no
+  # conversation; residents are given access to it one action at a time.
+  def phone? = kind == "phone"
 
   def owner_user_id = companion_enrollment_grant.created_by_user_id
 

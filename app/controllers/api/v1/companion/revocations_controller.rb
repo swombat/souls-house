@@ -17,7 +17,9 @@ module Api
           device.with_lock do
             return head :unauthorized unless device.credential_digest == digest
 
-            device.revoke!
+            # A phone's own revoke is its person signing out in the app, not a
+            # removal: signing in again there re-enrols it (PhoneEnrollment).
+            device.revoke!(reason: device.phone? ? "signed_out" : nil)
             CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES)
               .update_all(state: "cancelled", outcome: "changed")
             ActiveRecord.after_all_transactions_commit do

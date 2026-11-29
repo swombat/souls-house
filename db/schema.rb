@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1223,17 +1223,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_150000) do
     t.bigint "pocket_reply_submission_id"
     t.datetime "pocket_replied_at"
     t.jsonb "pocket_replies", default: [], null: false
+    t.string "installation_digest", limit: 64
+    t.string "revoke_reason", limit: 16
+    t.index ["account_id", "installation_digest"], name: "index_companion_devices_one_live_phone_per_installation", unique: true, where: "((revoked_at IS NULL) AND (installation_digest IS NOT NULL))"
     t.index ["account_id"], name: "index_companion_devices_on_account_id"
     t.index ["chat_id"], name: "index_companion_devices_on_chat_id"
     t.index ["companion_enrollment_grant_id"], name: "index_companion_devices_on_companion_enrollment_grant_id", unique: true
     t.index ["credential_digest"], name: "index_companion_devices_on_credential_digest", unique: true
+    t.index ["installation_digest"], name: "index_companion_devices_on_installation_digest", where: "(installation_digest IS NOT NULL)"
     t.index ["previous_credential_digest"], name: "index_companion_devices_on_previous_credential_digest", unique: true
     t.check_constraint "grant_revision > 0", name: "companion_device_positive_revision"
   end
 
   create_table "companion_enrollment_grants", force: :cascade do |t|
     t.bigint "account_id", null: false
-    t.bigint "minting_agent_id", null: false
+    t.bigint "minting_agent_id"
     t.bigint "created_by_user_id", null: false
     t.string "device_request_id", limit: 128, null: false
     t.string "name", limit: 100, null: false
@@ -1248,6 +1252,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_150000) do
     t.string "kind", limit: 16, default: "computer", null: false
     t.bigint "chat_id"
     t.jsonb "offered_capabilities"
+    t.string "installation_digest", limit: 64
     t.index ["account_id"], name: "index_companion_enrollment_grants_on_account_id"
     t.index ["chat_id"], name: "index_companion_enrollment_grants_on_chat_id"
     t.index ["created_by_user_id"], name: "index_companion_enrollment_grants_on_created_by_user_id"

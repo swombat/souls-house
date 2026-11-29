@@ -7,6 +7,10 @@ class CompanionEnrollmentGrant < ApplicationRecord
   ENROLLMENT_RECOVERY_WINDOW = 10.minutes
   REQUEST_ID = /\A[A-Za-z0-9_.:-]{1,128}\z/
   PUBLIC_ID = /\A[A-Za-z]{6,128}\z/
+  # A phone enrols itself from inside the app (PhoneEnrollment); no pairing
+  # code, no minting resident, no residents yet.
+  KINDS = (CompanionPairing::KINDS + %w[phone]).freeze
+  INSTALLATION_DIGEST = /\A[0-9a-f]{64}\z/
 
   class InvalidPolicy < StandardError; end
 
@@ -21,7 +25,7 @@ class CompanionEnrollmentGrant < ApplicationRecord
     "even without an execute grant.".freeze
 
   belongs_to :account
-  belongs_to :minting_agent, class_name: "Agent"
+  belongs_to :minting_agent, class_name: "Agent", optional: true
   belongs_to :created_by_user, class_name: "User"
   belongs_to :chat, optional: true
   has_one :companion_device
@@ -29,16 +33,18 @@ class CompanionEnrollmentGrant < ApplicationRecord
   encrypts :enrollment_response
 
   attr_readonly :account_id, :minting_agent_id, :created_by_user_id, :device_request_id, :name, :policy, :expires_at,
-    :kind, :chat_id, :offered_capabilities
+    :kind, :chat_id, :offered_capabilities, :installation_digest
 
   validates :name, presence: true, length: { maximum: 100 }
   validates :device_request_id, format: { with: REQUEST_ID }
   validates :expires_at, presence: true
-  validates :kind, inclusion: { in: CompanionPairing::KINDS }
+  validates :kind, inclusion: { in: KINDS }
   validate :valid_authority_and_policy, on: :create
   validate :valid_pocket_binding, on: :create
+  validate :valid_phone_binding, on: :create
 
   def pocket? = kind == "pocket"
+  def phone? = kind == "phone"
 
   # Validate the whole shape rather than silently dropping unknown permissions.
   # IDs are canonical public agent IDs, resolved only through the home account.
@@ -118,7 +124,9 @@ class CompanionEnrollmentGrant < ApplicationRecord
       request_id.is_a?(String) && REQUEST_ID.match?(request_id)
 
     grant = find_by(token_digest: Digest::SHA256.hexdigest(value))
-    return unless grant
+    # A phone's grant is redeemed only with its installation secret
+    # (PhoneEnrollment.redeem!), never here.
+    return unless grant && !grant.phone?
 
     grant.with_lock do
       return unless grant.device_request_id == request_id && !grant.account.reload.disabled?
@@ -155,6 +163,24 @@ class CompanionEnrollmentGrant < ApplicationRecord
 
   private
 
+  # A phone's grant names the installation and nothing else: no resident, no
+  # conversation, no residents in its policy. Residents are given access to
+  # a phone afterwards, one conversation and one action at a time.
+  def valid_phone_binding
+    unless phone?
+      errors.add(:installation_digest, "only a phone names an installation") if installation_digest
+      return
+    end
+
+    errors.add(:installation_digest, "is invalid") unless installation_digest.is_a?(String) && INSTALLATION_DIGEST.match?(installation_digest)
+    errors.add(:minting_agent, "a phone is not minted by a resident") if minting_agent_id
+    errors.add(:chat, "a phone is not bound to a conversation") if chat_id
+    errors.add(:policy, "a phone starts with no residents") unless policy == { "residents" => [] }
+    unless offered_capabilities.is_a?(Array) && (offered_capabilities - CompanionPairing::CAPABILITIES).empty?
+      errors.add(:offered_capabilities, "is invalid")
+    end
+  end
+
   # A pocket's binding: one resident, no volumes, no commands, and a
   # conversation in this account whose only resident is that one.
   def valid_pocket_binding
@@ -179,6 +205,11 @@ class CompanionEnrollmentGrant < ApplicationRecord
   end
 
   def valid_authority_and_policy
+    if phone?
+      errors.add(:expires_at, "must be in the next 24 hours") unless expires_at && expires_at > Time.current && expires_at <= MAX_LIFETIME.from_now
+      return
+    end
+
     errors.add(:minting_agent, "must belong to this account") unless minting_agent&.account_id == account_id
     errors.add(:expires_at, "must be in the next 24 hours") unless expires_at && expires_at > Time.current && expires_at <= MAX_LIFETIME.from_now
     self.policy = self.class.normalize_policy(account, policy) if account

@@ -30,6 +30,10 @@ class CompanionDevice < ApplicationRecord
   # page to reload, so "Offline" doesn't outlive the gap after a change.
   STATUS_COLUMNS = %w[connection_epoch paused revoked_at policy grant_revision ceiling_reported_at
     execute_lifecycle_accepted mic_enabled camera_enabled].freeze
+  # Why a device stopped: nil is a person's removal (and everything revoked
+  # before reasons were kept). A phone removed that way stays removed until
+  # its person adds it again on purpose (PhoneEnrollment).
+  REVOKE_REASONS = %w[superseded signed_out].freeze
   after_commit :refresh_computer_status, if: -> { (saved_changes.keys & STATUS_COLUMNS).any? }
 
   def self.generate_credential
@@ -68,19 +72,20 @@ class CompanionDevice < ApplicationRecord
   end
 
   def active?
-    revoked_at.nil? && !paused? && !account.reload.disabled?
+    # A phone acts for its person only while they still belong to the house.
+    revoked_at.nil? && !paused? && !account.reload.disabled? && (!phone? || owner_still_member?)
   end
 
   # The owner's pause, resume or revoke, from the API or the Computers page.
   # Pause and revoke cancel active work and drop the connection. The block
   # runs inside the lock, so the caller's audit row commits with the change.
-  def apply_control!(control)
+  def apply_control!(control, reason: nil)
     raise ArgumentError, "unknown control" unless CONTROLS.include?(control)
 
     device = self
     with_lock do
       if control == "revoke"
-        revoke!
+        revoke!(reason: reason)
       else
         # A pause also ends the live connection's epoch, so nothing already
         # queued for that socket is sent after it (CompanionChannel#relay).
@@ -228,14 +233,16 @@ class CompanionDevice < ApplicationRecord
     resident.fetch("volumes").find { |v| v["volume"] == volume }&.fetch("access") || "off"
   end
 
-  def revoke!(actor: nil)
+  def revoke!(actor: nil, reason: nil)
+    raise ArgumentError, "unknown revoke reason" unless reason.nil? || REVOKE_REASONS.include?(reason)
+
     with_lock do
       return if revoked_at
 
-      update!(revoked_at: Time.current, connection_epoch: nil, previous_credential_digest: nil,
+      update!(revoked_at: Time.current, revoke_reason: reason, connection_epoch: nil, previous_credential_digest: nil,
         session_response: nil, session_request_id: nil, session_retry_until: nil)
       AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.revoked",
-        data: { device_id: obfuscated_id })
+        data: { device_id: obfuscated_id, reason: reason }.compact)
     end
   end
 
