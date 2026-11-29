@@ -32,6 +32,7 @@ class Chat < ApplicationRecord
   has_many :agents, through: :chat_agents
   has_many :chat_participants, dependent: :delete_all
   has_many :agent_runtime_interactions, dependent: :nullify
+  has_many :phone_photo_requests, dependent: :delete_all
   validates :agents, length: { minimum: 1, message: "must include at least one resident" },
     if: -> { new_record? && manual_responses? }
   # Public creation helpers cannot start bare-model conversations. Historical

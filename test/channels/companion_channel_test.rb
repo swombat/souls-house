@@ -160,4 +160,58 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
     device
   end
 
+  test "phone photo request is checked live at relay and reconnect so revoked, private, or expired requests never leave Rails" do
+    account = accounts(:team_account)
+    owner = users(:user_1)
+    agent = Agent.create!(account: account, name: "Mira Phone", system_prompt: "test", active: true, runtime: "external")
+    chat = Chat.create!(account: account, title: "Secret Workshop")
+    chat.agents << agent
+
+    secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: account, user: owner, installation_digest: PhoneEnrollment.digest(secret),
+      name: "Daniel's iPhone", request_id: "chan-phone-1")
+    credential = PhoneEnrollment.redeem!(token, secret, "chan-phone-1").fetch("device_credential")
+    phone = CompanionDevice.authenticate(credential)
+    phone.grant_phone_action!(agent: agent, action: "photo", chat: chat, actor: owner)
+
+    stub_connection current_user: nil, current_app_session: nil, current_companion_device: phone
+    subscribe
+    assert_equal "ready", transmissions.last["type"]
+
+    req = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Show the board", timeout_seconds: 30)
+    payload = req.cable_payload.stringify_keys
+
+    # Revoking the grant before relay drops the outgoing payload completely.
+    phone.revoke_phone_action!(resident_id: agent.to_param, action: "photo", chat_id: chat.to_param, actor: owner)
+    count = transmissions.size
+    subscription.send(:relay, payload)
+    assert_equal count, transmissions.size, "revoked photo request must not leave Rails on relay"
+
+    # Re-grant and verify expiry also blocks relay and reconnect delivery.
+    phone.grant_phone_action!(agent: agent, action: "photo", chat: chat, actor: owner)
+    req2 = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Late photo", timeout_seconds: 30)
+    payload2 = req2.cable_payload.stringify_keys
+    travel 31.seconds do
+      count = transmissions.size
+      subscription.send(:relay, payload2)
+      assert_equal count, transmissions.size, "expired photo request must not leave Rails on relay"
+
+      unsubscribe
+      subscribe
+      assert_equal [ "ready" ], transmissions.last(1).map { |t| t["type"] }
+    end
+
+    # Re-grant and verify losing chat visibility blocks both relay and reconnect delivery.
+    req3 = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Private now", timeout_seconds: 60)
+    payload3 = req3.cable_payload.stringify_keys
+    chat.update!(private: true)
+    count = transmissions.size
+    subscription.send(:relay, payload3)
+    assert_equal count, transmissions.size, "request for a chat the owner can no longer see must not leave Rails"
+
+    unsubscribe
+    subscribe
+    assert_equal [ "ready" ], transmissions.last(1).map { |t| t["type"] }
+  end
+
 end

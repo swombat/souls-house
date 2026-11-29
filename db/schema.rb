@@ -3930,11 +3930,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120000) do
   add_foreign_key "pending_wakes", "agent_runtime_interactions", column: "released_interaction_id", on_delete: :nullify
   add_foreign_key "pending_wakes", "agents", on_delete: :cascade
   add_foreign_key "pending_wakes", "chats", on_delete: :cascade
-  add_foreign_key "phone_photo_requests", "accounts"
-  add_foreign_key "phone_photo_requests", "agents"
-  add_foreign_key "phone_photo_requests", "chats"
-  add_foreign_key "phone_photo_requests", "companion_devices"
-  add_foreign_key "phone_photo_requests", "messages"
+  add_foreign_key "phone_photo_requests", "accounts", on_delete: :cascade
+  add_foreign_key "phone_photo_requests", "agents", on_delete: :cascade
+  add_foreign_key "phone_photo_requests", "chats", on_delete: :cascade
+  add_foreign_key "phone_photo_requests", "companion_devices", on_delete: :cascade
+  add_foreign_key "phone_photo_requests", "messages", on_delete: :nullify
   add_foreign_key "profiles", "users"
   add_foreign_key "prompt_outputs", "accounts"
   add_foreign_key "reflex_judgments", "messages", on_delete: :cascade

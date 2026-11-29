@@ -68,6 +68,7 @@ class Agent < ApplicationRecord
   belongs_to :first_conversation_chat, class_name: "Chat", optional: true
   belongs_to :first_conversation_interaction, class_name: "AgentRuntimeInteraction", optional: true
   has_many :chat_agents, dependent: :destroy
+  has_many :phone_photo_requests, dependent: :delete_all
   has_many :room_model_defaults, dependent: :delete_all
   has_many :agent_backup_snapshots, dependent: :destroy
   has_many :agent_runtime_interactions, dependent: :destroy

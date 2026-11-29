@@ -35,7 +35,7 @@ class CompanionChannel < ApplicationCable::Channel
       if device.phone?
         PhonePhotoRequest.where(companion_device: device, state: PhonePhotoRequest::ACTIVE_STATES)
           .where("deadline > ?", Time.current).includes(:agent, :chat).order(:id).each do |req|
-          transmit(req.cable_payload) if device.phone_grant_allowed?(agent: req.agent, action: "photo", chat: req.chat)
+          transmit(req.cable_payload) if req.deliverable_on?(device)
         end
       end
     end
@@ -87,6 +87,15 @@ class CompanionChannel < ApplicationCable::Channel
     elsif message.is_a?(Hash) && message["type"] == "phone_photo_request"
       device = CompanionDevice.find_by(id: current_companion_device.id)
       return unless @epoch && device&.phone? && device.active? && device.connection_epoch == @epoch
+
+      req = begin
+        PhonePhotoRequest.includes(:agent, :chat).find_by(id: PhonePhotoRequest.decode_id(message["request_id"].to_s))
+      rescue Hashids::InputError
+        nil
+      end
+      return unless req&.deliverable_on?(device)
+
+      message = req.cable_payload
     end
     transmit(message)
   end

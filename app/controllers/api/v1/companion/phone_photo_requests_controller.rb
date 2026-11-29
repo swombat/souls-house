@@ -3,7 +3,8 @@ module Api
     module Companion
       # Device-facing API for a phone to acknowledge, decline, or publish a
       # captured photo for a resident's foreground photo request. Authenticated
-      # strictly by the phone's current device credential.
+      # strictly by the phone's current device credential, rechecked inside the
+      # device lock so credential rotation takes effect immediately.
       class PhonePhotoRequestsController < ActionController::API
 
         before_action { response.headers["Cache-Control"] = "no-store" }
@@ -11,7 +12,7 @@ module Api
         before_action :find_request!
 
         def ack
-          @photo_request.acknowledge!(device: @device)
+          @photo_request.acknowledge!(device: @device, credential_digest: @credential_digest)
           render json: { request_id: @photo_request.obfuscated_id, state: @photo_request.state,
             shown_at: @photo_request.shown_at&.iso8601(3) }, status: :ok
         rescue PhonePhotoRequest::Refused => error
@@ -19,7 +20,7 @@ module Api
         end
 
         def decline
-          @photo_request.decline!(device: @device)
+          @photo_request.decline!(device: @device, credential_digest: @credential_digest)
           render json: { request_id: @photo_request.obfuscated_id, state: @photo_request.state }, status: :ok
         rescue PhonePhotoRequest::Refused => error
           render json: { code: error.code }, status: error.status
@@ -35,7 +36,8 @@ module Api
           return render json: { code: "unsupported_type" }, status: :unsupported_media_type unless sniffed
 
           file.content_type = sniffed
-          result = @photo_request.publish_photo!(device: @device, file: file, caption: params[:caption])
+          result = @photo_request.publish_photo!(device: @device, file: file, caption: params[:caption],
+            credential_digest: @credential_digest)
           if result.duplicate?
             render json: { request_id: @photo_request.obfuscated_id, state: "completed",
               message_id: result.message.to_param, duplicate: true }, status: :ok
@@ -50,10 +52,12 @@ module Api
         private
 
         def authenticate_phone!
-          @device = CompanionDevice.authenticate(request.authorization.to_s.delete_prefix("Bearer "))
+          token = request.authorization.to_s.delete_prefix("Bearer ")
+          @device = CompanionDevice.authenticate(token)
           return render json: { code: "unauthorized" }, status: :unauthorized unless @device
+          return render json: { code: "not_phone" }, status: :forbidden unless @device.phone?
 
-          render json: { code: "not_phone" }, status: :forbidden unless @device.phone?
+          @credential_digest = CompanionDevice.digest(token)
         end
 
         def find_request!

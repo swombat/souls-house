@@ -1,15 +1,17 @@
 # Per-conversation foreground photo requests from a resident to a phone
 # (eVwpdj, Mira JXkpRr). Expiry and cancellation live on this row so push
-# can follow without changing authorization.
+# can follow without changing authorization. Foreign keys cascade on
+# account/device/agent/chat delete and nullify on message purge so photo
+# requests never block deletion.
 class CreatePhonePhotoRequests < ActiveRecord::Migration[8.1]
 
   def change
     create_table :phone_photo_requests do |t|
-      t.references :account, null: false, foreign_key: true
-      t.references :companion_device, null: false, foreign_key: true
-      t.references :agent, null: false, foreign_key: true
-      t.references :chat, null: false, foreign_key: true
-      t.references :message, foreign_key: true
+      t.references :account, null: false, foreign_key: { on_delete: :cascade }
+      t.references :companion_device, null: false, foreign_key: { on_delete: :cascade }
+      t.references :agent, null: false, foreign_key: { on_delete: :cascade }
+      t.references :chat, null: false, foreign_key: { on_delete: :cascade }
+      t.references :message, foreign_key: { on_delete: :nullify }
       t.integer :grant_revision, null: false
       t.string :state, limit: 16, null: false, default: "pending"
       t.string :reason, limit: 240

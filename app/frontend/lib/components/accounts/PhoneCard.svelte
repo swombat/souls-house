@@ -40,6 +40,14 @@
   }
 
   function revokeGrant(grant) {
+    if (grant.revoke_handle) {
+      onsend({
+        control: 'phone_grant',
+        grant_action: 'remove',
+        revoke_handle: grant.revoke_handle,
+      });
+      return;
+    }
     onsend({
       control: 'phone_grant',
       grant_action: 'remove',
@@ -83,11 +91,15 @@
           <p class="mt-1 text-sm" data-testid="phone-access">No resident can ask this phone for photos yet.</p>
         {:else}
           <ul class="mt-2 space-y-1.5" data-testid="phone-grants">
-            {#each grants as grant (`${grant.resident_id}:${grant.action}:${grant.chat_id}`)}
+            {#each grants as grant, index (grant.revoke_handle ?? `${grant.resident_id}:${grant.action}:${grant.chat_id}:${index}`)}
               <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-1.5 text-sm">
-                <span>
-                  <strong>{grant.resident_name}</strong> can ask for a photo in <strong>{grant.chat_title}</strong>
-                </span>
+                {#if grant.opaque}
+                  <span>{grant.label}</span>
+                {:else}
+                  <span>
+                    <strong>{grant.resident_name}</strong> can ask for a photo in <strong>{grant.chat_title}</strong>
+                  </span>
+                {/if}
                 {#if manages}
                   <Button size="sm" variant="ghost" disabled={busy} onclick={() => revokeGrant(grant)}>Turn off</Button>
                 {/if}

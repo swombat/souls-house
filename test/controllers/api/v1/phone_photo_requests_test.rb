@@ -80,6 +80,14 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "completed", response.parsed_body["state"]
     assert_equal message_id, response.parsed_body["message_id"]
+
+    # Purging the message succeeds and resident polling returns completed with nil message_id.
+    @chat.messages.find(Message.decode_id(message_id)).destroy!
+    get "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests/#{req_id}",
+      headers: bearer(@agent_key.raw_token)
+    assert_response :success
+    assert_equal "completed", response.parsed_body["state"]
+    assert_nil response.parsed_body["message_id"]
   end
 
   test "revoking a grant on Devices after ack blocks the photo upload from reaching the conversation" do

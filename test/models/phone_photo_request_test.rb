@@ -138,4 +138,76 @@ class PhonePhotoRequestTest < ActiveSupport::TestCase
     end
   end
 
+  test "credential rotation takes effect inside the lock for ack, decline, send, and completed retries" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    old_digest = @device.credential_digest
+
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+
+    # Rotate credential via re-enrolment on the same installation (device stays active).
+    _grant, token = PhoneEnrollment.open!(account: @account, user: @owner, installation_digest: @digest,
+      name: "Daniel's iPhone", request_id: "phone-rotate")
+    rotated = PhoneEnrollment.redeem!(token, @secret, "phone-rotate").fetch("device_credential")
+    new_digest = CompanionDevice.digest(rotated)
+    assert_not_equal old_digest, new_digest
+
+    assert_equal "unauthorized",
+      assert_raises(PhonePhotoRequest::Refused) { req.acknowledge!(device: @device, credential_digest: old_digest) }.code
+    assert_equal "unauthorized",
+      assert_raises(PhonePhotoRequest::Refused) { req.decline!(device: @device, credential_digest: old_digest) }.code
+    assert_no_difference -> { @chat_a.messages.count } do
+      assert_equal "unauthorized",
+        assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file, credential_digest: old_digest) }.code
+    end
+
+    # Current credential succeeds; then a second rotation blocks completed-response retries too.
+    req.acknowledge!(device: @device, credential_digest: new_digest)
+    req.publish_photo!(device: @device, file: file, credential_digest: new_digest)
+    assert_equal "completed", req.reload.state
+
+    _grant2, token2 = PhoneEnrollment.open!(account: @account, user: @owner, installation_digest: @digest,
+      name: "Daniel's iPhone", request_id: "phone-rotate-2")
+    PhoneEnrollment.redeem!(token2, @secret, "phone-rotate-2")
+    assert_equal "unauthorized",
+      assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file, credential_digest: new_digest) }.code
+  end
+
+  test "deleting a chat or purging a posted message is never blocked by photo requests" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+    result = req.publish_photo!(device: @device, file: file)
+    assert_equal result.message.id, req.reload.message_id
+
+    # Purging the posted message nullifies message_id and a retry refuses without re-posting.
+    result.message.destroy!
+    assert_nil req.reload.message_id
+    assert_equal "completed", req.state
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file) }
+      assert_equal "completed", error.code
+    end
+
+    # Hard-deleting the chat cascades and removes its photo request rows.
+    assert_difference -> { PhonePhotoRequest.where(id: req.id).count }, -1 do
+      @chat_a.destroy!
+    end
+  end
+
+  test "expire_if_past! on a stale snapshot cannot overwrite a concurrent terminal state" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a, timeout_seconds: 30)
+    stale_snapshot = PhonePhotoRequest.find(req.id)
+
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+    req.publish_photo!(device: @device, file: file)
+    assert_equal "completed", req.reload.state
+
+    travel 31.seconds do
+      stale_snapshot.expire_if_past!
+    end
+    assert_equal "completed", req.reload.state
+  end
+
 end

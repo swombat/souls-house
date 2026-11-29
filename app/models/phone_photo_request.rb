@@ -6,9 +6,10 @@
 # a phone photo request survives brief mobile socket drops (e.g. opening the
 # native camera) until its deadline, explicit decline/send, or revocation.
 #
-# Publication gate: publish_photo! re-checks device status, expiry, owner
-# visibility, resident seating, and the exact (resident, "photo", conversation)
-# grant under the device lock before writing any message or attachment.
+# Publication gate: publish_photo! re-checks device status, credential digest,
+# expiry, owner visibility, resident seating, and the exact (resident, "photo",
+# conversation) grant under the device lock before writing any message or
+# attachment.
 class PhonePhotoRequest < ApplicationRecord
 
   include ObfuscatesId
@@ -82,19 +83,34 @@ class PhonePhotoRequest < ApplicationRecord
     ACTIVE_STATES.include?(state) && deadline > Time.current
   end
 
+  # Live consent check where a photo request leaves Rails (both initial
+  # delivery in CompanionChannel#relay and reconnect in #subscribed).
+  def deliverable_on?(device)
+    return false unless device&.phone? && device.active?
+    return false unless companion_device_id == device.id
+    return false unless ACTIVE_STATES.include?(state) && deadline > Time.current
+    return false unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
+
+    true
+  end
+
+  # Conditional atomic transition so unlocked resident polling can never
+  # overwrite a concurrent terminal state (completed, declined, cancelled).
   def expire_if_past!
     return unless ACTIVE_STATES.include?(state) && deadline <= Time.current
 
-    update!(state: "expired", completed_at: Time.current)
+    updated = self.class.where(id: id, state: ACTIVE_STATES).where(deadline: ..Time.current)
+      .update_all(state: "expired", completed_at: Time.current)
+    reload if updated.positive?
   end
 
-  def acknowledge!(device:)
+  def acknowledge!(device:, credential_digest: nil)
     expired = false
     result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
-      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+      raise Refused.new("unauthorized", :unauthorized) unless authorized_device?(device, credential_digest)
       if ACTIVE_STATES.include?(state) && deadline <= Time.current
         update!(state: "expired", completed_at: Time.current)
         expired = true
@@ -110,13 +126,13 @@ class PhonePhotoRequest < ApplicationRecord
     result
   end
 
-  def decline!(device:)
+  def decline!(device:, credential_digest: nil)
     expired = false
     result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
-      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+      raise Refused.new("unauthorized", :unauthorized) unless authorized_device?(device, credential_digest)
       if ACTIVE_STATES.include?(state) && deadline <= Time.current
         update!(state: "expired", completed_at: Time.current)
         expired = true
@@ -135,16 +151,18 @@ class PhonePhotoRequest < ApplicationRecord
     result
   end
 
-  # Authoritative publication gate under the device lock: revocation, pause,
-  # expiry, or loss of access after capture and before Send prevents any
-  # attachment from reaching the conversation.
-  def publish_photo!(device:, file:, caption: nil)
+  # Authoritative publication gate under the device lock: credential rotation,
+  # revocation, pause, expiry, or loss of access after capture and before Send
+  # prevents any attachment from reaching the conversation. If the posted
+  # message was later purged (message_id nullified), a retry refuses with
+  # conflict rather than re-posting.
+  def publish_photo!(device:, file:, caption: nil, credential_digest: nil)
     expired = false
     result = device.with_lock do
       device.reload
       reload
       raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
-      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+      raise Refused.new("unauthorized", :unauthorized) unless authorized_device?(device, credential_digest)
 
       if state == "completed" && message_id.present?
         raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
@@ -190,6 +208,16 @@ class PhonePhotoRequest < ApplicationRecord
       deadline: deadline.iso8601(3),
       grant_revision: grant_revision
     }.compact
+  end
+
+  private
+
+  def authorized_device?(device, credential_digest)
+    return false unless device.phone? && device.active?
+    return true if credential_digest.nil?
+
+    device.credential_digest.present? &&
+      ActiveSupport::SecurityUtils.secure_compare(device.credential_digest, credential_digest.to_s)
   end
 
 end
