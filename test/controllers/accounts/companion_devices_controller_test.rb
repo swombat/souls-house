@@ -296,7 +296,7 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
 
     agent = Agent.create!(account: team, name: "Private Resident", system_prompt: "test", active: true, runtime: "external")
     private_chat = Chat.create!(account: team, title: "Owner Private Chat", private: true)
-    private_chat.chat_participants.create!(user: owner)
+    private_chat.chat_participants.create!(user: owner, source: "creator")
     private_chat.agents << agent
 
     secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"

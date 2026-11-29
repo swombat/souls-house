@@ -200,6 +200,7 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
       subscribe
       assert_equal [ "ready" ], transmissions.last(1).map { |t| t["type"] }
     end
+    req2.update!(state: "expired", completed_at: Time.current)
 
     # Re-grant and verify losing chat visibility blocks both relay and reconnect delivery.
     req3 = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Private now", timeout_seconds: 60)
