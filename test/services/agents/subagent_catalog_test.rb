@@ -63,6 +63,16 @@ module Agents
       assert anthropic_options.all? { |candidate| candidate[:source] == "Claude subscription" }
     end
 
+    test "a Claude subscription offers Fable 5.2, not only 5.1" do
+      @agent.model_id = "anthropic/claude-opus-5.5"
+      @agent.provider_auth_modes = { "anthropic" => "oauth_account" }
+
+      option = SubagentCatalog.new(@agent).resolve("anthropic:claude-fable-5-2[1m]")
+
+      assert_equal "Claude Fable 5.2 (1M context)", option[:label]
+      assert_equal "Claude subscription", option[:source]
+    end
+
     # At the pinned Chaos, a child on another provider rides that provider's
     # direct transport, so an OpenRouter parent cannot reach a Claude subscription.
     test "another provider's subscription is not offered across providers" do
