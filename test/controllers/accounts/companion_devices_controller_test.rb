@@ -295,9 +295,10 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     Membership.create!(account: team, user: admin_user, role: "admin", confirmed_at: 1.day.ago)
 
     agent = Agent.create!(account: team, name: "Private Resident", system_prompt: "test", active: true, runtime: "external")
-    private_chat = Chat.create!(account: team, title: "Owner Private Chat", private: true)
-    private_chat.chat_participants.create!(user: owner, source: "creator")
-    private_chat.agents << agent
+    private_chat = team.chats.create_with_message!(
+      { title: "Owner Private Chat", private: true, manual_responses: true },
+      user: owner, agent_ids: [ agent.id ], automatic_response: false
+    )
 
     secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
     _grant, token = PhoneEnrollment.open!(account: team, user: owner, installation_digest: PhoneEnrollment.digest(secret),
