@@ -196,6 +196,8 @@ Rails.application.routes.draw do
     # Computers enrolled through the companion app, and the owner's switches.
     resources :companion_devices, path: "computers", only: %i[index update], module: :accounts
     # Adding a computer by the code it shows (CompanionPairing).
+    # A phone registering itself from inside the app (PhoneEnrollment).
+    resources :phone_enrollments, path: "phones/enrollments", only: :create, module: :accounts
     resources :companion_pairings, path: "computers/pairings", only: :create, module: :accounts do
       post :lookup, on: :collection
     end
@@ -481,6 +483,8 @@ Rails.application.routes.draw do
       end
       namespace :companion do
         post :enroll, to: "enrollments#create"
+        # A phone's native code redeems its grant with its installation secret.
+        post "phone/enroll", to: "phone_enrollments#create"
         resources :pairings, only: :create do
           post :claim, on: :member
         end

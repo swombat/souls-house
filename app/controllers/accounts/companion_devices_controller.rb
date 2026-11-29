@@ -165,6 +165,7 @@ class Accounts::CompanionDevicesController < ApplicationController
       name: device.name,
       kind: device.kind,
       pocket: (pocket_json(device) if device.pocket?),
+      phone: (phone_json(device) if device.phone?),
       paused: device.paused,
       connected: device.connection_epoch.present?,
       commands_off_locally: device.commands_off_locally?,
@@ -184,6 +185,11 @@ class Accounts::CompanionDevicesController < ApplicationController
         }
       end
     }
+  end
+
+  def phone_json(device)
+    owner = device.companion_enrollment_grant.created_by_user
+    { owner_name: owner && ResidentFacingName.for(owner), owned_by_you: device.owned_by?(Current.user) }
   end
 
   def pocket_json(device)

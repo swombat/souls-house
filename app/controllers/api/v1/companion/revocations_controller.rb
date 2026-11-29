@@ -14,15 +14,19 @@ module Api
           device = CompanionDevice.find_by(credential_digest: digest)
           return head :unauthorized unless device
 
-          device.with_lock do
-            return head :unauthorized unless device.credential_digest == digest
+          device.with_phone_installation_lock do
+            device.with_lock do
+              return head :unauthorized unless device.credential_digest == digest
 
-            device.revoke!
-            CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES)
-              .update_all(state: "cancelled", outcome: "changed")
-            ActiveRecord.after_all_transactions_commit do
-              ActionCable.server.remote_connections.where(current_user: nil, current_app_session: nil,
-                current_companion_device: device).disconnect(reconnect: false)
+              # A phone's own revoke is its person signing out in the app, not a
+              # removal: signing in again there re-enrols it (PhoneEnrollment).
+              device.revoke!(reason: device.phone? ? "signed_out" : nil)
+              CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES)
+                .update_all(state: "cancelled", outcome: "changed")
+              ActiveRecord.after_all_transactions_commit do
+                ActionCable.server.remote_connections.where(current_user: nil, current_app_session: nil,
+                  current_companion_device: device).disconnect(reconnect: false)
+              end
             end
           end
           head :no_content
