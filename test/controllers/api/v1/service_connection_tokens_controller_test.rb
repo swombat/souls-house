@@ -38,6 +38,27 @@ module Api
         assert_not json.key?("refresh_token")
       end
 
+      # The house holds proxied credentials itself; a resident with access
+      # reaches them only through the proxy, never as a token in hand.
+      test "a connection the house proxies yields no token, and a person's key gets nothing" do
+        %w[read_proxy house_poster connector].each do |strategy|
+          @connection.update!(credential_metadata: { "credential_strategy" => strategy })
+
+          get api_v1_service_connection_access_token_url(@connection.public_id),
+            headers: { "Authorization" => "Bearer #{@api_key.raw_token}" }
+
+          assert_response :unprocessable_entity, strategy
+          assert_not_includes response.body, "current-access", strategy
+        end
+
+        @connection.update!(credential_metadata: { "credential_strategy" => "refresh_broker" })
+        user_key = ApiKey.generate_for(@user, name: "Person", account: @agent.account)
+        get api_v1_service_connection_access_token_url(@connection.public_id),
+          headers: { "Authorization" => "Bearer #{user_key.raw_token}" }
+        assert_response :forbidden
+        assert_not_includes response.body, "current-access"
+      end
+
       test "does not expose a token after resident access is disabled" do
         @access.update!(enabled: false)
 

@@ -76,8 +76,6 @@ class Api::V1::AgentVoicesControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  private
-
   test "a resident with an account key of its own sees and chooses the account's own voices" do
     @agent.account.update!(eleven_labs_api_key: "acct-secret-key")
 
@@ -166,6 +164,8 @@ class Api::V1::AgentVoicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0.8, response.parsed_body.dig("delivery", "speed")
     assert_equal({ "speed" => 0.8 }, response.parsed_body["delivery_override"])
   end
+
+  private
 
   def auth(key)
     { Authorization: "Bearer #{key.raw_token}" }
