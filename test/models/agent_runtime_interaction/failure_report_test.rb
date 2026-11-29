@@ -198,6 +198,90 @@ class AgentRuntimeInteraction::FailureReportTest < ActiveSupport::TestCase
     assert_equal AgentRuntimeInteraction::FailureReport::FAILURE_CATEGORIES.sort, RunFailureNotice::NO_REPLY_CAUSES.keys.sort
   end
 
+  test "a BYO API-key out-of-credit refusal is classified from runtime_failure, naming the provider" do
+    anthropic_failure = {
+      "code" => "invalid_request_error",
+      "message" => "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."
+    }
+    # Works even with error_kind nil (existing containers / VM residents before image roll).
+    anthropic = live_run("failed", provider: "anthropic", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "runtime_failure" => anthropic_failure })
+    assert_equal "provider_credit_exhausted", anthropic.failure_category
+    assert_includes anthropic.failure_reason,
+      "the account's Anthropic API key is out of credit; the account owner tops it up at the provider"
+    assert_includes anthropic.failure_reason, "runtime said: invalid_request_error: Your credit balance is too low"
+
+    # Reclassifies OpenAI 429 insufficient_quota even if an older shim filed it under subscription_limit.
+    openai = live_run("failed", provider: "openai", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "error_kind" => "subscription_limit",
+        "runtime_failure" => { "code" => "runtime_error", "message" => "API Error: 429 insufficient_quota" } })
+    assert_equal "provider_credit_exhausted", openai.failure_category
+    assert_includes openai.failure_reason,
+      "the account's OpenAI API key is out of credit; the account owner tops it up at the provider"
+
+    openrouter = live_run("failed", provider: "openrouter", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "error_kind" => "provider_credit_exhausted",
+        "runtime_failure" => { "code" => "runtime_error", "message" => "API Error: 402 Insufficient credits" } })
+    assert_equal "provider_credit_exhausted", openrouter.failure_category
+    assert_includes openrouter.failure_reason,
+      "the account's OpenRouter API key is out of credit; the account owner tops it up at the provider"
+
+    # Mixed providers in the streak fall back to the generic API-key cause.
+    card = Agents::RunFailureStreak.call(@agent).as_card_json
+    assert_equal "the account's API key is out of credit; the account owner tops it up at the provider", card[:cause]
+  end
+
+  test "the card names the provider when every failure in the streak is an out-of-credit BYO key on that provider" do
+    anthropic_body = {
+      "status" => "error",
+      "runtime_failure" => { "code" => "invalid_request_error", "message" => "Your credit balance is too low to access the Anthropic API." }
+    }
+    2.times do
+      live_run("failed", provider: "anthropic", provider_auth_mode: "api_key",
+        runtime_status: "error", runtime_returncode: 1, response_body: anthropic_body)
+    end
+    card = Agents::RunFailureStreak.call(@agent).as_card_json
+    assert_equal 2, card[:count]
+    assert_equal "the account's Anthropic API key is out of credit; the account owner tops it up at the provider", card[:cause]
+    assert_not card[:needs_setup]
+  end
+
+  test "provider_credit_exhausted is gated to BYO API-key runs and never inferred from stdout or bare error_kind" do
+    credit_body = {
+      "status" => "error",
+      "error_kind" => "provider_credit_exhausted",
+      "runtime_failure" => { "code" => "invalid_request_error", "message" => "Your credit balance is too low to access the Anthropic API." }
+    }
+    # Subscription run: never claims an API key is out of credit.
+    oauth_run = live_run("failed", provider: "anthropic", provider_auth_mode: "oauth_account",
+      runtime_status: "error", runtime_returncode: 1, response_body: credit_body)
+    assert_equal "runtime_error", oauth_run.failure_category
+
+    # House-gateway or paid-fallback runs: keep their own categories.
+    house_run = live_run("failed", provider: "house", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1, response_body: credit_body)
+    assert_equal "runtime_error", house_run.failure_category
+
+    fallback_run = live_run("failed", provider: "openrouter", provider_auth_mode: "api_key",
+      session_id: "abc-1#{ResidentFallback::Lane::SUFFIX}",
+      runtime_status: "error", runtime_returncode: 1, response_body: credit_body)
+    assert_equal "runtime_error", fallback_run.failure_category
+
+    # Stdout-only text or bare error_kind without runtime_failure: never classified.
+    stdout_only = live_run("failed", provider: "anthropic", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1,
+      stdout: "Your credit balance is too low to access the Anthropic API.")
+    assert_equal "runtime_error", stdout_only.failure_category
+
+    bare_tag = live_run("failed", provider: "anthropic", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "error_kind" => "provider_credit_exhausted" })
+    assert_equal "runtime_error", bare_tag.failure_category
+  end
+
   private
 
   def live_run(state, **attrs)

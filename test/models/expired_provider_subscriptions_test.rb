@@ -177,6 +177,21 @@ class ExpiredProviderSubscriptionsTest < ActiveSupport::TestCase
     assert_equal "the run ended in an error", ExpiredProviderSubscriptions.summary_for(@user)[:failing].sole[:cause]
   end
 
+  test "a failing scheduled streak on an out-of-credit BYO key names the provider in the black count" do
+    agent = agents(:code_reviewer)
+    fail_streak!(agent, "provider_credit_exhausted")
+    agent.agent_runtime_interactions.create!(
+      trigger_kind: "wake", requested_by: "house", provider: "anthropic", provider_auth_mode: "api_key",
+      started_at: 3.minutes.ago, finished_at: 2.minutes.ago, runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "runtime_failure" => { "code" => "invalid_request_error",
+        "message" => "Your credit balance is too low to access the Anthropic API." } }
+    )
+    assert_equal(
+      "the account's Anthropic API key is out of credit; the account owner tops it up at the provider",
+      ExpiredProviderSubscriptions.summary_for(@user)[:failing].sole[:cause]
+    )
+  end
+
   private
 
   def expire!(agent, provider)

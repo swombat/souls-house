@@ -89,10 +89,12 @@ class ScheduledRunFailureNotice
     # anchor for finding its recovery is the oldest failure the scan saw in
     # it, never the run whose job happened to ask (which may be old).
     emailed = @agent.account.owner.present?
+    providers = streak.providers.compact.uniq
     row = AuditLog.create!(user: nil, account: @agent.account, action: FAILING, auditable: @agent,
       data: { run_id: @run.id, first_run_id: streak.first_run_id,
               anchor_run_id: streak.first_run_id || streak.oldest_seen_id, since: streak.since&.iso8601,
-              count: streak.count, category: streak.categories.first || "unknown", emailed: emailed })
+              count: streak.count, category: streak.categories.first || "unknown",
+              provider: (providers.first if providers.size == 1), emailed: emailed })
     after_commit { ResidentHealthMailer.scheduled_runs_failing(row).deliver_later } if emailed
     refresh_owner_count!
   end

@@ -106,6 +106,15 @@ class ResidentHealthMailerTest < ActionMailer::TestCase
     assert_includes mail.text_part.body.to_s, "5 November 2026, 10:30 CET"
   end
 
+  test "an out-of-credit BYO key names the provider and points the owner to top it up" do
+    row = AuditLog.create!(account: @agent.account, action: ScheduledRunFailureNotice::FAILING, auditable: @agent,
+      data: { category: "provider_credit_exhausted", provider: "anthropic", since: "2026-10-28T02:00:00Z", count: 2, emailed: true })
+    text = ResidentHealthMailer.scheduled_runs_failing(row).text_part.body.to_s
+    assert_includes text, "the account's Anthropic API key is out of credit; the account owner tops it up at the provider"
+    assert_includes text, "Top up the account's API key at the provider"
+    assert_not_includes text, "on the house's side"
+  end
+
   private
 
   def streak(category, since: "2026-10-28T02:00:00Z")

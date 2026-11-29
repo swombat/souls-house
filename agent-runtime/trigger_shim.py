@@ -3219,6 +3219,12 @@ def classify_provider_error(response, provider):
     provider_kind = classify_provider_edge(response)
     if provider_kind:
         return provider_kind
+    # Out-of-credit / billing refusals from BYO provider API keys (#736), read
+    # only from the runtime's own failure and stderr, never stdout. Checked
+    # before the generic 429 / quota branch so OpenAI's 429 insufficient_quota
+    # is not filed under subscription_limit.
+    if classify_provider_credit(response):
+        return "provider_credit_exhausted"
     if re.search(
         r"rate.?limit|quota (?:is )?(?:exhausted|reached)|usage limit|too many requests|\b429\b",
         diagnostic,
@@ -3270,6 +3276,37 @@ def classify_provider_edge(response):
     if _PROVIDER_TRANSIENT.search(diagnostic):
         return "provider_transient"
     return None
+
+
+# Kept in step with ProviderCreditRefusal::BILLING in Rails (#736):
+# Anthropic "credit balance is too low", OpenAI "insufficient_quota" / plan and
+# billing quota refusal, and OpenRouter HTTP 402 / "Insufficient credits".
+_PROVIDER_CREDIT_EXHAUSTED = re.compile(
+    r"credit balance is too low|"
+    r"\binsufficient_quota\b|"
+    r"exceeded your current quota[^\n.]{0,120}?check your plan and billing|"
+    r"\binsufficient credits\b|"
+    r"\bAPI Error:?\s*402\b|"
+    r"\bHTTP\s+402\b|"
+    r"\b402\s+Payment Required\b",
+    re.IGNORECASE,
+)
+
+
+def classify_provider_credit(response):
+    """True when the runtime's own failure or stderr shows a provider
+    out-of-credit / billing refusal (#736). Never reads stdout."""
+    failure = response.get("runtime_failure")
+    failure_parts = (
+        (failure.get("code"), failure.get("message"))
+        if isinstance(failure, dict)
+        else ()
+    )
+    diagnostic = "\n".join(
+        str(text or "")
+        for text in (*failure_parts, response.get("error"), response.get("stderr"))
+    )
+    return bool(_PROVIDER_CREDIT_EXHAUSTED.search(diagnostic))
 
 
 USAGE_PROBES = {

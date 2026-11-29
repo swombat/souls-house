@@ -52,6 +52,7 @@ class ResidentHealthMailer < ApplicationMailer
     "house_allowance_none" => [ "Choose a plan that includes a house-model allowance in the Billing tab, or give %{name} their own key in Settings.", :billing ],
     "authentication_error" => [ "Check the key, or reconnect the subscription, in %{name}'s Settings tab.", :settings ],
     "subscription_limit" => [ "Runs should complete again when the subscription's limit resets. To use a different subscription or a key, open %{name}'s Settings tab.", :settings ],
+    "provider_credit_exhausted" => [ "Top up the account's API key at the provider, or switch %{name} to another key or subscription in their Settings tab.", :settings ],
     "model_unavailable" => [ "Choose a model their subscription includes in %{name}'s Settings tab.", :settings ],
     "model_not_on_list" => [ "Add the model back to %{name}'s list of models for conversations in their Settings tab, or choose another from %{name}'s button in that conversation.", :settings ],
     "model_selection_refused" => [ "Choose another model from %{name}'s button in that conversation, or change %{name}'s default model or list of models in their Settings tab.", :settings ],
@@ -71,7 +72,7 @@ class ResidentHealthMailer < ApplicationMailer
     load(streak)
     data = streak.data || {}
     @category = data["category"].presence || "unknown"
-    @cause = RunFailureNotice::NO_REPLY_CAUSES.fetch(@category, RunFailureNotice::NO_REPLY_CAUSES.fetch("unknown"))
+    @cause = RunFailureNotice.cause_for(@category, provider: data["provider"])
     @since = format_time(data["since"])
     @count = data["count"].to_i
     @undiagnosed = !OWNER_STEPS.key?(@category) && (UNDIAGNOSED.include?(@category) || !RunFailureNotice::NO_REPLY_CAUSES.key?(@category))

@@ -643,7 +643,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     category = failure_category
     return unless category
 
-    cause = RunFailureNotice::NO_REPLY_CAUSES[category]
+    cause = RunFailureNotice.cause_for(category, provider: provider)
     # Why, sanitised at the gateway (#725): the provider's refusal, or the
     # house's own check that refused it first. Only for this category; the
     # room notice keeps the category alone.
@@ -653,7 +653,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     # What the runtime itself said, redacted and bounded in the container
     # before it left (trigger_shim.py runtime_failure, #843). Runs tab and
     # Site Admin only; the room notice keeps the category alone.
-    if category.in?([ "runtime_error", *FailureReport::PROVIDER_EDGE_CATEGORIES ]) && (said = runtime_failure_text)
+    if category.in?([ "runtime_error", ProviderCreditRefusal::KIND, *FailureReport::PROVIDER_EDGE_CATEGORIES ]) && (said = runtime_failure_text)
       cause = "#{cause} (runtime said: #{said})"
     end
     # Which model, and the house's own sentence for why it refused (#1118).

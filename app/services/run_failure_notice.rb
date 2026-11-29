@@ -23,11 +23,20 @@ class RunFailureNotice
     "model_unavailable" => "its model isn't available on its subscription",
     "provider_challenge" => "its model provider's edge answered with HTTP 403, a Cloudflare challenge page",
     "provider_transient" => "its model provider answered with a server error or an overload",
+    "provider_credit_exhausted" => "the account's API key is out of credit; the account owner tops it up at the provider",
     "runtime_error" => "the run ended in an error",
     "timed_out" => "the run timed out",
     "authentication_error" => "the run's output looked like an authentication error",
     "unknown" => "the run failed and the cause isn't identified"
   }.freeze
+
+  def self.cause_for(category, provider: nil)
+    if category == ProviderCreditRefusal::KIND && (label = Agents::SubagentCatalog::PROVIDER_LABELS[provider.to_s])
+      return "the account's #{label} API key is out of credit; the account owner tops it up at the provider"
+    end
+
+    NO_REPLY_CAUSES.fetch(category, NO_REPLY_CAUSES.fetch("unknown"))
+  end
 
   def self.post!(run, streak)
     new(run, streak).post!
@@ -55,11 +64,11 @@ class RunFailureNotice
       ended = @run.failure_category == "timed_out" ? "timed out" : "ended with an error"
       # A provider-edge failure names itself even after a reply: the people
       # here can see the cause was upstream (eOyrdJ).
-      cause = (": #{NO_REPLY_CAUSES.fetch(@run.failure_category)}" if
+      cause = (": #{self.class.cause_for(@run.failure_category, provider: @run.provider)}" if
         @run.failure_category.in?(AgentRuntimeInteraction::FailureReport::PROVIDER_EDGE_CATEGORIES))
       "#{@agent.name}'s run #{ended} after replying#{cause} (#{tally})."
     else
-      "#{@agent.name} couldn't respond here: #{NO_REPLY_CAUSES.fetch(@run.failure_category)} (#{tally})."
+      "#{@agent.name} couldn't respond here: #{self.class.cause_for(@run.failure_category, provider: @run.provider)} (#{tally})."
     end
   end
 
