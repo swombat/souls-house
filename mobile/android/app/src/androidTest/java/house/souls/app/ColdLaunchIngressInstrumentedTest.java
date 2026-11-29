@@ -88,12 +88,12 @@ public class ColdLaunchIngressInstrumentedTest {
         assertNotNull("topReply missing: " + raw, topReply);
         assertEquals("cold-1", topReply.optString("id"));
         assertTrue("Expected top-frame getInstallationInfo to succeed: " + topReply, topReply.optBoolean("ok"));
-        JSONObject result = topReply.optJSONObject("result");
-        assertNotNull("result missing: " + topReply, result);
-        assertEquals("android", result.optString("platform"));
+        JSONObject data = topReply.optJSONObject("data");
+        assertNotNull("data missing: " + topReply, data);
+        assertEquals("android", data.optString("platform"));
         assertTrue(
             "Expected 64-char hex installationDigest",
-            result.optString("installationDigest").matches("^[0-9a-f]{64}$")
+            data.optString("installationDigest").matches("^[0-9a-f]{64}$")
         );
 
         JSONObject subframeReply = report.optJSONObject("subframeReply");

@@ -353,13 +353,18 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
 
         switch method {
         case "getInstallationInfo":
-            replyHandler([
+            var info: [String: Any] = [
                 "platform": "ios",
                 "installationDigest": store.getInstallationDigest(),
                 "deviceName": UIDevice.current.name,
                 "enrolled": store.isEnrolled,
-                "deviceId": store.deviceId ?? NSNull(),
-            ], nil)
+            ]
+            if let deviceId = store.deviceId {
+                info["deviceId"] = deviceId
+            } else {
+                info["deviceId"] = NSNull()
+            }
+            replyHandler(info, nil)
 
         case "completeEnrollment":
             guard let token = params["enrollmentToken"] as? String, !token.isEmpty,
@@ -394,11 +399,16 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
             }
 
         case "getStatus":
-            replyHandler([
+            var status: [String: Any] = [
                 "enrolled": store.isEnrolled,
                 "connected": client.isConnected,
-                "deviceId": store.deviceId ?? NSNull(),
-            ], nil)
+            ]
+            if let deviceId = store.deviceId {
+                status["deviceId"] = deviceId
+            } else {
+                status["deviceId"] = NSNull()
+            }
+            replyHandler(status, nil)
 
         default:
             replyHandler(nil, "Unknown method")
