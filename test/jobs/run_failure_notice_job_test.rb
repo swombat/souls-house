@@ -172,6 +172,17 @@ class RunFailureNoticeJobTest < ActiveSupport::TestCase
     )
     assert_not_includes text, "sk-ant"
     assert_not_includes text, "credit balance is too low"
+
+    # After a reply that stands, keep "after replying" and still name the billing cause.
+    replied = failed_run(at: 10.minutes.ago, provider: "anthropic", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1, response_body: credit_body)
+    @chat.messages.create!(role: "assistant", agent: @agent, content: "Here is my answer.", runtime_interaction: replied)
+    replied_text = notice_for(replied)
+    assert_match(
+      /\A#{@agent.name}'s run ended with an error after replying: the account's Anthropic API key is out of credit; the account owner tops it up at the provider \(3rd failed run in a row since /,
+      replied_text
+    )
+    assert_not_includes replied_text, "sk-ant"
   end
 
   test "busy runs never get a notice, even inside a streak" do

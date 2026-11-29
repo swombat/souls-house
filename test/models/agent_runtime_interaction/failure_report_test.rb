@@ -1,4 +1,6 @@
 require "test_helper"
+require "open3"
+require "tmpdir"
 
 class AgentRuntimeInteraction::FailureReportTest < ActiveSupport::TestCase
 
@@ -282,7 +284,86 @@ class AgentRuntimeInteraction::FailureReportTest < ActiveSupport::TestCase
     assert_equal "runtime_error", bare_tag.failure_category
   end
 
+  test "shim-to-Rails handoff preserves redacted stderr billing evidence through a generic turn.failed event" do
+    secret = "sk-proj-SECRET1234567890"
+    stderr = "Authorization: Bearer #{secret} API Error: 429 " \
+      '{"error":{"type":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}'
+    generic_event = [ { "type" => "turn.failed", "error" => { "message" => "turn failed" } } ]
+
+    api_key_body = shim_instrumented_response(events: generic_event, stderr: stderr, provider: "openai", auth_mode: "api_key")
+    assert_equal "provider_credit_exhausted", api_key_body["error_kind"]
+    assert_includes api_key_body.dig("runtime_failure", "message"), "insufficient_quota"
+    assert_not_includes api_key_body.dig("runtime_failure", "message"), secret
+
+    run = live_run("failed", provider: "openai", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1, response_body: api_key_body)
+    assert_equal "provider_credit_exhausted", run.failure_category
+    assert_includes run.failure_reason,
+      "the account's OpenAI API key is out of credit; the account owner tops it up at the provider"
+    assert_includes run.failure_reason, "insufficient_quota"
+    assert_not_includes run.failure_reason, secret
+
+    # Same stderr on an OAuth subscription run stays subscription_limit across the handoff.
+    oauth_body = shim_instrumented_response(events: generic_event, stderr: stderr, provider: "openai", auth_mode: "oauth_account")
+    assert_equal "subscription_limit", oauth_body["error_kind"]
+    oauth_run = live_run("failed", provider: "openai", provider_auth_mode: "oauth_account",
+      runtime_status: "error", runtime_returncode: 1, response_body: oauth_body)
+    assert_equal "subscription_limit", oauth_run.failure_category
+
+    # Stdout-only billing text with a generic turn.failed event stays runtime_error across the handoff.
+    stdout_events = [
+      { "type" => "item.completed", "item" => { "type" => "agent_message", "text" => stderr } },
+      { "type" => "turn.failed", "error" => { "message" => "turn failed" } }
+    ]
+    stdout_body = shim_instrumented_response(events: stdout_events, stderr: "", provider: "openai", auth_mode: "api_key")
+    assert_not_equal "provider_credit_exhausted", stdout_body["error_kind"]
+    assert_not_includes stdout_body.dig("runtime_failure", "message").to_s, "insufficient_quota"
+    stdout_run = live_run("failed", provider: "openai", provider_auth_mode: "api_key",
+      runtime_status: "error", runtime_returncode: 1, response_body: stdout_body)
+    assert_not_equal "provider_credit_exhausted", stdout_run.failure_category
+  end
+
   private
+
+  def shim_instrumented_response(events:, stderr:, provider:, auth_mode:)
+    Dir.mktmpdir do |dir|
+      script = Rails.root.join("agent-runtime/trigger_shim.py")
+      command = <<~PY
+        import importlib.util, json, subprocess
+        spec = importlib.util.spec_from_file_location("trigger_shim", #{script.to_s.inspect})
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.jsonify = lambda payload: payload
+        events = json.loads(#{events.to_json.inspect})
+        stdout = "\\n".join(json.dumps(e) for e in events)
+        result = subprocess.CompletedProcess(["synthetic-chaos"], 1, stdout, #{stderr.inspect})
+        response, _status = mod.instrumented_response(
+            session_id="synthetic-session",
+            result=result,
+            events=mod.parse_events(stdout),
+            invocation_text="synthetic prompt",
+            usage={},
+            runtime={"provider": #{provider.inspect}, "model": "gpt-5"},
+            session={"outcome": "legacy_fresh"},
+            prompt={"mode": "full"},
+            resumed=False,
+            fresh_fallback=False,
+            roll=None,
+            auth_mode=#{auth_mode.inspect},
+        )
+        print(json.dumps(response))
+      PY
+      env = {
+        "TRIGGER_BEARER_TOKEN" => "tr_test",
+        "AGENT_IDENTITY_PATH" => dir,
+        "AGENT_REPO_PATH" => dir,
+        "CHAOS_HOME" => dir
+      }
+      stdout, stderr_out, status = Open3.capture3(env, "python3", "-c", command)
+      assert status.success?, stderr_out
+      JSON.parse(stdout)
+    end
+  end
 
   def live_run(state, **attrs)
     finished = state.in?(AgentRuntimeInteraction::TERMINAL_STATES) ? 1.minute.ago : nil

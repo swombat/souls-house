@@ -7,10 +7,13 @@ provider_credit_exhausted ahead of subscription_limit (429), read only from
 runtime_failure and stderr, never from stdout.
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 RUNTIME = Path(__file__).resolve().parents[2] / "agent-runtime"
 sys.path.insert(0, str(RUNTIME))
@@ -112,6 +115,58 @@ class ProviderCreditClassificationTest(unittest.TestCase):
             shim.classify_provider_error(failed(stderr=ANTHROPIC_CREDIT), "kimi", auth_mode="api_key"),
             "provider_credit_exhausted",
         )
+
+    def _instrumented(self, events, stderr="", *, provider="openai", auth_mode="api_key"):
+        stdout = "\n".join(json.dumps(event) for event in events)
+        result = subprocess.CompletedProcess(["synthetic-chaos"], 1, stdout, stderr)
+        with patch.object(shim, "jsonify", side_effect=lambda body: body):
+            response, _status = shim.instrumented_response(
+                session_id="synthetic-session",
+                result=result,
+                events=shim.parse_events(stdout),
+                invocation_text="synthetic prompt",
+                usage={},
+                runtime={"provider": provider, "model": "gpt-5"},
+                session={"outcome": "legacy_fresh"},
+                prompt={"mode": "full"},
+                resumed=False,
+                fresh_fallback=False,
+                roll=None,
+                auth_mode=auth_mode,
+            )
+        return response
+
+    def test_generic_turn_failed_event_preserves_redacted_stderr_billing_evidence(self):
+        stderr = f"Authorization: Bearer sk-proj-SECRET1234567890 {OPENAI_QUOTA}\n"
+        generic = [{"type": "turn.failed", "error": {"message": "turn failed"}}]
+
+        api_key_resp = self._instrumented(generic, stderr, provider="openai", auth_mode="api_key")
+        self.assertEqual(api_key_resp.get("error_kind"), "provider_credit_exhausted")
+        failure = api_key_resp["runtime_failure"]
+        self.assertIn("insufficient_quota", failure["message"])
+        self.assertNotIn("sk-proj-SECRET1234567890", failure["message"])
+        self.assertIn("[redacted]", failure["message"])
+        self.assertLessEqual(len(failure["message"]), shim.RUNTIME_FAILURE_LIMIT)
+
+        # Even an oversize generic event message preserves the stderr billing evidence within the cap.
+        long_generic = [{"type": "turn.failed", "error": {"message": "turn failed " + ("x " * 400)}}]
+        long_resp = self._instrumented(long_generic, stderr, provider="openai", auth_mode="api_key")
+        self.assertEqual(long_resp.get("error_kind"), "provider_credit_exhausted")
+        self.assertIn("insufficient_quota", long_resp["runtime_failure"]["message"])
+        self.assertLessEqual(len(long_resp["runtime_failure"]["message"]), shim.RUNTIME_FAILURE_LIMIT)
+
+        # OAuth subscription runs still classify as subscription_limit.
+        oauth_resp = self._instrumented(generic, stderr, provider="openai", auth_mode="oauth_account")
+        self.assertEqual(oauth_resp.get("error_kind"), "subscription_limit")
+
+        # Stdout-only billing text with a generic turn.failed event never leaks into runtime_failure.
+        stdout_only = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": OPENAI_QUOTA}},
+            {"type": "turn.failed", "error": {"message": "turn failed"}},
+        ]
+        stdout_resp = self._instrumented(stdout_only, "", provider="openai", auth_mode="api_key")
+        self.assertNotEqual(stdout_resp.get("error_kind"), "provider_credit_exhausted")
+        self.assertNotIn("insufficient_quota", stdout_resp["runtime_failure"]["message"])
 
 
 if __name__ == "__main__":

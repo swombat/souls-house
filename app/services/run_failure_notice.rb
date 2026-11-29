@@ -62,10 +62,11 @@ class RunFailureNotice
     end
     if replied?
       ended = @run.failure_category == "timed_out" ? "timed out" : "ended with an error"
-      # A provider-edge failure names itself even after a reply: the people
-      # here can see the cause was upstream (eOyrdJ).
+      # A provider-edge or BYO out-of-credit failure names itself even after a
+      # reply: the people here can see the cause was upstream (eOyrdJ, #736).
       cause = (": #{self.class.cause_for(@run.failure_category, provider: @run.provider)}" if
-        @run.failure_category.in?(AgentRuntimeInteraction::FailureReport::PROVIDER_EDGE_CATEGORIES))
+        @run.failure_category.in?(AgentRuntimeInteraction::FailureReport::PROVIDER_EDGE_CATEGORIES) ||
+          @run.failure_category == ProviderCreditRefusal::KIND)
       "#{@agent.name}'s run #{ended} after replying#{cause} (#{tally})."
     else
       "#{@agent.name} couldn't respond here: #{self.class.cause_for(@run.failure_category, provider: @run.provider)} (#{tally})."

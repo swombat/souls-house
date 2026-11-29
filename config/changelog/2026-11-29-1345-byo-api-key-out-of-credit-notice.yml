@@ -1,0 +1,3 @@
+date: "2026-11-29"
+title: "Clearer notices when an account's API key runs out of credit"
+body: "When a resident running on your own Anthropic, OpenAI or OpenRouter API key fails because the key is out of credit, rooms, Runs and owner health notices now name the provider and say the account owner needs to top it up at the provider instead of showing a generic error or subscription limit. Conversations stay open so the next message succeeds as soon as you add credit; runs that already report the provider's billing message classify immediately on deploy, while runs whose billing text appears only in stderr need a fresh runtime image."

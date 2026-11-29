@@ -3142,6 +3142,25 @@ _RUNTIME_FAILURE_REDACTIONS = (
 )
 
 
+def _redact_runtime_text(text):
+    for pattern, replacement in _RUNTIME_FAILURE_REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return " ".join(text.split())
+
+
+def _stderr_billing_evidence(stderr):
+    """Extract a redacted billing-refusal line from stderr when the structured
+    failure event was generic (#736)."""
+    matching = [
+        line.strip()
+        for line in (stderr or "").splitlines()
+        if line.strip() and _PROVIDER_CREDIT_EXHAUSTED.search(line)
+    ]
+    if not matching:
+        return ""
+    return _redact_runtime_text(matching[-1])
+
+
 def runtime_failure(errors, stderr):
     """Why a failed run failed, as a bounded, redacted field (#843).
 
@@ -3171,9 +3190,26 @@ def runtime_failure(errors, stderr):
     match = re.match(r"([a-z][a-z0-9_]{2,63}):\s*", text)
     if match:
         code, text = match.group(1), text[match.end():]
-    for pattern, replacement in _RUNTIME_FAILURE_REDACTIONS:
-        text = pattern.sub(replacement, text)
-    text = " ".join(text.split())
+    text = _redact_runtime_text(text)
+    if not _PROVIDER_CREDIT_EXHAUSTED.search(f"{code}: {text}"):
+        billing = _stderr_billing_evidence(stderr)
+        if billing:
+            if len(billing) > RUNTIME_FAILURE_LIMIT:
+                hit = _PROVIDER_CREDIT_EXHAUSTED.search(billing)
+                if hit and hit.end() > RUNTIME_FAILURE_LIMIT - 1:
+                    start = max(0, hit.start() - 40)
+                    billing = "…" + billing[start:start + RUNTIME_FAILURE_LIMIT - 2] + "…"
+                else:
+                    billing = billing[:RUNTIME_FAILURE_LIMIT - 1] + "…"
+            sep = "; "
+            if len(text) + len(sep) + len(billing) <= RUNTIME_FAILURE_LIMIT:
+                text = f"{text}{sep}{billing}" if text else billing
+            else:
+                head_budget = RUNTIME_FAILURE_LIMIT - len(sep) - len(billing)
+                if head_budget >= 16:
+                    text = f"{text[:head_budget - 1]}…{sep}{billing}"
+                else:
+                    text = billing
     if len(text) > RUNTIME_FAILURE_LIMIT:
         text = text[:RUNTIME_FAILURE_LIMIT - 1] + "…"
     return {"code": code, "message": text}
