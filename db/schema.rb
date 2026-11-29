@@ -1253,6 +1253,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_110000) do
     t.bigint "chat_id"
     t.jsonb "offered_capabilities"
     t.string "installation_digest", limit: 64
+    t.boolean "readd", default: false, null: false
     t.index ["account_id"], name: "index_companion_enrollment_grants_on_account_id"
     t.index ["chat_id"], name: "index_companion_enrollment_grants_on_chat_id"
     t.index ["created_by_user_id"], name: "index_companion_enrollment_grants_on_created_by_user_id"

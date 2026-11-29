@@ -5,6 +5,7 @@ class AddPhoneInstallationsToCompanionDevices < ActiveRecord::Migration[8.1]
   def change
     change_column_null :companion_enrollment_grants, :minting_agent_id, true
     add_column :companion_enrollment_grants, :installation_digest, :string, limit: 64
+    add_column :companion_enrollment_grants, :readd, :boolean, default: false, null: false
     add_column :companion_devices, :installation_digest, :string, limit: 64
     # Why a device was revoked: nil for the owner's own removal (and every
     # device revoked before this column), "superseded" when another person

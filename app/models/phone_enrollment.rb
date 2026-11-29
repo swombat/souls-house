@@ -30,6 +30,8 @@ class PhoneEnrollment
   TOKEN = /\Ashce_[A-Za-z0-9_-]{43}\z/
   # What the first slice offers residents to ask for. Off until granted.
   CAPABILITIES = %w[camera].freeze
+  # Advisory lock namespace ("phon" in ASCII) for pg_advisory_xact_lock(int, int).
+  INSTALLATION_LOCK_NAMESPACE = 1_885_892_462
 
   class Refused < StandardError
 
@@ -44,6 +46,20 @@ class PhoneEnrollment
 
   def self.digest(secret) = Digest::SHA256.hexdigest(secret)
 
+  # Serialises phone enrolment and revocation for one installation across
+  # houses. Always acquired before row locks on grants or devices so concurrent
+  # redemptions and removals share one lock order.
+  def self.with_installation_lock(installation_digest)
+    CompanionDevice.transaction do
+      CompanionDevice.connection.execute(
+        CompanionDevice.sanitize_sql_array(
+          [ "SELECT pg_advisory_xact_lock(?, hashtext(?))", INSTALLATION_LOCK_NAMESPACE, installation_digest ]
+        )
+      )
+      yield
+    end
+  end
+
   # From the signed-in page. Returns [grant, enrollment_token].
   def self.open!(account:, user:, installation_digest:, name:, request_id:, readd: false)
     raise Refused, "invalid" unless installation_digest.is_a?(String) &&
@@ -54,27 +70,40 @@ class PhoneEnrollment
     # a site admin's reach into other houses doesn't extend to this.
     raise Refused, "not_member" unless user&.confirmed_memberships&.exists?(account_id: account.id)
     raise Refused, "disabled" if account.disabled?
-    raise Refused, "removed" if removed_for?(account, user, installation_digest) && readd != true
 
-    token = "#{CompanionEnrollmentGrant::TOKEN_PREFIX}#{SecureRandom.urlsafe_base64(32)}"
-    grant = CompanionEnrollmentGrant.create!(account: account, created_by_user: user, kind: "phone",
-      name: name.strip, device_request_id: request_id, policy: { "residents" => [] },
-      expires_at: LIFETIME.from_now, installation_digest: installation_digest,
-      offered_capabilities: CAPABILITIES, token_digest: Digest::SHA256.hexdigest(token))
-    AuditLog.create!(user: user, account: account, auditable: grant, action: "companion.phone.enrollment_opened",
-      data: { enrollment_grant_id: grant.obfuscated_id, readd: readd == true })
-    [ grant, token ]
+    with_installation_lock(installation_digest) do
+      raise Refused, "removed" if removed_for?(account, user, installation_digest) && readd != true
+
+      token = "#{CompanionEnrollmentGrant::TOKEN_PREFIX}#{SecureRandom.urlsafe_base64(32)}"
+      grant = CompanionEnrollmentGrant.create!(account: account, created_by_user: user, kind: "phone",
+        name: name.strip, device_request_id: request_id, policy: { "residents" => [] },
+        expires_at: LIFETIME.from_now, installation_digest: installation_digest, readd: readd == true,
+        offered_capabilities: CAPABILITIES, token_digest: Digest::SHA256.hexdigest(token))
+      AuditLog.create!(user: user, account: account, auditable: grant, action: "companion.phone.enrollment_opened",
+        data: { enrollment_grant_id: grant.obfuscated_id, readd: readd == true })
+      [ grant, token ]
+    end
   end
 
-  # The newest phone device this person had on this installation here was
-  # removed by a person, and nothing has replaced it.
+  # The newest phone device this person had on this installation in this house
+  # was removed by a person, and nothing this person owns has replaced it.
   def self.removed_for?(account, user, installation_digest)
-    devices = CompanionDevice.where(account: account, kind: "phone", installation_digest: installation_digest)
-    return false if devices.where(revoked_at: nil).exists?
+    latest = CompanionDevice.joins(:companion_enrollment_grant)
+      .where(account: account, kind: "phone", installation_digest: installation_digest,
+        companion_enrollment_grants: { created_by_user_id: user.id })
+      .order(:id).last
+    latest.present? && latest.revoked_at.present? && latest.revoke_reason.nil?
+  end
 
-    latest = devices.joins(:companion_enrollment_grant)
-      .where(companion_enrollment_grants: { created_by_user_id: user.id }).order(:id).last
-    latest.present? && latest.revoke_reason.nil?
+  # The newest revocation this person had on this installation in any house
+  # (removed, signed_out or superseded). Grants opened at or before it are
+  # stale and cannot be redeemed.
+  def self.latest_revocation_at(user, installation_digest)
+    CompanionDevice.joins(:companion_enrollment_grant)
+      .where(kind: "phone", installation_digest: installation_digest,
+        companion_enrollment_grants: { created_by_user_id: user.id })
+      .where.not(revoked_at: nil)
+      .maximum(:revoked_at)
   end
 
   # From native code. Returns the response for the app (device id and
@@ -100,50 +129,56 @@ class PhoneEnrollment
   end
 
   def self.redeem_grant!(grant)
-    grant.with_lock do
-      user = grant.created_by_user
-      account = grant.account.reload
-      return if account.disabled? || !user.confirmed_memberships.exists?(account_id: account.id)
+    with_installation_lock(grant.installation_digest) do
+      grant.with_lock do
+        user = grant.created_by_user
+        account = grant.account.reload
+        return if account.disabled? || !user.confirmed_memberships.exists?(account_id: account.id)
 
-      if grant.consumed_at
-        return unless grant.enrollment_retry_until && grant.enrollment_retry_until > Time.current
+        if grant.consumed_at
+          return unless grant.enrollment_retry_until && grant.enrollment_retry_until > Time.current
 
-        # A lost response is given again only while it is still the
-        # device's current credential.
-        response = JSON.parse(grant.enrollment_response)
-        device = CompanionDevice.find_by(id: CompanionDevice.decode_id(response.fetch("device_id")))
-        return unless device&.active? && device.credential_digest == CompanionDevice.digest(response.fetch("device_credential"))
+          # A lost response is given again only while it is still the
+          # device's current credential.
+          response = JSON.parse(grant.enrollment_response)
+          device = CompanionDevice.find_by(id: CompanionDevice.decode_id(response.fetch("device_id")))
+          return unless device&.active? && device.credential_digest == CompanionDevice.digest(response.fetch("device_credential"))
 
-        return response
-      end
-      return unless grant.expires_at > Time.current
-
-      credential = CompanionDevice.generate_credential
-      device = nil
-      CompanionDevice.where(kind: "phone", installation_digest: grant.installation_digest, revoked_at: nil)
-        .order(:id).lock.each do |live|
-        if live.owner_user_id != user.id
-          live.apply_control!("revoke", reason: "superseded")
-        elsif live.account_id == account.id
-          device = live
+          return response
         end
-      end
+        return unless grant.expires_at > Time.current
 
-      if device
-        rotate!(device, credential)
-      else
-        device = CompanionDevice.create!(account: account, companion_enrollment_grant: grant, name: grant.name,
-          policy: { "residents" => [] }, credential_digest: CompanionDevice.digest(credential), grant_revision: 1,
-          kind: "phone", offered_capabilities: grant.offered_capabilities, installation_digest: grant.installation_digest)
+        latest_revoked_at = latest_revocation_at(user, grant.installation_digest)
+        return if latest_revoked_at && grant.created_at <= latest_revoked_at
+        return if removed_for?(account, user, grant.installation_digest) && !grant.readd?
+
+        credential = CompanionDevice.generate_credential
+        device = nil
+        CompanionDevice.where(kind: "phone", installation_digest: grant.installation_digest, revoked_at: nil)
+          .order(:id).lock.each do |live|
+          if live.owner_user_id != user.id
+            live.apply_control!("revoke", reason: "superseded")
+          elsif live.account_id == account.id
+            device = live
+          end
+        end
+
+        if device
+          rotate!(device, credential)
+        else
+          device = CompanionDevice.create!(account: account, companion_enrollment_grant: grant, name: grant.name,
+            policy: { "residents" => [] }, credential_digest: CompanionDevice.digest(credential), grant_revision: 1,
+            kind: "phone", offered_capabilities: grant.offered_capabilities, installation_digest: grant.installation_digest)
+        end
+        response = { "device_id" => device.obfuscated_id, "device_credential" => credential, "kind" => "phone",
+          "account_id" => account.to_param, "name" => device.name }
+        grant.update!(consumed_at: Time.current,
+          enrollment_retry_until: CompanionEnrollmentGrant::ENROLLMENT_RECOVERY_WINDOW.from_now,
+          enrollment_response: JSON.generate(response))
+        AuditLog.create!(user: user, account: account, auditable: device, action: "companion.phone.enrolled",
+          data: { enrollment_grant_id: grant.obfuscated_id, device_id: device.obfuscated_id })
+        response
       end
-      response = { "device_id" => device.obfuscated_id, "device_credential" => credential, "kind" => "phone",
-        "account_id" => account.to_param, "name" => device.name }
-      grant.update!(consumed_at: Time.current,
-        enrollment_retry_until: CompanionEnrollmentGrant::ENROLLMENT_RECOVERY_WINDOW.from_now,
-        enrollment_response: JSON.generate(response))
-      AuditLog.create!(user: user, account: account, auditable: device, action: "companion.phone.enrolled",
-        data: { enrollment_grant_id: grant.obfuscated_id, device_id: device.obfuscated_id })
-      response
     end
   end
 
@@ -159,6 +194,6 @@ class PhoneEnrollment
       end
     end
   end
-  private_class_method :redeem_grant!, :rotate!
+  private_class_method :latest_revocation_at, :redeem_grant!, :rotate!
 
 end

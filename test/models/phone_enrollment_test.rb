@@ -121,6 +121,81 @@ class PhoneEnrollmentTest < ActiveSupport::TestCase
     assert_not_equal device.obfuscated_id, again["device_id"]
   end
 
+  test "removing a phone invalidates already-open grants, including an earlier readd grant" do
+    _grant, token = open!
+    device = CompanionDevice.authenticate(PhoneEnrollment.redeem!(token, @secret, "req-1").fetch("device_credential"))
+    _pending, pending_token = open!(request_id: "req-2")
+    _pending_readd, pending_readd_token = open!(request_id: "req-3", readd: true)
+
+    device.apply_control!("revoke")
+
+    assert_nil PhoneEnrollment.redeem!(pending_token, @secret, "req-2")
+    assert_nil PhoneEnrollment.redeem!(pending_readd_token, @secret, "req-3")
+    assert_equal 0, CompanionDevice.where(kind: "phone", installation_digest: @digest, revoked_at: nil).count
+
+    # A fresh explicit readd after the removal succeeds.
+    fresh_grant, fresh_token = open!(request_id: "req-4", readd: true)
+    assert fresh_grant.readd?
+    assert PhoneEnrollment.redeem!(fresh_token, @secret, "req-4")
+  end
+
+  test "a person's removal persists even after another person binds the same installation in the house" do
+    @account = accounts(:team_account)
+    other = users(:existing_user)
+
+    _grant, token = open!
+    mine = CompanionDevice.authenticate(PhoneEnrollment.redeem!(token, @secret, "req-1").fetch("device_credential"))
+    mine.apply_control!("revoke")
+
+    _other_grant, other_token = open!(user: other, request_id: "req-2")
+    theirs = CompanionDevice.authenticate(PhoneEnrollment.redeem!(other_token, @secret, "req-2").fetch("device_credential"))
+    assert theirs.active?
+
+    assert PhoneEnrollment.removed_for?(@account, @owner, @digest)
+    error = assert_raises(PhoneEnrollment::Refused) { open!(request_id: "req-3") }
+    assert_equal "removed", error.code
+
+    # Even a non-readd grant already persisted cannot bypass the removal check at redemption.
+    forged_token = "#{CompanionEnrollmentGrant::TOKEN_PREFIX}#{SecureRandom.urlsafe_base64(32)}"
+    CompanionEnrollmentGrant.create!(account: @account, created_by_user: @owner, kind: "phone",
+      name: "Daniel's iPhone", device_request_id: "req-4", policy: { "residents" => [] },
+      expires_at: PhoneEnrollment::LIFETIME.from_now, installation_digest: @digest, readd: false,
+      offered_capabilities: PhoneEnrollment::CAPABILITIES, token_digest: Digest::SHA256.hexdigest(forged_token))
+    assert_nil PhoneEnrollment.redeem!(forged_token, @secret, "req-4")
+    assert theirs.reload.active?
+
+    # Explicit readd succeeds and supersedes the other person's binding.
+    _readd_grant, readd_token = open!(request_id: "req-5", readd: true)
+    assert PhoneEnrollment.redeem!(readd_token, @secret, "req-5")
+    assert_equal "superseded", theirs.reload.revoke_reason
+  end
+
+  test "sign-out and supersede end outstanding enrolment grants for that person on the installation" do
+    @account = accounts(:team_account)
+    other = users(:existing_user)
+
+    _grant, token = open!
+    device = CompanionDevice.authenticate(PhoneEnrollment.redeem!(token, @secret, "req-1").fetch("device_credential"))
+    _stale_same_house, stale_same_token = open!(request_id: "req-2")
+    _stale_other_house, stale_other_token = PhoneEnrollment.open!(account: accounts(:personal_account), user: @owner,
+      installation_digest: @digest, name: "Daniel's iPhone", request_id: "req-3")
+
+    device.revoke!(reason: "signed_out")
+
+    assert_nil PhoneEnrollment.redeem!(stale_same_token, @secret, "req-2")
+    assert_nil PhoneEnrollment.redeem!(stale_other_token, @secret, "req-3")
+
+    # Fresh enrolment after sign-out succeeds, then supersede invalidates any new pending grant.
+    _fresh, fresh_token = open!(request_id: "req-4")
+    assert PhoneEnrollment.redeem!(fresh_token, @secret, "req-4")
+    _before_supersede, before_supersede_token = open!(request_id: "req-5")
+
+    _other_grant, other_token = open!(user: other, request_id: "req-6")
+    assert PhoneEnrollment.redeem!(other_token, @secret, "req-6")
+
+    assert_nil PhoneEnrollment.redeem!(before_supersede_token, @secret, "req-5")
+  end
+
   test "signing out in the app is not a removal" do
     _grant, token = open!
     device = CompanionDevice.authenticate(PhoneEnrollment.redeem!(token, @secret, "req-1").fetch("device_credential"))

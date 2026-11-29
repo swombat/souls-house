@@ -33,7 +33,7 @@ class CompanionEnrollmentGrant < ApplicationRecord
   encrypts :enrollment_response
 
   attr_readonly :account_id, :minting_agent_id, :created_by_user_id, :device_request_id, :name, :policy, :expires_at,
-    :kind, :chat_id, :offered_capabilities, :installation_digest
+    :kind, :chat_id, :offered_capabilities, :installation_digest, :readd
 
   validates :name, presence: true, length: { maximum: 100 }
   validates :device_request_id, format: { with: REQUEST_ID }
@@ -169,6 +169,7 @@ class CompanionEnrollmentGrant < ApplicationRecord
   def valid_phone_binding
     unless phone?
       errors.add(:installation_digest, "only a phone names an installation") if installation_digest
+      errors.add(:readd, "only a phone can be re-added") if readd?
       return
     end
 

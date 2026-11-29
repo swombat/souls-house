@@ -79,29 +79,13 @@ class CompanionDevice < ApplicationRecord
   # The owner's pause, resume or revoke, from the API or the Computers page.
   # Pause and revoke cancel active work and drop the connection. The block
   # runs inside the lock, so the caller's audit row commits with the change.
-  def apply_control!(control, reason: nil)
+  def apply_control!(control, reason: nil, &block)
     raise ArgumentError, "unknown control" unless CONTROLS.include?(control)
 
-    device = self
-    with_lock do
-      if control == "revoke"
-        revoke!(reason: reason)
-      else
-        # A pause also ends the live connection's epoch, so nothing already
-        # queued for that socket is sent after it (CompanionChannel#relay).
-        control == "pause" ? update!(paused: true, connection_epoch: nil) : update!(paused: false)
-      end
-      end_pocket_submission! unless control == "resume"
-      unless control == "resume"
-        CompanionOperation.where(companion_device: self, state: CompanionOperation::ACTIVE_STATES)
-          .update_all(state: "cancelled", outcome: "changed")
-        ActiveRecord.after_all_transactions_commit do
-          CompanionChannel.broadcast_to(device, { type: control })
-          ActionCable.server.remote_connections.where(current_user: nil, current_app_session: nil,
-            current_companion_device: device).disconnect(reconnect: false)
-        end
-      end
-      yield if block_given?
+    if control == "revoke"
+      with_phone_installation_lock { apply_control_locked!(control, reason: reason, &block) }
+    else
+      apply_control_locked!(control, reason: reason, &block)
     end
   end
 
@@ -236,13 +220,26 @@ class CompanionDevice < ApplicationRecord
   def revoke!(actor: nil, reason: nil)
     raise ArgumentError, "unknown revoke reason" unless reason.nil? || REVOKE_REASONS.include?(reason)
 
-    with_lock do
-      return if revoked_at
+    with_phone_installation_lock do
+      with_lock do
+        return if revoked_at
 
-      update!(revoked_at: Time.current, revoke_reason: reason, connection_epoch: nil, previous_credential_digest: nil,
-        session_response: nil, session_request_id: nil, session_retry_until: nil)
-      AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.revoked",
-        data: { device_id: obfuscated_id, reason: reason }.compact)
+        update!(revoked_at: Time.current, revoke_reason: reason, connection_epoch: nil, previous_credential_digest: nil,
+          session_response: nil, session_request_id: nil, session_retry_until: nil)
+        AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.revoked",
+          data: { device_id: obfuscated_id, reason: reason }.compact)
+      end
+    end
+  end
+
+  # Serialise phone revocations on the same installation-level advisory lock
+  # that PhoneEnrollment takes before reading or changing bindings, always
+  # acquired before any row lock on the device.
+  def with_phone_installation_lock(&block)
+    if phone? && installation_digest.present?
+      PhoneEnrollment.with_installation_lock(installation_digest, &block)
+    else
+      yield
     end
   end
 
@@ -306,6 +303,30 @@ class CompanionDevice < ApplicationRecord
   end
 
   private
+
+  def apply_control_locked!(control, reason: nil)
+    device = self
+    with_lock do
+      if control == "revoke"
+        revoke!(reason: reason)
+      else
+        # A pause also ends the live connection's epoch, so nothing already
+        # queued for that socket is sent after it (CompanionChannel#relay).
+        control == "pause" ? update!(paused: true, connection_epoch: nil) : update!(paused: false)
+      end
+      end_pocket_submission! unless control == "resume"
+      unless control == "resume"
+        CompanionOperation.where(companion_device: self, state: CompanionOperation::ACTIVE_STATES)
+          .update_all(state: "cancelled", outcome: "changed")
+        ActiveRecord.after_all_transactions_commit do
+          CompanionChannel.broadcast_to(device, { type: control })
+          ActionCable.server.remote_connections.where(current_user: nil, current_app_session: nil,
+            current_companion_device: device).disconnect(reconnect: false)
+        end
+      end
+      yield if block_given?
+    end
+  end
 
   def refresh_computer_status
     ComputerStatus.refresh!(account)
