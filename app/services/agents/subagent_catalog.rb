@@ -24,12 +24,16 @@ module Agents
 
     # On a Claude subscription Chaos runs Claude Code (clamp), and spawn_agent
     # accepts only the names Claude Code advertises at start-up, not API model
-    # IDs. Offered only to residents whose own runtime is that subscription. These are the ones it advertised on 2026-10-06; others can be added
-    # by ID.
+    # IDs. Offered only to residents whose own runtime is that subscription.
+    # Hand-kept: these are the names it advertised on 2026-10-06, plus Fable
+    # 5.2 (released 2026-11-09, added 2026-11-29 after it had been missing for
+    # three weeks). Claude Code 2.1.330 maps its own `fable[1m]` alias to
+    # claude-fable-5-2. A new release needs a line here; others can be added by ID.
     CLAUDE_CODE_MODELS = [
       [ "haiku", "Claude Haiku (latest)" ],
       [ "sonnet", "Claude Sonnet (latest)" ],
       [ "opus[1m]", "Claude Opus (latest, 1M context)" ],
+      [ "claude-fable-5-2[1m]", "Claude Fable 5.2 (1M context)" ],
       [ "claude-fable-5-1[1m]", "Claude Fable 5.1 (1M context)" ]
     ].freeze
 
