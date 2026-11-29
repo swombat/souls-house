@@ -86,7 +86,6 @@ export async function syncPhoneEnrollment({
   const completed = await plugin.completeEnrollment({
     enrollmentToken: grant.enrollment_token,
     deviceRequestId: grant.device_request_id,
-    serverOrigin: win.location.origin,
   });
 
   return {

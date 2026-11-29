@@ -5,6 +5,20 @@ struct PhotoRequestPrompt {
     let residentName: String
     let chatTitle: String
     let reason: String
+    let deadline: Date?
+
+    func isExpired(at now: Date = Date()) -> Bool {
+        guard let deadline = deadline else { return false }
+        return now >= deadline
+    }
+
+    static func parseDeadline(_ iso: String?) -> Date? {
+        guard let iso = iso, !iso.isEmpty else { return nil }
+        let withFractional = ISO8601DateFormatter()
+        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = withFractional.date(from: iso) { return parsed }
+        return ISO8601DateFormatter().date(from: iso)
+    }
 }
 
 protocol CompanionSocketClientDelegate: AnyObject {
@@ -197,7 +211,8 @@ final class CompanionSocketClient {
                     requestId: requestId,
                     residentName: (message["resident_name"] as? String) ?? "A resident",
                     chatTitle: (message["chat_title"] as? String) ?? "this conversation",
-                    reason: (message["reason"] as? String) ?? ""
+                    reason: (message["reason"] as? String) ?? "",
+                    deadline: PhotoRequestPrompt.parseDeadline(message["deadline"] as? String)
                 )
                 delegate?.companionClient(self, didReceivePhotoRequest: prompt)
             }

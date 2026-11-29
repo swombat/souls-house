@@ -3,11 +3,13 @@ package house.souls.app;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -24,30 +26,37 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
-import java.net.URI;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Custom Capacitor plugin for phone enrolment and native photo capture.
  *
  * Security boundaries:
  * - Installation secret and device credential never leave Keystore / native code.
- * - Every JS method verifies the WebView is on the configured app host.
- * - Confirmation, camera capture, preview, and Send are owned by native UI;
- *   no general camera or filesystem API is exposed to WebView JS.
+ * - Every JS method verifies the WebView document's full origin (scheme, host,
+ *   effective port; HTTPS required in release builds) against native config.
+ * - All credential-bearing native HTTP/WebSocket URLs are constructed strictly
+ *   from native configuration, never from JS-provided URLs.
+ * - Confirmation, camera capture, preview, and Send are owned by native UI and
+ *   bound to the initiating request; preview decode failure blocks Send.
  */
 @CapacitorPlugin(name = "HousePhone")
 public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Listener {
     private HousePhoneStore store;
     private CompanionSocketClient client;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final HousePhoneGuard.PromptCoordinator coordinator = new HousePhoneGuard.PromptCoordinator();
 
     private ActivityResultLauncher<String> cameraPermissionLauncher;
     private ActivityResultLauncher<Intent> cameraCaptureLauncher;
 
     private volatile boolean cameraCaptureInFlight = false;
-    private CompanionSocketClient.PhotoRequestPrompt activePrompt;
+    private HousePhoneGuard.CaptureSession pendingPermissionSession;
+    private HousePhoneGuard.CaptureSession pendingCaptureSession;
     private File pendingPhotoFile;
     private AlertDialog activeDialog;
 
@@ -65,13 +74,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
             androidx.activity.ComponentActivity comp = (androidx.activity.ComponentActivity) activity;
             cameraPermissionLauncher = comp.registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
-                granted -> {
-                    if (granted && activePrompt != null) {
-                        launchNativeCamera();
-                    } else {
-                        declineActivePrompt();
-                    }
-                }
+                this::handleCameraPermissionResult
             );
             cameraCaptureLauncher = comp.registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
@@ -101,6 +104,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
+        coordinator.clearAll();
         cleanupPendingPhoto();
         if (client != null) {
             io.execute(() -> client.disconnect());
@@ -110,7 +114,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @PluginMethod
     public void getInstallationInfo(PluginCall call) {
-        if (!verifyAllowedOrigin(call, null)) return;
+        if (requireTrustedOrigin(call) == null) return;
         try {
             JSObject ret = new JSObject();
             ret.put("platform", "android");
@@ -126,18 +130,20 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @PluginMethod
     public void completeEnrollment(PluginCall call) {
+        String configuredOrigin = requireTrustedOrigin(call);
+        if (configuredOrigin == null) return;
+
         String token = call.getString("enrollmentToken");
         String requestId = call.getString("deviceRequestId");
-        String origin = call.getString("serverOrigin");
-        if (token == null || requestId == null || origin == null) {
+        if (token == null || token.isEmpty() || requestId == null || requestId.isEmpty()) {
             call.reject("Missing enrollment parameters");
             return;
         }
-        if (!verifyAllowedOrigin(call, origin)) return;
 
+        // Always redeem against the native configured origin, never a JS-provided URL.
         io.execute(() -> {
             try {
-                String deviceId = client.redeemEnrollment(origin, token, requestId);
+                String deviceId = client.redeemEnrollment(configuredOrigin, token, requestId);
                 client.disconnect();
                 client.connect();
                 JSObject ret = new JSObject();
@@ -152,7 +158,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @PluginMethod
     public void signOut(PluginCall call) {
-        if (!verifyAllowedOrigin(call, null)) return;
+        if (requireTrustedOrigin(call) == null) return;
         dismissActiveUi();
         io.execute(() -> {
             client.revokeOnSignOut();
@@ -164,7 +170,7 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
 
     @PluginMethod
     public void getStatus(PluginCall call) {
-        if (!verifyAllowedOrigin(call, null)) return;
+        if (requireTrustedOrigin(call) == null) return;
         JSObject ret = new JSObject();
         ret.put("enrolled", store.isEnrolled());
         ret.put("connected", client.isConnected());
@@ -172,35 +178,57 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         call.resolve(ret);
     }
 
-    private boolean verifyAllowedOrigin(PluginCall call, String explicitOrigin) {
+    private boolean isDebuggableBuild() {
+        return (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    private String readWebViewUrlOnMainThread() {
+        if (getBridge() == null || getBridge().getWebView() == null) return null;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return getBridge().getWebView().getUrl();
+        }
+        Activity activity = getActivity();
+        if (activity == null) return null;
+        AtomicReference<String> ref = new AtomicReference<>(null);
+        CountDownLatch latch = new CountDownLatch(1);
+        activity.runOnUiThread(() -> {
+            try {
+                ref.set(getBridge().getWebView().getUrl());
+            } finally {
+                latch.countDown();
+            }
+        });
         try {
-            String configuredUrl = getBridge().getConfig().getServerUrl();
-            if (configuredUrl == null || configuredUrl.isEmpty()) {
+            latch.await(2, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return ref.get();
+    }
+
+    /**
+     * Verifies the WebView top-level document's exact origin (scheme, host, effective port)
+     * matches the native Capacitor server.url (HTTPS mandatory in release builds) and returns
+     * the normalized native origin for credential-bearing requests.
+     */
+    private String requireTrustedOrigin(PluginCall call) {
+        try {
+            boolean requireHttps = !isDebuggableBuild();
+            String configuredUrl = getBridge() != null ? getBridge().getConfig().getServerUrl() : null;
+            String normalizedOrigin = HousePhoneGuard.configuredNormalizedOrigin(configuredUrl, requireHttps);
+            if (normalizedOrigin == null) {
                 call.reject("App server URL not configured");
-                return false;
+                return null;
             }
-            String allowedHost = URI.create(configuredUrl).getHost();
-            String currentUrl = getBridge().getWebView().getUrl();
-            String currentHost = currentUrl != null ? URI.create(currentUrl).getHost() : null;
-            if (allowedHost == null || !allowedHost.equalsIgnoreCase(currentHost)) {
+            String currentUrl = readWebViewUrlOnMainThread();
+            if (!HousePhoneGuard.isAllowedDocumentUrl(currentUrl, configuredUrl, requireHttps)) {
                 call.reject("Bridge unavailable for this origin");
-                return false;
+                return null;
             }
-            if (explicitOrigin != null) {
-                URI target = URI.create(explicitOrigin);
-                if (!"https".equalsIgnoreCase(target.getScheme()) && !"http".equalsIgnoreCase(target.getScheme())) {
-                    call.reject("Invalid server origin");
-                    return false;
-                }
-                if (!allowedHost.equalsIgnoreCase(target.getHost())) {
-                    call.reject("Server origin mismatch");
-                    return false;
-                }
-            }
-            return true;
+            return normalizedOrigin;
         } catch (Exception e) {
             call.reject("Origin verification failed", e);
-            return false;
+            return null;
         }
     }
 
@@ -217,11 +245,14 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         if (activity == null || activity.isFinishing()) return;
 
         activity.runOnUiThread(() -> {
-            if (activePrompt != null && activePrompt.requestId.equals(prompt.requestId)) {
-                return;
-            }
-            dismissActiveUi();
-            activePrompt = prompt;
+            if (prompt.isExpiredAt(System.currentTimeMillis())) return;
+            if (coordinator.isSameActivePrompt(prompt.requestId)) return;
+
+            dismissDialogOnly();
+            cleanupPendingPhoto();
+            pendingPermissionSession = null;
+            pendingCaptureSession = null;
+            long promptToken = coordinator.activate(prompt);
 
             StringBuilder msg = new StringBuilder();
             msg.append(prompt.residentName)
@@ -237,8 +268,8 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
                 .setTitle("Photo request")
                 .setMessage(msg.toString())
                 .setCancelable(false)
-                .setPositiveButton("Take photo", (d, w) -> requestCameraAndCapture())
-                .setNegativeButton("Decline", (d, w) -> declineActivePrompt())
+                .setPositiveButton("Take photo", (d, w) -> requestCameraAndCapture(prompt.requestId))
+                .setNegativeButton("Decline", (d, w) -> declinePromptIfCurrent(prompt.requestId, promptToken))
                 .create();
             activeDialog.show();
 
@@ -252,8 +283,11 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         Activity activity = getActivity();
         if (activity == null) return;
         activity.runOnUiThread(() -> {
-            if (activePrompt != null && (requestId == null || requestId.isEmpty() || activePrompt.requestId.equals(requestId))) {
-                dismissActiveUi();
+            if (coordinator.cancel(requestId)) {
+                dismissDialogOnly();
+                cleanupPendingPhoto();
+                pendingPermissionSession = null;
+                pendingCaptureSession = null;
             }
         });
     }
@@ -265,30 +299,55 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         activity.runOnUiThread(this::dismissActiveUi);
     }
 
-    private void requestCameraAndCapture() {
+    private void requestCameraAndCapture(String requestId) {
+        HousePhoneGuard.CaptureSession session = coordinator.beginCapture(requestId, System.currentTimeMillis());
+        if (session == null) {
+            cleanupPendingPhoto();
+            return;
+        }
         if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED) {
-            launchNativeCamera();
+            launchNativeCamera(session);
         } else if (cameraPermissionLauncher != null) {
+            pendingPermissionSession = session;
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
         } else {
-            declineActivePrompt();
+            declineSession(session);
         }
     }
 
-    private void launchNativeCamera() {
+    private void handleCameraPermissionResult(Boolean granted) {
+        HousePhoneGuard.CaptureSession session = pendingPermissionSession;
+        pendingPermissionSession = null;
+        if (session == null) return;
+
+        // If cancelled, replaced, or expired while the permission dialog was open, discard silently.
+        if (coordinator.validateSession(session, System.currentTimeMillis()) == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(granted)) {
+            launchNativeCamera(session);
+        } else {
+            declineSession(session);
+        }
+    }
+
+    private void launchNativeCamera(HousePhoneGuard.CaptureSession session) {
         Activity activity = getActivity();
-        if (activity == null || cameraCaptureLauncher == null || activePrompt == null) return;
+        if (activity == null || cameraCaptureLauncher == null) return;
+        if (coordinator.validateSession(session, System.currentTimeMillis()) == null) return;
 
         try {
             File dir = new File(getContext().getCacheDir(), "phone_photos");
             if (!dir.exists()) dir.mkdirs();
             cleanupPendingPhoto();
-            pendingPhotoFile = new File(dir, "capture_" + System.currentTimeMillis() + ".jpg");
+            File captureFile = new File(dir, "capture_" + session.token + "_" + System.currentTimeMillis() + ".jpg");
+            pendingPhotoFile = captureFile;
+            pendingCaptureSession = session;
             Uri photoUri = FileProvider.getUriForFile(
                 getContext(),
                 getContext().getPackageName() + ".fileprovider",
-                pendingPhotoFile
+                captureFile
             );
             Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
             intent.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
@@ -297,26 +356,48 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
             cameraCaptureLauncher.launch(intent);
         } catch (Exception e) {
             cameraCaptureInFlight = false;
-            declineActivePrompt();
+            pendingCaptureSession = null;
+            cleanupPendingPhoto();
+            declineSession(session);
         }
     }
 
     private void handleCameraResult(ActivityResult result) {
         cameraCaptureInFlight = false;
-        if (activePrompt == null) {
+        HousePhoneGuard.CaptureSession session = pendingCaptureSession;
+        File capturedFile = pendingPhotoFile;
+        pendingCaptureSession = null;
+
+        // Validate capture still belongs to the active, unexpired initiating request.
+        CompanionSocketClient.PhotoRequestPrompt prompt =
+            coordinator.validateSession(session, System.currentTimeMillis());
+        if (prompt == null) {
+            if (capturedFile != null) {
+                //noinspection ResultOfMethodCallIgnored
+                capturedFile.delete();
+                if (pendingPhotoFile == capturedFile) pendingPhotoFile = null;
+            }
+            return;
+        }
+        if (result.getResultCode() != Activity.RESULT_OK || capturedFile == null || !capturedFile.exists() || capturedFile.length() == 0) {
+            cleanupPendingPhoto();
+            declineSession(session);
+            return;
+        }
+        showSendConfirmationDialog(prompt, session, capturedFile);
+    }
+
+    private void showSendConfirmationDialog(
+        CompanionSocketClient.PhotoRequestPrompt prompt,
+        HousePhoneGuard.CaptureSession session,
+        File photoFile
+    ) {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing()) return;
+        if (coordinator.validateSession(session, System.currentTimeMillis()) == null) {
             cleanupPendingPhoto();
             return;
         }
-        if (result.getResultCode() != Activity.RESULT_OK || pendingPhotoFile == null || !pendingPhotoFile.exists() || pendingPhotoFile.length() == 0) {
-            declineActivePrompt();
-            return;
-        }
-        showSendConfirmationDialog(activePrompt, pendingPhotoFile);
-    }
-
-    private void showSendConfirmationDialog(CompanionSocketClient.PhotoRequestPrompt prompt, File photoFile) {
-        Activity activity = getActivity();
-        if (activity == null || activity.isFinishing()) return;
 
         LinearLayout container = new LinearLayout(activity);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -324,38 +405,60 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
         container.setPadding(pad, pad, pad, pad);
 
         Bitmap bitmap = BitmapFactory.decodeFile(photoFile.getAbsolutePath());
-        if (bitmap != null) {
+        boolean previewDecoded = bitmap != null;
+
+        TextView note = new TextView(activity);
+        if (previewDecoded) {
             ImageView preview = new ImageView(activity);
             preview.setAdjustViewBounds(true);
             preview.setMaxHeight((int) (320 * activity.getResources().getDisplayMetrics().density));
             preview.setImageBitmap(bitmap);
             container.addView(preview);
+            note.setPadding(0, pad / 2, 0, 0);
+            note.setText("Send this photo to " + prompt.chatTitle + " for " + prompt.residentName + "?");
+        } else {
+            cleanupPendingPhoto();
+            note.setText("Could not preview captured photo. You can retake or cancel.");
         }
-
-        TextView note = new TextView(activity);
-        note.setPadding(0, pad / 2, 0, 0);
-        note.setText("Send this photo to " + prompt.chatTitle + " for " + prompt.residentName + "?");
         container.addView(note);
 
-        activeDialog = new AlertDialog.Builder(activity)
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
             .setTitle("Review photo")
             .setView(container)
             .setCancelable(false)
-            .setPositiveButton("Send to " + prompt.chatTitle, (d, w) -> sendCapturedPhoto(prompt, photoFile))
-            .setNeutralButton("Retake", (d, w) -> launchNativeCamera())
-            .setNegativeButton("Cancel", (d, w) -> declineActivePrompt())
-            .create();
+            .setNeutralButton("Retake", (d, w) -> requestCameraAndCapture(prompt.requestId))
+            .setNegativeButton("Cancel", (d, w) -> declineSession(session));
+
+        // Never offer Send if the preview image failed to decode.
+        if (previewDecoded) {
+            builder.setPositiveButton("Send to " + prompt.chatTitle, (d, w) -> {
+                if (coordinator.canSend(session, true, System.currentTimeMillis())) {
+                    sendCapturedPhoto(prompt, session, photoFile);
+                } else {
+                    cleanupPendingPhoto();
+                }
+            });
+        }
+
+        dismissDialogOnly();
+        activeDialog = builder.create();
         activeDialog.show();
     }
 
-    private void sendCapturedPhoto(CompanionSocketClient.PhotoRequestPrompt prompt, File photoFile) {
+    private void sendCapturedPhoto(
+        CompanionSocketClient.PhotoRequestPrompt prompt,
+        HousePhoneGuard.CaptureSession session,
+        File photoFile
+    ) {
         io.execute(() -> {
             CompanionSocketClient.ApiResult res = client.uploadPhoto(prompt.requestId, photoFile);
+            //noinspection ResultOfMethodCallIgnored
+            photoFile.delete();
             Activity activity = getActivity();
             if (activity != null) {
                 activity.runOnUiThread(() -> {
-                    cleanupPendingPhoto();
-                    activePrompt = null;
+                    if (pendingPhotoFile == photoFile) pendingPhotoFile = null;
+                    coordinator.clearIfMatches(prompt.requestId, session.token);
                     if (!res.ok && !activity.isFinishing()) {
                         new AlertDialog.Builder(activity)
                             .setTitle("Photo not sent")
@@ -365,26 +468,40 @@ public class HousePhonePlugin extends Plugin implements CompanionSocketClient.Li
                     }
                 });
             } else {
-                cleanupPendingPhoto();
-                activePrompt = null;
+                if (pendingPhotoFile == photoFile) pendingPhotoFile = null;
+                coordinator.clearIfMatches(prompt.requestId, session.token);
             }
         });
     }
 
-    private void declineActivePrompt() {
-        CompanionSocketClient.PhotoRequestPrompt prompt = activePrompt;
-        dismissActiveUi();
-        if (prompt != null) {
-            io.execute(() -> client.declinePhotoRequest(prompt.requestId));
+    private void declinePromptIfCurrent(String requestId, long promptToken) {
+        if (coordinator.clearIfMatches(requestId, promptToken)) {
+            dismissDialogOnly();
+            cleanupPendingPhoto();
+            io.execute(() -> client.declinePhotoRequest(requestId));
         }
     }
 
-    private void dismissActiveUi() {
+    private void declineSession(HousePhoneGuard.CaptureSession session) {
+        if (session != null && coordinator.clearIfMatches(session.requestId, session.token)) {
+            dismissDialogOnly();
+            cleanupPendingPhoto();
+            io.execute(() -> client.declinePhotoRequest(session.requestId));
+        }
+    }
+
+    private void dismissDialogOnly() {
         if (activeDialog != null && activeDialog.isShowing()) {
             activeDialog.dismiss();
         }
         activeDialog = null;
-        activePrompt = null;
+    }
+
+    private void dismissActiveUi() {
+        dismissDialogOnly();
+        coordinator.clearAll();
+        pendingPermissionSession = null;
+        pendingCaptureSession = null;
         cleanupPendingPhoto();
     }
 

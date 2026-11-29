@@ -59,7 +59,6 @@ describe('phoneBridge', () => {
     expect(plugin.completeEnrollment).toHaveBeenCalledWith({
       enrollmentToken: 'shpe_token',
       deviceRequestId: 'req-1',
-      serverOrigin: 'https://example.test',
     });
   });
 

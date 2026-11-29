@@ -36,12 +36,27 @@ final class CompanionSocketClient {
         final String residentName;
         final String chatTitle;
         final String reason;
+        final long deadlineEpochMs;
 
-        PhotoRequestPrompt(String requestId, String residentName, String chatTitle, String reason) {
+        PhotoRequestPrompt(String requestId, String residentName, String chatTitle, String reason, long deadlineEpochMs) {
             this.requestId = requestId;
             this.residentName = residentName;
             this.chatTitle = chatTitle;
             this.reason = reason;
+            this.deadlineEpochMs = deadlineEpochMs;
+        }
+
+        boolean isExpiredAt(long nowMs) {
+            return deadlineEpochMs > 0 && nowMs >= deadlineEpochMs;
+        }
+    }
+
+    static long parseDeadlineMs(String iso) {
+        if (iso == null || iso.trim().isEmpty()) return 0L;
+        try {
+            return java.time.Instant.parse(iso.trim()).toEpochMilli();
+        } catch (Exception ignored) {
+            return 0L;
         }
     }
 
@@ -247,7 +262,8 @@ final class CompanionSocketClient {
                         requestId,
                         message.optString("resident_name", "A resident"),
                         message.optString("chat_title", "this conversation"),
-                        message.optString("reason", "")
+                        message.optString("reason", ""),
+                        parseDeadlineMs(message.optString("deadline", ""))
                     ));
                 }
             } else if ("phone_request_cancelled".equals(type)) {
