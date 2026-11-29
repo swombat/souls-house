@@ -34,7 +34,7 @@ module AgentRuntimeInteraction::FailureReport
     needs_setup house_allowance_exhausted house_allowance_none house_provider_refused subscription_limit
     fallback_off fallback_cap_reached fallback_payer_key_missing fallback_model_unavailable fallback_provider_refused
     runtime_unavailable container_paused model_not_on_list model_selection_refused model_unavailable provider_challenge
-    provider_transient authentication_error runtime_error timed_out unknown
+    provider_transient provider_credit_exhausted authentication_error runtime_error timed_out unknown
   ].freeze
   # The model provider failing a request it would normally serve, positively
   # identified by the shim (trigger_shim.py classify_provider_edge): a 403
@@ -122,6 +122,12 @@ module AgentRuntimeInteraction::FailureReport
     # Ahead of authentication_error: Claude Code words a Cloudflare challenge
     # as "Failed to authenticate. API Error: 403 ..." (eOyrdJ).
     return error_kind if error_kind.in?(PROVIDER_EDGE_CATEGORIES)
+    # Provider billing / out-of-credit refusal on a BYO API-key run (#736).
+    # Evidenced directly from runtime_failure (never stdout) and gated to BYO
+    # API-key runs so house-gateway, paid-fallback and subscription runs keep
+    # their own categories. Ahead of subscription_limit so OpenAI's 429
+    # insufficient_quota is not misfiled as a subscription usage limit.
+    return ProviderCreditRefusal::KIND if byo_api_key_run? && ProviderCreditRefusal.evidenced?(response_body)
     # The shim's auth class (classify_provider_error) matches authentication
     # wording or a 401 anywhere in the run's output, so it shows the run
     # looked like an authentication error, not that a credential is missing
@@ -140,6 +146,14 @@ module AgentRuntimeInteraction::FailureReport
 
   def error_kind
     response_body["error_kind"] if response_body.is_a?(Hash)
+  end
+
+  def byo_api_key_run?
+    provider_auth_mode == "api_key" &&
+      !subscription_based? &&
+      provider != "house" &&
+      !ResidentFallback::Lane.fallback_session?(session_id) &&
+      HouseInference::Offering.find(model).nil?
   end
 
   # A cheap indexed probe, so completed runs don't each queue a job.

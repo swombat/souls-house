@@ -111,13 +111,15 @@ class ExpiredProviderSubscriptions
   end
 
   def failing_item_for(agent, streak)
-    category = latest_failure_category(agent) || streak.data&.dig("category").presence || "unknown"
+    latest = latest_scheduled_run(agent)
+    category = latest&.failure_category || streak.data&.dig("category").presence || "unknown"
+    provider = (latest&.provider if latest&.failure_category) || streak.data&.dig("provider").presence
     {
       account_id: agent.account.to_param,
       account_name: agent.account.name,
       agent_id: agent.to_param,
       agent_name: agent.name,
-      cause: RunFailureNotice::NO_REPLY_CAUSES.fetch(category, RunFailureNotice::NO_REPLY_CAUSES.fetch("unknown")),
+      cause: RunFailureNotice.cause_for(category, provider: provider),
       url: Rails.application.routes.url_helpers.edit_account_agent_path(agent.account, agent, tab: "interactions")
     }
   end
@@ -126,10 +128,9 @@ class ExpiredProviderSubscriptions
   # the streak opened: a streak that opened as a plain runtime error and is
   # now failing on a classified refusal says so (#678). Nil when the newest
   # finished scheduled run didn't fail (its recovery row is on its way).
-  def latest_failure_category(agent)
-    latest = Agents::RunFailureStreak.scheduled_scope(agent.agent_runtime_interactions.where.not(finished_at: nil))
+  def latest_scheduled_run(agent)
+    Agents::RunFailureStreak.scheduled_scope(agent.agent_runtime_interactions.where.not(finished_at: nil))
       .order(finished_at: :desc, id: :desc).first
-    latest&.failure_category
   end
 
   # Expired logins and failing runs go to owners and admins; a waiting

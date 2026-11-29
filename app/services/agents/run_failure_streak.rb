@@ -27,10 +27,10 @@ module Agents
     # when the streak is truncated (its start is not known). oldest_seen_id
     # is the oldest failure the scan did see, truncated or not: a run inside
     # this streak, never one before it.
-    Result = Data.define(:count, :since, :categories, :truncated, :first_run_id, :oldest_seen_id) do
+    Result = Data.define(:count, :since, :categories, :truncated, :first_run_id, :oldest_seen_id, :providers) do
       def self.none = new(count: 0, since: nil, categories: [], truncated: false)
 
-      def initialize(count:, since:, categories:, truncated:, first_run_id: nil, oldest_seen_id: nil)
+      def initialize(count:, since:, categories:, truncated:, first_run_id: nil, oldest_seen_id: nil, providers: [])
         super
       end
 
@@ -59,7 +59,9 @@ module Agents
       def cause
         return if truncated || count.zero? || categories.uniq.size != 1 || categories.first.in?(%w[unknown runtime_error])
 
-        RunFailureNotice::NO_REPLY_CAUSES[categories.first]
+        unique_providers = providers.compact.uniq
+        provider = unique_providers.first if unique_providers.size == 1
+        RunFailureNotice.cause_for(categories.first, provider: provider)
       end
 
       def as_card_json
@@ -116,7 +118,8 @@ module Agents
       Result.new(
         count: failures.size, since: (failures.last&.started_at unless truncated),
         categories: failures.map(&:failure_category), truncated: truncated,
-        first_run_id: (failures.last&.id unless truncated), oldest_seen_id: failures.last&.id
+        first_run_id: (failures.last&.id unless truncated), oldest_seen_id: failures.last&.id,
+        providers: failures.map(&:provider)
       )
     end
 

@@ -130,7 +130,7 @@ class FollowThroughCheck
     category = interaction.failure_category
     return "" if category.nil? || category.in?(%w[unknown runtime_error])
 
-    " That run failed: #{RunFailureNotice::NO_REPLY_CAUSES.fetch(category)}."
+    " That run failed: #{RunFailureNotice.cause_for(category, provider: interaction.provider)}."
   end
 
   def chat
