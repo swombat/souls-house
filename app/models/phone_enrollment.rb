@@ -1,4 +1,4 @@
-# A phone registering itself from inside the souls.house app (eVwpdj).
+# A phone registering itself from inside the mobile app (eVwpdj).
 #
 # It registers an installation; it grants nothing (Mira, JXkpRr). A signed-in
 # person in the app is already who the phone would belong to, so there is no

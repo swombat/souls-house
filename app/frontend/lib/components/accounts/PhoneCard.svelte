@@ -1,5 +1,5 @@
 <script>
-  // A phone that registered itself from the souls.house app (eVwpdj). It
+  // A phone that registered itself from the mobile app (eVwpdj). It
   // starts with nothing on: no resident can ask it for anything until its
   // owner chooses one, one conversation and one action at a time.
   import { DeviceMobile } from 'phosphor-svelte';

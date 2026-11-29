@@ -14,7 +14,6 @@
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { Switch } from '$lib/components/shadcn/switch';
   import { Label } from '$lib/components/shadcn/label/index.js';
-  import * as Dialog from '$lib/components/shadcn/dialog/index.js';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import CompanionDownload from '$lib/components/companion/CompanionDownload.svelte';
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
@@ -23,6 +22,7 @@
   import PocketCard from '$lib/components/accounts/PocketCard.svelte';
   import PhoneCard from '$lib/components/accounts/PhoneCard.svelte';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import DeviceConfirmDialog from '$lib/components/accounts/DeviceConfirmDialog.svelte';
   import { diskName } from '$lib/companion-volumes.js';
   import { createDynamicSync } from '$lib/use-sync';
 
@@ -247,8 +247,6 @@
       {@const os = platform(device)}
       {@const lastJob = timeAgo(device.activity?.last_job_at)}
       {#if device.kind === 'pocket'}
-        {@const pocket = device.pocket}
-        {@const resident = device.residents[0]}
         <PocketCard
           {account}
           {device}
@@ -491,20 +489,4 @@
   </div>
 </AccountSettingsLayout>
 
-<Dialog.Root open={pending !== null} onOpenChange={(open) => !open && cancel()}>
-  <Dialog.Content>
-    <Dialog.Header>
-      <Dialog.Title>{pending?.title}</Dialog.Title>
-      <Dialog.Description>{pending?.body}</Dialog.Description>
-    </Dialog.Header>
-    <div class="flex justify-end gap-2">
-      <Button variant="outline" disabled={busy} onclick={cancel}>Cancel</Button>
-      <Button
-        variant={pending?.destructive ? 'destructive' : 'default'}
-        disabled={busy}
-        onclick={() => send(pending.device, pending.data)}>
-        {pending?.destructive ? 'Remove' : 'Allow'}
-      </Button>
-    </div>
-  </Dialog.Content>
-</Dialog.Root>
+<DeviceConfirmDialog {pending} {busy} oncancel={cancel} onconfirm={() => send(pending.device, pending.data)} />

@@ -1,4 +1,4 @@
-# The signed-in page inside the souls.house app opens a phone's enrolment
+# The signed-in page inside the mobile app opens a phone's enrolment
 # (PhoneEnrollment.open!). It is given the installation secret's digest by
 # the app's native code and hands the grant straight back to it; native code
 # redeems it at /api/v1/companion/phone/enroll with the secret.
