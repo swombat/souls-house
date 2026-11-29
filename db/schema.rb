@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2526,6 +2526,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_110000) do
     t.index ["released_interaction_id"], name: "index_pending_wakes_on_released_interaction_id"
   end
 
+  create_table "phone_photo_requests", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.bigint "companion_device_id", null: false
+    t.bigint "agent_id", null: false
+    t.bigint "chat_id", null: false
+    t.bigint "message_id"
+    t.integer "grant_revision", null: false
+    t.string "state", limit: 16, default: "pending", null: false
+    t.string "reason", limit: 240
+    t.datetime "deadline", null: false
+    t.datetime "shown_at"
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_phone_photo_requests_on_account_id"
+    t.index ["agent_id"], name: "index_phone_photo_requests_on_agent_id"
+    t.index ["chat_id"], name: "index_phone_photo_requests_on_chat_id"
+    t.index ["companion_device_id", "state"], name: "index_phone_photo_requests_on_device_and_state"
+    t.index ["companion_device_id"], name: "index_phone_photo_requests_on_companion_device_id"
+    t.index ["message_id"], name: "index_phone_photo_requests_on_message_id"
+  end
+
   create_table "profiles", force: :cascade do |t|
     t.string "chat_colour"
     t.datetime "created_at", null: false
@@ -3908,6 +3930,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_110000) do
   add_foreign_key "pending_wakes", "agent_runtime_interactions", column: "released_interaction_id", on_delete: :nullify
   add_foreign_key "pending_wakes", "agents", on_delete: :cascade
   add_foreign_key "pending_wakes", "chats", on_delete: :cascade
+  add_foreign_key "phone_photo_requests", "accounts"
+  add_foreign_key "phone_photo_requests", "agents"
+  add_foreign_key "phone_photo_requests", "chats"
+  add_foreign_key "phone_photo_requests", "companion_devices"
+  add_foreign_key "phone_photo_requests", "messages"
   add_foreign_key "profiles", "users"
   add_foreign_key "prompt_outputs", "accounts"
   add_foreign_key "reflex_judgments", "messages", on_delete: :cascade

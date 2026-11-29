@@ -2,6 +2,7 @@ class CompanionDevice < ApplicationRecord
 
   include ObfuscatesId
   include CompanionDevice::Pocket
+  include CompanionDevice::Phone
 
   CREDENTIAL_PREFIX = "shcd_".freeze
   RECOVERY_WINDOW = 60.seconds
@@ -315,6 +316,7 @@ class CompanionDevice < ApplicationRecord
         control == "pause" ? update!(paused: true, connection_epoch: nil) : update!(paused: false)
       end
       end_pocket_submission! unless control == "resume"
+      cancel_active_phone_requests! unless control == "resume"
       unless control == "resume"
         CompanionOperation.where(companion_device: self, state: CompanionOperation::ACTIVE_STATES)
           .update_all(state: "cancelled", outcome: "changed")

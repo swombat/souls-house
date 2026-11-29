@@ -485,6 +485,10 @@ Rails.application.routes.draw do
         post :enroll, to: "enrollments#create"
         # A phone's native code redeems its grant with its installation secret.
         post "phone/enroll", to: "phone_enrollments#create"
+        # A phone acknowledges, declines, or sends a photo for a resident's request.
+        post "phone/photo_requests/:id/ack", to: "phone_photo_requests#ack", as: :phone_photo_request_ack
+        post "phone/photo_requests/:id/decline", to: "phone_photo_requests#decline", as: :phone_photo_request_decline
+        post "phone/photo_requests/:id/photo", to: "phone_photo_requests#photo", as: :phone_photo_request_photo
         resources :pairings, only: :create do
           post :claim, on: :member
         end
@@ -500,6 +504,7 @@ Rails.application.routes.draw do
           get :body, on: :member
           put :input, on: :member
         end
+        resources :phone_photo_requests, only: %i[create show]
       end
       post "companion/operations/:id/result", to: "companion_results#create"
       get "companion/operations/:id/input", to: "companion_inputs#show"

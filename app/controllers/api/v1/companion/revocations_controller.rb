@@ -21,6 +21,7 @@ module Api
               # A phone's own revoke is its person signing out in the app, not a
               # removal: signing in again there re-enrols it (PhoneEnrollment).
               device.revoke!(reason: device.phone? ? "signed_out" : nil)
+              device.cancel_active_phone_requests!
               CompanionOperation.where(companion_device: device, state: CompanionOperation::ACTIVE_STATES)
                 .update_all(state: "cancelled", outcome: "changed")
               ActiveRecord.after_all_transactions_commit do

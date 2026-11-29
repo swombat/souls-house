@@ -1,0 +1,183 @@
+# A foreground request from a resident asking a phone's owner for a photo in
+# one conversation (eVwpdj, Mira JXkpRr).
+#
+# Lifecycle: pending -> shown (phone acknowledges displaying the prompt) ->
+# completed | declined | cancelled | expired. Unlike desktop CompanionOperations,
+# a phone photo request survives brief mobile socket drops (e.g. opening the
+# native camera) until its deadline, explicit decline/send, or revocation.
+#
+# Publication gate: publish_photo! re-checks device status, expiry, owner
+# visibility, resident seating, and the exact (resident, "photo", conversation)
+# grant under the device lock before writing any message or attachment.
+class PhonePhotoRequest < ApplicationRecord
+
+  include ObfuscatesId
+
+  ACTIVE_STATES = %w[pending shown].freeze
+  STATES = %w[pending shown completed declined cancelled expired].freeze
+  DEFAULT_TIMEOUT = 120
+  MIN_TIMEOUT = 15
+  MAX_TIMEOUT = 300
+  MAX_REASON_LENGTH = 240
+  MAX_PHOTO_BYTES = 10.megabytes
+  PHOTO_TYPES = %w[image/jpeg image/png image/webp].freeze
+
+  class Refused < StandardError
+
+    attr_reader :code, :status
+
+    def initialize(code, status)
+      @code = code
+      @status = status
+      super(code)
+    end
+
+  end
+
+  belongs_to :account
+  belongs_to :companion_device
+  belongs_to :agent
+  belongs_to :chat
+  belongs_to :message, optional: true
+
+  validates :state, inclusion: { in: STATES }
+  validates :grant_revision, numericality: { only_integer: true, greater_than: 0 }
+  validates :deadline, presence: true
+
+  def self.start!(device:, agent:, chat:, reason: nil, timeout_seconds: DEFAULT_TIMEOUT)
+    unless reason.nil? || (reason.is_a?(String) && reason.strip.length <= MAX_REASON_LENGTH && !reason.match?(/[[:cntrl:]]/))
+      raise Refused.new("invalid_reason", :unprocessable_entity)
+    end
+    unless timeout_seconds.is_a?(Integer) && timeout_seconds.between?(MIN_TIMEOUT, MAX_TIMEOUT)
+      raise Refused.new("invalid_timeout", :unprocessable_entity)
+    end
+
+    device.with_lock do
+      device.reload
+      where(companion_device: device, state: ACTIVE_STATES).where(deadline: ..Time.current)
+        .update_all(state: "expired", completed_at: Time.current)
+
+      raise Refused.new("not_phone", :forbidden) unless device.phone?
+      raise Refused.new("paused", :conflict) if device.paused?
+      # Foreground-only for this cut: no fresh connection -> phone unavailable.
+      raise Refused.new("phone_unavailable", :conflict) unless device.active? && device.connection_epoch.present?
+      raise Refused.new("grant_denied", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
+      raise Refused.new("phone_busy", :conflict) if where(companion_device: device, state: ACTIVE_STATES).exists?
+
+      request = create!(account: device.account, companion_device: device, agent: agent, chat: chat,
+        grant_revision: device.grant_revision, state: "pending", reason: reason&.strip.presence,
+        deadline: timeout_seconds.seconds.from_now)
+      AuditLog.create!(account: device.account, auditable: request, action: "companion.phone.photo_requested",
+        data: { request_id: request.obfuscated_id, device_id: device.obfuscated_id, agent_id: agent.to_param,
+          chat_id: chat.to_param, grant_revision: request.grant_revision })
+      payload = request.cable_payload
+      ActiveRecord.after_all_transactions_commit do
+        CompanionChannel.broadcast_to(device, payload)
+      end
+      request
+    end
+  end
+
+  def active?
+    ACTIVE_STATES.include?(state) && deadline > Time.current
+  end
+
+  def expire_if_past!
+    return unless ACTIVE_STATES.include?(state) && deadline <= Time.current
+
+    update!(state: "expired", completed_at: Time.current)
+  end
+
+  def acknowledge!(device:)
+    device.with_lock do
+      device.reload
+      reload
+      raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
+      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+      if ACTIVE_STATES.include?(state) && deadline <= Time.current
+        update!(state: "expired", completed_at: Time.current)
+        raise Refused.new("expired", :gone)
+      end
+      raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
+      raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
+
+      update!(state: "shown", shown_at: Time.current) if state == "pending"
+      self
+    end
+  end
+
+  def decline!(device:)
+    device.with_lock do
+      device.reload
+      reload
+      raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
+      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+      if ACTIVE_STATES.include?(state) && deadline <= Time.current
+        update!(state: "expired", completed_at: Time.current)
+        raise Refused.new("expired", :gone)
+      end
+      return self if state == "declined"
+      raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
+
+      update!(state: "declined", completed_at: Time.current)
+      AuditLog.create!(user: device.phone_owner, account: account, auditable: self,
+        action: "companion.phone.photo_declined",
+        data: { request_id: obfuscated_id, device_id: device.obfuscated_id })
+      self
+    end
+  end
+
+  # Authoritative publication gate under the device lock: revocation, pause,
+  # expiry, or loss of access after capture and before Send prevents any
+  # attachment from reaching the conversation.
+  def publish_photo!(device:, file:, caption: nil)
+    device.with_lock do
+      device.reload
+      reload
+      raise Refused.new("not_found", :not_found) unless companion_device_id == device.id
+      raise Refused.new("unauthorized", :unauthorized) unless device.phone? && device.active?
+
+      if state == "completed" && message_id.present?
+        raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
+
+        return Messages::PostFromHuman::Result.new(status: :duplicate, message: message, sole_resident: false)
+      end
+
+      if ACTIVE_STATES.include?(state) && deadline <= Time.current
+        update!(state: "expired", completed_at: Time.current)
+        raise Refused.new("expired", :gone)
+      end
+      raise Refused.new(state, :conflict) unless ACTIVE_STATES.include?(state)
+      raise Refused.new("grant_revoked", :forbidden) unless device.phone_grant_allowed?(agent: agent, action: "photo", chat: chat)
+
+      result = Messages::PostFromHuman.new(chat: chat, user: device.phone_owner, content: caption.to_s.strip,
+        files: [ file ], client_message_id: "phone-photo:#{device.to_param}:#{obfuscated_id}",
+        companion_device: device).call
+      unless result.created? || (result.duplicate? && result.message&.persisted?)
+        raise Refused.new("not_accepted", :service_unavailable)
+      end
+
+      update!(state: "completed", message: result.message, completed_at: Time.current)
+      AuditLog.create!(user: device.phone_owner, account: account, auditable: self,
+        action: "companion.phone.photo_sent",
+        data: { request_id: obfuscated_id, device_id: device.obfuscated_id, chat_id: chat.to_param,
+          message_id: result.message.to_param })
+      result
+    end
+  end
+
+  def cable_payload
+    {
+      type: "phone_photo_request",
+      request_id: obfuscated_id,
+      resident_id: agent.to_param,
+      resident_name: agent.name,
+      chat_id: chat.to_param,
+      chat_title: chat.title_or_default,
+      reason: reason,
+      deadline: deadline.iso8601(3),
+      grant_revision: grant_revision
+    }.compact
+  end
+
+end

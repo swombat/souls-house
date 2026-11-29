@@ -1,0 +1,141 @@
+require "test_helper"
+
+class PhonePhotoRequestTest < ActiveSupport::TestCase
+
+  setup do
+    @account = accounts(:team_account)
+    @owner = users(:user_1)
+    @other_member = users(:existing_user)
+    @agent = Agent.create!(account: @account, name: "Mira Test", system_prompt: "test", active: true)
+    @chat_a = Chat.create!(account: @account, title: "Room A")
+    @chat_b = Chat.create!(account: @account, title: "Room B")
+    @chat_a.agents << @agent
+    @chat_b.agents << @agent
+
+    @secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    @digest = PhoneEnrollment.digest(@secret)
+    _grant, token = PhoneEnrollment.open!(account: @account, user: @owner, installation_digest: @digest,
+      name: "Daniel's iPhone", request_id: "phone-1")
+    @credential = PhoneEnrollment.redeem!(token, @secret, "phone-1").fetch("device_credential")
+    @device = CompanionDevice.authenticate(@credential)
+    @device.update!(connection_epoch: "fg-epoch-1")
+  end
+
+  test "a photo grant is scoped to phone, resident, action and conversation, and only the owner can add it" do
+    assert_raises(CompanionDevice::Pocket::NotOwner) do
+      @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @other_member)
+    end
+
+    assert @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    assert_not @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    assert @device.phone_grant_allowed?(agent: @agent, action: "photo", chat: @chat_a)
+    assert_not @device.phone_grant_allowed?(agent: @agent, action: "photo", chat: @chat_b)
+
+    error = assert_raises(PhonePhotoRequest::Refused) do
+      PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_b)
+    end
+    assert_equal "grant_denied", error.code
+  end
+
+  test "foreground-only: without a live connection the phone reports unavailable" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    @device.update!(connection_epoch: nil)
+
+    error = assert_raises(PhonePhotoRequest::Refused) do
+      PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    end
+    assert_equal "phone_unavailable", error.code
+  end
+
+  test "acknowledge and publish_photo post one message with attachment, even across a brief socket drop" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a, reason: "Show the desk")
+    assert_equal "pending", req.state
+    assert_nil req.shown_at
+
+    req.acknowledge!(device: @device)
+    assert_equal "shown", req.reload.state
+    assert req.shown_at.present?
+
+    # Simulate the mobile camera briefly dropping the foreground socket before Send.
+    @device.update!(connection_epoch: nil)
+
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+    assert_difference -> { @chat_a.messages.count }, 1 do
+      result = req.publish_photo!(device: @device, file: file, caption: "Here it is")
+      assert result.created?
+      # Retry of the same request returns duplicate without posting again.
+      dup = req.publish_photo!(device: @device, file: file, caption: "Here it is")
+      assert dup.duplicate?
+    end
+    assert_equal "completed", req.reload.state
+    assert_equal @device, req.message.companion_device
+    assert req.message.attachments.attached?
+  end
+
+  test "revoking the grant after capture and before Send prevents any attachment from reaching the chat" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    req.acknowledge!(device: @device)
+
+    assert @device.revoke_phone_action!(resident_id: @agent.to_param, action: "photo", chat_id: @chat_a.to_param, actor: @owner)
+    assert_equal "cancelled", req.reload.state
+
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file) }
+      assert_equal "cancelled", error.code
+    end
+  end
+
+  test "expiry, pause, device removal, or losing chat access after capture blocks Send" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+
+    # Expiry after ack, before Send.
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a, timeout_seconds: 30)
+    req.acknowledge!(device: @device)
+    travel 31.seconds
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file) }
+      assert_equal "expired", error.code
+    end
+    assert_equal "expired", req.reload.state
+    travel_back
+
+    # Resident removed from the conversation after ack, before Send.
+    req2 = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    req2.acknowledge!(device: @device)
+    @chat_a.chat_agents.where(agent: @agent).delete_all
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req2.publish_photo!(device: @device, file: file) }
+      assert_equal "grant_revoked", error.code
+    end
+    @chat_a.agents << @agent
+    req2.update!(state: "cancelled", completed_at: Time.current)
+
+    # Phone paused after ack, before Send.
+    req3 = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    req3.acknowledge!(device: @device)
+    @device.apply_control!("pause")
+    assert_equal "cancelled", req3.reload.state
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req3.publish_photo!(device: @device, file: file) }
+      assert_equal "unauthorized", error.code
+    end
+  end
+
+  test "declining a request ends it with no message posted" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat_a, actor: @owner)
+    req = PhonePhotoRequest.start!(device: @device, agent: @agent, chat: @chat_a)
+    req.decline!(device: @device)
+    assert_equal "declined", req.reload.state
+
+    file = Rack::Test::UploadedFile.new(file_fixture("test_photo.jpg"), "image/jpeg")
+    assert_no_difference -> { @chat_a.messages.count } do
+      error = assert_raises(PhonePhotoRequest::Refused) { req.publish_photo!(device: @device, file: file) }
+      assert_equal "declined", error.code
+    end
+  end
+
+end
