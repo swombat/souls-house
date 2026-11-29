@@ -40,7 +40,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
         #endif
 
         guard let webView = self.webView,
-              let configuredURL = bridge?.config.serverURL,
+              let configuredURL = bridge?.config.serverURL.absoluteString,
               let parsed = HousePhoneOriginPolicy.parseOrigin(configuredURL, requireHTTPS: requireHTTPS) else {
             // Fail closed: keep HousePhone unavailable if native server.url is missing/invalid.
             return
