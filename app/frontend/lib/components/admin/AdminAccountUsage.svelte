@@ -37,7 +37,9 @@
     usage.agents.filter((agent) => ['external', 'offline', 'provisioning'].includes(agent.runtime))
   );
   const uncertainReadings = $derived(
-    measuredAgents.filter((agent) => agent.storage.status !== 'measured' || stale(agent.storage)).length
+    measuredAgents.filter(
+      (agent) => agent.storage.status !== 'measured' || agent.storage.partial || stale(agent.storage)
+    ).length
   );
 
   function dateTime(value) {

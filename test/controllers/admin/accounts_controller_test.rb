@@ -169,6 +169,15 @@ class Admin::AccountsControllerTest < ActionDispatch::IntegrationTest
     end
     assert_redirected_to admin_accounts_path(account_id: account)
 
+    # A resident on its own VM is walked by its runner, not the house host (#1135).
+    AgentPlacement.create!(agent:, backend: "hetzner_cloud", state: "ready", provider_server_id: 4242)
+    clear_enqueued_jobs
+    assert_enqueued_with(job: AgentHomeStorageJob, args: [ agent.id ]) do
+      post refresh_storage_admin_account_path(account)
+    end
+    host_walks = enqueued_jobs.select { |job| job[:job] == AgentStorageUsageJob }.map { |job| job[:args].first }
+    assert_not_includes host_walks, agent.id
+
     delete logout_path
     post login_path, params: { email_address: @regular_user.email_address, password: "password123" }
     assert_no_enqueued_jobs(only: AgentStorageUsageJob) do

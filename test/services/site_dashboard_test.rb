@@ -260,4 +260,18 @@ class SiteDashboardTest < ActiveSupport::TestCase
     assert_operator coverage[:missing], :>=, 1
   end
 
+  # The host disk total and its coverage are the house host's: a VM
+  # resident's volumes are on its VM, never walked here (#1135).
+  test "storage disk coverage leaves out residents on their own VMs" do
+    Agent.hosted.update_all(storage_usage: {})
+    @public_agent.update_columns(runtime: Agent::HOSTED_RUNTIMES.first, storage_usage: { "status" => "measured", "bytes" => 3 * 1024**3, "measured_at" => 1.hour.ago.iso8601 })
+    vm = agents(:code_reviewer)
+    vm.update_columns(runtime: Agent::HOSTED_RUNTIMES.first, storage_usage: { "status" => "unavailable", "failure" => "ownership" })
+    AgentPlacement.create!(agent: vm, backend: "hetzner_cloud", state: "ready", provider_server_id: 4242)
+
+    storage = SiteDashboard.new.call[:storage]
+    assert_equal Agent.hosted.count - 1, storage[:disk_coverage][:expected]
+    assert_equal 3 * 1024**3, storage[:disk_bytes]
+  end
+
 end

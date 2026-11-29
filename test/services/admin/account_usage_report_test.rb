@@ -212,6 +212,21 @@ class Admin::AccountUsageReportTest < ActiveSupport::TestCase
     end
   end
 
+  # A VM resident's figure is its runner's walk, not the host walk that can't
+  # reach it (#1135).
+  test "storage is the card's figure: the host walk here, the runner's walk on a VM" do
+    measured_at = 1.hour.ago.iso8601
+    @agent.update_columns(runtime: "external",
+      storage_usage: { "status" => "unavailable", "failure" => "ownership", "checked_at" => measured_at },
+      home_storage: { "status" => "measured", "bytes" => 7 * 1024**3, "measured_at" => measured_at, "attempted_at" => measured_at })
+    assert_equal({ "status" => "unavailable", "reason" => "failed", "attempted_at" => measured_at }, resident_report[:storage])
+
+    AgentPlacement.create!(agent: @agent, backend: "hetzner_cloud", state: "ready", provider_server_id: 4242)
+    assert_equal 7 * 1024**3, resident_report[:storage]["bytes"]
+    assert_equal "measured", resident_report[:storage]["status"]
+  end
+
+
   private
 
   def resident_report

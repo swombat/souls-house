@@ -597,7 +597,9 @@ class SiteDashboard
     restic = HouseSample.latest_per(:agent_id, "restic_storage").to_a
     stored = restic.sum { |sample| sample.metrics["bytes"].to_i }
     price = pricing["s3_usd_per_gb_month"]
-    hosted = Agent.hosted.pluck(:storage_usage)
+    # The house host's disk: a resident on its own VM uses that VM's disk,
+    # and the host walk never measures it (#1135).
+    hosted = Agent.hosted.where.not(id: AgentPlacement.where(backend: "hetzner_cloud").select(:agent_id)).pluck(:storage_usage)
     on_disk = hosted.select { |usage| usage["bytes"].present? }
     {
       restic_sampled: restic.any?,
