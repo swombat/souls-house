@@ -98,7 +98,12 @@ class Admin::AccountsController < ApplicationController
 
   def refresh_storage
     @account.agents.hosted.find_each do |agent|
-      AgentStorageUsageJob.perform_later(agent.id)
+      # A resident on its own VM is walked by its runner (#1135).
+      if Agents::RemoteRuntime.remote?(agent)
+        AgentHomeStorageJob.perform_later(agent.id)
+      else
+        AgentStorageUsageJob.perform_later(agent.id)
+      end
     end
     audit(:admin_refresh_account_storage, @account, account_id: @account.id)
     redirect_to admin_accounts_path(account_id: @account), notice: "Storage measurement queued. Refresh the overview shortly."

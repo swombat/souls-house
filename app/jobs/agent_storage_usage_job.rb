@@ -9,6 +9,9 @@ class AgentStorageUsageJob < ApplicationJob
   def perform(agent_id)
     agent = Agent.find_by(id: agent_id)
     return unless agent
+    # Its volumes are on its own VM: the host walk could only record a failure
+    # (#1135). AgentHomeStorageJob measures it.
+    return if Agents::RemoteRuntime.remote?(agent)
 
     agent.update!(storage_usage: Agents::StorageUsage.new(agent).call)
   end

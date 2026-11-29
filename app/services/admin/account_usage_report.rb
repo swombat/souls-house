@@ -75,7 +75,8 @@ module Admin
         voice_enabled: agent.voiced?,
         container_memory_mb: agent.container_memory_mb,
         backup_interval_hours: agent.backup_interval_hours,
-        storage: agent.storage_usage,
+        # The card's figure: the host walk here, the runner's walk on a VM (#1135).
+        storage: Agents::CardDisk.call(agent),
         telegram: { configured: agent.telegram_configured?, username: agent.telegram_bot_username },
         provider_auth: Agent::OAUTH_ACCOUNT_PROVIDERS.map do |provider|
           {
