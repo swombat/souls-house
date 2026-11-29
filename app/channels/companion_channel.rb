@@ -23,7 +23,8 @@ class CompanionChannel < ApplicationCable::Channel
       device.update!(connection_epoch: @epoch)
       stream_for(device, coder: ActiveSupport::JSON) { |message| relay(message) }
       ready = { type: "ready", device_id: device.obfuscated_id, connection_epoch: @epoch,
-        grant_revision: device.grant_revision, policy: device.policy, paused: device.paused? }
+        grant_revision: device.grant_revision, paused: device.paused? }
+      ready[:policy] = device.policy unless device.phone?
       ready.merge!(kind: "pocket", **device.consent_state) if device.pocket?
       ready.merge!(kind: "phone") if device.phone?
       transmit(ready)
@@ -85,17 +86,25 @@ class CompanionChannel < ApplicationCable::Channel
       # its owner still able to read that conversation (eKmnrJ, Mira #1089).
       return if device.pocket? && %w[reply audio].include?(message["type"]) && !device.pocket_reply(message["message_id"])
     elsif message.is_a?(Hash) && message["type"] == "phone_photo_request"
+      return unless @epoch
+
       device = CompanionDevice.find_by(id: current_companion_device.id)
-      return unless @epoch && device&.phone? && device.active? && device.connection_epoch == @epoch
+      return unless device
 
-      req = begin
-        PhonePhotoRequest.includes(:agent, :chat).find_by(id: PhonePhotoRequest.decode_id(message["request_id"].to_s))
-      rescue Hashids::InputError
-        nil
+      device.with_lock do
+        device.reload
+        return unless device.phone? && device.active? && device.connection_epoch == @epoch
+
+        req = begin
+          PhonePhotoRequest.includes(:agent, :chat).find_by(id: PhonePhotoRequest.decode_id(message["request_id"].to_s))
+        rescue Hashids::InputError
+          nil
+        end
+        return unless req&.deliverable_on?(device)
+
+        transmit(req.cable_payload)
       end
-      return unless req&.deliverable_on?(device)
-
-      message = req.cable_payload
+      return
     end
     transmit(message)
   end

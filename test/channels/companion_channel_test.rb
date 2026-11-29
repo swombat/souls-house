@@ -160,7 +160,7 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
     device
   end
 
-  test "phone photo request is checked live at relay and reconnect so revoked, private, or expired requests never leave Rails" do
+  test "phone photo request is checked live under device lock and phone handshake never leaks grants" do
     account = accounts(:team_account)
     owner = users(:user_1)
     agent = Agent.create!(account: account, name: "Mira Phone", system_prompt: "test", active: true, runtime: "external")
@@ -176,43 +176,73 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
 
     stub_connection current_user: nil, current_app_session: nil, current_companion_device: phone
     subscribe
-    assert_equal "ready", transmissions.last["type"]
+    ready = transmissions.last
+    assert_equal "ready", ready["type"]
+    assert_equal "phone", ready["kind"]
+    assert_not ready.key?("policy"), "phone ready handshake must omit policy/phone_grants"
 
+    # Authorized ID-only internal broadcast constructs and transmits the descriptive payload at the checked socket boundary.
     req = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Show the board", timeout_seconds: 30)
-    payload = req.cable_payload.stringify_keys
+    id_only = { "type" => "phone_photo_request", "request_id" => req.obfuscated_id }
+    count = transmissions.size
+    subscription.send(:relay, id_only)
+    assert_equal count + 1, transmissions.size
+    assert_equal "Secret Workshop", transmissions.last["chat_title"]
+    assert_equal "Show the board", transmissions.last["reason"]
 
     # Revoking the grant before relay drops the outgoing payload completely.
     phone.revoke_phone_action!(resident_id: agent.to_param, action: "photo", chat_id: chat.to_param, actor: owner)
     count = transmissions.size
-    subscription.send(:relay, payload)
+    subscription.send(:relay, id_only)
     assert_equal count, transmissions.size, "revoked photo request must not leave Rails on relay"
 
-    # Re-grant and verify expiry also blocks relay and reconnect delivery.
+    # Re-grant and verify socket epoch takeover blocks relay on the superseded subscription.
     phone.grant_phone_action!(agent: agent, action: "photo", chat: chat, actor: owner)
+    req_takeover = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Superseded socket", timeout_seconds: 30)
+    id_takeover = { "type" => "phone_photo_request", "request_id" => req_takeover.obfuscated_id }
+    phone.update!(connection_epoch: SecureRandom.uuid)
+    count = transmissions.size
+    subscription.send(:relay, id_takeover)
+    assert_equal count, transmissions.size, "superseded socket must not transmit queued photo request"
+    req_takeover.update!(state: "cancelled", completed_at: Time.current)
+
+    # Reconnect cleanly and verify expiry blocks relay and reconnect delivery.
+    unsubscribe
+    subscribe
     req2 = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Late photo", timeout_seconds: 30)
-    payload2 = req2.cable_payload.stringify_keys
+    id_only2 = { "type" => "phone_photo_request", "request_id" => req2.obfuscated_id }
     travel 31.seconds do
       count = transmissions.size
-      subscription.send(:relay, payload2)
+      subscription.send(:relay, id_only2)
       assert_equal count, transmissions.size, "expired photo request must not leave Rails on relay"
 
+      before_reconnect = transmissions.size
       unsubscribe
       subscribe
-      assert_equal [ "ready" ], transmissions.last(1).map { |t| t["type"] }
+      reconnect_frames = transmissions[before_reconnect..]
+      assert_equal [ "ready" ], reconnect_frames.map { |t| t["type"] }
     end
     req2.update!(state: "expired", completed_at: Time.current)
 
-    # Re-grant and verify losing chat visibility blocks both relay and reconnect delivery.
+    # Losing chat visibility blocks relay AND every frame on reconnect (including ready) leaks no chat/resident IDs.
     req3 = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Private now", timeout_seconds: 60)
-    payload3 = req3.cable_payload.stringify_keys
+    id_only3 = { "type" => "phone_photo_request", "request_id" => req3.obfuscated_id }
     chat.update!(private: true)
     count = transmissions.size
-    subscription.send(:relay, payload3)
+    subscription.send(:relay, id_only3)
     assert_equal count, transmissions.size, "request for a chat the owner can no longer see must not leave Rails"
 
+    before_reconnect = transmissions.size
     unsubscribe
     subscribe
-    assert_equal [ "ready" ], transmissions.last(1).map { |t| t["type"] }
+    reconnect_frames = transmissions[before_reconnect..]
+    assert_equal [ "ready" ], reconnect_frames.map { |t| t["type"] }
+    serialized = reconnect_frames.to_json
+    assert_not_includes serialized, "phone_grants"
+    assert_not_includes serialized, "policy"
+    assert_not_includes serialized, chat.to_param
+    assert_not_includes serialized, agent.to_param
+    assert_not_includes serialized, "Secret Workshop"
   end
 
 end

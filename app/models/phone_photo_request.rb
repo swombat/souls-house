@@ -71,9 +71,9 @@ class PhonePhotoRequest < ApplicationRecord
       AuditLog.create!(account: device.account, auditable: request, action: "companion.phone.photo_requested",
         data: { request_id: request.obfuscated_id, device_id: device.obfuscated_id, agent_id: agent.to_param,
           chat_id: chat.to_param, grant_revision: request.grant_revision })
-      payload = request.cable_payload
+      request_id = request.obfuscated_id
       ActiveRecord.after_all_transactions_commit do
-        CompanionChannel.broadcast_to(device, payload)
+        CompanionChannel.broadcast_to(device, { type: "phone_photo_request", request_id: request_id })
       end
       request
     end
