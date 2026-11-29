@@ -37,6 +37,17 @@ class HouseSampleJobsTest < ActiveSupport::TestCase
     assert_includes [ true, false ], pricing["s3_price_assumed"]
   end
 
+  # One that moved to its own VM keeps its last host reading (#1135, Reed).
+  test "storage sample leaves a VM resident's old host reading out of the host's history" do
+    agent = agents(:research_assistant)
+    agent.update_columns(runtime: Agent::HOSTED_RUNTIMES.first, storage_usage: { "status" => "measured", "bytes" => 2048 })
+    AgentPlacement.create!(agent:, backend: "hetzner_cloud", state: "ready", provider_server_id: 4242)
+    restic = Object.new
+    restic.define_singleton_method(:enabled?) { false }
+    HouseSampling::ResticStorage.stub(:new, restic) { HouseStorageSampleJob.perform_now }
+    assert_not HouseSample.of_kind("resident_disk").exists?(agent:)
+  end
+
   test "an S3 region without a verified price is recorded as an assumption" do
     restic = Object.new
     restic.define_singleton_method(:enabled?) { false }

@@ -23,8 +23,11 @@ class HouseStorageSampleJob < ApplicationJob
 
   # Reuses the daily (04:15) CollectAgentStorageUsageJob measurement (du of each
   # resident's volumes); this only keeps a daily history of it.
+  # A resident on its own VM is left out: its storage_usage is never walked
+  # here, and one that moved there keeps its last host reading, which would
+  # otherwise be resampled into the host's history every day (#1135, Reed).
   def sample_resident_disk(now)
-    Agent.hosted.find_each do |agent|
+    Agent.hosted.where.not(id: AgentPlacement.where(backend: "hetzner_cloud").select(:agent_id)).find_each do |agent|
       usage = agent.storage_usage || {}
       next unless usage["status"].in?(%w[measured partial]) && usage["bytes"]
       HouseSample.create!(kind: "resident_disk", agent:, sampled_at: now,
