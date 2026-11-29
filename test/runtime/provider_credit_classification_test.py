@@ -96,6 +96,23 @@ class ProviderCreditClassificationTest(unittest.TestCase):
     def test_successful_run_is_never_classified(self):
         self.assertIsNone(shim.classify_provider_error({"status": "ok", "stderr": ANTHROPIC_CREDIT}, "anthropic"))
 
+    def test_oauth_and_non_byo_runs_do_not_emit_provider_credit_exhausted(self):
+        failure = shim.runtime_failure([], OPENAI_QUOTA)
+        self.assertEqual(
+            shim.classify_provider_error(
+                failed(stderr=OPENAI_QUOTA, runtime_failure=failure), "openai", auth_mode="oauth_account"
+            ),
+            "subscription_limit",
+        )
+        self.assertNotEqual(
+            shim.classify_provider_error(failed(stderr=OPENROUTER_402), "house", auth_mode="api_key"),
+            "provider_credit_exhausted",
+        )
+        self.assertNotEqual(
+            shim.classify_provider_error(failed(stderr=ANTHROPIC_CREDIT), "kimi", auth_mode="api_key"),
+            "provider_credit_exhausted",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

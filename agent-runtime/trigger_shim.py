@@ -577,6 +577,7 @@ def legacy_trigger(
         resumed=False,
         fresh_fallback=False,
         roll=None,
+        auth_mode=auth_mode,
     )
 
 
@@ -733,6 +734,7 @@ def persistent_trigger(
                     resumed=True,
                     fresh_fallback=False,
                     roll=None,
+                    auth_mode=auth_mode,
                 )
 
             log.warning(
@@ -837,6 +839,7 @@ def persistent_trigger(
             fresh_fallback=(roll == "resume-failed"),
             roll=roll,
             prior_attempt=prior_attempt,
+            auth_mode=auth_mode,
         )
     finally:
         if lock_acquired_here:
@@ -1537,6 +1540,7 @@ def instrumented_response(
     fresh_fallback,
     roll,
     prior_attempt=None,
+    auth_mode="api_key",
 ):
     # Prefer the agent's own message texts as diagnostics; fall back to raw
     # JSONL tail so failures stay debuggable.
@@ -1599,7 +1603,7 @@ def instrumented_response(
                 f"trigger failed session_id={session_id} rc={result.returncode} "
                 f"runtime_failure={failure['code']}: {failure['message']}"
             )
-    error_kind = classify_provider_error(response, runtime.get("provider"))
+    error_kind = classify_provider_error(response, runtime.get("provider"), auth_mode=auth_mode)
     if error_kind:
         response["error_kind"] = error_kind
         if error_kind == "subscription_limit":
@@ -3182,7 +3186,7 @@ _CLAUDE_SIGN_IN_FAILURE = re.compile(
 )
 
 
-def classify_provider_error(response, provider):
+def classify_provider_error(response, provider, auth_mode="api_key"):
     if response.get("status") != "error":
         return None
     diagnostic = "\n".join(
@@ -3222,8 +3226,9 @@ def classify_provider_error(response, provider):
     # Out-of-credit / billing refusals from BYO provider API keys (#736), read
     # only from the runtime's own failure and stderr, never stdout. Checked
     # before the generic 429 / quota branch so OpenAI's 429 insufficient_quota
-    # is not filed under subscription_limit.
-    if classify_provider_credit(response):
+    # is not filed under subscription_limit, and gated to BYO API-key runs so
+    # OAuth subscription runs keep subscription_limit + cached usage.
+    if auth_mode == "api_key" and provider not in ("house", "kimi") and classify_provider_credit(response):
         return "provider_credit_exhausted"
     if re.search(
         r"rate.?limit|quota (?:is )?(?:exhausted|reached)|usage limit|too many requests|\b429\b",
