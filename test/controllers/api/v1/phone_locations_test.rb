@@ -215,9 +215,11 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
   end
 
   test "phone_location_stopped broadcast carries the stopped share_id" do
-    put api_v1_companion_phone_location_path,
-      params: { mode: "live", action_type: "start", duration: "1h" },
-      headers: bearer(@raw_cred), as: :json
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "1h" },
+      headers: bearer(@credential), as: :json
     assert_response :ok
     share_id = response.parsed_body.fetch("share_id")
 
@@ -225,9 +227,9 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     orig = CompanionChannel.method(:broadcast_to)
     CompanionChannel.define_singleton_method(:broadcast_to) { |dev, payload| broadcasts << [ dev, payload ] }
     begin
-      delete api_v1_companion_phone_location_path,
+      delete "/api/v1/companion/phone/location",
         params: { share_id: share_id },
-        headers: bearer(@raw_cred), as: :json
+        headers: bearer(@credential), as: :json
       assert_response :ok
     ensure
       CompanionChannel.define_singleton_method(:broadcast_to, orig)
@@ -239,6 +241,8 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
   end
 
   test "exact coordinates and capture time never appear in request or SQL bind logs" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+
     lat = 41.387412
     lng = 2.168634
     acc = 17.25
@@ -250,24 +254,37 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     prev_rails = Rails.logger
     prev_ar = ActiveRecord::Base.logger
     prev_ac = ActionController::Base.logger
+    prev_api = ActionController::API.logger
     Rails.logger = logger
     ActiveRecord::Base.logger = logger
     ActionController::Base.logger = logger
+    ActionController::API.logger = logger
 
     begin
-      put api_v1_companion_phone_location_path,
+      post "/api/v1/companion/phone/location",
         params: { mode: "once", latitude: lat, longitude: lng, accuracy_meters: acc, captured_at: captured },
-        headers: bearer(@raw_cred), as: :json
+        headers: bearer(@credential), as: :json
       assert_response :ok
     ensure
       Rails.logger = prev_rails
       ActiveRecord::Base.logger = prev_ar
       ActionController::Base.logger = prev_ac
+      ActionController::API.logger = prev_api
     end
 
     logged = log.string
-    assert_includes logged, "phone_location_shares"
-    assert_includes logged, "[FILTERED]"
+    params_line = logged.lines.find { |line| line.include?("Parameters:") && line.include?("latitude") }
+    assert params_line, "expected request Parameters log line"
+    %w[latitude longitude accuracy_meters captured_at].each do |field|
+      assert_match(/"#{field}"\s*=>\s*"\[FILTERED\]"/, params_line)
+    end
+
+    sql_line = logged.lines.find { |line| line.include?('INSERT INTO "phone_location_shares"') }
+    assert sql_line, "expected phone_location_shares INSERT SQL log line"
+    %w[latitude longitude accuracy_meters captured_at].each do |field|
+      assert_match(/\["#{field}",\s*"\[FILTERED\]"\]/, sql_line)
+    end
+
     assert_not_includes logged, lat.to_s
     assert_not_includes logged, lng.to_s
     assert_not_includes logged, acc.to_s
