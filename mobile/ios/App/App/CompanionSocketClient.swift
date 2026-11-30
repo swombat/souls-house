@@ -143,6 +143,7 @@ final class CompanionSocketClient {
 
                 // Persist rotated credential immediately before opening WebSocket.
                 self.store.updateDeviceCredential(rotated)
+                self.flushPendingStop()
                 self.openWebSocket(origin: origin, ticket: ticket)
             }.resume()
         }
@@ -314,6 +315,23 @@ final class CompanionSocketClient {
 
     func stopLocation(shareId: String, completion: @escaping (LocationShareResult) -> Void) {
         executeLocationRequest(method: "DELETE", payload: ["share_id": shareId], completion: completion)
+    }
+
+    func recordPendingStop(_ shareId: String) {
+        store.setPendingStopShareId(shareId)
+    }
+
+    func clearPendingStop(_ shareId: String?) {
+        store.clearPendingStopShareId(shareId)
+    }
+
+    func flushPendingStop() {
+        guard let pending = store.pendingStopShareId, !pending.isEmpty else { return }
+        stopLocation(shareId: pending) { [weak self] result in
+            if HouseLocationPolicy.shouldClearPendingStop(ok: result.ok, statusCode: result.statusCode) {
+                self?.store.clearPendingStopShareId(pending)
+            }
+        }
     }
 
     private func executeLocationRequest(method: String, payload: [String: Any],

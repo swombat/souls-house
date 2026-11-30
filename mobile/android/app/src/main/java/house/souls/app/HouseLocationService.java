@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,9 +24,11 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 import java.util.Date;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,8 +43,9 @@ import java.util.concurrent.Executors;
  */
 public final class HouseLocationService extends Service implements LocationListener {
     private static final String TAG = "HouseLocationService";
-    private static final String CHANNEL_ID = "house_location_live";
+    static final String CHANNEL_ID = "house_location_live";
     private static final int NOTIFICATION_ID = 4102;
+    private static final int PENDING_STOP_NOTIFICATION_ID = 4103;
 
     static final String ACTION_START = "house.souls.app.action.START_LIVE_LOCATION";
     static final String ACTION_STOP = "house.souls.app.action.STOP_LIVE_LOCATION";
@@ -49,23 +53,83 @@ public final class HouseLocationService extends Service implements LocationListe
     static final String EXTRA_SHARE_ID = "share_id";
     static final String EXTRA_EXPIRES_AT_MS = "expires_at_ms";
 
+    interface StartCallback {
+        void onStarted();
+        void onFailed(String reason);
+    }
+
+    private static final ConcurrentHashMap<String, StartCallback> pendingStartAcks = new ConcurrentHashMap<>();
     private static volatile String activeShareId = null;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LocationManager locationManager;
+    private HousePhoneStore store;
     private CompanionSocketClient client;
     private long expiresAtEpochMs = 0L;
     private long lastUploadEpochMs = 0L;
     private Runnable expiryRunnable;
 
-    static void startLive(Context context, String shareId, long expiresAtEpochMs) {
-        if (context == null || shareId == null || shareId.isEmpty()) return;
+    static void ensureChannel(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Live location sharing",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription("Shown while you are actively sharing live location.");
+            channel.setShowBadge(false);
+            nm.createNotificationChannel(channel);
+        }
+    }
+
+    static boolean canShowLiveNotification(Context context) {
+        if (context == null) return false;
+        ensureChannel(context);
+        boolean runtimeGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean appEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled();
+        boolean channelEnabled = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            NotificationChannel ch = nm != null ? nm.getNotificationChannel(CHANNEL_ID) : null;
+            channelEnabled = ch != null && ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
+        }
+        return HouseLocationPolicy.canShowLiveNotification(runtimeGranted, appEnabled, channelEnabled);
+    }
+
+    static void startLive(Context context, String shareId, long expiresAtEpochMs, StartCallback callback) {
+        if (context == null || shareId == null || shareId.isEmpty()) {
+            if (callback != null) callback.onFailed("Missing share identifier");
+            return;
+        }
+        if (callback != null) {
+            pendingStartAcks.put(shareId, callback);
+        }
         Intent intent = new Intent(context.getApplicationContext(), HouseLocationService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_SHARE_ID, shareId);
         intent.putExtra(EXTRA_EXPIRES_AT_MS, expiresAtEpochMs);
-        ContextCompat.startForegroundService(context.getApplicationContext(), intent);
+        try {
+            ContextCompat.startForegroundService(context.getApplicationContext(), intent);
+        } catch (Exception e) {
+            Log.w(TAG, "Foreground service start refused by OS", e);
+            notifyStartFailed(shareId, "Keep the app open while starting live location.");
+        }
+    }
+
+    private static void notifyStartSucceeded(String shareId) {
+        StartCallback cb = pendingStartAcks.remove(shareId);
+        if (cb != null) cb.onStarted();
+    }
+
+    private static void notifyStartFailed(String shareId, String reason) {
+        if (shareId == null) return;
+        StartCallback cb = pendingStartAcks.remove(shareId);
+        if (cb != null) cb.onFailed(reason);
     }
 
     static void stopIfMatches(Context context, String shareId) {
@@ -94,7 +158,7 @@ public final class HouseLocationService extends Service implements LocationListe
         super.onCreate();
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         try {
-            HousePhoneStore store = new HousePhoneStore(getApplicationContext());
+            store = new HousePhoneStore(getApplicationContext());
             client = new CompanionSocketClient(store, new CompanionSocketClient.Listener() {
                 @Override public void onConnectionStateChanged(boolean connected) {}
                 @Override public void onPhotoRequest(CompanionSocketClient.PhotoRequestPrompt prompt) {}
@@ -105,7 +169,7 @@ public final class HouseLocationService extends Service implements LocationListe
         } catch (Exception e) {
             Log.w(TAG, "Could not initialize HousePhoneStore in location service", e);
         }
-        ensureNotificationChannel();
+        ensureChannel(this);
     }
 
     @Override
@@ -120,14 +184,25 @@ public final class HouseLocationService extends Service implements LocationListe
         }
         if (ACTION_STOP_FROM_NOTIFICATION.equals(action)) {
             String targetId = intent.getStringExtra(EXTRA_SHARE_ID);
-            if (targetId == null || targetId.isEmpty()) {
-                targetId = activeShareId;
+            if (!HouseLocationPolicy.shouldStopForEvent(activeShareId, targetId)) {
+                return START_NOT_STICKY;
             }
             final String stopId = targetId;
-            if (client != null && stopId != null && !stopId.isEmpty()) {
-                io.execute(() -> client.stopLocation(stopId));
-            }
             haltAndStopSelf();
+            if (client != null && stopId != null && !stopId.isEmpty()) {
+                final Context appCtx = getApplicationContext();
+                final HousePhoneStore localStore = store;
+                final CompanionSocketClient localClient = client;
+                Executors.newSingleThreadExecutor().execute(() -> {
+                    CompanionSocketClient.LocationResult res = localClient.stopLocation(stopId);
+                    if (HouseLocationPolicy.shouldClearPendingStop(res.ok, res.statusCode)) {
+                        if (localStore != null) localStore.clearPendingStopShareId(stopId);
+                    } else {
+                        if (localStore != null) localStore.setPendingStopShareId(stopId);
+                        showOfflineStopPendingNotification(appCtx);
+                    }
+                });
+            }
             return START_NOT_STICKY;
         }
         if (!ACTION_START.equals(action)) {
@@ -137,11 +212,23 @@ public final class HouseLocationService extends Service implements LocationListe
 
         String shareId = intent.getStringExtra(EXTRA_SHARE_ID);
         long expiresMs = intent.getLongExtra(EXTRA_EXPIRES_AT_MS, 0L);
-        if (shareId == null || shareId.isEmpty() || !hasLocationPermission() || locationManager == null || client == null) {
+        if (shareId == null || shareId.isEmpty() || locationManager == null || client == null) {
+            notifyStartFailed(shareId, "Location service is unavailable on this phone.");
+            haltAndStopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!hasLocationPermission()) {
+            notifyStartFailed(shareId, "Location permission is required to share live location.");
+            haltAndStopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!canShowLiveNotification(this)) {
+            notifyStartFailed(shareId, "Enable notifications so the persistent live location indicator and Stop button can be shown.");
             haltAndStopSelf();
             return START_NOT_STICKY;
         }
         if (HouseLocationPolicy.isExpiredAt(expiresMs, System.currentTimeMillis())) {
+            notifyStartFailed(shareId, "Live location share already expired.");
             haltAndStopSelf();
             return START_NOT_STICKY;
         }
@@ -158,12 +245,19 @@ public final class HouseLocationService extends Service implements LocationListe
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType);
         } catch (Exception e) {
             Log.w(TAG, "Unable to enter foreground for live location", e);
+            notifyStartFailed(shareId, "Could not start the foreground live location notification.");
+            haltAndStopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (!beginLocationUpdates()) {
+            notifyStartFailed(shareId, "Turn on Location in Android settings to share live location.");
             haltAndStopSelf();
             return START_NOT_STICKY;
         }
 
         scheduleExpiryTimer(shareId, expiresMs);
-        beginLocationUpdates();
+        notifyStartSucceeded(shareId);
         return START_NOT_STICKY;
     }
 
@@ -233,9 +327,9 @@ public final class HouseLocationService extends Service implements LocationListe
             || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void beginLocationUpdates() {
+    private boolean beginLocationUpdates() {
         stopLocationUpdates();
-        if (locationManager == null || !hasLocationPermission()) return;
+        if (locationManager == null || !hasLocationPermission()) return false;
 
         boolean registered = false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -272,6 +366,7 @@ public final class HouseLocationService extends Service implements LocationListe
         if (!registered) {
             Log.w(TAG, "No location provider available for live updates");
         }
+        return registered;
     }
 
     private void stopLocationUpdates() {
@@ -309,22 +404,6 @@ public final class HouseLocationService extends Service implements LocationListe
         stopSelf();
     }
 
-    private void ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-                NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID,
-                    "Live location sharing",
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                channel.setDescription("Shown while you are actively sharing live location.");
-                channel.setShowBadge(false);
-                nm.createNotificationChannel(channel);
-            }
-        }
-    }
-
     private Notification buildNotification(String shareId, long expiresMs) {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -334,9 +413,10 @@ public final class HouseLocationService extends Service implements LocationListe
 
         Intent stopIntent = new Intent(this, HouseLocationService.class);
         stopIntent.setAction(ACTION_STOP_FROM_NOTIFICATION);
+        stopIntent.setData(Uri.parse("house-location-stop://share/" + Uri.encode(shareId)));
         stopIntent.putExtra(EXTRA_SHARE_ID, shareId);
         PendingIntent stopPending = PendingIntent.getService(
-            this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            this, shareId.hashCode(), stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         String text = expiresMs > 0L
@@ -354,5 +434,20 @@ public final class HouseLocationService extends Service implements LocationListe
             .setContentIntent(openPending)
             .addAction(0, "Stop sharing", stopPending)
             .build();
+    }
+
+    private static void showOfflineStopPendingNotification(Context context) {
+        if (context == null || !canShowLiveNotification(context)) return;
+        Notification notice = new NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Live location stopped on this phone")
+            .setContentText("Offline — the last fix on the server will clear when back online.")
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build();
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(PENDING_STOP_NOTIFICATION_ID, notice);
+        }
     }
 }

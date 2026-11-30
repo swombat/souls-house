@@ -14,7 +14,7 @@ module Api
           now = Time.current
           share = @device.phone_location_share
           if share&.expired?(at: now)
-            @device.with_lock { PhoneLocationShare.where(id: share.id, expires_at: ..now).delete_all }
+            @device.with_lock { PhoneLocationShare.purge_if_expired!(share.id, now) }
             share = @device.reload.phone_location_share
             share = nil if share&.expired?(at: now)
           end

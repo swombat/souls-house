@@ -62,4 +62,27 @@ public class HouseLocationPolicyTest {
         assertEquals(0L, HouseLocationPolicy.parseIsoEpochMs(null));
         assertEquals(0L, HouseLocationPolicy.parseIsoEpochMs("not-a-date"));
     }
+
+    @Test
+    public void canShowLiveNotification_requiresPermissionAppToggleAndChannel() {
+        assertTrue(HouseLocationPolicy.canShowLiveNotification(true, true, true));
+        assertFalse(HouseLocationPolicy.canShowLiveNotification(false, true, true));
+        assertFalse(HouseLocationPolicy.canShowLiveNotification(true, false, true));
+        assertFalse(HouseLocationPolicy.canShowLiveNotification(true, true, false));
+    }
+
+    @Test
+    public void shouldAcceptStartCompletion_rejectsStaleGenerationAfterStopOrSignOut() {
+        assertTrue(HouseLocationPolicy.shouldAcceptStartCompletion(3L, 3L));
+        assertFalse(HouseLocationPolicy.shouldAcceptStartCompletion(3L, 4L));
+    }
+
+    @Test
+    public void shouldClearPendingStop_clearsOnSuccessOrAlreadyGoneAndKeepsOnOfflineError() {
+        assertTrue(HouseLocationPolicy.shouldClearPendingStop(true, 200));
+        assertTrue(HouseLocationPolicy.shouldClearPendingStop(false, 409));
+        assertTrue(HouseLocationPolicy.shouldClearPendingStop(false, 404));
+        assertFalse(HouseLocationPolicy.shouldClearPendingStop(false, 0));
+        assertFalse(HouseLocationPolicy.shouldClearPendingStop(false, 503));
+    }
 }

@@ -440,8 +440,8 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
 
         case "stopLiveLocation":
             let shareId = params["shareId"] as? String
-            locationManager.stop(shareId: shareId) {
-                replyHandler(["stopped": true], nil)
+            locationManager.stop(shareId: shareId) { serverCleared in
+                replyHandler(["stopped": true, "serverCleared": serverCleared], nil)
             }
 
         default:

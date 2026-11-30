@@ -18,6 +18,7 @@ class PhoneLocationShare < ApplicationRecord
     "until_stopped" => nil
   }.freeze
   STALE_AFTER = 10.minutes
+  UNATTENDED_LEASE_TTL = 30.minutes
   MAX_FUTURE_SKEW = 5.minutes
 
   self.filter_attributes += %i[latitude longitude accuracy_meters captured_at]
@@ -41,12 +42,25 @@ class PhoneLocationShare < ApplicationRecord
   validates :share_token, presence: true
   validates :started_at, presence: true
 
+  def self.expired_scope(now = Time.current)
+    where(expires_at: ..now).or(
+      where(mode: "live", expires_at: nil, updated_at: ..(now - UNATTENDED_LEASE_TTL))
+    )
+  end
+
   def self.sweep!(now = Time.current)
-    where(expires_at: ..now).delete_all
+    expired_scope(now).delete_all
+  end
+
+  def self.purge_if_expired!(share_id, now = Time.current)
+    expired_scope(now).where(id: share_id).delete_all
   end
 
   def expired?(at: Time.current)
-    expires_at.present? && expires_at <= at
+    return true if expires_at.present? && expires_at <= at
+    return true if mode == "live" && expires_at.nil? && updated_at.present? && updated_at <= (at - UNATTENDED_LEASE_TTL)
+
+    false
   end
 
   def stale?(at: Time.current)
@@ -135,7 +149,7 @@ class PhoneLocationShare < ApplicationRecord
         if share&.expired?(at: now)
           # Delete the expired row and let the transaction commit before raising
           # Refused so the purge is not rolled back.
-          where(id: share.id, expires_at: ..now).delete_all
+          purge_if_expired!(share.id, now)
           refusal = Refused.new("not_sharing", :conflict)
         elsif share.nil? || share.mode != "live" || !share.matches_token?(share_id)
           refusal = Refused.new("not_sharing", :conflict)
@@ -192,7 +206,7 @@ class PhoneLocationShare < ApplicationRecord
     return { status: "unavailable", reason: "not_sharing" } unless share
 
     if share.expired?(at: now)
-      device.with_lock { where(id: share.id, expires_at: ..now).delete_all }
+      device.with_lock { purge_if_expired!(share.id, now) }
       return { status: "unavailable", reason: "expired" }
     end
 

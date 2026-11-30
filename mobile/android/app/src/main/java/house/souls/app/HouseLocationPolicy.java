@@ -10,12 +10,28 @@ import java.time.Instant;
 final class HouseLocationPolicy {
     static final long LIVE_UPDATE_MIN_INTERVAL_MS = 30_000L;
     static final long LIVE_REQUEST_INTERVAL_MS = 60_000L;
-    static final float LIVE_MIN_DISTANCE_METERS = 25.0f;
+    static final float LIVE_MIN_DISTANCE_METERS = 0.0f;
 
     private HouseLocationPolicy() {}
 
     static boolean isValidDuration(String duration) {
         return "1h".equals(duration) || "4h".equals(duration) || "until_stopped".equals(duration);
+    }
+
+    static boolean canShowLiveNotification(
+        boolean runtimePermissionGranted,
+        boolean appNotificationsEnabled,
+        boolean channelEnabled
+    ) {
+        return runtimePermissionGranted && appNotificationsEnabled && channelEnabled;
+    }
+
+    static boolean shouldAcceptStartCompletion(long startedGeneration, long currentGeneration) {
+        return startedGeneration == currentGeneration;
+    }
+
+    static boolean shouldClearPendingStop(boolean ok, int statusCode) {
+        return ok || statusCode == 404 || statusCode == 409;
     }
 
     /**

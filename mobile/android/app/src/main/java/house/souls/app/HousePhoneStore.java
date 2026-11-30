@@ -19,6 +19,7 @@ final class HousePhoneStore {
     private static final String KEY_DEVICE_CREDENTIAL = "device_credential";
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_SERVER_ORIGIN = "server_origin";
+    private static final String KEY_PENDING_STOP_SHARE_ID = "pending_stop_share_id";
 
     private final SharedPreferences prefs;
 
@@ -92,6 +93,23 @@ final class HousePhoneStore {
         prefs.edit()
             .remove(KEY_DEVICE_ID)
             .remove(KEY_DEVICE_CREDENTIAL)
+            .remove(KEY_PENDING_STOP_SHARE_ID)
             .apply();
+    }
+
+    synchronized String getPendingStopShareId() {
+        return prefs.getString(KEY_PENDING_STOP_SHARE_ID, null);
+    }
+
+    synchronized void setPendingStopShareId(String shareId) {
+        if (shareId == null || shareId.isEmpty()) return;
+        prefs.edit().putString(KEY_PENDING_STOP_SHARE_ID, shareId).apply();
+    }
+
+    synchronized void clearPendingStopShareId(String shareId) {
+        String current = prefs.getString(KEY_PENDING_STOP_SHARE_ID, null);
+        if (current != null && (shareId == null || shareId.isEmpty() || current.equals(shareId))) {
+            prefs.edit().remove(KEY_PENDING_STOP_SHARE_ID).apply();
+        }
     }
 }

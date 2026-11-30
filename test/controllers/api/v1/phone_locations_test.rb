@@ -160,6 +160,33 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "until_stopped live share is bounded by an unattended lease and purged if the phone goes offline" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "until_stopped", latitude: 41.38, longitude: 2.17 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+    share_id = response.parsed_body.fetch("share_id")
+
+    # A fix after 20 minutes renews the 30-minute unattended lease.
+    travel 20.minutes do
+      post "/api/v1/companion/phone/location",
+        params: { mode: "live", share_id: share_id, latitude: 41.39, longitude: 2.18 },
+        headers: bearer(@credential), as: :json
+      assert_response :ok
+    end
+
+    # Going offline for >30 minutes after the last fix expires and purges the share.
+    travel 55.minutes do
+      get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
+      assert_response :success
+      assert_equal "unavailable", response.parsed_body["status"]
+      assert_equal "expired", response.parsed_body["reason"]
+      assert_nil PhoneLocationShare.find_by(companion_device: @device)
+    end
+  end
+
   test "revoking the last location resident or pausing the phone clears any active share" do
     @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
     post "/api/v1/companion/phone/location",

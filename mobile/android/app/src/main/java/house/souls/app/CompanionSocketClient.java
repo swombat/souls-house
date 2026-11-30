@@ -194,6 +194,8 @@ final class CompanionSocketClient {
                 store.updateDeviceCredential(rotated);
             }
 
+            flushPendingStop();
+
             String wsUrl = origin.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://") + "/cable";
             Request wsReq = new Request.Builder()
                 .url(wsUrl)
@@ -440,6 +442,15 @@ final class CompanionSocketClient {
         } catch (Exception e) {
             Log.w(TAG, "Location API call failed");
             return new LocationResult(false, 0, "network_error", "", "");
+        }
+    }
+
+    void flushPendingStop() {
+        String pending = store.getPendingStopShareId();
+        if (pending == null || pending.isEmpty()) return;
+        LocationResult res = stopLocation(pending);
+        if (HouseLocationPolicy.shouldClearPendingStop(res.ok, res.statusCode)) {
+            store.clearPendingStopShareId(pending);
         }
     }
 
