@@ -21,7 +21,12 @@ Override defaults via environment variables before running `npm run sync`:
 
 GitHub Actions (`.github/workflows/mobile-android.yml`) builds a debug APK on every change to `mobile/` and uploads it as the `android-debug-apk` workflow artifact.
 
-To let `master` CI debug APKs update in place on test phones without uninstalling (which otherwise wipes the app's installation secret and enrols a duplicate phone card), set the repository Actions secret `ANDROID_DEBUG_KEYSTORE_BASE64` to a base64-encoded standard Android debug keystore (`storepass`/`keypass` `android`, alias `androiddebugkey`). The workflow only reads this secret on `master` builds (never on `pull_request` runs). Note that transitioning from an older ephemerally signed APK still requires one last uninstall; every `master` build after that updates in place:
+To let `master` CI debug APKs update in place on test phones without uninstalling (which otherwise wipes the app's installation secret and enrols a duplicate phone card):
+
+1. In GitHub repository settings → **Environments**, create an environment named `android-debug-signing` and restrict **Deployment branches and tags** to **Protected branches only** (or selected branch `master`).
+2. Add `ANDROID_DEBUG_KEYSTORE_BASE64` as an **environment secret** on `android-debug-signing` (**not** a repository secret, so PR workflows can never read it even if a PR edits workflow YAML), containing a base64-encoded standard Android debug keystore (`storepass`/`keypass` `android`, alias `androiddebugkey`).
+
+Note that transitioning from an older ephemerally signed APK still requires one last uninstall; every `master` build after that updates in place:
 
 ```bash
 keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
