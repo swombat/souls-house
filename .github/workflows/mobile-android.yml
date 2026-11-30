@@ -87,23 +87,23 @@ jobs:
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
-            chmod 600 "$HOME/.android/debug.keystore"
-            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
-          else
-            echo "ANDROID_DEBUG_KEYSTORE_BASE64 not set in android-debug-signing environment; using ephemeral debug keystore."
+          if [ -z "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_DEBUG_KEYSTORE_BASE64 is not set in the android-debug-signing environment. Refusing to publish an ephemerally signed master APK."
+            exit 1
           fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
 
       - name: Build Android debug APK
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
-      - name: Upload debug APK artifact
+      - name: Upload signed debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: android-debug-apk
+          name: android-debug-apk-signed
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
