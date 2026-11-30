@@ -54,7 +54,7 @@
   function friendlyError(err) {
     const msg = err?.message || String(err || '');
     if (/unknown method/i.test(msg)) {
-      return 'Update the souls.house phone app to share location from this phone.';
+      return 'Update the phone app to share location from this phone.';
     }
     return msg || 'Could not update location sharing.';
   }
@@ -220,7 +220,7 @@
       </div>
     {:else if !isActive}
       <p class="text-xs text-muted-foreground" data-testid="phone-location-open-on-phone">
-        Open souls.house on this phone to share your location now or start live location.
+        Open the app on this phone to share your location now or start live location.
       </p>
     {/if}
   {/if}
