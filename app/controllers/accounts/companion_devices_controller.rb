@@ -249,10 +249,13 @@ class Accounts::CompanionDevicesController < ApplicationController
     agent_ids = raw_grants.filter_map { |g| Agent.decode_id(g["resident_id"].to_s) rescue nil }.uniq
     agents_by_param = @account.agents.where(id: agent_ids).index_by(&:to_param)
     grants = raw_grants.map do |g|
+      agent = agents_by_param[g["resident_id"]]
       {
         resident_id: g["resident_id"],
-        resident_name: agents_by_param[g["resident_id"]]&.name || "Resident no longer here",
-        action: g["action"]
+        resident_name: agent&.name || "Resident no longer here",
+        action: g["action"],
+        # Not on the owner's checklist; shown apart with its own Turn off.
+        dormant: !agent&.active?
       }
     end
     {

@@ -8,6 +8,7 @@
   import { DeviceMobile } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import { dormantFrom, isDirty, savePayload, tickedFrom } from '$lib/phoneGrants.js';
 
   let { device, state: deviceState, thisPhone = false, manages = false, busy = false, onsend, onremove } = $props();
 
@@ -21,12 +22,13 @@
   let actions = $derived(phone.actions ?? ['photo']);
 
   const grantedFor = (action) => grants.filter((g) => g.action === action);
+  const dormantFor = (action) => dormantFrom(grants, action);
 
   // The owner's ticks per action, redrawn from the server whenever its
   // grants change (a save here or elsewhere).
   let picked = $state({});
   $effect(() => {
-    picked = Object.fromEntries(actions.map((a) => [a, grantedFor(a).map((g) => g.resident_id)]));
+    picked = Object.fromEntries(actions.map((a) => [a, tickedFrom(grants, choices, a)]));
   });
 
   const isPicked = (action, id) => (picked[action] ?? []).includes(id);
@@ -38,20 +40,14 @@
   function selectAll(action) {
     picked = { ...picked, [action]: allPicked(action) ? [] : choices.map((r) => r.id) };
   }
-  function dirty(action) {
-    const before = grantedFor(action)
-      .map((g) => g.resident_id)
-      .sort();
-    const after = [...(picked[action] ?? [])].sort();
-    return before.join(',') !== after.join(',');
-  }
+  const dirty = (action) => isDirty(grants, choices, action, picked[action] ?? []);
 
   function save(action) {
     onsend({
       control: 'phone_grant',
       grant_action: 'set',
       action_name: action,
-      resident_ids: picked[action] ?? [],
+      resident_ids: savePayload(picked[action] ?? [], choices),
       grant_revision: phone.grant_revision,
     });
   }
@@ -115,8 +111,21 @@
     </p>
   {/if}
 
+  {#snippet dormantList(list)}
+    <ul class="mt-2 space-y-1.5" data-testid="phone-dormant-grants">
+      {#each list as grant (`${grant.resident_id}:${grant.action}`)}
+        <li
+          class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-1.5 text-sm">
+          <span class="text-muted-foreground"
+            ><strong>{grant.resident_name}</strong> isn't active now. Their permission stays until you turn it off.</span>
+          <Button size="sm" variant="ghost" disabled={busy} onclick={() => revokeGrant(grant)}>Turn off</Button>
+        </li>
+      {/each}
+    </ul>
+  {/snippet}
+
   {#each actions as action (action)}
-    {@const granted = grantedFor(action)}
+    {@const granted = grantedFor(action).filter((g) => !g.dormant)}
     <section class="border-t px-4 py-3 sm:px-5" data-testid={`phone-action-${action}`}>
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h4 class="text-sm font-medium">{actionLabel[action] ?? action}</h4>
@@ -156,9 +165,14 @@
           open. You decide each time whether to take and send one, and the photo goes to the conversation that asked. No
           resident can open your camera. Residents who join later aren't included until you tick them.
         </p>
-      {:else if granted.length > 0}
+        {#if dormantFor(action).length > 0}
+          {@render dormantList(dormantFor(action))}
+        {/if}
+      {:else if phone.owned_by_you && dormantFor(action).length > 0}
+        {@render dormantList(dormantFor(action))}
+      {:else if grantedFor(action).length > 0}
         <ul class="mt-2 space-y-1.5" data-testid="phone-grants">
-          {#each granted as grant (`${grant.resident_id}:${grant.action}`)}
+          {#each grantedFor(action) as grant (`${grant.resident_id}:${grant.action}`)}
             <li
               class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-1.5 text-sm">
               <span><strong>{grant.resident_name}</strong> can {actionVerb[action] ?? 'ask'}</span>

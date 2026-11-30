@@ -333,6 +333,26 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "That change wasn't possible", flash[:alert]
     assert_equal [ first.to_param ], grants.(phone)
 
+    # A resident granted and then deactivated: off the checklist, marked
+    # dormant, and an ordinary save of the visible list leaves their grant
+    # alone (Mira, #1222). Their own Turn off removes it.
+    third = Agent.create!(account: team, name: "Third Resident", system_prompt: "test", active: true, runtime: "external")
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param, second.to_param ], grant_revision: phone.grant_revision }
+    second.update!(active: false)
+    phone.reload
+    get account_companion_devices_path(team), headers: inertia
+    card = inertia_shared_props.fetch("devices").find { |d| d["id"] == phone.to_param }
+    assert_not_includes card.dig("phone", "grant_choices").map { |c| c["id"] }, second.to_param
+    assert_equal [ false, true ], card.dig("phone", "grants").sort_by { |g| g["resident_name"] }.map { |g| g["dormant"] }
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param, third.to_param ], grant_revision: phone.grant_revision }
+    assert_nil flash[:alert]
+    assert_equal [ first.to_param, second.to_param, third.to_param ].sort, grants.(phone)
+    patch account_companion_device_path(team, phone),
+      params: { control: "phone_grant", grant_action: "remove", action_name: "photo", resident_id: second.to_param }
+    assert_equal [ first.to_param, third.to_param ].sort, grants.(phone)
+
     # An empty list turns everyone off.
     patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
       action_name: "photo", resident_ids: [], grant_revision: phone.grant_revision }
@@ -376,7 +396,7 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
 
     get account_companion_devices_path(team), headers: inertia
     card = inertia_shared_props.fetch("devices").find { |d| d["id"] == phone.to_param }
-    assert_equal [ { "resident_id" => agent.to_param, "resident_name" => "Granted Resident", "action" => "photo" } ],
+    assert_equal [ { "resident_id" => agent.to_param, "resident_name" => "Granted Resident", "action" => "photo", "dormant" => false } ],
       card.dig("phone", "grants")
     choice_ids = card.dig("phone", "grant_choices").map { |c| c["id"] }
     assert_includes choice_ids, other.to_param

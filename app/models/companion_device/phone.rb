@@ -126,8 +126,14 @@ module CompanionDevice::Phone
         raise ArgumentError, "resident unavailable"
       end
 
+      # The list covers the residents the owner can tick: active ones. A grant
+      # held by a resident who has since gone inactive isn't on the list, so a
+      # save leaves it alone; the card shows it apart with its own Turn off
+      # (Mira, #1222).
+      active_ids = Agent.where(account_id: account_id, active: true).map(&:to_param)
       current = phone_grants
-      before = current.select { |g| g["action"] == action }.map { |g| g["resident_id"] }
+      before = current.select { |g| g["action"] == action && active_ids.include?(g["resident_id"]) }
+        .map { |g| g["resident_id"] }
       wanted = agents.map(&:to_param).uniq
       added = wanted - before
       removed = before - wanted
