@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom;
 
 import android.content.Context;
 import android.os.Build;
@@ -14,6 +16,10 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.espresso.action.CoordinatesProvider;
+import androidx.test.espresso.action.GeneralSwipeAction;
+import androidx.test.espresso.action.Press;
+import androidx.test.espresso.action.Swipe;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.getcapacitor.CapConfig;
@@ -29,6 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 import org.junit.After;
@@ -132,6 +139,185 @@ public class ColdLaunchIngressInstrumentedTest {
         JSONObject subframeReply = report.optJSONObject("subframeReply");
         assertNotNull("subframeReply missing: " + raw, subframeReply);
         assertFalse("Same-origin iframe must be rejected: " + subframeReply, subframeReply.optBoolean("ok"));
+    }
+
+    @Test
+    public void pullDownAtTopReloadsPage() throws Exception {
+        AtomicInteger loadCount = new AtomicInteger(0);
+        CountDownLatch firstLoadLatch = new CountDownLatch(1);
+        CountDownLatch reloadLatch = new CountDownLatch(2);
+
+        startCustomServer((method, path, body, out) -> {
+            if ("/".equals(path)) {
+                int n = loadCount.incrementAndGet();
+                firstLoadLatch.countDown();
+                reloadLatch.countDown();
+                writeResponse(
+                    out,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    "<!doctype html><html><body style='margin:0;height:100vh'>load-" + n + "</body></html>"
+                );
+            } else {
+                writeResponse(out, "404 Not Found", "text/plain", "not found");
+            }
+        });
+
+        try (ActivityScenario<MainActivity> scenario = launchWithServer()) {
+            assertTrue("Initial page did not load", firstLoadLatch.await(20, TimeUnit.SECONDS));
+            // Wait briefly for WebView initial paint to settle before swiping
+            Thread.sleep(600);
+            performDownwardDrag();
+            assertTrue(
+                "Deliberate pull-to-refresh at scroll top should reload the page (loads=" + loadCount.get() + ")",
+                reloadLatch.await(15, TimeUnit.SECONDS)
+            );
+            assertTrue("Expected at least 2 loads after pull-to-refresh", loadCount.get() >= 2);
+        }
+    }
+
+    @Test
+    public void dragDownInsideScrolledInnerContainerScrollsWithoutReloading() throws Exception {
+        AtomicInteger loadCount = new AtomicInteger(0);
+        CountDownLatch readyLatch = new CountDownLatch(1);
+
+        String html = "<!doctype html><html><head><style>"
+            + "html,body{margin:0;height:100%;overflow:hidden;}"
+            + "#messages{height:100vh;overflow-y:auto;-webkit-overflow-scrolling:touch;}"
+            + "#spacer{height:4000px;background:linear-gradient(#eee,#ccc);}"
+            + "</style></head><body>"
+            + "<div id='messages'><div id='spacer'></div></div>"
+            + "<script>"
+            + "const el = document.getElementById('messages');"
+            + "el.scrollTop = 1500;"
+            + "el.dispatchEvent(new Event('scroll'));"
+            + "fetch('/ready',{method:'POST'});"
+            + "</script></body></html>";
+
+        startCustomServer((method, path, body, out) -> {
+            if ("/".equals(path)) {
+                loadCount.incrementAndGet();
+                writeResponse(out, "200 OK", "text/html; charset=utf-8", html);
+            } else if ("POST".equals(method) && "/ready".equals(path)) {
+                readyLatch.countDown();
+                writeResponse(out, "200 OK", "application/json", "{\"ok\":true}");
+            } else {
+                writeResponse(out, "404 Not Found", "text/plain", "not found");
+            }
+        });
+
+        try (ActivityScenario<MainActivity> scenario = launchWithServer()) {
+            assertTrue("Scrolled chat page did not load", readyLatch.await(20, TimeUnit.SECONDS));
+
+            // Wait until native side observes the scrolled inner container
+            long deadline = System.currentTimeMillis() + 5000;
+            AtomicBoolean nativeSawScroll = new AtomicBoolean(false);
+            while (System.currentTimeMillis() < deadline && !nativeSawScroll.get()) {
+                scenario.onActivity(a -> nativeSawScroll.set(a.hasScrolledInnerContainerForTesting()));
+                if (!nativeSawScroll.get()) Thread.sleep(100);
+            }
+            assertTrue("MainActivity should observe scrolled inner container before drag", nativeSawScroll.get());
+
+            performDownwardDrag();
+            Thread.sleep(1500);
+
+            assertEquals("Dragging down inside scrolled inner container must NOT reload the page", 1, loadCount.get());
+
+            CountDownLatch evalLatch = new CountDownLatch(1);
+            AtomicReference<String> scrollTopValue = new AtomicReference<>("");
+            scenario.onActivity(activity -> {
+                SwipeRefreshLayout refresh = activity.getSwipeRefreshLayoutForTesting();
+                assertNotNull(refresh);
+                assertFalse("SwipeRefreshLayout must not be refreshing", refresh.isRefreshing());
+                WebView webView = activity.findViewById(com.getcapacitor.android.R.id.webview);
+                webView.evaluateJavascript("document.getElementById('messages').scrollTop", value -> {
+                    scrollTopValue.set(value);
+                    evalLatch.countDown();
+                });
+            });
+            assertTrue("Timed out reading inner scrollTop", evalLatch.await(5, TimeUnit.SECONDS));
+            double finalScrollTop = Double.parseDouble(scrollTopValue.get());
+            assertTrue(
+                "Dragging down should scroll inner container toward older messages (expected < 1500, got " + finalScrollTop + ")",
+                finalScrollTop < 1500.0
+            );
+        }
+    }
+
+    private interface TestHttpHandler {
+        void handle(String method, String path, String body, OutputStream out) throws Exception;
+    }
+
+    private void startCustomServer(TestHttpHandler handler) throws Exception {
+        serverSocket = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+        running.set(true);
+        serverPool = Executors.newCachedThreadPool();
+        serverPool.submit(() -> {
+            while (running.get()) {
+                try {
+                    Socket client = serverSocket.accept();
+                    serverPool.submit(() -> handleCustomConnection(client, handler));
+                } catch (Exception ignored) {
+                    if (!running.get()) break;
+                }
+            }
+        });
+    }
+
+    private ActivityScenario<MainActivity> launchWithServer() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        CapConfig testConfig = new CapConfig.Builder(context)
+            .setServerUrl("http://127.0.0.1:" + serverSocket.getLocalPort())
+            .create();
+        MainActivity.setTestConfigOverride(testConfig);
+        return ActivityScenario.launch(MainActivity.class);
+    }
+
+    private static void performDownwardDrag() {
+        CoordinatesProvider start = view -> {
+            int[] loc = new int[2];
+            view.getLocationOnScreen(loc);
+            return new float[] { loc[0] + view.getWidth() * 0.5f, loc[1] + view.getHeight() * 0.25f };
+        };
+        CoordinatesProvider end = view -> {
+            int[] loc = new int[2];
+            view.getLocationOnScreen(loc);
+            return new float[] { loc[0] + view.getWidth() * 0.5f, loc[1] + view.getHeight() * 0.80f };
+        };
+        onView(isAssignableFrom(SwipeRefreshLayout.class))
+            .perform(new GeneralSwipeAction(Swipe.SLOW, start, end, Press.FINGER));
+    }
+
+    private void handleCustomConnection(Socket socket, TestHttpHandler handler) {
+        try (Socket s = socket) {
+            s.setSoTimeout(5000);
+            BufferedReader reader = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+            String requestLine = reader.readLine();
+            if (requestLine == null) return;
+            String[] parts = requestLine.split(" ");
+            String method = parts.length > 0 ? parts[0] : "GET";
+            String path = parts.length > 1 ? parts[1] : "/";
+            int contentLength = 0;
+            String line;
+            while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                if (line.toLowerCase().startsWith("content-length:")) {
+                    contentLength = Integer.parseInt(line.substring("content-length:".length()).trim());
+                }
+            }
+            String body = "";
+            if (contentLength > 0) {
+                char[] buf = new char[contentLength];
+                int read = 0;
+                while (read < contentLength) {
+                    int n = reader.read(buf, read, contentLength - read);
+                    if (n < 0) break;
+                    read += n;
+                }
+                body = new String(buf, 0, read);
+            }
+            handler.handle(method, path, body, s.getOutputStream());
+        } catch (Exception ignored) {
+        }
     }
 
     private void acceptLoop(AtomicReference<String> reportBody, CountDownLatch reportLatch) {
