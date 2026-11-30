@@ -187,6 +187,31 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "timed live share expires on unattended lease if phone loses contact even after an audience edit" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+    @device.grant_phone_action!(agent: @other_agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "4h", latitude: 41.38, longitude: 2.17 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+
+    # An audience edit at +20m touches updated_at, but must not renew last_reported_at.
+    travel 20.minutes do
+      @device.revoke_phone_action!(resident_id: @other_agent.to_param, action: "location", actor: @owner)
+      assert PhoneLocationShare.exists?(companion_device: @device)
+    end
+
+    # At +35m (well before the 4h expires_at, and only 15m after the audience edit),
+    # the unattended lease has elapsed because the phone has not reported since start.
+    travel 35.minutes do
+      share = PhoneLocationShare.find_by(companion_device: @device)
+      assert share.expired?
+      assert_equal 1, PhoneLocationShare.sweep!
+      assert_nil PhoneLocationShare.find_by(companion_device: @device)
+    end
+  end
+
   test "revoking the last location resident or pausing the phone clears any active share" do
     @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
     post "/api/v1/companion/phone/location",

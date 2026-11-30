@@ -61,6 +61,11 @@ public final class HouseLocationService extends Service implements LocationListe
     private static final ConcurrentHashMap<String, StartCallback> pendingStartAcks = new ConcurrentHashMap<>();
     private static volatile String activeShareId = null;
 
+    @Nullable
+    static String getActiveShareId() {
+        return activeShareId;
+    }
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LocationManager locationManager;

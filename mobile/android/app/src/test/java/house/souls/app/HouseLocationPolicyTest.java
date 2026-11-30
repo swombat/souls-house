@@ -78,6 +78,21 @@ public class HouseLocationPolicyTest {
     }
 
     @Test
+    public void shouldInvalidateLifecycle_doesNotCancelInFlightStartForDelayedPriorShareStop() {
+        // Delayed Stop for share A while Start for share B is in flight (no active share yet).
+        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle(null, "share-A"));
+        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle("", "share-A"));
+        // Delayed Stop for share A after share B is installed locally.
+        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle("share-B", "share-A"));
+        // Matching Stop for active share A invalidates.
+        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle("share-A", "share-A"));
+        // Unconditional / unscoped Stop (sign-out, pause, revoke, empty shareId) always invalidates.
+        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle(null, null));
+        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle(null, ""));
+        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle("share-B", null));
+    }
+
+    @Test
     public void shouldClearPendingStop_clearsOnSuccessOrAlreadyGoneAndKeepsOnOfflineError() {
         assertTrue(HouseLocationPolicy.shouldClearPendingStop(true, 200));
         assertTrue(HouseLocationPolicy.shouldClearPendingStop(false, 409));

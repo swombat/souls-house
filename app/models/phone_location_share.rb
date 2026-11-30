@@ -43,8 +43,9 @@ class PhoneLocationShare < ApplicationRecord
   validates :started_at, presence: true
 
   def self.expired_scope(now = Time.current)
+    lease_cutoff = now - UNATTENDED_LEASE_TTL
     where(expires_at: ..now).or(
-      where(mode: "live", expires_at: nil, updated_at: ..(now - UNATTENDED_LEASE_TTL))
+      where(mode: "live").where("COALESCE(last_reported_at, started_at) <= ?", lease_cutoff)
     )
   end
 
@@ -58,7 +59,10 @@ class PhoneLocationShare < ApplicationRecord
 
   def expired?(at: Time.current)
     return true if expires_at.present? && expires_at <= at
-    return true if mode == "live" && expires_at.nil? && updated_at.present? && updated_at <= (at - UNATTENDED_LEASE_TTL)
+    if mode == "live"
+      lease_anchor = last_reported_at || started_at
+      return true if lease_anchor.present? && lease_anchor <= (at - UNATTENDED_LEASE_TTL)
+    end
 
     false
   end
@@ -107,6 +111,7 @@ class PhoneLocationShare < ApplicationRecord
           recipient_ids: pinned,
           started_at: now,
           expires_at: now + ONCE_TTL,
+          last_reported_at: now,
           latitude: coords[:latitude],
           longitude: coords[:longitude],
           accuracy_meters: coords[:accuracy_meters],
@@ -132,6 +137,7 @@ class PhoneLocationShare < ApplicationRecord
           recipient_ids: pinned,
           started_at: now,
           expires_at: ttl ? now + ttl : nil,
+          last_reported_at: now,
           latitude: coords&.fetch(:latitude),
           longitude: coords&.fetch(:longitude),
           accuracy_meters: coords&.fetch(:accuracy_meters),
@@ -155,6 +161,7 @@ class PhoneLocationShare < ApplicationRecord
           refusal = Refused.new("not_sharing", :conflict)
         else
           share.update!(
+            last_reported_at: now,
             latitude: coords[:latitude],
             longitude: coords[:longitude],
             accuracy_meters: coords[:accuracy_meters],

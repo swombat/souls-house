@@ -147,12 +147,16 @@ describe('phoneBridge', () => {
   });
 
   it('delegates location sharing controls to the verified native ingress', async () => {
-    const postMessage = vi.fn().mockResolvedValue({ active: true });
+    const postMessage = vi
+      .fn()
+      .mockResolvedValueOnce({ active: true })
+      .mockResolvedValueOnce({ active: true })
+      .mockResolvedValueOnce({ stopped: true, serverCleared: false });
     const win = makeIosWindow(postMessage);
 
     await sharePhoneLocationOnce(win);
     await startPhoneLiveLocation('4h', win);
-    expect(await stopPhoneLiveLocation('share-1', win)).toBe(true);
+    expect(await stopPhoneLiveLocation('share-1', win)).toEqual({ stopped: true, serverCleared: false });
 
     expect(postMessage).toHaveBeenNthCalledWith(1, { method: 'shareLocationOnce', params: {} });
     expect(postMessage).toHaveBeenNthCalledWith(2, { method: 'startLiveLocation', params: { duration: '4h' } });

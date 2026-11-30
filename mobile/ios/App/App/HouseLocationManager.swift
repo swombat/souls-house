@@ -1,33 +1,6 @@
 import CoreLocation
 import Foundation
 
-enum HouseLocationPolicy {
-    static let minUploadIntervalSeconds: TimeInterval = 30
-    static let distanceFilterMeters: CLLocationDistance = kCLDistanceFilterNone
-
-    static func isValidDuration(_ duration: String) -> Bool {
-        duration == "1h" || duration == "4h" || duration == "until_stopped"
-    }
-
-    static func shouldAcceptStartCompletion(startedGeneration: Int, currentGeneration: Int) -> Bool {
-        startedGeneration == currentGeneration
-    }
-
-    static func shouldClearPendingStop(ok: Bool, statusCode: Int) -> Bool {
-        ok || statusCode == 404 || statusCode == 409
-    }
-
-    static func shouldStop(activeShareId: String?, eventShareId: String?) -> Bool {
-        guard let active = activeShareId, !active.isEmpty else { return false }
-        guard let event = eventShareId, !event.isEmpty else { return true }
-        return active == event
-    }
-
-    static func shouldHalt(statusCode: Int) -> Bool {
-        statusCode == 401 || statusCode == 403 || statusCode == 409 || statusCode == 423
-    }
-}
-
 /// Native CLLocationManager controller for owner-initiated one-off and live
 /// location sharing on iOS. Background location updates are enabled strictly
 /// while an active live share exists and turned off immediately on Stop,
@@ -48,8 +21,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
 
     private var pendingAuth: PendingAction?
     private var pendingOnce: (generation: Int, completion: (Result<[String: Any], Error>) -> Void)?
-    private var lifecycleGeneration: Int = 0
-    private var activeShareId: String?
+    private var lifecycle = HouseLocationLifecycle()
     private var activeExpiresAt: Date?
     private var lastUploadAt: Date?
     private var expiryTimer: Timer?
@@ -68,7 +40,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
 
     func shareOnce(completion: @escaping (Result<[String: Any], Error>) -> Void) {
         DispatchQueue.main.async {
-            let gen = self.lifecycleGeneration
+            let gen = self.lifecycle.beginRequest()
             guard self.hasLocationAuthorization() else {
                 self.replacePendingAuth(.once(generation: gen, completion: completion), requestAlways: false)
                 return
@@ -83,7 +55,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
                 completion(.failure(Self.makeError("Invalid live location duration")))
                 return
             }
-            let gen = self.lifecycleGeneration
+            let gen = self.lifecycle.beginRequest()
             guard self.hasLocationAuthorization() else {
                 self.replacePendingAuth(.live(generation: gen, duration: duration, completion: completion), requestAlways: true)
                 return
@@ -94,9 +66,8 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
 
     func stop(shareId: String?, completion: @escaping (Bool) -> Void) {
         DispatchQueue.main.async {
-            self.lifecycleGeneration += 1
-            if HouseLocationPolicy.shouldStop(activeShareId: self.activeShareId, eventShareId: shareId) {
-                self.stopTrackingOnly()
+            if self.lifecycle.handleStop(shareId: shareId) {
+                self.stopHardwareAndTimerOnly()
             }
             if let shareId = shareId, !shareId.isEmpty {
                 self.client.stopLocation(shareId: shareId) { [weak self] result in
@@ -116,22 +87,21 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
 
     func stopFromRemote(shareId: String?) {
         DispatchQueue.main.async {
-            self.lifecycleGeneration += 1
-            if HouseLocationPolicy.shouldStop(activeShareId: self.activeShareId, eventShareId: shareId) {
-                self.stopTrackingOnly()
+            if self.lifecycle.handleStop(shareId: shareId) {
+                self.stopHardwareAndTimerOnly()
             }
         }
     }
 
     func stopUnconditionally() {
         DispatchQueue.main.async {
-            self.lifecycleGeneration += 1
+            self.lifecycle.stopUnconditionally()
             self.failPendingAuth("Location sharing stopped")
             if let once = self.pendingOnce {
                 self.pendingOnce = nil
                 once.completion(.failure(Self.makeError("Location sharing stopped")))
             }
-            self.stopTrackingOnly()
+            self.stopHardwareAndTimerOnly()
         }
     }
 
@@ -193,10 +163,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
                     completion(.failure(Self.makeError(Self.friendlyError(result.code))))
                     return
                 }
-                guard HouseLocationPolicy.shouldAcceptStartCompletion(
-                    startedGeneration: generation,
-                    currentGeneration: self.lifecycleGeneration
-                ) else {
+                guard self.lifecycle.acceptStart(generation: generation, shareId: result.shareId) else {
                     self.cleanupOrphanedServerShare(result.shareId)
                     completion(.failure(Self.makeError("Location sharing was stopped.")))
                     return
@@ -222,8 +189,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
     }
 
     private func startTracking(shareId: String, expiresAt: Date?) {
-        stopTrackingOnly()
-        activeShareId = shareId
+        stopHardwareAndTimerOnly()
         activeExpiresAt = expiresAt
         lastUploadAt = nil
 
@@ -235,16 +201,20 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
         if let expiresAt = expiresAt {
             let interval = max(0, expiresAt.timeIntervalSinceNow)
             expiryTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
-                guard let self = self, self.activeShareId == shareId else { return }
+                guard let self = self, self.lifecycle.activeShareId == shareId else { return }
                 self.stopTrackingOnly()
             }
         }
     }
 
     private func stopTrackingOnly() {
+        lifecycle.clearActiveTracking()
+        stopHardwareAndTimerOnly()
+    }
+
+    private func stopHardwareAndTimerOnly() {
         expiryTimer?.invalidate()
         expiryTimer = nil
-        activeShareId = nil
         activeExpiresAt = nil
         lastUploadAt = nil
         manager.stopUpdatingLocation()
@@ -278,13 +248,13 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
             }
             switch action {
             case .once(let gen, let completion):
-                guard HouseLocationPolicy.shouldAcceptStartCompletion(startedGeneration: gen, currentGeneration: self.lifecycleGeneration) else {
+                guard HouseLocationPolicy.shouldAcceptStartCompletion(startedGeneration: gen, currentGeneration: self.lifecycle.generation) else {
                     completion(.failure(Self.makeError("Location sharing was stopped.")))
                     return
                 }
                 self.requestSingleFix(generation: gen, completion: completion)
             case .live(let gen, let duration, let completion):
-                guard HouseLocationPolicy.shouldAcceptStartCompletion(startedGeneration: gen, currentGeneration: self.lifecycleGeneration) else {
+                guard HouseLocationPolicy.shouldAcceptStartCompletion(startedGeneration: gen, currentGeneration: self.lifecycle.generation) else {
                     completion(.failure(Self.makeError("Location sharing was stopped.")))
                     return
                 }
@@ -302,7 +272,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
             pendingOnce = nil
             guard HouseLocationPolicy.shouldAcceptStartCompletion(
                 startedGeneration: once.generation,
-                currentGeneration: lifecycleGeneration
+                currentGeneration: lifecycle.generation
             ) else {
                 once.completion(.failure(Self.makeError("Location sharing was stopped.")))
                 return
@@ -327,7 +297,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
             }
         }
 
-        guard let shareId = activeShareId, !shareId.isEmpty else { return }
+        guard let shareId = lifecycle.activeShareId, !shareId.isEmpty else { return }
         let now = Date()
         if let expiresAt = activeExpiresAt, now >= expiresAt {
             stopTrackingOnly()
@@ -347,7 +317,7 @@ final class HouseLocationManager: NSObject, CLLocationManagerDelegate {
         ) { [weak self] result in
             if HouseLocationPolicy.shouldHalt(statusCode: result.statusCode) {
                 DispatchQueue.main.async {
-                    guard let self = self, self.activeShareId == shareId else { return }
+                    guard let self = self, self.lifecycle.activeShareId == shareId else { return }
                     self.stopTrackingOnly()
                 }
             }

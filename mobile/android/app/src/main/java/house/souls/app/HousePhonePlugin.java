@@ -335,7 +335,9 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
 
     @Override
     public void onLocationStopped(String shareId) {
-        lifecycleGeneration.incrementAndGet();
+        if (HouseLocationPolicy.shouldInvalidateLifecycle(HouseLocationService.getActiveShareId(), shareId)) {
+            lifecycleGeneration.incrementAndGet();
+        }
         HouseLocationService.stopIfMatches(getContext(), shareId);
     }
 
@@ -380,8 +382,10 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     }
 
     private void handleStopLiveLocation(String callId, JSONObject params, JavaScriptReplyProxy replyProxy) {
-        lifecycleGeneration.incrementAndGet();
         String shareId = params.optString("shareId", "");
+        if (HouseLocationPolicy.shouldInvalidateLifecycle(HouseLocationService.getActiveShareId(), shareId)) {
+            lifecycleGeneration.incrementAndGet();
+        }
         HouseLocationService.stopIfMatches(getContext(), shareId);
         io.execute(() -> {
             boolean serverCleared = true;

@@ -30,6 +30,21 @@ final class HouseLocationPolicy {
         return startedGeneration == currentGeneration;
     }
 
+    /**
+     * Returns true when a stop signal should advance lifecycleGeneration (invalidating
+     * any in-flight permission prompt or Start HTTP completion).
+     * - Empty/null eventShareId is an unconditional stop (sign-out, pause, revoke, unscoped stop)
+     *   and always invalidates in-flight Starts.
+     * - Non-empty eventShareId invalidates ONLY when it matches activeShareId, so a delayed
+     *   Stop for share A cannot cancel an in-flight Start for share B.
+     */
+    static boolean shouldInvalidateLifecycle(String activeShareId, String eventShareId) {
+        if (eventShareId == null || eventShareId.isEmpty()) {
+            return true;
+        }
+        return eventShareId.equals(activeShareId);
+    }
+
     static boolean shouldClearPendingStop(boolean ok, int statusCode) {
         return ok || statusCode == 404 || statusCode == 409;
     }
