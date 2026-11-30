@@ -123,7 +123,10 @@ RUN groupmod --new-name agent node \
 # Fable 5.2 requires 2.1.290 and is first in the model catalog at 2.1.321.
 # 2.1.325 (16 Nov 2026): zstd response-decoding security fix, and recent turns
 # no longer go missing from a session resumed after an unclean exit.
-ARG CLAUDE_CODE_VERSION=2.1.330
+# 2.1.332 (30 Nov 2026): 2.1.331 stops MCP tool calls hanging up to 30 minutes
+# on malformed replies from a local server (the clamp bridge is one) and
+# retries replies that go silent while thinking; 2.1.332 bounds hook output.
+ARG CLAUDE_CODE_VERSION=2.1.332
 RUN bun install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
@@ -157,11 +160,15 @@ RUN case "${TARGETARCH}" in \
 # sign-ins: `agy models` under 1.1.22 listed neither for Chris; under 1.5.8 both.
 # 1.5.9 (16 Nov 2026): HTTP MCP custom headers are no longer forwarded to
 # another host on redirect; `agy acp` reports a failed turn's real error.
+# 1.5.20 (30 Nov 2026): long turns no longer die with a 401 when the OAuth token
+# passes its one-hour expiry (1.5.17), a 503 capacity error resumes the stream
+# instead of restarting the turn (1.5.17), and headless runs given an unknown
+# conversation id fail instead of silently starting a new one (1.5.19).
 # Build ids come from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/releases
-ARG ANTIGRAVITY_VERSION=1.5.9
-ARG ANTIGRAVITY_BUILD=4515810895593472
-ARG ANTIGRAVITY_AMD64_SHA512=d01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79
-ARG ANTIGRAVITY_ARM64_SHA512=16c632a09b81f598f7652bc11180861f9d2ee4408ffa161dadc83b2010de7a9cd055e97b4b46cd01903e35c0e8bf21d8262462ba7c5f168cc6dada9ac3d522c0
+ARG ANTIGRAVITY_VERSION=1.5.20
+ARG ANTIGRAVITY_BUILD=6722198040346624
+ARG ANTIGRAVITY_AMD64_SHA512=18f3e9fde2aa605762b1b0950915fa6675ec19c2fbc207119ef20b1e8ff02ff6a85e5c7b90e3db44004127dc32bd0b5da717284624d339b7c559a143a30f2f4c
+ARG ANTIGRAVITY_ARM64_SHA512=03b1ead36217ab57eb10ab7ddeb2957133da12011b8b579786419a35c51a94757a66240af2cbd0e6de20a29020f9c8447d46baf8e812330f3f351e247f3755df
 RUN case "${TARGETARCH}" in \
       amd64) artifact=cli_linux_x64.tar.gz; platform=linux-x64; checksum="${ANTIGRAVITY_AMD64_SHA512}" ;; \
       arm64) artifact=cli_linux_arm64.tar.gz; platform=linux-arm; checksum="${ANTIGRAVITY_ARM64_SHA512}" ;; \
