@@ -389,6 +389,7 @@ areas:
       - companion_operations
       - companion_operation_inputs
       - companion_operation_bodies
+      - phone_location_shares
       - phone_photo_requests
       - device_streams
       - device_stream_credentials

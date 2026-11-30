@@ -8,13 +8,14 @@
   import { DeviceMobile } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import PhoneLocationControls from '$lib/components/accounts/PhoneLocationControls.svelte';
   import { dormantFrom, isDirty, savePayload, tickedFrom } from '$lib/phoneGrants.js';
 
   let { device, state: deviceState, thisPhone = false, manages = false, busy = false, onsend, onremove } = $props();
 
   const statusLabel = { online: 'Online', paused: 'Paused', offline: 'Offline' };
-  const actionLabel = { photo: 'Take a photo' };
-  const actionVerb = { photo: 'ask for a photo' };
+  const actionLabel = { photo: 'Take a photo', location: 'Share location' };
+  const actionVerb = { photo: 'ask for a photo', location: 'see your location' };
 
   let phone = $derived(device.phone);
   let grants = $derived(phone.grants ?? []);
@@ -131,7 +132,9 @@
         <h4 class="text-sm font-medium">{actionLabel[action] ?? action}</h4>
         <p class="text-xs text-muted-foreground" data-testid="phone-access">
           {granted.length === 0
-            ? 'No resident can ask yet'
+            ? action === 'location'
+              ? 'No resident can see your location yet'
+              : 'No resident can ask yet'
             : `${names(granted.map((g) => g.resident_name))} can ${actionVerb[action] ?? 'ask'}`}
         </p>
       </div>
@@ -161,9 +164,15 @@
           </div>
         </div>
         <p class="mt-2 text-xs text-muted-foreground" data-testid="phone-consent-copy">
-          A ticked resident can {actionVerb[action] ?? 'ask'} from any conversation they're in with you, while this app is
-          open. You decide each time whether to take and send one, and the photo goes to the conversation that asked. No
-          resident can open your camera. Residents who join later aren't included until you tick them.
+          {#if action === 'location'}
+            Allowed residents only see your latest position while you're actively sharing — no trail is stored, and
+            updates don't wake residents. Stopping sharing clears your stored position immediately. Residents who join
+            later aren't included until you tick them.
+          {:else}
+            A ticked resident can {actionVerb[action] ?? 'ask'} from any conversation they're in with you, while this app
+            is open. You decide each time whether to take and send one, and the photo goes to the conversation that asked.
+            No resident can open your camera. Residents who join later aren't included until you tick them.
+          {/if}
         </p>
         {#if dormantFor(action).length > 0}
           {@render dormantList(dormantFor(action))}
@@ -182,6 +191,21 @@
             </li>
           {/each}
         </ul>
+      {/if}
+
+      {#if action === 'location'}
+        {@const shareAudience = phone.location_share?.recipient_ids
+          ? granted.filter((g) => phone.location_share.recipient_ids.includes(g.resident_id))
+          : granted}
+        <PhoneLocationControls
+          share={phone.location_share}
+          grantedNames={names(shareAudience.map((g) => g.resident_name))}
+          hasGranted={granted.length > 0}
+          {thisPhone}
+          ownedByYou={phone.owned_by_you}
+          {manages}
+          {busy}
+          {onsend} />
       {/if}
     </section>
   {/each}

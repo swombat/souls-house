@@ -9,7 +9,7 @@ class Accounts::CompanionDevicesController < ApplicationController
   before_action :set_device, :require_device_manager!, only: :update
 
   def index
-    devices = CompanionDevice.where(account: @account).where(revoked_at: nil).includes(:companion_enrollment_grant)
+    devices = CompanionDevice.where(account: @account).where(revoked_at: nil).includes(:companion_enrollment_grant, :phone_location_share)
       .order(:created_at).to_a
     agents = @account.agents.where(id: devices.flat_map { |d| resident_ids(d) }.uniq).index_by(&:to_param)
     activity = activity_for(devices)
@@ -38,6 +38,8 @@ class Accounts::CompanionDevicesController < ApplicationController
       change_conversation(device)
     elsif params[:control] == "phone_grant"
       change_phone_grant(device)
+    elsif params[:control] == "phone_location"
+      change_phone_location(device)
     elsif CompanionDevice::CONTROLS.include?(params[:control])
       control = params[:control]
       device.apply_control!(control) { audit("companion_#{control}", device) }
@@ -129,17 +131,17 @@ class Accounts::CompanionDevicesController < ApplicationController
       end
       agent = @account.agents.find_by(id: Agent.decode_id(params[:resident_id].to_s))
       changed = device.grant_phone_action!(agent: agent, action: action, actor: Current.user)
-      notice = changed ? "#{agent.name} can now ask #{device.name} for photos." : "Already allowed"
+      notice = changed ? phone_grant_added_notice(agent, device, action) : "Already allowed"
       redirect_to account_companion_devices_path(@account), notice: notice
     elsif grant_action == "remove"
       changed = device.revoke_phone_action!(resident_id: params[:resident_id].to_s, action: action,
         actor: Current.user)
-      redirect_to account_companion_devices_path(@account), notice: changed ? "Photo requests turned off." : "Nothing changed"
+      redirect_to account_companion_devices_path(@account), notice: changed ? phone_grant_removed_notice(action) : "Nothing changed"
     else
       redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
     end
   rescue CompanionDevice::Pocket::NotOwner
-    redirect_to account_companion_devices_path(@account), alert: "Only the person who owns #{device.name} can allow photo requests"
+    redirect_to account_companion_devices_path(@account), alert: "Only the person who owns #{device.name} can change phone permissions"
   rescue CompanionDevice::Phone::StaleGrants
     redirect_to account_companion_devices_path(@account),
       alert: "Someone changed this phone's permissions while you had the page open, so nothing was saved. Check the list and save again."
@@ -160,10 +162,39 @@ class Accounts::CompanionDevicesController < ApplicationController
     changed = device.set_phone_action_residents!(action: action, agents: agents, actor: Current.user,
       expected_revision: params[:grant_revision])
     notice = if !changed then "Nothing changed"
-    elsif agents.empty? then "No resident can ask #{device.name} for photos now."
-    else "Saved. #{agents.map(&:name).to_sentence} can ask #{device.name} for photos."
+    elsif agents.empty? then phone_grant_empty_notice(device, action)
+    else phone_grant_saved_notice(agents, device, action)
     end
     redirect_to account_companion_devices_path(@account), notice: notice
+  end
+
+  def change_phone_location(device)
+    unless params[:location_action].to_s == "stop" && params[:share_id].present?
+      return redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
+    end
+
+    stopped = PhoneLocationShare.stop!(device: device, actor: Current.user, share_id: params[:share_id].to_s)
+    redirect_to account_companion_devices_path(@account),
+      notice: stopped ? "Location sharing stopped and cleared." : "That location share had already ended."
+  rescue ArgumentError, PhoneLocationShare::Refused
+    redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
+  end
+
+  def phone_grant_added_notice(agent, device, action)
+    action == "location" ? "#{agent.name} can now see #{device.name}'s shared location." : "#{agent.name} can now ask #{device.name} for photos."
+  end
+
+  def phone_grant_removed_notice(action)
+    action == "location" ? "Location access turned off." : "Photo requests turned off."
+  end
+
+  def phone_grant_empty_notice(device, action)
+    action == "location" ? "No resident can see #{device.name}'s location now." : "No resident can ask #{device.name} for photos now."
+  end
+
+  def phone_grant_saved_notice(agents, device, action)
+    names = agents.map(&:name).to_sentence
+    action == "location" ? "Saved. #{names} can see #{device.name}'s shared location." : "Saved. #{names} can ask #{device.name} for photos."
   end
 
   ACTIVITY_DAYS = 7
@@ -267,8 +298,16 @@ class Accounts::CompanionDevicesController < ApplicationController
         device.offered_capabilities.include?(CompanionDevice::Phone::PHONE_CAPABILITY.fetch(action))
       end,
       retired_grants: device.owned_by?(Current.user) ? device.retired_phone_grant_count : 0,
-      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices : []
+      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices : [],
+      location_share: active_location_share_json(device)
     }
+  end
+
+  def active_location_share_json(device)
+    share = device.phone_location_share
+    return nil unless share&.active_now?
+
+    share.status_json
   end
 
   # The account's active residents, by name: the owner ticks who may ask.
