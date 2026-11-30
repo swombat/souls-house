@@ -164,3 +164,19 @@ export async function thisPhoneDeviceId(win = typeof window !== 'undefined' ? wi
     return null;
   }
 }
+
+export async function sharePhoneLocationOnce(win = typeof window !== 'undefined' ? window : null) {
+  if (!isPhoneApp(win)) throw new Error('Not running inside native phone app');
+  return invokeNative(win, 'shareLocationOnce');
+}
+
+export async function startPhoneLiveLocation(duration = '1h', win = typeof window !== 'undefined' ? window : null) {
+  if (!isPhoneApp(win)) throw new Error('Not running inside native phone app');
+  return invokeNative(win, 'startLiveLocation', { duration });
+}
+
+export async function stopPhoneLiveLocation(win = typeof window !== 'undefined' ? window : null) {
+  if (!isPhoneApp(win)) return false;
+  await invokeNative(win, 'stopLiveLocation');
+  return true;
+}

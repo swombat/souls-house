@@ -489,6 +489,10 @@ Rails.application.routes.draw do
         post "phone/photo_requests/:id/ack", to: "phone_photo_requests#ack", as: :phone_photo_request_ack
         post "phone/photo_requests/:id/decline", to: "phone_photo_requests#decline", as: :phone_photo_request_decline
         post "phone/photo_requests/:id/photo", to: "phone_photo_requests#photo", as: :phone_photo_request_photo
+        # A phone shares a one-off or live location fix, checks active status, or stops sharing.
+        get "phone/location", to: "phone_locations#show", as: :phone_location
+        post "phone/location", to: "phone_locations#create"
+        delete "phone/location", to: "phone_locations#destroy"
         resources :pairings, only: :create do
           post :claim, on: :member
         end
@@ -505,6 +509,7 @@ Rails.application.routes.draw do
           put :input, on: :member
         end
         resources :phone_photo_requests, only: %i[create show]
+        resource :phone_location, only: :show
       end
       post "companion/operations/:id/result", to: "companion_results#create"
       get "companion/operations/:id/input", to: "companion_inputs#show"

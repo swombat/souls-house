@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2526,6 +2526,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120000) do
     t.index ["released_interaction_id"], name: "index_pending_wakes_on_released_interaction_id"
   end
 
+  create_table "phone_location_shares", force: :cascade do |t|
+    t.bigint "account_id", null: false
+    t.float "accuracy_meters"
+    t.datetime "captured_at"
+    t.bigint "companion_device_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "expires_at"
+    t.decimal "latitude", precision: 10, scale: 7
+    t.decimal "longitude", precision: 10, scale: 7
+    t.string "mode", limit: 16, null: false
+    t.datetime "started_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_phone_location_shares_on_account_id"
+    t.index ["companion_device_id"], name: "index_phone_location_shares_on_companion_device_id", unique: true
+  end
+
   create_table "phone_photo_requests", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "companion_device_id", null: false
@@ -3930,6 +3946,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120000) do
   add_foreign_key "pending_wakes", "agent_runtime_interactions", column: "released_interaction_id", on_delete: :nullify
   add_foreign_key "pending_wakes", "agents", on_delete: :cascade
   add_foreign_key "pending_wakes", "chats", on_delete: :cascade
+  add_foreign_key "phone_location_shares", "accounts", on_delete: :cascade
+  add_foreign_key "phone_location_shares", "companion_devices", on_delete: :cascade
   add_foreign_key "phone_photo_requests", "accounts", on_delete: :cascade
   add_foreign_key "phone_photo_requests", "agents", on_delete: :cascade
   add_foreign_key "phone_photo_requests", "chats", on_delete: :cascade

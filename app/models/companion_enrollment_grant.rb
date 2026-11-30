@@ -177,7 +177,7 @@ class CompanionEnrollmentGrant < ApplicationRecord
     errors.add(:minting_agent, "a phone is not minted by a resident") if minting_agent_id
     errors.add(:chat, "a phone is not bound to a conversation") if chat_id
     errors.add(:policy, "a phone starts with no residents") unless policy == { "residents" => [] }
-    unless offered_capabilities.is_a?(Array) && (offered_capabilities - CompanionPairing::CAPABILITIES).empty?
+    unless offered_capabilities.is_a?(Array) && (offered_capabilities - PhoneEnrollment::CAPABILITIES).empty?
       errors.add(:offered_capabilities, "is invalid")
     end
   end

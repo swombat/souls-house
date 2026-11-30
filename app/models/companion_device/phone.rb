@@ -11,8 +11,8 @@ module CompanionDevice::Phone
 
   extend ActiveSupport::Concern
 
-  PHONE_ACTIONS = %w[photo].freeze
-  PHONE_CAPABILITY = { "photo" => "camera" }.freeze
+  PHONE_ACTIONS = %w[photo location].freeze
+  PHONE_CAPABILITY = { "photo" => "camera", "location" => "location" }.freeze
 
   # Raised when the owner saves a list of residents from a page that was
   # drawn before someone else changed this phone's grants: saving it would
@@ -21,6 +21,7 @@ module CompanionDevice::Phone
 
   included do
     has_many :phone_photo_requests, dependent: :destroy
+    has_one :phone_location_share, dependent: :destroy
   end
 
   def phone_owner
@@ -60,6 +61,16 @@ module CompanionDevice::Phone
     return false unless chat.chat_agents.exists?(agent_id: agent.id)
 
     phone_grants.include?({ "resident_id" => agent.to_param, "action" => action })
+  end
+
+  # Evaluated live, never cached: checks device, owner membership, resident
+  # active state, and the (resident, "location") grant.
+  def phone_location_allowed?(agent:)
+    return false unless phone? && active?
+    return false unless offered_capabilities.include?("location")
+    return false unless agent && agent.account_id == account_id && agent.reload.active?
+
+    phone_grants.include?({ "resident_id" => agent.to_param, "action" => "location" })
   end
 
   # Owner-only: grant one resident permission to ask for one action.
@@ -103,7 +114,8 @@ module CompanionDevice::Phone
       AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.phone.grant_removed",
         data: { device_id: obfuscated_id, resident_id: resident_id.to_s, action: action, grant_revision: grant_revision })
 
-      cancel_phone_requests_from!(resident_id)
+      cancel_phone_requests_from!(resident_id) if action == "photo"
+      clear_phone_location_share! if action == "location" && current.none? { |g| g["action"] == "location" }
       true
     end
   end
@@ -149,8 +161,9 @@ module CompanionDevice::Phone
       removed.each do |id|
         AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.phone.grant_removed",
           data: { device_id: obfuscated_id, resident_id: id, action: action, grant_revision: grant_revision })
-        cancel_phone_requests_from!(id)
+        cancel_phone_requests_from!(id) if action == "photo"
       end
+      clear_phone_location_share! if action == "location" && kept.none? { |g| g["action"] == "location" }
       true
     end
   end
@@ -159,6 +172,7 @@ module CompanionDevice::Phone
   def cancel_active_phone_requests!
     return unless phone?
 
+    clear_phone_location_share!
     active = PhonePhotoRequest.where(companion_device: self, state: PhonePhotoRequest::ACTIVE_STATES).to_a
     return if active.empty?
 
@@ -168,6 +182,21 @@ module CompanionDevice::Phone
     ActiveRecord.after_all_transactions_commit do
       ids.each { |rid| CompanionChannel.broadcast_to(device, { type: "phone_request_cancelled", request_id: rid }) }
     end
+  end
+
+  # Called inside the device lock: wipes the stored location fix and notifies
+  # the phone to halt background tracking once the transaction commits.
+  def clear_phone_location_share!
+    return false unless phone?
+
+    deleted = PhoneLocationShare.where(companion_device_id: id).delete_all
+    return false if deleted == 0
+
+    device = self
+    ActiveRecord.after_all_transactions_commit do
+      CompanionChannel.broadcast_to(device, { type: "phone_location_stopped" })
+    end
+    true
   end
 
   private

@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isPhoneApp, signOutPhoneApp, syncPhoneEnrollment, thisPhoneDeviceId } from './phoneBridge.js';
+import {
+  isPhoneApp,
+  sharePhoneLocationOnce,
+  signOutPhoneApp,
+  startPhoneLiveLocation,
+  stopPhoneLiveLocation,
+  syncPhoneEnrollment,
+  thisPhoneDeviceId,
+} from './phoneBridge.js';
 
 function makeIosWindow(postMessage) {
   return {
@@ -134,5 +142,18 @@ describe('phoneBridge', () => {
 
     const failing = vi.fn().mockRejectedValue(new Error('bridge down'));
     expect(await thisPhoneDeviceId(makeIosWindow(failing))).toBe(null);
+  });
+
+  it('delegates location sharing controls to the verified native ingress', async () => {
+    const postMessage = vi.fn().mockResolvedValue({ active: true });
+    const win = makeIosWindow(postMessage);
+
+    await sharePhoneLocationOnce(win);
+    await startPhoneLiveLocation('4h', win);
+    expect(await stopPhoneLiveLocation(win)).toBe(true);
+
+    expect(postMessage).toHaveBeenNthCalledWith(1, { method: 'shareLocationOnce', params: {} });
+    expect(postMessage).toHaveBeenNthCalledWith(2, { method: 'startLiveLocation', params: { duration: '4h' } });
+    expect(postMessage).toHaveBeenNthCalledWith(3, { method: 'stopLiveLocation', params: {} });
   });
 });

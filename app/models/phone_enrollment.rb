@@ -29,7 +29,7 @@ class PhoneEnrollment
   SECRET = /\Ashpi_[A-Za-z0-9_-]{43}\z/
   TOKEN = /\Ashce_[A-Za-z0-9_-]{43}\z/
   # What the first slice offers residents to ask for. Off until granted.
-  CAPABILITIES = %w[camera].freeze
+  CAPABILITIES = %w[camera location].freeze
   # Advisory lock namespace ("phon" in ASCII) for pg_advisory_xact_lock(int, int).
   INSTALLATION_LOCK_NAMESPACE = 1_885_892_462
 

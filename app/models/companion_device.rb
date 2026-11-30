@@ -227,6 +227,7 @@ class CompanionDevice < ApplicationRecord
 
         update!(revoked_at: Time.current, revoke_reason: reason, connection_epoch: nil, previous_credential_digest: nil,
           session_response: nil, session_request_id: nil, session_retry_until: nil)
+        clear_phone_location_share!
         AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.revoked",
           data: { device_id: obfuscated_id, reason: reason }.compact)
       end
