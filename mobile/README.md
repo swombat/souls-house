@@ -36,7 +36,7 @@ keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
 base64 -w 0 debug.keystore   # on macOS: base64 -i debug.keystore | tr -d '\n'
 ```
 
-On `master`, `android-debug-apk-master` fails explicitly if `ANDROID_DEBUG_KEYSTORE_BASE64` is missing from `android-debug-signing` (so it never silently publishes a fresh-key APK). PR builds (`android-debug-apk`) and local builds do not read the environment secret and continue to use Gradle's ephemeral `~/.android/debug.keystore`.
+On `master`, `android-debug-apk-master` passes the decoded keystore explicitly to Gradle via `ANDROID_DEBUG_KEYSTORE_PATH` and verifies the built APK's SHA-256 signing certificate matches it before uploading `android-debug-apk-signed` — failing closed if the secret is missing or the cert does not match. PR builds (`android-debug-apk`) and local builds do not read the environment secret and continue to use Gradle's ephemeral `~/.android/debug.keystore`.
 
 Locally (requires Node 22+, JDK 17+, Android SDK):
 
