@@ -1,6 +1,8 @@
 package house.souls.app;
 
 import java.time.Instant;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 
 /**
  * Pure-Java policy helpers for native phone location sharing.
@@ -28,21 +30,6 @@ final class HouseLocationPolicy {
 
     static boolean shouldAcceptStartCompletion(long startedGeneration, long currentGeneration) {
         return startedGeneration == currentGeneration;
-    }
-
-    /**
-     * Returns true when a stop signal should advance lifecycleGeneration (invalidating
-     * any in-flight permission prompt or Start HTTP completion).
-     * - Empty/null eventShareId is an unconditional stop (sign-out, pause, revoke, unscoped stop)
-     *   and always invalidates in-flight Starts.
-     * - Non-empty eventShareId invalidates ONLY when it matches activeShareId, so a delayed
-     *   Stop for share A cannot cancel an in-flight Start for share B.
-     */
-    static boolean shouldInvalidateLifecycle(String activeShareId, String eventShareId) {
-        if (eventShareId == null || eventShareId.isEmpty()) {
-            return true;
-        }
-        return eventShareId.equals(activeShareId);
     }
 
     static boolean shouldClearPendingStop(boolean ok, int statusCode) {
@@ -94,5 +81,78 @@ final class HouseLocationPolicy {
 
     static String formatIsoUtc(long epochMs) {
         return Instant.ofEpochMilli(epochMs).toString();
+    }
+
+    /**
+     * Thread-safe lifecycle tracker used directly by HousePhonePlugin:
+     * - `generation` advances ONLY on unconditional invalidation (sign-out, pause, revoke, unscoped Stop).
+     * - Share-scoped Stops never advance `generation`, so stopping still-local A never cancels in-flight B.
+     * - Share-scoped Stops are remembered in `stoppedShareIds` so a Stop for B that arrives before B's
+     *   Start HTTP response still rejects B when the response lands.
+     */
+    static final class Lifecycle {
+        private static final int MAX_REMEMBERED_STOPS = 64;
+
+        private long generation = 0L;
+        private String activeShareId = null;
+        private final LinkedHashSet<String> stoppedShareIds = new LinkedHashSet<>();
+
+        synchronized long beginRequest() {
+            return generation;
+        }
+
+        synchronized long getGeneration() {
+            return generation;
+        }
+
+        synchronized String getActiveShareId() {
+            return activeShareId;
+        }
+
+        synchronized boolean canAcceptStart(long startedGeneration, String shareId) {
+            if (shareId == null || shareId.isEmpty()) {
+                return false;
+            }
+            if (!shouldAcceptStartCompletion(startedGeneration, generation)) {
+                return false;
+            }
+            return !stoppedShareIds.contains(shareId);
+        }
+
+        synchronized boolean acceptStart(long startedGeneration, String shareId) {
+            if (!canAcceptStart(startedGeneration, shareId)) {
+                return false;
+            }
+            activeShareId = shareId;
+            return true;
+        }
+
+        synchronized boolean handleStop(String shareId) {
+            boolean shouldStop = shouldStopForEvent(activeShareId, shareId);
+            if (shareId != null && !shareId.isEmpty()) {
+                rememberStopped(shareId);
+            } else {
+                generation++;
+            }
+            if (shouldStop) {
+                activeShareId = null;
+            }
+            return shouldStop;
+        }
+
+        synchronized void stopUnconditionally() {
+            generation++;
+            activeShareId = null;
+        }
+
+        private void rememberStopped(String shareId) {
+            if (stoppedShareIds.add(shareId) && stoppedShareIds.size() > MAX_REMEMBERED_STOPS) {
+                Iterator<String> it = stoppedShareIds.iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+        }
     }
 }

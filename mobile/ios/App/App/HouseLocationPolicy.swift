@@ -13,17 +13,6 @@ enum HouseLocationPolicy {
         startedGeneration == currentGeneration
     }
 
-    /// Returns true when a stop signal should advance lifecycleGeneration (invalidating
-    /// any in-flight permission prompt or Start HTTP completion).
-    /// - Empty/nil eventShareId is an unconditional stop (sign-out, pause, revoke, unscoped stop)
-    ///   and always invalidates in-flight Starts.
-    /// - Non-empty eventShareId invalidates ONLY when it matches activeShareId, so a delayed
-    ///   Stop for share A cannot cancel an in-flight Start for share B.
-    static func shouldInvalidateLifecycle(activeShareId: String?, eventShareId: String?) -> Bool {
-        guard let event = eventShareId, !event.isEmpty else { return true }
-        return activeShareId == event
-    }
-
     static func shouldClearPendingStop(ok: Bool, statusCode: Int) -> Bool {
         ok || statusCode == 404 || statusCode == 409
     }
@@ -40,16 +29,23 @@ enum HouseLocationPolicy {
 }
 
 /// Stateful lifecycle tracker used directly by HouseLocationManager so unit tests
-/// exercise the exact share-scoped Stop vs in-flight Start and unconditional invalidation logic.
+/// exercise the exact share-scoped Stop vs in-flight Start and unconditional invalidation logic:
+/// - `generation` advances ONLY on unconditional invalidation (sign-out, pause, revoke, unscoped Stop).
+/// - Share-scoped Stops never advance `generation`, so stopping still-local A never cancels in-flight B.
+/// - Share-scoped Stops are remembered in `stoppedShareIds` so a Stop for B that arrives before B's
+///   Start HTTP response still rejects B when the response lands.
 struct HouseLocationLifecycle {
+    private static let maxRememberedStops = 64
+
     private(set) var generation: Int = 0
     private(set) var activeShareId: String? = nil
+    private var stoppedShareIds: [String] = []
 
     func beginRequest() -> Int {
         generation
     }
 
-    mutating func acceptStart(generation startedGeneration: Int, shareId: String) -> Bool {
+    func canAcceptStart(generation startedGeneration: Int, shareId: String) -> Bool {
         guard !shareId.isEmpty,
               HouseLocationPolicy.shouldAcceptStartCompletion(
                   startedGeneration: startedGeneration,
@@ -57,21 +53,24 @@ struct HouseLocationLifecycle {
               ) else {
             return false
         }
+        return !stoppedShareIds.contains(shareId)
+    }
+
+    mutating func acceptStart(generation startedGeneration: Int, shareId: String) -> Bool {
+        guard canAcceptStart(generation: startedGeneration, shareId: shareId) else { return false }
         activeShareId = shareId
         return true
     }
 
     @discardableResult
     mutating func handleStop(shareId: String?) -> Bool {
-        let shouldInvalidate = HouseLocationPolicy.shouldInvalidateLifecycle(
-            activeShareId: activeShareId,
-            eventShareId: shareId
-        )
         let shouldStop = HouseLocationPolicy.shouldStop(
             activeShareId: activeShareId,
             eventShareId: shareId
         )
-        if shouldInvalidate {
+        if let id = shareId, !id.isEmpty {
+            rememberStopped(id)
+        } else {
             generation += 1
         }
         if shouldStop {
@@ -87,5 +86,14 @@ struct HouseLocationLifecycle {
 
     mutating func clearActiveTracking() {
         activeShareId = nil
+    }
+
+    private mutating func rememberStopped(_ shareId: String) {
+        if !stoppedShareIds.contains(shareId) {
+            stoppedShareIds.append(shareId)
+            if stoppedShareIds.count > Self.maxRememberedStops {
+                stoppedShareIds.removeFirst(stoppedShareIds.count - Self.maxRememberedStops)
+            }
+        }
     }
 }

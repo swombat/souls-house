@@ -57,7 +57,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     private final CompanionSocketClient client;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final AtomicLong lifecycleGeneration = new AtomicLong(0);
+    private final HouseLocationPolicy.Lifecycle locationLifecycle = new HouseLocationPolicy.Lifecycle();
     private final HousePhoneGuard.PromptCoordinator coordinator = new HousePhoneGuard.PromptCoordinator();
 
     private final ActivityResultLauncher<String> cameraPermissionLauncher;
@@ -128,7 +128,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     }
 
     void onDestroy() {
-        lifecycleGeneration.incrementAndGet();
+        locationLifecycle.stopUnconditionally();
         coordinator.clearAll();
         cleanupPendingPhoto();
         io.execute(client::disconnect);
@@ -224,7 +224,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     }
 
     private void handleSignOut(String callId, JavaScriptReplyProxy replyProxy) {
-        lifecycleGeneration.incrementAndGet();
+        locationLifecycle.stopUnconditionally();
         activity.runOnUiThread(this::dismissActiveUi);
         HouseLocationService.stopUnconditionally(getContext());
         io.execute(() -> {
@@ -328,16 +328,14 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
 
     @Override
     public void onDeviceRevokedOrPaused(String reason) {
-        lifecycleGeneration.incrementAndGet();
+        locationLifecycle.stopUnconditionally();
         HouseLocationService.stopUnconditionally(getContext());
         activity.runOnUiThread(this::dismissActiveUi);
     }
 
     @Override
     public void onLocationStopped(String shareId) {
-        if (HouseLocationPolicy.shouldInvalidateLifecycle(HouseLocationService.getActiveShareId(), shareId)) {
-            lifecycleGeneration.incrementAndGet();
-        }
+        locationLifecycle.handleStop(shareId);
         HouseLocationService.stopIfMatches(getContext(), shareId);
     }
 
@@ -383,9 +381,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
 
     private void handleStopLiveLocation(String callId, JSONObject params, JavaScriptReplyProxy replyProxy) {
         String shareId = params.optString("shareId", "");
-        if (HouseLocationPolicy.shouldInvalidateLifecycle(HouseLocationService.getActiveShareId(), shareId)) {
-            lifecycleGeneration.incrementAndGet();
-        }
+        locationLifecycle.handleStop(shareId);
         HouseLocationService.stopIfMatches(getContext(), shareId);
         io.execute(() -> {
             boolean serverCleared = true;
@@ -511,7 +507,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
             return;
         }
 
-        final long startGen = lifecycleGeneration.get();
+        final long startGen = locationLifecycle.beginRequest();
         // Never publish a cached fix before the foreground service actually enters foreground
         // and registers live location updates.
         io.execute(() -> {
@@ -521,7 +517,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
                 return;
             }
             final String shareId = res.shareId;
-            if (!HouseLocationPolicy.shouldAcceptStartCompletion(startGen, lifecycleGeneration.get())) {
+            if (!locationLifecycle.canAcceptStart(startGen, shareId)) {
                 cleanupOrphanedServerShare(shareId);
                 sendError(replyProxy, callId, "Location sharing was stopped.");
                 return;
@@ -542,7 +538,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
                 public void onStarted() {
                     if (!settled.compareAndSet(false, true)) return;
                     mainHandler.removeCallbacks(timeout);
-                    if (!HouseLocationPolicy.shouldAcceptStartCompletion(startGen, lifecycleGeneration.get())) {
+                    if (!locationLifecycle.acceptStart(startGen, shareId)) {
                         HouseLocationService.stopIfMatches(getContext(), shareId);
                         io.execute(() -> cleanupOrphanedServerShare(shareId));
                         sendError(replyProxy, callId, "Location sharing was stopped.");

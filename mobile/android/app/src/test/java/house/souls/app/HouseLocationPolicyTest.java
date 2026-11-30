@@ -78,18 +78,55 @@ public class HouseLocationPolicyTest {
     }
 
     @Test
-    public void shouldInvalidateLifecycle_doesNotCancelInFlightStartForDelayedPriorShareStop() {
-        // Delayed Stop for share A while Start for share B is in flight (no active share yet).
-        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle(null, "share-A"));
-        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle("", "share-A"));
-        // Delayed Stop for share A after share B is installed locally.
-        assertFalse(HouseLocationPolicy.shouldInvalidateLifecycle("share-B", "share-A"));
-        // Matching Stop for active share A invalidates.
-        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle("share-A", "share-A"));
-        // Unconditional / unscoped Stop (sign-out, pause, revoke, empty shareId) always invalidates.
-        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle(null, null));
-        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle(null, ""));
-        assertTrue(HouseLocationPolicy.shouldInvalidateLifecycle("share-B", null));
+    public void lifecycle_stopForStillLocalADoesNotInvalidatePendingB() {
+        HouseLocationPolicy.Lifecycle lifecycle = new HouseLocationPolicy.Lifecycle();
+        long genA = lifecycle.beginRequest();
+        assertTrue(lifecycle.acceptStart(genA, "share-A"));
+
+        long genB = lifecycle.beginRequest();
+        assertTrue(lifecycle.handleStop("share-A"));
+        assertEquals(null, lifecycle.getActiveShareId());
+        assertEquals(genB, lifecycle.getGeneration());
+        assertTrue(lifecycle.acceptStart(genB, "share-B"));
+        assertEquals("share-B", lifecycle.getActiveShareId());
+
+        // Delayed Stop for A after B is installed locally leaves B intact.
+        assertFalse(lifecycle.handleStop("share-A"));
+        assertEquals("share-B", lifecycle.getActiveShareId());
+    }
+
+    @Test
+    public void lifecycle_earlyStopForNewShareBeforeStartResponseRejectsB() {
+        // Case 1: idle locally when Stop for B arrives ahead of Start response.
+        HouseLocationPolicy.Lifecycle idle = new HouseLocationPolicy.Lifecycle();
+        long genB = idle.beginRequest();
+        assertFalse(idle.handleStop("share-B"));
+        assertFalse(idle.canAcceptStart(genB, "share-B"));
+        assertFalse(idle.acceptStart(genB, "share-B"));
+        assertEquals(null, idle.getActiveShareId());
+
+        // Case 2: share A still active locally when Stop for B arrives ahead of Start response.
+        HouseLocationPolicy.Lifecycle active = new HouseLocationPolicy.Lifecycle();
+        long genA = active.beginRequest();
+        assertTrue(active.acceptStart(genA, "share-A"));
+        long genB2 = active.beginRequest();
+        assertFalse(active.handleStop("share-B"));
+        assertEquals("share-A", active.getActiveShareId());
+        assertFalse(active.acceptStart(genB2, "share-B"));
+        assertEquals("share-A", active.getActiveShareId());
+    }
+
+    @Test
+    public void lifecycle_unconditionalAndUnscopedStopsInvalidateInFlightStart() {
+        HouseLocationPolicy.Lifecycle signOut = new HouseLocationPolicy.Lifecycle();
+        long gen1 = signOut.beginRequest();
+        signOut.stopUnconditionally();
+        assertFalse(signOut.acceptStart(gen1, "share-1"));
+
+        HouseLocationPolicy.Lifecycle unscoped = new HouseLocationPolicy.Lifecycle();
+        long gen2 = unscoped.beginRequest();
+        unscoped.handleStop(null);
+        assertFalse(unscoped.acceptStart(gen2, "share-2"));
     }
 
     @Test
