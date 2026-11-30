@@ -37,7 +37,7 @@ module Api
             name: device.name,
             connected: device.connection_epoch.present?,
             paused: device.paused?,
-            grants: grants.map { |g| g.slice("action", "chat_id") }
+            grants: grants.map { |g| g.slice("action") }
           }
         end
         render json: { computers: computers, phones: phones }

@@ -57,7 +57,7 @@
       <span><strong>Let a resident ask you for photos?</strong> You decide each time whether to take and send one.</span>
       <div class="flex items-center gap-2">
         <Button size="sm" onclick={() => { banner = null; router.visit(`/accounts/${accountId}/computers`); }}>
-          Choose resident and conversation
+          Choose a resident
         </Button>
         <Button size="sm" variant="ghost" onclick={() => (banner = null)}>Not now</Button>
       </div>

@@ -1,0 +1,3 @@
+date: 2026-11-30
+title: Phone photo permission is per resident
+body: On the Devices page you now let a resident ask your phone for photos by choosing just the resident, not a resident and a conversation. The resident can ask from any conversation it shares with you, and the photo goes to the conversation that asked. The picker is the house's own menu, so it opens properly on phones. Permissions given before this change were for one conversation, so they are turned off; the Devices page says so, and you can allow the resident again.

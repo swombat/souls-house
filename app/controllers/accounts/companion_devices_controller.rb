@@ -112,27 +112,26 @@ class Accounts::CompanionDevicesController < ApplicationController
     redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
   end
 
-  # Per-conversation photo grant on a phone: owner-only to add, owner or admin
-  # to turn off (CompanionDevice::Phone).
+  # Per-resident photo grant on a phone: owner-only to add, owner or admin to
+  # turn off (CompanionDevice::Phone).
   def change_phone_grant(device)
     grant_action = params[:grant_action].to_s
     action = params[:action_name].to_s.presence || "photo"
     if grant_action == "add"
+      # A Devices tab opened before grants became per resident still sends
+      # a conversation and shows one-conversation wording. Its Allow must
+      # not become permission everywhere (Mira, #1219).
+      if params[:chat_id].present?
+        return redirect_to account_companion_devices_path(@account),
+          alert: "This page was out of date, so nothing changed. Choose the resident again."
+      end
       agent = @account.agents.find_by(id: Agent.decode_id(params[:resident_id].to_s))
-      chat = visible_chats.kept.active.find_by(id: Chat.decode_id(params[:chat_id].to_s))
-      changed = device.grant_phone_action!(agent: agent, action: action, chat: chat, actor: Current.user)
-      notice = changed ? "#{agent.name} can now ask #{device.name} for photos in #{chat.title_or_default}." : "Already allowed"
+      changed = device.grant_phone_action!(agent: agent, action: action, actor: Current.user)
+      notice = changed ? "#{agent.name} can now ask #{device.name} for photos." : "Already allowed"
       redirect_to account_companion_devices_path(@account), notice: notice
     elsif grant_action == "remove"
-      target = if params[:revoke_handle].present?
-        decrypt_phone_grant_handle(device, params[:revoke_handle].to_s)
-      else
-        { "resident_id" => params[:resident_id].to_s, "action" => action, "chat_id" => params[:chat_id].to_s }
-      end
-      return redirect_to(account_companion_devices_path(@account), alert: "That change wasn't possible") unless target
-
-      changed = device.revoke_phone_action!(resident_id: target["resident_id"], action: target["action"],
-        chat_id: target["chat_id"], actor: Current.user)
+      changed = device.revoke_phone_action!(resident_id: params[:resident_id].to_s, action: action,
+        actor: Current.user)
       redirect_to account_companion_devices_path(@account), notice: changed ? "Photo requests turned off." : "Nothing changed"
     else
       redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
@@ -222,74 +221,30 @@ class Accounts::CompanionDevicesController < ApplicationController
 
   def phone_json(device)
     owner = device.companion_enrollment_grant.created_by_user
-    can_manage = manages?(device)
     raw_grants = device.phone_grants
     agent_ids = raw_grants.filter_map { |g| Agent.decode_id(g["resident_id"].to_s) rescue nil }.uniq
-    chat_ids = raw_grants.filter_map { |g| Chat.decode_id(g["chat_id"].to_s) rescue nil }.uniq
     agents_by_param = @account.agents.where(id: agent_ids).index_by(&:to_param)
-    chats_by_param = @account.chats.where(id: chat_ids).index_by(&:to_param)
-
-    # Never expose resident identity or chat ID for a private conversation the
-    # viewer cannot see. Ordinary members see only grants for visible chats;
-    # managers get an encrypted opaque revoke handle to turn hidden ones off.
-    grants = raw_grants.filter_map do |g|
-      chat = chats_by_param[g["chat_id"]]
-      visible = chat&.visible_to?(Current.user)
-      if visible
-        agent = agents_by_param[g["resident_id"]]
-        {
-          opaque: false,
-          resident_id: g["resident_id"],
-          resident_name: agent&.name || "Resident no longer here",
-          action: g["action"],
-          chat_id: g["chat_id"],
-          chat_title: chat.title_or_default,
-          chat_private: chat.private?,
-          revoke_handle: (encrypt_phone_grant_handle(device, g) if can_manage)
-        }.compact
-      elsif can_manage
-        {
-          opaque: true,
-          action: g["action"],
-          label: chat.nil? ? "Photo requests in a removed conversation" : "Photo requests in a private conversation",
-          revoke_handle: encrypt_phone_grant_handle(device, g)
-        }
-      end
+    grants = raw_grants.map do |g|
+      {
+        resident_id: g["resident_id"],
+        resident_name: agents_by_param[g["resident_id"]]&.name || "Resident no longer here",
+        action: g["action"]
+      }
     end
+    granted = raw_grants.map { |g| g["resident_id"] }
     {
       owner_name: owner && ResidentFacingName.for(owner),
       owned_by_you: device.owned_by?(Current.user),
       grants: grants,
-      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices : []
+      retired_grants: device.owned_by?(Current.user) ? device.retired_phone_grant_count : 0,
+      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices(granted) : []
     }
   end
 
-  def phone_grant_encryptor
-    @phone_grant_encryptor ||= ActiveSupport::MessageEncryptor.new(
-      Rails.application.key_generator.generate_key("phone_grant_revoke", 32)
-    )
-  end
-
-  def encrypt_phone_grant_handle(device, grant)
-    phone_grant_encryptor.encrypt_and_sign(
-      { "resident_id" => grant["resident_id"], "action" => grant["action"], "chat_id" => grant["chat_id"] },
-      purpose: "phone_grant_revoke:#{device.id}", expires_in: 12.hours
-    )
-  end
-
-  def decrypt_phone_grant_handle(device, handle)
-    phone_grant_encryptor.decrypt_and_verify(handle, purpose: "phone_grant_revoke:#{device.id}")
-  rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature
-    nil
-  end
-
-  def phone_grant_choices
-    visible_chats.kept.active.includes(:agents).latest.limit(30).filter_map do |chat|
-      residents = chat.agents.select(&:active?).map { |a| { id: a.to_param, name: a.name } }
-      next if residents.empty?
-
-      { id: chat.to_param, title: chat.title_or_default, private: chat.private?, residents: residents }
-    end
+  # The account's active residents not already allowed, by name.
+  def phone_grant_choices(granted)
+    @account.agents.select(&:active?).reject { |a| granted.include?(a.to_param) }
+      .sort_by { |a| a.name.to_s.downcase }.map { |a| { id: a.to_param, name: a.name } }
   end
 
   def pocket_json(device)
