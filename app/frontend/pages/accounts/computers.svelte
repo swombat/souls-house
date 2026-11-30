@@ -26,6 +26,7 @@
   import { diskName } from '$lib/companion-volumes.js';
   import { createDynamicSync } from '$lib/use-sync';
   import { thisPhoneDeviceId } from '$lib/phoneBridge.js';
+  import { orderDevices } from '$lib/deviceOrder.js';
 
   let { account, devices = [], can_manage = false, can_add = false, warnings = {} } = $props();
 
@@ -143,27 +144,9 @@
     return powers.length ? powers.join(' + ') : 'nothing allowed yet';
   }
 
-  // Inside the phone app, the card for the phone you are holding (Daniel,
-  // eVwpdj: a reinstall left a dead card above the live one).
   let thisPhoneId = $state(null);
-  $effect(() => {
-    thisPhoneDeviceId().then((id) => (thisPhoneId = id));
-  });
-
-  // This phone first, then online, paused, offline; ties keep the server's
-  // order (oldest first).
-  const rank = { online: 0, paused: 1, offline: 2 };
-  let ordered = $derived(
-    devices
-      .map((device, index) => ({ device, index }))
-      .sort(
-        (a, b) =>
-          (a.device.id === thisPhoneId ? 0 : 1) - (b.device.id === thisPhoneId ? 0 : 1) ||
-          rank[status(a.device)] - rank[status(b.device)] ||
-          a.index - b.index
-      )
-      .map(({ device }) => device)
-  );
+  $effect(() => void thisPhoneDeviceId().then((id) => (thisPhoneId = id)));
+  let ordered = $derived(orderDevices(devices, thisPhoneId, status));
 
   let online = $derived(devices.filter((d) => status(d) === 'online').length);
   let jobsThisWeek = $derived(devices.reduce((sum, d) => sum + weekJobs(d), 0));
