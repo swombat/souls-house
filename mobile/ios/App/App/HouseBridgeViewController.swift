@@ -62,6 +62,34 @@ class HouseBridgeViewController: CAPBridgeViewController {
         ingressInstalled = true
     }
 
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        installSafeAreaContainer()
+    }
+
+    private func installSafeAreaContainer() {
+        guard let webView = self.webView, self.view === webView else {
+            return
+        }
+
+        // Constrain WKWebView strictly inside safeAreaLayoutGuide so fixed/sticky headers
+        // and chat composers never sit under the status bar, Dynamic Island, or home indicator.
+        let container = UIView(frame: webView.frame)
+        container.backgroundColor = .systemBackground
+        self.view = container
+
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        container.addSubview(webView)
+
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.trailingAnchor),
+        ])
+    }
+
     deinit {
         if ingressInstalled {
             webView?.configuration.userContentController.removeScriptMessageHandler(

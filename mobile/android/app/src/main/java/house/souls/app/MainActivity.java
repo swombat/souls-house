@@ -1,9 +1,19 @@
 package house.souls.app;
 
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
@@ -12,8 +22,12 @@ import java.util.Collections;
 
 public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
+    private static final int LIGHT_BAR_BACKGROUND = Color.WHITE;
+    private static final int DARK_BAR_BACKGROUND = 0xFF09090B;
+
     private static volatile CapConfig testConfigOverride;
     private HousePhonePlugin housePhone;
+    private View rootContainer;
 
     @VisibleForTesting
     static void setTestConfigOverride(CapConfig override) {
@@ -37,7 +51,50 @@ public class MainActivity extends BridgeActivity {
         this.config = effectiveConfig;
         WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
         installVerifiedHousePhoneIngress(webView, effectiveConfig);
+        installSystemBarInsets(webView);
         super.load();
+    }
+
+    private void installSystemBarInsets(WebView webView) {
+        if (webView == null) return;
+        if (!(webView.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) webView.getParent();
+        rootContainer = parent;
+
+        // Pad the root container by system bars, display cutouts, and IME so the WebView
+        // never draws under the status bar, camera cutout, navigation bar, or soft keyboard
+        // (especially under Android 15+ enforced edge-to-edge).
+        ViewCompat.setOnApplyWindowInsetsListener(parent, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = Math.max(bars.bottom, ime.bottom);
+            view.setPadding(bars.left, bars.top, bars.right, bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        applySystemBarAppearance(getResources().getConfiguration());
+        ViewCompat.requestApplyInsets(parent);
+    }
+
+    private void applySystemBarAppearance(Configuration configuration) {
+        boolean isNight =
+            (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(isNight ? DARK_BAR_BACKGROUND : LIGHT_BAR_BACKGROUND);
+        }
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!isNight);
+            controller.setAppearanceLightNavigationBars(!isNight);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applySystemBarAppearance(newConfig);
     }
 
     private CapConfig resolveEffectiveConfig() {
