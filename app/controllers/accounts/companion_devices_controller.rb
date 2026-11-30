@@ -117,7 +117,9 @@ class Accounts::CompanionDevicesController < ApplicationController
   def change_phone_grant(device)
     grant_action = params[:grant_action].to_s
     action = params[:action_name].to_s.presence || "photo"
-    if grant_action == "add"
+    if grant_action == "set"
+      change_phone_action_residents(device, action)
+    elsif grant_action == "add"
       # A Devices tab opened before grants became per resident still sends
       # a conversation and shows one-conversation wording. Its Allow must
       # not become permission everywhere (Mira, #1219).
@@ -138,8 +140,30 @@ class Accounts::CompanionDevicesController < ApplicationController
     end
   rescue CompanionDevice::Pocket::NotOwner
     redirect_to account_companion_devices_path(@account), alert: "Only the person who owns #{device.name} can allow photo requests"
+  rescue CompanionDevice::Phone::StaleGrants
+    redirect_to account_companion_devices_path(@account),
+      alert: "Someone changed this phone's permissions while you had the page open, so nothing was saved. Check the list and save again."
   rescue ArgumentError, Hashids::InputError
     redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
+  end
+
+  # The owner's whole list for one action, saved at once.
+  def change_phone_action_residents(device, action)
+    # An empty list arrives as no key (JSON) or [""] (a form): both mean nobody.
+    ids = params[:resident_ids].presence || []
+    unless ids.is_a?(Array) && ids.all?(String) && params[:grant_revision].present?
+      return redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
+    end
+    ids = ids.reject(&:blank?)
+
+    agents = ids.uniq.map { |id| @account.agents.find_by(id: Agent.decode_id(id)) }
+    changed = device.set_phone_action_residents!(action: action, agents: agents, actor: Current.user,
+      expected_revision: params[:grant_revision])
+    notice = if !changed then "Nothing changed"
+    elsif agents.empty? then "No resident can ask #{device.name} for photos now."
+    else "Saved. #{agents.map(&:name).to_sentence} can ask #{device.name} for photos."
+    end
+    redirect_to account_companion_devices_path(@account), notice: notice
   end
 
   ACTIVITY_DAYS = 7
@@ -231,19 +255,22 @@ class Accounts::CompanionDevicesController < ApplicationController
         action: g["action"]
       }
     end
-    granted = raw_grants.map { |g| g["resident_id"] }
     {
       owner_name: owner && ResidentFacingName.for(owner),
       owned_by_you: device.owned_by?(Current.user),
       grants: grants,
+      grant_revision: device.grant_revision,
+      actions: CompanionDevice::Phone::PHONE_ACTIONS.select do |action|
+        device.offered_capabilities.include?(CompanionDevice::Phone::PHONE_CAPABILITY.fetch(action))
+      end,
       retired_grants: device.owned_by?(Current.user) ? device.retired_phone_grant_count : 0,
-      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices(granted) : []
+      grant_choices: device.owned_by?(Current.user) ? phone_grant_choices : []
     }
   end
 
-  # The account's active residents not already allowed, by name.
-  def phone_grant_choices(granted)
-    @account.agents.select(&:active?).reject { |a| granted.include?(a.to_param) }
+  # The account's active residents, by name: the owner ticks who may ask.
+  def phone_grant_choices
+    @account.agents.select(&:active?)
       .sort_by { |a| a.name.to_s.downcase }.map { |a| { id: a.to_param, name: a.name } }
   end
 

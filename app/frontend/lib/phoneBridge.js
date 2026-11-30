@@ -149,3 +149,18 @@ export async function signOutPhoneApp(win = typeof window !== 'undefined' ? wind
   await invokeNative(win, 'signOut');
   return true;
 }
+
+/**
+ * The device id this app installation is enrolled as (the same id the
+ * Devices page uses for its card), or null outside the app or before
+ * enrolment. Lets the page mark "This phone".
+ */
+export async function thisPhoneDeviceId(win = typeof window !== 'undefined' ? window : null) {
+  if (!isPhoneApp(win)) return null;
+  try {
+    const info = await invokeNative(win, 'getInstallationInfo');
+    return info?.enrolled && info.deviceId ? String(info.deviceId) : null;
+  } catch {
+    return null;
+  }
+}

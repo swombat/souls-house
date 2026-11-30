@@ -14,6 +14,11 @@ module CompanionDevice::Phone
   PHONE_ACTIONS = %w[photo].freeze
   PHONE_CAPABILITY = { "photo" => "camera" }.freeze
 
+  # Raised when the owner saves a list of residents from a page that was
+  # drawn before someone else changed this phone's grants: saving it would
+  # quietly put back a grant that was just turned off.
+  class StaleGrants < StandardError; end
+
   included do
     has_many :phone_photo_requests, dependent: :destroy
   end
@@ -87,7 +92,6 @@ module CompanionDevice::Phone
     raise ArgumentError, "not a phone device" unless phone?
     raise ArgumentError, "unknown phone action" unless PHONE_ACTIONS.include?(action)
 
-    device = self
     with_lock do
       raise ArgumentError, "device revoked" if revoked_at
 
@@ -99,17 +103,47 @@ module CompanionDevice::Phone
       AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.phone.grant_removed",
         data: { device_id: obfuscated_id, resident_id: resident_id.to_s, action: action, grant_revision: grant_revision })
 
-      agent_id = Agent.decode_id(resident_id.to_s) rescue nil
-      if agent_id
-        cancelled = PhonePhotoRequest.where(companion_device: self, agent_id: agent_id,
-          state: PhonePhotoRequest::ACTIVE_STATES).to_a
-        if cancelled.any?
-          PhonePhotoRequest.where(id: cancelled.map(&:id)).update_all(state: "cancelled", completed_at: Time.current)
-          ids = cancelled.map(&:obfuscated_id)
-          ActiveRecord.after_all_transactions_commit do
-            ids.each { |rid| CompanionChannel.broadcast_to(device, { type: "phone_request_cancelled", request_id: rid }) }
-          end
-        end
+      cancel_phone_requests_from!(resident_id)
+      true
+    end
+  end
+
+  # Owner-only: the whole list of residents who may ask for one action, saved
+  # at once (Daniel, eVwpdj: not one resident at a time). Residents left off
+  # lose the grant, and their active requests are cancelled. The page sends
+  # the grant_revision it was drawn from, and a newer one refuses the save.
+  # Returns true if anything changed.
+  def set_phone_action_residents!(action:, agents:, actor:, expected_revision:)
+    raise ArgumentError, "not a phone device" unless phone?
+    raise ArgumentError, "unknown phone action" unless PHONE_ACTIONS.include?(action)
+
+    with_lock do
+      raise ArgumentError, "device revoked" if revoked_at
+      raise CompanionDevice::Pocket::NotOwner unless owned_by?(actor)
+      raise StaleGrants unless expected_revision.to_s == grant_revision.to_s
+      raise ArgumentError, "capability unavailable" unless offered_capabilities.include?(PHONE_CAPABILITY.fetch(action))
+      unless agents.all? { |agent| agent && agent.account_id == account_id && agent.reload.active? }
+        raise ArgumentError, "resident unavailable"
+      end
+
+      current = phone_grants
+      before = current.select { |g| g["action"] == action }.map { |g| g["resident_id"] }
+      wanted = agents.map(&:to_param).uniq
+      added = wanted - before
+      removed = before - wanted
+      return false if added.empty? && removed.empty?
+
+      kept = current.reject { |g| g["action"] == action && removed.include?(g["resident_id"]) }
+      kept += added.map { |id| { "resident_id" => id, "action" => action } }
+      update!(policy: policy.merge("phone_grants" => kept), grant_revision: grant_revision + 1)
+      added.each do |id|
+        AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.phone.grant_added",
+          data: { device_id: obfuscated_id, resident_id: id, action: action, grant_revision: grant_revision })
+      end
+      removed.each do |id|
+        AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.phone.grant_removed",
+          data: { device_id: obfuscated_id, resident_id: id, action: action, grant_revision: grant_revision })
+        cancel_phone_requests_from!(id)
       end
       true
     end
@@ -125,6 +159,26 @@ module CompanionDevice::Phone
     PhonePhotoRequest.where(id: active.map(&:id)).update_all(state: "cancelled", completed_at: Time.current)
     device = self
     ids = active.map(&:obfuscated_id)
+    ActiveRecord.after_all_transactions_commit do
+      ids.each { |rid| CompanionChannel.broadcast_to(device, { type: "phone_request_cancelled", request_id: rid }) }
+    end
+  end
+
+  private
+
+  # Inside the device lock: cancel one resident's active photo requests on
+  # this phone and tell the phone once the change commits.
+  def cancel_phone_requests_from!(resident_id)
+    agent_id = Agent.decode_id(resident_id.to_s) rescue nil
+    return unless agent_id
+
+    cancelled = PhonePhotoRequest.where(companion_device: self, agent_id: agent_id,
+      state: PhonePhotoRequest::ACTIVE_STATES).to_a
+    return if cancelled.empty?
+
+    PhonePhotoRequest.where(id: cancelled.map(&:id)).update_all(state: "cancelled", completed_at: Time.current)
+    device = self
+    ids = cancelled.map(&:obfuscated_id)
     ActiveRecord.after_all_transactions_commit do
       ids.each { |rid| CompanionChannel.broadcast_to(device, { type: "phone_request_cancelled", request_id: rid }) }
     end

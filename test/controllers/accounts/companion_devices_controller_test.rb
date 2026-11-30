@@ -287,6 +287,64 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_not stone.reload.mic_enabled
   end
 
+  test "the phone's owner saves the whole list of residents for an action at once, and a stale page changes nothing" do
+    team = accounts(:team_account)
+    owner = users(:user_1)
+    admin_user = users(:regular_user)
+    Membership.create!(account: team, user: admin_user, role: "admin", confirmed_at: 1.day.ago)
+    first = Agent.create!(account: team, name: "First Resident", system_prompt: "test", active: true, runtime: "external")
+    second = Agent.create!(account: team, name: "Second Resident", system_prompt: "test", active: true, runtime: "external")
+    gone = Agent.create!(account: team, name: "Gone Resident", system_prompt: "test", active: false, runtime: "external")
+
+    secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: team, user: owner, installation_digest: PhoneEnrollment.digest(secret),
+      name: "Owner Phone", request_id: "set-phone-1")
+    credential = PhoneEnrollment.redeem!(token, secret, "set-phone-1").fetch("device_credential")
+    phone = CompanionDevice.authenticate(credential)
+    grants = ->(device) { device.reload.phone_grants.map { |g| g["resident_id"] }.sort }
+
+    sign_in owner
+    revision = phone.grant_revision
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param, second.to_param ], grant_revision: revision }
+    assert_redirected_to account_companion_devices_path(team)
+    assert_equal [ first.to_param, second.to_param ].sort, grants.(phone)
+    assert_equal revision + 1, phone.grant_revision, "one save, one revision"
+
+    # The same list again from the page drawn before the save: refused, nothing changes.
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param ], grant_revision: revision }
+    assert_match(/nothing was saved/, flash[:alert])
+    assert_equal [ first.to_param, second.to_param ].sort, grants.(phone)
+
+    # Unticking removes, and cancels that resident's active request.
+    chat = Chat.create!(account: team, title: "Photo chat")
+    chat.chat_agents.create!(agent: second)
+    request_row = PhonePhotoRequest.create!(account: team, companion_device: phone, agent: second, chat: chat,
+      state: "pending", grant_revision: phone.grant_revision, deadline: 5.minutes.from_now)
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param ], grant_revision: phone.grant_revision }
+    assert_equal [ first.to_param ], grants.(phone)
+    assert_equal "cancelled", request_row.reload.state
+
+    # An inactive resident can't be ticked in.
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param, gone.to_param ], grant_revision: phone.grant_revision }
+    assert_equal "That change wasn't possible", flash[:alert]
+    assert_equal [ first.to_param ], grants.(phone)
+
+    # An empty list turns everyone off.
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [], grant_revision: phone.grant_revision }
+    assert_equal [], grants.(phone)
+
+    # Only the owner saves a list, even an admin can't.
+    sign_in admin_user
+    patch account_companion_device_path(team, phone), params: { control: "phone_grant", grant_action: "set",
+      action_name: "photo", resident_ids: [ first.to_param ], grant_revision: phone.grant_revision }
+    assert_equal [], grants.(phone)
+  end
+
   test "Devices page lists phone grants by resident, offers the owner ungranted residents, and lets an admin turn one off" do
     team = accounts(:team_account)
     owner = users(:user_1)
@@ -322,7 +380,8 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
       card.dig("phone", "grants")
     choice_ids = card.dig("phone", "grant_choices").map { |c| c["id"] }
     assert_includes choice_ids, other.to_param
-    assert_not_includes choice_ids, agent.to_param
+    assert_includes choice_ids, agent.to_param, "granted residents stay in the list, ticked"
+    assert_equal [ "photo" ], card.dig("phone", "actions")
 
     # Only the owner is offered choices, and only the owner can add.
     sign_in member_user
