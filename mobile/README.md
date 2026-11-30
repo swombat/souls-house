@@ -21,6 +21,18 @@ Override defaults via environment variables before running `npm run sync`:
 
 GitHub Actions (`.github/workflows/mobile-android.yml`) builds a debug APK on every change to `mobile/` and uploads it as the `android-debug-apk` workflow artifact.
 
+To let CI debug APKs update in place on test phones without uninstalling (which otherwise wipes the app's installation secret and enrols a duplicate phone card), set the repository Actions secret `ANDROID_DEBUG_KEYSTORE_BASE64` to a base64-encoded standard Android debug keystore (`storepass`/`keypass` `android`, alias `androiddebugkey`):
+
+```bash
+keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
+  -storepass android -alias androiddebugkey -keypass android \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Android Debug,O=Android,C=US"
+base64 -w 0 debug.keystore   # on macOS: base64 -i debug.keystore | tr -d '\n'
+```
+
+When the secret is unset (such as on forks or local builds), Gradle falls back to its normal ephemeral `~/.android/debug.keystore`.
+
 Locally (requires Node 22+, JDK 17+, Android SDK):
 
 ```bash

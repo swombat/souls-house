@@ -41,6 +41,19 @@ jobs:
           npm run typecheck
           npx cap sync android
 
+      - name: Configure consistent debug keystore (if secret set)
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          else
+            echo "ANDROID_DEBUG_KEYSTORE_BASE64 not set; using ephemeral debug keystore."
+          fi
+
       - name: Build Android debug APK
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
