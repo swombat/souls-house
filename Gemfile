@@ -15,7 +15,7 @@ gem "railties", rails_version
 
 # State machines for Ruby objects and persisted Active Record lifecycles.
 gem "state_machines", "~> 0.305.0"
-gem "state_machines-activerecord", "~> 0.200.0"
+gem "state_machines-activerecord", "~> 0.304.0"
 
 # Resilience patterns: rate limiting, retries with backoff, circuit breaking,
 # and gated feature rollout.
@@ -92,7 +92,7 @@ group :development, :test do
 end
 
 group :development do
-  gem "state_machines-mermaid", "~> 0.2"
+  gem "state_machines-mermaid", "~> 0.4.0"
 
   # Use console on exceptions pages [https://github.com/rails/web-console]
   gem "web-console"
