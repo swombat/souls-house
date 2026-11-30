@@ -41,7 +41,8 @@ jobs:
           npm run typecheck
           npx cap sync android
 
-      - name: Configure consistent debug keystore (if secret set)
+      - name: Configure consistent debug keystore (master builds only)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
