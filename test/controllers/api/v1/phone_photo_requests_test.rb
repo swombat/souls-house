@@ -26,7 +26,7 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
     sign_in @owner
     patch account_companion_device_path(@account, @device),
       params: { control: "phone_grant", grant_action: "add", action_name: "photo",
-        resident_id: @agent.to_param, chat_id: @chat.to_param }
+        resident_id: @agent.to_param }
     assert_redirected_to account_companion_devices_path(@account)
 
     # Resident sees only its own granted phone; another resident sees none.
@@ -34,7 +34,7 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
     assert_response :success
     phones = response.parsed_body.fetch("phones")
     assert_equal [ @device.to_param ], phones.map { |p| p["id"] }
-    assert_equal [ { "action" => "photo", "chat_id" => @chat.to_param } ], phones.first["grants"]
+    assert_equal [ { "action" => "photo" } ], phones.first["grants"]
 
     get "/api/v1/companion_devices", headers: bearer(@other_key.raw_token)
     assert_response :success
@@ -91,7 +91,7 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
   end
 
   test "revoking a grant on Devices after ack blocks the photo upload from reaching the conversation" do
-    @device.grant_phone_action!(agent: @agent, action: "photo", chat: @chat, actor: @owner)
+    @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
 
     post "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests",
       params: { chat_id: @chat.to_param }, headers: bearer(@agent_key.raw_token), as: :json
@@ -104,7 +104,7 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
     sign_in @owner
     patch account_companion_device_path(@account, @device),
       params: { control: "phone_grant", grant_action: "remove", action_name: "photo",
-        resident_id: @agent.to_param, chat_id: @chat.to_param }
+        resident_id: @agent.to_param }
     assert_redirected_to account_companion_devices_path(@account)
 
     assert_no_difference -> { @chat.messages.count } do

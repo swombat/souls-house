@@ -1,9 +1,11 @@
 <script>
   // A phone that registered itself from the mobile app (eVwpdj). It
   // starts with nothing on: no resident can ask it for anything until its
-  // owner chooses one, one conversation and one action at a time.
+  // owner allows that resident. Each request still names the conversation
+  // it comes from, and the photo lands there.
   import { DeviceMobile } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
+  import * as Select from '$lib/components/shadcn/select/index.js';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
 
   let { device, state: deviceState, manages = false, busy = false, onsend, onremove } = $props();
@@ -12,47 +14,25 @@
   let phone = $derived(device.phone);
   let grants = $derived(phone.grants ?? []);
   let choices = $derived(phone.grant_choices ?? []);
-  let adding = $state(false);
-  let chosenChatId = $state('');
   let chosenResidentId = $state('');
-
-  let chosenChat = $derived(choices.find((c) => c.id === chosenChatId) ?? null);
-  let availableResidents = $derived(chosenChat ? chosenChat.residents : []);
-  let chosenResident = $derived(availableResidents.find((r) => r.id === chosenResidentId) ?? null);
-
-  function pickChat(id) {
-    chosenChatId = id;
-    chosenResidentId = '';
-  }
+  let chosenResident = $derived(choices.find((r) => r.id === chosenResidentId) ?? null);
 
   function allowGrant() {
-    if (!chosenChat || !chosenResident) return;
+    if (!chosenResident) return;
     onsend({
       control: 'phone_grant',
       grant_action: 'add',
       action_name: 'photo',
-      chat_id: chosenChat.id,
       resident_id: chosenResident.id,
     });
-    adding = false;
-    chosenChatId = '';
     chosenResidentId = '';
   }
 
   function revokeGrant(grant) {
-    if (grant.revoke_handle) {
-      onsend({
-        control: 'phone_grant',
-        grant_action: 'remove',
-        revoke_handle: grant.revoke_handle,
-      });
-      return;
-    }
     onsend({
       control: 'phone_grant',
       grant_action: 'remove',
       action_name: grant.action,
-      chat_id: grant.chat_id,
       resident_id: grant.resident_id,
     });
   }
@@ -91,15 +71,9 @@
           <p class="mt-1 text-sm" data-testid="phone-access">No resident can ask this phone for photos yet.</p>
         {:else}
           <ul class="mt-2 space-y-1.5" data-testid="phone-grants">
-            {#each grants as grant, index (grant.revoke_handle ?? `${grant.resident_id}:${grant.action}:${grant.chat_id}:${index}`)}
+            {#each grants as grant (`${grant.resident_id}:${grant.action}`)}
               <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-1.5 text-sm">
-                {#if grant.opaque}
-                  <span>{grant.label}</span>
-                {:else}
-                  <span>
-                    <strong>{grant.resident_name}</strong> can ask for a photo in <strong>{grant.chat_title}</strong>
-                  </span>
-                {/if}
+                <span><strong>{grant.resident_name}</strong> can ask for a photo</span>
                 {#if manages}
                   <Button size="sm" variant="ghost" disabled={busy} onclick={() => revokeGrant(grant)}>Turn off</Button>
                 {/if}
@@ -113,53 +87,26 @@
 
   {#if phone.owned_by_you && choices.length > 0}
     <div class="border-t px-4 py-3 sm:px-5" data-testid="phone-grant-consent">
-      {#if !adding}
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-sm font-medium">Let a resident ask you for photos?</p>
-          <Button size="sm" variant="outline" disabled={busy} onclick={() => (adding = true)}>
-            Choose resident and conversation
-          </Button>
-        </div>
-      {:else}
-        <p class="text-sm font-medium">Let a resident ask you for photos?</p>
-        <div class="mt-2 grid gap-2 sm:grid-cols-2">
-          <select
-            class="rounded-md border bg-background px-2.5 py-1.5 text-sm"
-            aria-label="Conversation"
-            value={chosenChatId}
-            onchange={(e) => pickChat(e.currentTarget.value)}>
-            <option value="">Choose a conversation…</option>
-            {#each choices as chat (chat.id)}
-              <option value={chat.id}>{chat.title}{chat.private ? ' (private)' : ''}</option>
+      <p class="text-sm font-medium">Let a resident ask you for photos?</p>
+      <div class="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+        <Select.Root type="single" value={chosenResidentId} onValueChange={(value) => (chosenResidentId = value)}>
+          <Select.Trigger class="h-9 w-full min-w-0 sm:w-64" aria-label="Resident">
+            <span class="truncate">{chosenResident ? chosenResident.name : 'Choose a resident…'}</span>
+          </Select.Trigger>
+          <Select.Content>
+            {#each choices as resident (resident.id)}
+              <Select.Item value={resident.id} label={resident.name}>{resident.name}</Select.Item>
             {/each}
-          </select>
-          <select
-            class="rounded-md border bg-background px-2.5 py-1.5 text-sm"
-            aria-label="Resident"
-            disabled={!chosenChat}
-            value={chosenResidentId}
-            onchange={(e) => (chosenResidentId = e.currentTarget.value)}>
-            <option value="">Choose a resident…</option>
-            {#each availableResidents as resident (resident.id)}
-              <option value={resident.id}>{resident.name}</option>
-            {/each}
-          </select>
-        </div>
-        {#if chosenChat && chosenResident}
-          <p class="mt-2 text-xs text-muted-foreground" data-testid="phone-consent-copy">
-            {chosenResident.name} can ask for a photo in <strong>{chosenChat.title}</strong> when this app is open.
-            You decide each time whether to take and send one. {chosenResident.name} can’t open your camera. You can
-            turn requests off in Devices.
-          </p>
-        {/if}
-        <div class="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy || !chosenChat || !chosenResident} onclick={allowGrant}>
-            Allow photo requests
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onclick={() => ((adding = false), (chosenChatId = ''), (chosenResidentId = ''))}>
-            Not now
-          </Button>
-        </div>
+          </Select.Content>
+        </Select.Root>
+        <Button size="sm" disabled={busy || !chosenResident} onclick={allowGrant}>Allow photo requests</Button>
+      </div>
+      {#if chosenResident}
+        <p class="mt-2 text-xs text-muted-foreground" data-testid="phone-consent-copy">
+          {chosenResident.name} can ask for a photo from any conversation they're in with you, while this app is open.
+          You decide each time whether to take and send one, and the photo goes to the conversation that asked.
+          {chosenResident.name} can’t open your camera. You can turn requests off here.
+        </p>
       {/if}
     </div>
   {/if}

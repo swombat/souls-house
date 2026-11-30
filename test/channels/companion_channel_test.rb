@@ -172,7 +172,7 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
       name: "Daniel's iPhone", request_id: "chan-phone-1")
     credential = PhoneEnrollment.redeem!(token, secret, "chan-phone-1").fetch("device_credential")
     phone = CompanionDevice.authenticate(credential)
-    phone.grant_phone_action!(agent: agent, action: "photo", chat: chat, actor: owner)
+    phone.grant_phone_action!(agent: agent, action: "photo", actor: owner)
 
     stub_connection current_user: nil, current_app_session: nil, current_companion_device: phone
     subscribe
@@ -191,13 +191,13 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
     assert_equal "Show the board", transmissions.last["reason"]
 
     # Revoking the grant before relay drops the outgoing payload completely.
-    phone.revoke_phone_action!(resident_id: agent.to_param, action: "photo", chat_id: chat.to_param, actor: owner)
+    phone.revoke_phone_action!(resident_id: agent.to_param, action: "photo", actor: owner)
     count = transmissions.size
     subscription.send(:relay, id_only)
     assert_equal count, transmissions.size, "revoked photo request must not leave Rails on relay"
 
     # Re-grant and verify socket epoch takeover blocks relay on the superseded subscription.
-    phone.grant_phone_action!(agent: agent, action: "photo", chat: chat, actor: owner)
+    phone.grant_phone_action!(agent: agent, action: "photo", actor: owner)
     req_takeover = PhonePhotoRequest.start!(device: phone, agent: agent, chat: chat, reason: "Superseded socket", timeout_seconds: 30)
     id_takeover = { "type" => "phone_photo_request", "request_id" => req_takeover.obfuscated_id }
     phone.update!(connection_epoch: SecureRandom.uuid)
