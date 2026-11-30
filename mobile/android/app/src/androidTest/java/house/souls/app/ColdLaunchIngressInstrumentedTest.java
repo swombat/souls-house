@@ -6,6 +6,13 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.os.Build;
+import android.view.View;
+import android.webkit.WebView;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -76,6 +83,32 @@ public class ColdLaunchIngressInstrumentedTest {
                 "Cold-launch page did not report back within 25s",
                 reportLatch.await(25, TimeUnit.SECONDS)
             );
+            scenario.onActivity(activity -> {
+                WebView webView = activity.findViewById(com.getcapacitor.android.R.id.webview);
+                SwipeRefreshLayout refresh = activity.getSwipeRefreshLayoutForTesting();
+                assertNotNull("Expected SwipeRefreshLayout for pull-to-refresh", refresh);
+                assertNotNull("Expected Capacitor WebView", webView);
+                assertEquals("WebView should be wrapped by SwipeRefreshLayout", refresh, webView.getParent());
+                if (Build.VERSION.SDK_INT >= 35) {
+                    WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView());
+                    if (rootInsets != null) {
+                        Insets bars = rootInsets.getInsets(
+                            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                        );
+                        int[] loc = new int[2];
+                        webView.getLocationOnScreen(loc);
+                        assertTrue(
+                            "WebView top (" + loc[1] + ") must be inset below top system bar (" + bars.top + ")",
+                            loc[1] >= bars.top
+                        );
+                        View container = (View) refresh.getParent();
+                        assertTrue(
+                            "Root container top padding (" + container.getPaddingTop() + ") must cover top inset (" + bars.top + ")",
+                            container.getPaddingTop() >= bars.top
+                        );
+                    }
+                }
+            });
         }
 
         String raw = reportBody.get();

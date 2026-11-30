@@ -1,9 +1,22 @@
 package house.souls.app;
 
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
@@ -12,8 +25,20 @@ import java.util.Collections;
 
 public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
+    private static final int LIGHT_BAR_BACKGROUND = Color.WHITE;
+    private static final int DARK_BAR_BACKGROUND = 0xFF09090B;
+    private static final int SPINNER_TEAL = 0xFF307C85;
+    private static final int SPINNER_CORAL = 0xFFF15D61;
+    private static final long REFRESH_POLL_INITIAL_MS = 250L;
+    private static final long REFRESH_POLL_INTERVAL_MS = 150L;
+    private static final long REFRESH_TIMEOUT_MS = 8000L;
+
     private static volatile CapConfig testConfigOverride;
     private HousePhonePlugin housePhone;
+    private View rootContainer;
+    private SwipeRefreshLayout swipeRefreshLayout;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable refreshCheckRunnable;
 
     @VisibleForTesting
     static void setTestConfigOverride(CapConfig override) {
@@ -37,7 +62,105 @@ public class MainActivity extends BridgeActivity {
         this.config = effectiveConfig;
         WebView webView = findViewById(com.getcapacitor.android.R.id.webview);
         installVerifiedHousePhoneIngress(webView, effectiveConfig);
+        installSystemBarInsetsAndPullToRefresh(webView);
         super.load();
+    }
+
+    private void installSystemBarInsetsAndPullToRefresh(WebView webView) {
+        if (webView == null) return;
+        if (!(webView.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) webView.getParent();
+        rootContainer = parent;
+
+        // Pad the root container by system bars, display cutouts, and IME so the WebView
+        // never draws under the status bar, camera cutout, navigation bar, or soft keyboard
+        // (especially under Android 15+ enforced edge-to-edge).
+        ViewCompat.setOnApplyWindowInsetsListener(parent, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = Math.max(bars.bottom, ime.bottom);
+            view.setPadding(bars.left, bars.top, bars.right, bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        applySystemBarAppearance(getResources().getConfiguration());
+        ViewCompat.requestApplyInsets(parent);
+
+        // Wrap the WebView in a SwipeRefreshLayout for native pull-to-refresh while keeping
+        // R.id.webview intact for BridgeActivity and Capacitor.
+        if (parent instanceof SwipeRefreshLayout) {
+            swipeRefreshLayout = (SwipeRefreshLayout) parent;
+            return;
+        }
+        int index = parent.indexOfChild(webView);
+        ViewGroup.LayoutParams originalParams = webView.getLayoutParams();
+        parent.removeView(webView);
+
+        SwipeRefreshLayout refresh = new SwipeRefreshLayout(this);
+        refresh.setColorSchemeColors(SPINNER_TEAL, SPINNER_CORAL);
+        refresh.setOnChildScrollUpCallback(
+            (swipeParent, child) -> webView.getScrollY() > 0 || webView.canScrollVertically(-1)
+        );
+        refresh.setOnRefreshListener(() -> {
+            webView.reload();
+            scheduleRefreshCompletionCheck(webView, refresh, System.currentTimeMillis() + REFRESH_TIMEOUT_MS);
+        });
+
+        refresh.addView(
+            webView,
+            new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        );
+        parent.addView(refresh, index, originalParams);
+        swipeRefreshLayout = refresh;
+    }
+
+    private void scheduleRefreshCompletionCheck(WebView webView, SwipeRefreshLayout refresh, long deadlineMs) {
+        cancelRefreshCompletionCheck();
+        refreshCheckRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!refresh.isRefreshing()) {
+                    return;
+                }
+                if (webView.getProgress() >= 100 || System.currentTimeMillis() >= deadlineMs) {
+                    refresh.setRefreshing(false);
+                    return;
+                }
+                mainHandler.postDelayed(this, REFRESH_POLL_INTERVAL_MS);
+            }
+        };
+        mainHandler.postDelayed(refreshCheckRunnable, REFRESH_POLL_INITIAL_MS);
+    }
+
+    private void cancelRefreshCompletionCheck() {
+        if (refreshCheckRunnable != null) {
+            mainHandler.removeCallbacks(refreshCheckRunnable);
+            refreshCheckRunnable = null;
+        }
+    }
+
+    private void applySystemBarAppearance(Configuration configuration) {
+        boolean isNight =
+            (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(isNight ? DARK_BAR_BACKGROUND : LIGHT_BAR_BACKGROUND);
+        }
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!isNight);
+            controller.setAppearanceLightNavigationBars(!isNight);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applySystemBarAppearance(newConfig);
     }
 
     private CapConfig resolveEffectiveConfig() {
@@ -102,10 +225,16 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        cancelRefreshCompletionCheck();
         if (housePhone != null) {
             housePhone.onDestroy();
             housePhone = null;
         }
         super.onDestroy();
+    }
+
+    @VisibleForTesting
+    SwipeRefreshLayout getSwipeRefreshLayoutForTesting() {
+        return swipeRefreshLayout;
     }
 }
