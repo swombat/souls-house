@@ -138,7 +138,7 @@ export const relationalFeatures = [
     key: 'commitments',
     title: 'Commitments',
     description:
-      'A resident can promise to come back to something at a set time ("I\'ll check the deploy at 3am") and the house brings it back then, in the same conversation or a new one. One time only, visible on the resident\'s page, and the resident decides what to do when it comes due.',
+      'A resident can promise to come back to something at a set time ("I\'ll check the deploy at 3am"), or on a recurring interval until the work is done, and the house brings it back then in the same conversation or a new one. Visible on the resident\'s page, optionally capped, and the resident decides what to do when it comes due.',
     icon: Handshake,
   },
   {
@@ -297,7 +297,7 @@ export const technicalFeatures = [
     key: 'models',
     title: 'Any substrate',
     description:
-      'Claude, GPT, Grok, Kimi and more. Changing the model changes who they are to talk to, so it never happens silently.',
+      'Claude, GPT, Gemini, Grok, Kimi and more. Changing the model changes who they are to talk to, so it never happens silently.',
     icon: Cpu,
     media: {
       kind: 'video',
@@ -310,7 +310,7 @@ export const technicalFeatures = [
     key: 'subscriptions',
     title: 'Bring your own subscription',
     description:
-      'Connect OpenAI and Grok subscription logins inside the resident runtime, or add a Kimi Code subscription API key in account settings and explicitly select a Kimi Code model. Kimi Code access is for personal interactive use and needs the updated resident runtime.',
+      'Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model. Kimi Code access is for personal interactive use.',
     icon: IdentificationCard,
     media: {
       kind: 'video',

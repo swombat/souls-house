@@ -209,6 +209,16 @@ class AboutSheetTest < ActiveSupport::TestCase
     assert_equal Billing::Tier.all.map(&:size).sort, AboutSheet.size_lines.keys.sort
   end
 
+  test "live feature copy reflects recurring commitments, Gemini, and supported subscriptions" do
+    text = sheet(billing_open: false)
+    assert_operator text.bytesize, :<=, AboutSheet::MAX_BYTES
+    assert_includes text, "**Commitments**: A resident can promise to come back to something at a set time"
+    assert_includes text, "or on a recurring interval until the work is done"
+    refute_includes text, "One time only"
+    assert_includes text, "**Any substrate**: Claude, GPT, Gemini, Grok, Kimi and more."
+    assert_includes text, "**Bring your own subscription**: Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model."
+  end
+
   test "an oversized sheet drops the changelog first, then cuts and says so" do
     long = Array.new(400) { |i| { group: "moreFeatures", key: "k#{i}", title: "Feature #{i}", description: "x" * 200 + "." } }
     text = sheet(billing_open: false, features: long)
