@@ -25,6 +25,13 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     cred = PhoneEnrollment.redeem!(token, secret, "phone-old-1").fetch("device_credential")
     old_device = CompanionDevice.authenticate(cred)
     assert_equal %w[camera], old_device.offered_capabilities
+
+    # Upgrading the app in-place advertises location on session creation without re-enrolling.
+    post "/api/v1/companion/session",
+      params: { request_id: "phone-upgrade-1", capabilities: %w[camera location unknown_cap] },
+      headers: bearer(cred), as: :json
+    assert_response :created
+    assert_equal %w[camera location], old_device.reload.offered_capabilities
   end
 
   test "resident without location grant is refused; share once pins audience, sets no-store, and expires after 15 minutes" do
@@ -149,6 +156,58 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
         headers: bearer(@credential), as: :json
       assert_response :conflict
       assert_equal "not_sharing", response.parsed_body["code"]
+      assert_nil PhoneLocationShare.find_by(companion_device: @device)
+    end
+  end
+
+  test "until_stopped live share is bounded by an unattended lease and purged if the phone goes offline" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "until_stopped", latitude: 41.38, longitude: 2.17 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+    share_id = response.parsed_body.fetch("share_id")
+
+    # A fix after 20 minutes renews the 30-minute unattended lease.
+    travel 20.minutes do
+      post "/api/v1/companion/phone/location",
+        params: { mode: "live", share_id: share_id, latitude: 41.39, longitude: 2.18 },
+        headers: bearer(@credential), as: :json
+      assert_response :ok
+    end
+
+    # Going offline for >30 minutes after the last fix expires and purges the share.
+    travel 55.minutes do
+      get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
+      assert_response :success
+      assert_equal "unavailable", response.parsed_body["status"]
+      assert_equal "expired", response.parsed_body["reason"]
+      assert_nil PhoneLocationShare.find_by(companion_device: @device)
+    end
+  end
+
+  test "timed live share expires on unattended lease if phone loses contact even after an audience edit" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+    @device.grant_phone_action!(agent: @other_agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "4h", latitude: 41.38, longitude: 2.17 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+
+    # An audience edit at +20m touches updated_at, but must not renew last_reported_at.
+    travel 20.minutes do
+      @device.revoke_phone_action!(resident_id: @other_agent.to_param, action: "location", actor: @owner)
+      assert PhoneLocationShare.exists?(companion_device: @device)
+    end
+
+    # At +35m (well before the 4h expires_at, and only 15m after the audience edit),
+    # the unattended lease has elapsed because the phone has not reported since start.
+    travel 35.minutes do
+      share = PhoneLocationShare.find_by(companion_device: @device)
+      assert share.expired?
+      assert_equal 1, PhoneLocationShare.sweep!
       assert_nil PhoneLocationShare.find_by(companion_device: @device)
     end
   end

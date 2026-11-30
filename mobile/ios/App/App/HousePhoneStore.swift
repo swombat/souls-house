@@ -11,6 +11,7 @@ final class HousePhoneStore {
     private let deviceCredentialKey = "device_credential"
     private let deviceIdKey = "device_id"
     private let serverOriginKey = "server_origin"
+    private let pendingStopShareIdKey = "pending_stop_share_id"
     private let lock = NSLock()
 
     func getOrCreateInstallationSecret() -> String {
@@ -79,6 +80,29 @@ final class HousePhoneStore {
         defer { lock.unlock() }
         delete(key: deviceIdKey)
         delete(key: deviceCredentialKey)
+        delete(key: pendingStopShareIdKey)
+    }
+
+    var pendingStopShareId: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return read(key: pendingStopShareIdKey)
+    }
+
+    func setPendingStopShareId(_ shareId: String) {
+        guard !shareId.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        save(key: pendingStopShareIdKey, value: shareId)
+    }
+
+    func clearPendingStopShareId(_ shareId: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = read(key: pendingStopShareIdKey) else { return }
+        if shareId == nil || shareId!.isEmpty || current == shareId {
+            delete(key: pendingStopShareIdKey)
+        }
     }
 
     private func baseQuery(key: String) -> [String: Any] {

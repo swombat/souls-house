@@ -9,7 +9,8 @@ module Api
           response.headers["Cache-Control"] = "no-store"
           bearer = request.headers["Authorization"]
           value = bearer.delete_prefix("Bearer ") if bearer.is_a?(String) && bearer.start_with?("Bearer ")
-          result = CompanionDevice.create_session!(value, params[:request_id])
+          caps = params[:capabilities].is_a?(Array) ? params[:capabilities] : nil
+          result = CompanionDevice.create_session!(value, params[:request_id], capabilities: caps)
           render json: result, status: :created
         rescue CompanionDevice::Paused
           render json: { error: "Device paused", code: "paused" }, status: :locked

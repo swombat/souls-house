@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2533,6 +2533,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
     t.bigint "companion_device_id", null: false
     t.datetime "created_at", null: false
     t.datetime "expires_at"
+    t.datetime "last_reported_at"
     t.decimal "latitude", precision: 10, scale: 7
     t.decimal "longitude", precision: 10, scale: 7
     t.string "mode", limit: 16, null: false

@@ -12,9 +12,11 @@ class Accounts::PhoneEnrollmentsController < ApplicationController
 
   def create
     response.headers["Cache-Control"] = "no-store"
+    caps = params[:capabilities].is_a?(Array) ? params[:capabilities] : nil
     grant, token = PhoneEnrollment.open!(account: @account, user: Current.user,
       installation_digest: params[:installation_digest], name: params[:name],
-      request_id: params[:device_request_id], readd: params[:readd] == true || params[:readd] == "true")
+      request_id: params[:device_request_id], readd: params[:readd] == true || params[:readd] == "true",
+      capabilities: caps)
     render json: { enrollment_token: token, device_request_id: grant.device_request_id,
       expires_at: grant.expires_at.iso8601(3), account_id: @account.to_param }, status: :created
   rescue PhoneEnrollment::Refused => error

@@ -18,6 +18,7 @@ class PhoneLocationShare < ApplicationRecord
     "until_stopped" => nil
   }.freeze
   STALE_AFTER = 10.minutes
+  UNATTENDED_LEASE_TTL = 30.minutes
   MAX_FUTURE_SKEW = 5.minutes
 
   self.filter_attributes += %i[latitude longitude accuracy_meters captured_at]
@@ -41,12 +42,29 @@ class PhoneLocationShare < ApplicationRecord
   validates :share_token, presence: true
   validates :started_at, presence: true
 
+  def self.expired_scope(now = Time.current)
+    lease_cutoff = now - UNATTENDED_LEASE_TTL
+    where(expires_at: ..now).or(
+      where(mode: "live").where("COALESCE(last_reported_at, started_at) <= ?", lease_cutoff)
+    )
+  end
+
   def self.sweep!(now = Time.current)
-    where(expires_at: ..now).delete_all
+    expired_scope(now).delete_all
+  end
+
+  def self.purge_if_expired!(share_id, now = Time.current)
+    expired_scope(now).where(id: share_id).delete_all
   end
 
   def expired?(at: Time.current)
-    expires_at.present? && expires_at <= at
+    return true if expires_at.present? && expires_at <= at
+    if mode == "live"
+      lease_anchor = last_reported_at || started_at
+      return true if lease_anchor.present? && lease_anchor <= (at - UNATTENDED_LEASE_TTL)
+    end
+
+    false
   end
 
   def stale?(at: Time.current)
@@ -93,6 +111,7 @@ class PhoneLocationShare < ApplicationRecord
           recipient_ids: pinned,
           started_at: now,
           expires_at: now + ONCE_TTL,
+          last_reported_at: now,
           latitude: coords[:latitude],
           longitude: coords[:longitude],
           accuracy_meters: coords[:accuracy_meters],
@@ -118,6 +137,7 @@ class PhoneLocationShare < ApplicationRecord
           recipient_ids: pinned,
           started_at: now,
           expires_at: ttl ? now + ttl : nil,
+          last_reported_at: now,
           latitude: coords&.fetch(:latitude),
           longitude: coords&.fetch(:longitude),
           accuracy_meters: coords&.fetch(:accuracy_meters),
@@ -135,12 +155,13 @@ class PhoneLocationShare < ApplicationRecord
         if share&.expired?(at: now)
           # Delete the expired row and let the transaction commit before raising
           # Refused so the purge is not rolled back.
-          where(id: share.id, expires_at: ..now).delete_all
+          purge_if_expired!(share.id, now)
           refusal = Refused.new("not_sharing", :conflict)
         elsif share.nil? || share.mode != "live" || !share.matches_token?(share_id)
           refusal = Refused.new("not_sharing", :conflict)
         else
           share.update!(
+            last_reported_at: now,
             latitude: coords[:latitude],
             longitude: coords[:longitude],
             accuracy_meters: coords[:accuracy_meters],
@@ -192,7 +213,7 @@ class PhoneLocationShare < ApplicationRecord
     return { status: "unavailable", reason: "not_sharing" } unless share
 
     if share.expired?(at: now)
-      device.with_lock { where(id: share.id, expires_at: ..now).delete_all }
+      device.with_lock { purge_if_expired!(share.id, now) }
       return { status: "unavailable", reason: "expired" }
     end
 

@@ -25,7 +25,16 @@ protocol CompanionSocketClientDelegate: AnyObject {
     func companionClient(_ client: CompanionSocketClient, didChangeConnection connected: Bool)
     func companionClient(_ client: CompanionSocketClient, didReceivePhotoRequest prompt: PhotoRequestPrompt)
     func companionClient(_ client: CompanionSocketClient, didCancelPhotoRequest requestId: String)
+    func companionClient(_ client: CompanionSocketClient, didStopLocation shareId: String)
     func companionClient(_ client: CompanionSocketClient, didReceiveDeviceControl reason: String)
+}
+
+struct LocationShareResult {
+    let ok: Bool
+    let statusCode: Int
+    let code: String
+    let shareId: String
+    let expiresAtIso: String
 }
 
 /// Native HTTP + ActionCable CompanionChannel client for iOS.
@@ -109,7 +118,11 @@ final class CompanionSocketClient {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["request_id": UUID().uuidString])
+            let body: [String: Any] = [
+                "request_id": UUID().uuidString,
+                "capabilities": ["camera", "location"],
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
             self.session.dataTask(with: req) { [weak self] data, response, _ in
                 guard let self = self, let http = response as? HTTPURLResponse else { return }
@@ -130,6 +143,7 @@ final class CompanionSocketClient {
 
                 // Persist rotated credential immediately before opening WebSocket.
                 self.store.updateDeviceCredential(rotated)
+                self.flushPendingStop()
                 self.openWebSocket(origin: origin, ticket: ticket)
             }.resume()
         }
@@ -218,6 +232,8 @@ final class CompanionSocketClient {
             }
         case "phone_request_cancelled":
             delegate?.companionClient(self, didCancelPhotoRequest: (message["request_id"] as? String) ?? "")
+        case "phone_location_stopped":
+            delegate?.companionClient(self, didStopLocation: (message["share_id"] as? String) ?? "")
         case "pause", "revoke":
             delegate?.companionClient(self, didReceiveDeviceControl: type)
             if type == "revoke" {
@@ -261,6 +277,93 @@ final class CompanionSocketClient {
         session.dataTask(with: req) { _, response, _ in
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             completion(ok)
+        }.resume()
+    }
+
+    func shareLocationOnce(latitude: Double, longitude: Double, accuracyMeters: Double?, capturedAtIso: String?,
+                           completion: @escaping (LocationShareResult) -> Void) {
+        var payload: [String: Any] = ["mode": "once", "latitude": latitude, "longitude": longitude]
+        if let acc = accuracyMeters { payload["accuracy_meters"] = acc }
+        if let ts = capturedAtIso, !ts.isEmpty { payload["captured_at"] = ts }
+        executeLocationRequest(method: "POST", payload: payload, completion: completion)
+    }
+
+    func startLiveLocation(duration: String, latitude: Double?, longitude: Double?, accuracyMeters: Double?,
+                           capturedAtIso: String?, completion: @escaping (LocationShareResult) -> Void) {
+        var payload: [String: Any] = ["mode": "live", "share_action": "start", "duration": duration]
+        if let lat = latitude, let lng = longitude {
+            payload["latitude"] = lat
+            payload["longitude"] = lng
+            if let acc = accuracyMeters { payload["accuracy_meters"] = acc }
+            if let ts = capturedAtIso, !ts.isEmpty { payload["captured_at"] = ts }
+        }
+        executeLocationRequest(method: "POST", payload: payload, completion: completion)
+    }
+
+    func updateLiveLocation(shareId: String, latitude: Double, longitude: Double, accuracyMeters: Double?,
+                            capturedAtIso: String?, completion: @escaping (LocationShareResult) -> Void) {
+        var payload: [String: Any] = [
+            "mode": "live",
+            "share_id": shareId,
+            "latitude": latitude,
+            "longitude": longitude,
+        ]
+        if let acc = accuracyMeters { payload["accuracy_meters"] = acc }
+        if let ts = capturedAtIso, !ts.isEmpty { payload["captured_at"] = ts }
+        executeLocationRequest(method: "POST", payload: payload, completion: completion)
+    }
+
+    func stopLocation(shareId: String, completion: @escaping (LocationShareResult) -> Void) {
+        executeLocationRequest(method: "DELETE", payload: ["share_id": shareId], completion: completion)
+    }
+
+    func recordPendingStop(_ shareId: String) {
+        store.setPendingStopShareId(shareId)
+    }
+
+    func clearPendingStop(_ shareId: String?) {
+        store.clearPendingStopShareId(shareId)
+    }
+
+    func flushPendingStop() {
+        guard let pending = store.pendingStopShareId, !pending.isEmpty else { return }
+        stopLocation(shareId: pending) { [weak self] result in
+            if HouseLocationPolicy.shouldClearPendingStop(ok: result.ok, statusCode: result.statusCode) {
+                self?.store.clearPendingStopShareId(pending)
+            }
+        }
+    }
+
+    private func executeLocationRequest(method: String, payload: [String: Any],
+                                        completion: @escaping (LocationShareResult) -> Void) {
+        guard let origin = store.serverOrigin,
+              let credential = store.deviceCredential,
+              let url = URL(string: "\(origin)/api/v1/companion/phone/location") else {
+            completion(LocationShareResult(ok: false, statusCode: 401, code: "unauthorized", shareId: "", expiresAtIso: ""))
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        session.dataTask(with: req) { data, response, error in
+            if error != nil {
+                completion(LocationShareResult(ok: false, statusCode: 0, code: "network_error", shareId: "", expiresAtIso: ""))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let ok = (200..<300).contains(status)
+            var code = ""
+            var shareId = ""
+            var expiresAt = ""
+            if let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                code = (json["code"] as? String) ?? (json["error"] as? String) ?? ""
+                shareId = (json["share_id"] as? String) ?? ""
+                expiresAt = (json["expires_at"] as? String) ?? ""
+            }
+            completion(LocationShareResult(ok: ok, statusCode: status, code: code, shareId: shareId, expiresAtIso: expiresAt))
         }.resume()
     }
 

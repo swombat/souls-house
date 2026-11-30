@@ -7,8 +7,13 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.location.Location;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -20,10 +25,17 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.location.LocationManagerCompat;
 import androidx.webkit.JavaScriptReplyProxy;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -44,14 +56,32 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     private final HousePhoneStore store;
     private final CompanionSocketClient client;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final HouseLocationPolicy.Lifecycle locationLifecycle = new HouseLocationPolicy.Lifecycle();
     private final HousePhoneGuard.PromptCoordinator coordinator = new HousePhoneGuard.PromptCoordinator();
 
     private final ActivityResultLauncher<String> cameraPermissionLauncher;
     private final ActivityResultLauncher<Intent> cameraCaptureLauncher;
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher;
+
+    private static final class PendingLocationAction {
+        final String callId;
+        final JavaScriptReplyProxy replyProxy;
+        final String mode;
+        final String duration;
+
+        PendingLocationAction(String callId, JavaScriptReplyProxy replyProxy, String mode, String duration) {
+            this.callId = callId;
+            this.replyProxy = replyProxy;
+            this.mode = mode;
+            this.duration = duration;
+        }
+    }
 
     private volatile boolean cameraCaptureInFlight = false;
     private HousePhoneGuard.CaptureSession pendingPermissionSession;
     private HousePhoneGuard.CaptureSession pendingCaptureSession;
+    private PendingLocationAction pendingLocationAction;
     private File pendingPhotoFile;
     private AlertDialog activeDialog;
 
@@ -72,6 +102,10 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
         this.cameraCaptureLauncher = activity.registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             this::handleCameraResult
+        );
+        this.locationPermissionLauncher = activity.registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(),
+            this::handleLocationPermissionResult
         );
     }
 
@@ -94,6 +128,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     }
 
     void onDestroy() {
+        locationLifecycle.stopUnconditionally();
         coordinator.clearAll();
         cleanupPendingPhoto();
         io.execute(client::disconnect);
@@ -131,6 +166,15 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
                 case "getStatus":
                     handleGetStatus(callId, replyProxy);
                     break;
+                case "shareLocationOnce":
+                    handleShareLocationOnce(callId, replyProxy);
+                    break;
+                case "startLiveLocation":
+                    handleStartLiveLocation(callId, params, replyProxy);
+                    break;
+                case "stopLiveLocation":
+                    handleStopLiveLocation(callId, params, replyProxy);
+                    break;
                 default:
                     sendError(replyProxy, callId, "Unknown method");
                     break;
@@ -148,6 +192,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
             ret.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);
             ret.put("enrolled", store.isEnrolled());
             ret.put("deviceId", store.getDeviceId());
+            ret.put("capabilities", new JSONArray().put("camera").put("location"));
             sendSuccess(replyProxy, callId, ret);
         } catch (Exception e) {
             sendError(replyProxy, callId, "Could not read installation info");
@@ -179,7 +224,9 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     }
 
     private void handleSignOut(String callId, JavaScriptReplyProxy replyProxy) {
+        locationLifecycle.stopUnconditionally();
         activity.runOnUiThread(this::dismissActiveUi);
+        HouseLocationService.stopUnconditionally(getContext());
         io.execute(() -> {
             client.revokeOnSignOut();
             try {
@@ -281,7 +328,318 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
 
     @Override
     public void onDeviceRevokedOrPaused(String reason) {
+        locationLifecycle.stopUnconditionally();
+        HouseLocationService.stopUnconditionally(getContext());
         activity.runOnUiThread(this::dismissActiveUi);
+    }
+
+    @Override
+    public void onLocationStopped(String shareId) {
+        locationLifecycle.handleStop(shareId);
+        HouseLocationService.stopIfMatches(getContext(), shareId);
+    }
+
+    private void handleShareLocationOnce(String callId, JavaScriptReplyProxy replyProxy) {
+        if (!store.isEnrolled()) {
+            sendError(replyProxy, callId, "Phone is not enrolled yet");
+            return;
+        }
+        if (hasLocationPermission()) {
+            captureAndShareOnce(callId, replyProxy);
+        } else {
+            requestLocationPermissions(new PendingLocationAction(callId, replyProxy, "once", null), false);
+        }
+    }
+
+    private void handleStartLiveLocation(String callId, JSONObject params, JavaScriptReplyProxy replyProxy) {
+        if (!store.isEnrolled()) {
+            sendError(replyProxy, callId, "Phone is not enrolled yet");
+            return;
+        }
+        String duration = params.optString("duration", "1h");
+        if (!HouseLocationPolicy.isValidDuration(duration)) {
+            sendError(replyProxy, callId, "Invalid live location duration");
+            return;
+        }
+        boolean needRuntimeNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED;
+        if (hasLocationPermission() && !needRuntimeNotification) {
+            if (!HouseLocationService.canShowLiveNotification(getContext())) {
+                sendError(
+                    replyProxy,
+                    callId,
+                    "Enable notifications for this app so the persistent 'Sharing live location' indicator and Stop button can be shown."
+                );
+                return;
+            }
+            startLiveLocationNow(callId, duration, replyProxy);
+        } else {
+            requestLocationPermissions(new PendingLocationAction(callId, replyProxy, "live", duration), true);
+        }
+    }
+
+    private void handleStopLiveLocation(String callId, JSONObject params, JavaScriptReplyProxy replyProxy) {
+        String shareId = params.optString("shareId", "");
+        locationLifecycle.handleStop(shareId);
+        HouseLocationService.stopIfMatches(getContext(), shareId);
+        io.execute(() -> {
+            boolean serverCleared = true;
+            if (!shareId.isEmpty()) {
+                CompanionSocketClient.LocationResult res = client.stopLocation(shareId);
+                serverCleared = HouseLocationPolicy.shouldClearPendingStop(res.ok, res.statusCode);
+                if (serverCleared) {
+                    store.clearPendingStopShareId(shareId);
+                } else {
+                    store.setPendingStopShareId(shareId);
+                }
+            }
+            try {
+                JSONObject ret = new JSONObject();
+                ret.put("stopped", true);
+                ret.put("serverCleared", serverCleared);
+                sendSuccess(replyProxy, callId, ret);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+            || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLocationPermissions(PendingLocationAction action, boolean includeNotifications) {
+        activity.runOnUiThread(() -> {
+            if (pendingLocationAction != null) {
+                sendError(pendingLocationAction.replyProxy, pendingLocationAction.callId, "Superseded by another location request");
+            }
+            pendingLocationAction = action;
+            List<String> perms = new ArrayList<>();
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            perms.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (includeNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+            locationPermissionLauncher.launch(perms.toArray(new String[0]));
+        });
+    }
+
+    private void handleLocationPermissionResult(Map<String, Boolean> results) {
+        PendingLocationAction action = pendingLocationAction;
+        pendingLocationAction = null;
+        if (action == null) return;
+
+        if (!hasLocationPermission()) {
+            sendError(action.replyProxy, action.callId, "Location permission is required to share your location.");
+            return;
+        }
+        if ("live".equals(action.mode)) {
+            if (!HouseLocationService.canShowLiveNotification(getContext())) {
+                sendError(
+                    action.replyProxy,
+                    action.callId,
+                    "Enable notifications for this app so the persistent 'Sharing live location' indicator and Stop button can be shown."
+                );
+                return;
+            }
+            startLiveLocationNow(action.callId, action.duration, action.replyProxy);
+        } else {
+            captureAndShareOnce(action.callId, action.replyProxy);
+        }
+    }
+
+    private void captureAndShareOnce(String callId, JavaScriptReplyProxy replyProxy) {
+        activity.runOnUiThread(() -> {
+            LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) {
+                sendError(replyProxy, callId, "Location services are unavailable on this device.");
+                return;
+            }
+            String provider = pickLocationProvider(lm);
+            if (provider == null) {
+                sendError(replyProxy, callId, "Turn on Location in Android settings to share your location.");
+                return;
+            }
+            CancellationSignal signal = new CancellationSignal();
+            try {
+                LocationManagerCompat.getCurrentLocation(
+                    lm,
+                    provider,
+                    signal,
+                    ContextCompat.getMainExecutor(getContext()),
+                    location -> {
+                        Location fix = location != null ? location : findRecentLastKnownLocation(lm);
+                        if (fix == null) {
+                            sendError(replyProxy, callId, "Could not get a current GPS fix — check that Location is on.");
+                            return;
+                        }
+                        final double lat = fix.getLatitude();
+                        final double lng = fix.getLongitude();
+                        final Double acc = fix.hasAccuracy() ? (double) fix.getAccuracy() : null;
+                        final long ts = fix.getTime() > 0L ? fix.getTime() : System.currentTimeMillis();
+                        final String iso = HouseLocationPolicy.formatIsoUtc(ts);
+                        io.execute(() -> {
+                            CompanionSocketClient.LocationResult res = client.shareLocationOnce(lat, lng, acc, iso);
+                            replyLocationResult(callId, replyProxy, res);
+                        });
+                    }
+                );
+            } catch (SecurityException e) {
+                sendError(replyProxy, callId, "Location permission is required to share your location.");
+            }
+        });
+    }
+
+    private void startLiveLocationNow(String callId, String duration, JavaScriptReplyProxy replyProxy) {
+        if (!HouseLocationService.canShowLiveNotification(getContext())) {
+            sendError(
+                replyProxy,
+                callId,
+                "Enable notifications for this app so the persistent 'Sharing live location' indicator and Stop button can be shown."
+            );
+            return;
+        }
+        LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null || pickLocationProvider(lm) == null) {
+            sendError(replyProxy, callId, "Turn on Location in Android settings to share live location.");
+            return;
+        }
+
+        final long startGen = locationLifecycle.beginRequest();
+        // Never publish a cached fix before the foreground service actually enters foreground
+        // and registers live location updates.
+        io.execute(() -> {
+            CompanionSocketClient.LocationResult res = client.startLiveLocation(duration, null, null, null, null);
+            if (!res.ok || res.shareId == null || res.shareId.isEmpty()) {
+                sendError(replyProxy, callId, friendlyLocationError(res.code));
+                return;
+            }
+            final String shareId = res.shareId;
+            if (!locationLifecycle.canAcceptStart(startGen, shareId)) {
+                cleanupOrphanedServerShare(shareId);
+                sendError(replyProxy, callId, "Location sharing was stopped.");
+                return;
+            }
+
+            final long expiresMs = HouseLocationPolicy.parseIsoEpochMs(res.expiresAtIso);
+            final HouseLocationPolicy.StartHandoff handoff = new HouseLocationPolicy.StartHandoff();
+            final Runnable timeout = () -> {
+                if (!handoff.onTimeout()) return;
+                locationLifecycle.handleStop(shareId);
+                HouseLocationService.stopIfMatches(getContext(), shareId);
+                io.execute(() -> cleanupOrphanedServerShare(shareId));
+                sendError(replyProxy, callId, "Live location service did not start in time.");
+            };
+            mainHandler.postDelayed(timeout, 10_000L);
+
+            HouseLocationService.startLive(getContext(), shareId, expiresMs, new HouseLocationService.StartCallback() {
+                @Override
+                public void onStarted() {
+                    HouseLocationPolicy.StartHandoff.Outcome outcome = handoff.onServiceStarted();
+                    mainHandler.removeCallbacks(timeout);
+                    if (outcome == HouseLocationPolicy.StartHandoff.Outcome.STOP_LATE_SERVICE) {
+                        HouseLocationService.stopIfMatches(getContext(), shareId);
+                        return;
+                    }
+                    if (outcome != HouseLocationPolicy.StartHandoff.Outcome.ACCEPTED) return;
+                    if (!locationLifecycle.acceptStart(startGen, shareId)) {
+                        HouseLocationService.stopIfMatches(getContext(), shareId);
+                        io.execute(() -> cleanupOrphanedServerShare(shareId));
+                        sendError(replyProxy, callId, "Location sharing was stopped.");
+                        return;
+                    }
+                    replyLocationResult(callId, replyProxy, res);
+                }
+
+                @Override
+                public void onFailed(String reason) {
+                    if (!handoff.onServiceFailed()) return;
+                    mainHandler.removeCallbacks(timeout);
+                    locationLifecycle.handleStop(shareId);
+                    io.execute(() -> cleanupOrphanedServerShare(shareId));
+                    sendError(replyProxy, callId, reason != null && !reason.isEmpty() ? reason : "Could not start live location.");
+                }
+            });
+        });
+    }
+
+    private void cleanupOrphanedServerShare(String shareId) {
+        if (shareId == null || shareId.isEmpty()) return;
+        CompanionSocketClient.LocationResult stopRes = client.stopLocation(shareId);
+        if (!HouseLocationPolicy.shouldClearPendingStop(stopRes.ok, stopRes.statusCode)) {
+            store.setPendingStopShareId(shareId);
+        }
+    }
+
+    private void replyLocationResult(
+        String callId,
+        JavaScriptReplyProxy replyProxy,
+        CompanionSocketClient.LocationResult res
+    ) {
+        if (!res.ok || res.shareId == null || res.shareId.isEmpty()) {
+            sendError(replyProxy, callId, friendlyLocationError(res.code));
+            return;
+        }
+        try {
+            JSONObject ret = new JSONObject();
+            ret.put("active", true);
+            ret.put("shareId", res.shareId);
+            if (res.expiresAtIso != null && !res.expiresAtIso.isEmpty()) {
+                ret.put("expiresAt", res.expiresAtIso);
+            }
+            sendSuccess(replyProxy, callId, ret);
+        } catch (Exception e) {
+            sendError(replyProxy, callId, "Could not serialize location status");
+        }
+    }
+
+    private static String friendlyLocationError(String code) {
+        if ("no_residents_allowed".equals(code)) {
+            return "Allow at least one resident to see location first.";
+        }
+        if ("device_unavailable".equals(code) || "paused".equals(code)) {
+            return "This phone is paused or unavailable.";
+        }
+        if ("capability_unavailable".equals(code)) {
+            return "Location capability is not enabled for this phone yet.";
+        }
+        if ("network_error".equals(code)) {
+            return "Could not reach the server to update location.";
+        }
+        return "Could not update location sharing.";
+    }
+
+    private String pickLocationProvider(LocationManager lm) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && lm.getAllProviders().contains(LocationManager.FUSED_PROVIDER)) {
+            return LocationManager.FUSED_PROVIDER;
+        }
+        if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            return LocationManager.GPS_PROVIDER;
+        }
+        if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            return LocationManager.NETWORK_PROVIDER;
+        }
+        return null;
+    }
+
+    private Location findRecentLastKnownLocation(LocationManager lm) {
+        if (!hasLocationPermission()) return null;
+        long cutoff = System.currentTimeMillis() - 120_000L;
+        Location best = null;
+        for (String provider : new String[] { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER }) {
+            try {
+                Location loc = lm.getLastKnownLocation(provider);
+                if (loc != null && loc.getTime() >= cutoff) {
+                    if (best == null || loc.getTime() > best.getTime()) {
+                        best = loc;
+                    }
+                }
+            } catch (SecurityException | IllegalArgumentException ignored) {}
+        }
+        return best;
     }
 
     private void requestCameraAndCapture(String requestId) {

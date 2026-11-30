@@ -28,9 +28,16 @@
   let showDisclosure = $state(false);
   let nativeBusy = $state(false);
   let errorMsg = $state('');
+  let stopStatusMsg = $state('');
 
   const isBusy = $derived(busy || nativeBusy);
   const isActive = $derived(Boolean(share?.active));
+
+  $effect(() => {
+    if (!isActive) {
+      stopStatusMsg = '';
+    }
+  });
 
   function formatClock(iso) {
     if (!iso) return '';
@@ -61,6 +68,7 @@
 
   async function handleShareOnce() {
     errorMsg = '';
+    stopStatusMsg = '';
     nativeBusy = true;
     try {
       await sharePhoneLocationOnce();
@@ -74,6 +82,7 @@
 
   async function handleStartLive() {
     errorMsg = '';
+    stopStatusMsg = '';
     nativeBusy = true;
     try {
       await startPhoneLiveLocation(duration);
@@ -88,17 +97,26 @@
 
   async function handleStop() {
     errorMsg = '';
+    stopStatusMsg = '';
     const shareId = share?.share_id;
     if (!shareId) return;
+    let serverCleared = null;
     if (thisPhone) {
       nativeBusy = true;
       try {
-        await stopPhoneLiveLocation(shareId);
+        const result = await stopPhoneLiveLocation(shareId);
+        if (result && typeof result === 'object') {
+          serverCleared = result.serverCleared !== false;
+        }
       } catch {
         // Fall through to server-side stop so coordinates are always cleared.
       } finally {
         nativeBusy = false;
       }
+    }
+    if (serverCleared === false) {
+      stopStatusMsg =
+        "Stopped tracking on this phone, but the server couldn't be reached yet to clear your last fix. It will clear automatically once you're back online (or expire within 30 minutes).";
     }
     onsend({ control: 'phone_location', location_action: 'stop', share_id: shareId });
   }
@@ -223,6 +241,15 @@
         Open the app on this phone to share your location now or start live location.
       </p>
     {/if}
+  {/if}
+
+  {#if stopStatusMsg}
+    <p
+      class="rounded-md border border-amber-200 bg-amber-50/80 px-2.5 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"
+      role="status"
+      data-testid="phone-location-stop-pending">
+      {stopStatusMsg}
+    </p>
   {/if}
 
   {#if errorMsg}

@@ -284,6 +284,7 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
     private let requireHTTPS: Bool
     private let store = HousePhoneStore()
     private lazy var client = CompanionSocketClient(store: store)
+    private lazy var locationManager = HouseLocationManager(client: client)
     private let coordinator = HousePhonePromptCoordinator()
     private weak var activePresentedController: UIViewController?
     private var pendingCaptureSession: HousePhonePromptCoordinator.CaptureSession?
@@ -358,6 +359,7 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
                 "installationDigest": store.getInstallationDigest(),
                 "deviceName": UIDevice.current.name,
                 "enrolled": store.isEnrolled,
+                "capabilities": ["camera", "location"],
             ]
             if let deviceId = store.deviceId {
                 info["deviceId"] = deviceId
@@ -391,6 +393,7 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
             }
 
         case "signOut":
+            locationManager.stopUnconditionally()
             DispatchQueue.main.async { self.dismissActiveUi() }
             client.revokeOnSignOut {
                 DispatchQueue.main.async {
@@ -409,6 +412,37 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
                 status["deviceId"] = NSNull()
             }
             replyHandler(status, nil)
+
+        case "shareLocationOnce":
+            guard store.isEnrolled else {
+                replyHandler(nil, "Phone is not enrolled yet")
+                return
+            }
+            locationManager.shareOnce { result in
+                switch result {
+                case .success(let payload): replyHandler(payload, nil)
+                case .failure(let error): replyHandler(nil, error.localizedDescription)
+                }
+            }
+
+        case "startLiveLocation":
+            guard store.isEnrolled else {
+                replyHandler(nil, "Phone is not enrolled yet")
+                return
+            }
+            let duration = (params["duration"] as? String) ?? "1h"
+            locationManager.startLive(duration: duration) { result in
+                switch result {
+                case .success(let payload): replyHandler(payload, nil)
+                case .failure(let error): replyHandler(nil, error.localizedDescription)
+                }
+            }
+
+        case "stopLiveLocation":
+            let shareId = params["shareId"] as? String
+            locationManager.stop(shareId: shareId) { serverCleared in
+                replyHandler(["stopped": true, "serverCleared": serverCleared], nil)
+            }
 
         default:
             replyHandler(nil, "Unknown method")
@@ -461,9 +495,14 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
     }
 
     func companionClient(_ client: CompanionSocketClient, didReceiveDeviceControl reason: String) {
+        locationManager.stopUnconditionally()
         DispatchQueue.main.async { [weak self] in
             self?.dismissActiveUi()
         }
+    }
+
+    func companionClient(_ client: CompanionSocketClient, didStopLocation shareId: String) {
+        locationManager.stopFromRemote(shareId: shareId)
     }
 
     private func presentNativeCamera(for requestId: String) {

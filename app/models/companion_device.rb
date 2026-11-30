@@ -248,7 +248,7 @@ class CompanionDevice < ApplicationRecord
   # Serialize rotations. During recovery, even a new current credential cannot
   # start another rotation with a different request ID: that would silently
   # destroy the outstanding retry's recoverability. Conflicts never revoke.
-  def self.create_session!(value, request_id)
+  def self.create_session!(value, request_id, capabilities: nil)
     raise InvalidCredential unless credential?(value)
     raise ArgumentError, "request_id must be 1-128 safe characters" unless request_id.is_a?(String) &&
       CompanionEnrollmentGrant::REQUEST_ID.match?(request_id)
@@ -292,11 +292,19 @@ class CompanionDevice < ApplicationRecord
         "cable_ticket" => ticket_value, "policy" => device.policy,
         "revision" => device.grant_revision, "expires_at" => ticket.expires_at.iso8601(3)
       }
-      device.update!(
+      updates = {
         previous_credential_digest: device.credential_digest,
         credential_digest: digest(next_credential), session_request_id: request_id,
         session_retry_until: RECOVERY_WINDOW.from_now, session_response: JSON.generate(response)
-      )
+      }
+      if device.phone? && capabilities.is_a?(Array)
+        offered = capabilities.map(&:to_s).uniq & PhoneEnrollment::CAPABILITIES
+        if offered.any?
+          updates[:offered_capabilities] = offered
+          device.clear_phone_location_share! unless offered.include?("location")
+        end
+      end
+      device.update!(updates)
       response
     end
     raise InvalidCredential unless response
