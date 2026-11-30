@@ -31,9 +31,6 @@ class HouseBridgeViewController: CAPBridgeViewController {
     private static let ingressName = "housePhoneIngress"
     private var housePhone: HousePhonePlugin?
     private var ingressInstalled = false
-    private var refreshControl: UIRefreshControl?
-    private var loadingObservation: NSKeyValueObservation?
-    private var refreshTimeoutWorkItem: DispatchWorkItem?
 
     override open func capacitorDidLoad() {
         #if DEBUG
@@ -68,7 +65,6 @@ class HouseBridgeViewController: CAPBridgeViewController {
     override open func viewDidLoad() {
         super.viewDidLoad()
         installSafeAreaContainer()
-        installPullToRefresh()
     }
 
     private func installSafeAreaContainer() {
@@ -94,48 +90,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
         ])
     }
 
-    private func installPullToRefresh() {
-        guard let webView = self.webView else {
-            return
-        }
-
-        let control = UIRefreshControl()
-        control.tintColor = UIColor(red: 0x30 / 255.0, green: 0x7C / 255.0, blue: 0x85 / 255.0, alpha: 1.0)
-        control.addTarget(self, action: #selector(handlePullToRefresh(_:)), for: .valueChanged)
-        webView.scrollView.bounces = true
-        webView.scrollView.alwaysBounceVertical = true
-        webView.scrollView.refreshControl = control
-        self.refreshControl = control
-
-        self.loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] _, change in
-            guard change.newValue == false else { return }
-            DispatchQueue.main.async {
-                self?.finishPullToRefresh()
-            }
-        }
-    }
-
-    @objc private func handlePullToRefresh(_ sender: UIRefreshControl) {
-        refreshTimeoutWorkItem?.cancel()
-        let timeout = DispatchWorkItem { [weak self] in
-            self?.finishPullToRefresh()
-        }
-        refreshTimeoutWorkItem = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0, execute: timeout)
-        webView?.reload()
-    }
-
-    private func finishPullToRefresh() {
-        refreshTimeoutWorkItem?.cancel()
-        refreshTimeoutWorkItem = nil
-        if let control = refreshControl, control.isRefreshing {
-            control.endRefreshing()
-        }
-    }
-
     deinit {
-        refreshTimeoutWorkItem?.cancel()
-        loadingObservation?.invalidate()
         if ingressInstalled {
             webView?.configuration.userContentController.removeScriptMessageHandler(
                 forName: Self.ingressName,

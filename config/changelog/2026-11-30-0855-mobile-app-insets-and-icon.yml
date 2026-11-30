@@ -1,0 +1,3 @@
+date: "2026-11-30"
+title: "Phone app safe-area insets and souls.house icon"
+body: "The Android and iOS phone app shell now respects status-bar, cutout and navigation-bar safe areas so the top bar stays clickable below the system bar, and uses the souls.house mark for its launcher icon and splash screen. These shell changes require installing a new build of the app."
