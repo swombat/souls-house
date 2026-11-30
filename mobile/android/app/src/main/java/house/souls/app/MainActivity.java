@@ -11,8 +11,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.WebBackForwardList;
-import android.webkit.WebHistoryItem;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -37,7 +35,6 @@ public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
     private static final String NAV_PREFS_NAME = "house_phone_nav_v1";
     private static final String KEY_LAST_PATH = "last_path";
-    private static final String STATE_WEBVIEW_BUNDLE = "house_phone_webview_state";
     private static final int LIGHT_BAR_BACKGROUND = Color.WHITE;
     private static final int DARK_BAR_BACKGROUND = 0xFF09090B;
 
@@ -47,7 +44,6 @@ public class MainActivity extends BridgeActivity {
     private TextView forwardButton;
     private String configuredNormalizedOrigin;
     private boolean requireHttpsOrigin = true;
-    private Bundle pendingWebViewState;
     private String pendingRestoreUrl;
 
     @VisibleForTesting
@@ -59,26 +55,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // HousePhone is intentionally NOT registered on Capacitor's shared bridge so it
         // can never be reached via the unverified legacy JavascriptInterface fallback.
-        pendingWebViewState = savedInstanceState != null
-            ? savedInstanceState.getBundle(STATE_WEBVIEW_BUNDLE)
-            : null;
         super.onCreate(savedInstanceState);
         installBackNavigationHandler();
-    }
-
-    @Override
-    public void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
-        WebView webView = bridge != null ? bridge.getWebView() : null;
-        if (webView != null && configuredNormalizedOrigin != null) {
-            String currentUrl = webView.getUrl();
-            if (HouseNavigationPolicy.isSafeToPreserveWebViewState(currentUrl, configuredNormalizedOrigin, requireHttpsOrigin)) {
-                Bundle webViewState = new Bundle();
-                if (webView.saveState(webViewState) != null) {
-                    outState.putBundle(STATE_WEBVIEW_BUNDLE, webViewState);
-                }
-            }
-        }
     }
 
     @Override
@@ -215,43 +193,17 @@ public class MainActivity extends BridgeActivity {
         }
 
         boolean hasDeepLink = getIntent() != null && getIntent().getData() != null;
-        boolean webViewHistoryRestored = false;
-        Bundle stateToRestore = pendingWebViewState;
-        pendingWebViewState = null;
-        if (!hasDeepLink && stateToRestore != null) {
-            webView.stopLoading();
-            WebBackForwardList restoredHistory = webView.restoreState(stateToRestore);
-            if (restoredHistory != null && restoredHistory.getSize() > 0) {
-                WebHistoryItem currentItem = restoredHistory.getCurrentItem();
-                String restoredCurrentUrl = currentItem != null ? currentItem.getUrl() : null;
-                if (HouseNavigationPolicy.isSafeToPreserveWebViewState(
-                    restoredCurrentUrl,
-                    configuredNormalizedOrigin,
-                    requireHttpsOrigin
-                )) {
-                    webViewHistoryRestored = true;
-                    updateForwardButtonVisibility(webView);
-                }
-            }
-        }
-
         String savedPath = getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE).getString(KEY_LAST_PATH, null);
-        HouseNavigationPolicy.RestoreDecision decision = HouseNavigationPolicy.chooseRestoreAction(
+        String restoredUrl = HouseNavigationPolicy.chooseRestoreUrl(
             hasDeepLink,
-            webViewHistoryRestored,
             configuredNormalizedOrigin,
             savedPath,
             requireHttpsOrigin
         );
-        if (decision.action == HouseNavigationPolicy.RestoreAction.LOAD_SAVED_URL && decision.url != null) {
-            pendingRestoreUrl = decision.url;
+        if (restoredUrl != null) {
+            pendingRestoreUrl = restoredUrl;
             webView.stopLoading();
-            webView.loadUrl(decision.url);
-        } else if (!hasDeepLink && !webViewHistoryRestored && stateToRestore != null) {
-            // If restoreState yielded an unsafe/empty history and we have no saved route,
-            // reload the configured home URL cleanly.
-            webView.stopLoading();
-            webView.loadUrl(configuredNormalizedOrigin);
+            webView.loadUrl(restoredUrl);
         }
     }
 

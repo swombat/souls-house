@@ -64,61 +64,23 @@ final class HouseNavigationPolicy {
         "archived"
     ));
 
-    enum RestoreAction {
-        NONE,
-        KEEP_WEBVIEW_STATE,
-        LOAD_SAVED_URL
-    }
-
-    static final class RestoreDecision {
-        final RestoreAction action;
-        final String url;
-
-        RestoreDecision(RestoreAction action, String url) {
-            this.action = action;
-            this.url = url;
-        }
-    }
-
     private HouseNavigationPolicy() {}
 
-    static RestoreDecision chooseRestoreAction(
+    /**
+     * Returns the sanitized URL to restore on cold launch or Recents task
+     * recreation, or null when a deep link takes priority or no allowlisted
+     * route is saved.
+     */
+    static String chooseRestoreUrl(
         boolean hasDeepLink,
-        boolean webViewHistoryRestored,
         String configuredOrigin,
         String savedPath,
         boolean requireHttps
     ) {
         if (hasDeepLink) {
-            return new RestoreDecision(RestoreAction.NONE, null);
+            return null;
         }
-        if (webViewHistoryRestored) {
-            return new RestoreDecision(RestoreAction.KEEP_WEBVIEW_STATE, null);
-        }
-        String restoredUrl = buildRestoredUrl(configuredOrigin, savedPath, requireHttps);
-        if (restoredUrl != null) {
-            return new RestoreDecision(RestoreAction.LOAD_SAVED_URL, restoredUrl);
-        }
-        return new RestoreDecision(RestoreAction.NONE, null);
-    }
-
-    static boolean isSafeToPreserveWebViewState(String rawUrl, String configuredOrigin, boolean requireHttps) {
-        if (rawUrl == null || configuredOrigin == null) return false;
-        if (!HousePhoneGuard.isAllowedDocumentUrl(rawUrl, configuredOrigin, requireHttps)) {
-            return false;
-        }
-        try {
-            URI uri = URI.create(rawUrl.trim());
-            String rawPath = uri.getRawPath();
-            String rawQuery = uri.getRawQuery();
-            if ((rawPath == null || rawPath.isEmpty() || "/".equals(rawPath))
-                && (rawQuery == null || rawQuery.isEmpty())) {
-                return true;
-            }
-        } catch (Exception ignored) {
-            return false;
-        }
-        return normalizePersistablePath(rawUrl, configuredOrigin, requireHttps) != null;
+        return buildRestoredUrl(configuredOrigin, savedPath, requireHttps);
     }
 
     static String normalizePersistablePath(String rawUrl, String configuredOrigin, boolean requireHttps) {

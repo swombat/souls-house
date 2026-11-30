@@ -318,7 +318,7 @@ final class CompanionSocketClient {
             switch result {
             case .success(let message):
                 if case .string(let text) = message {
-                    self.handleFrame(text)
+                    self.handleFrame(text, task: task)
                 }
                 self.receiveNext(task: task)
             case .failure:
@@ -338,12 +338,15 @@ final class CompanionSocketClient {
         }
     }
 
-    private func handleFrame(_ text: String) {
+    private func handleFrame(_ text: String, task: URLSessionWebSocketTask) {
         guard let data = text.data(using: .utf8),
               let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let frameType = frame["type"] as? String {
             if frameType == "reject_subscription" {
-                disconnect()
+                queue.async { [weak self] in
+                    guard let self = self, self.wsTask === task else { return }
+                    self.disconnect()
+                }
             }
             return
         }
@@ -353,7 +356,7 @@ final class CompanionSocketClient {
         switch type {
         case "ready":
             queue.async { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, self.wsTask === task, self.wantConnected else { return }
                 self.reconnectAttempt = 0
                 self.isConnected = true
                 self.delegate?.companionClient(self, didChangeConnection: true)

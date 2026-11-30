@@ -99,9 +99,7 @@ final class CompanionSocketClient {
     private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
     private final CompanionReconnectGate reconnectGate = new CompanionReconnectGate();
     private WebSocket socket;
-    private long socketGeneration = 0L;
     private ScheduledFuture<?> reconnectFuture;
-    private volatile boolean connected = false;
 
     CompanionSocketClient(HousePhoneStore store, Listener listener) {
         this.store = store;
@@ -114,7 +112,7 @@ final class CompanionSocketClient {
     }
 
     boolean isConnected() {
-        return connected;
+        return reconnectGate.isConnected();
     }
 
     String redeemEnrollment(String serverOrigin, String enrollmentToken, String deviceRequestId) throws Exception {
@@ -248,8 +246,7 @@ final class CompanionSocketClient {
                 .url(wsUrl)
                 .header("Sec-WebSocket-Protocol", "actioncable-v1-json, souls-house.companion." + ticket)
                 .build();
-            socketGeneration = expectedGeneration;
-            socket = http.newWebSocket(wsReq, new WebSocketListener() {
+            WebSocket opened = http.newWebSocket(wsReq, new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
                     try {
@@ -278,6 +275,11 @@ final class CompanionSocketClient {
                     markDisconnected(webSocket);
                 }
             });
+            if (reconnectGate.onSocketOpened(expectedGeneration, opened)) {
+                socket = opened;
+            } else {
+                opened.close(1000, "stale_connect");
+            }
         } catch (Exception e) {
             Log.w(TAG, "Companion connect error", e);
             scheduleReconnectLocked(expectedGeneration);
@@ -314,16 +316,15 @@ final class CompanionSocketClient {
     }
 
     void disconnect() {
-        reconnectGate.requestDisconnect();
+        boolean wasConnected = reconnectGate.requestDisconnect();
         synchronized (this) {
             cancelReconnectLocked();
-            if (socket != null) {
+            if (socket != null && !reconnectGate.isCurrentSocket(socket)) {
                 WebSocket ws = socket;
                 socket = null;
                 ws.close(1000, "foreground_closed");
             }
-            if (connected) {
-                connected = false;
+            if (wasConnected && !reconnectGate.isConnected()) {
                 listener.onConnectionStateChanged(false);
             }
         }
@@ -358,17 +359,18 @@ final class CompanionSocketClient {
     }
 
     private synchronized void markDisconnected(WebSocket ws) {
-        boolean wasCurrent = (socket == ws);
-        long failedGeneration = socketGeneration;
+        CompanionReconnectGate.SocketCloseResult result = reconnectGate.onSocketClosed(ws);
+        if (!result.wasCurrent) {
+            return;
+        }
         if (socket == ws) {
             socket = null;
         }
-        if (connected) {
-            connected = false;
+        if (result.wasConnected) {
             listener.onConnectionStateChanged(false);
         }
-        if (wasCurrent && reconnectGate.isActiveGeneration(failedGeneration) && store.isEnrolled()) {
-            scheduleReconnectLocked(failedGeneration);
+        if (result.shouldScheduleReconnect && store.isEnrolled()) {
+            scheduleReconnectLocked(result.failedGeneration);
         }
     }
 
@@ -380,7 +382,9 @@ final class CompanionSocketClient {
                 return;
             }
             if ("reject_subscription".equals(frameType)) {
-                disconnect();
+                if (reconnectGate.isCurrentSocket(ws)) {
+                    disconnect();
+                }
                 return;
             }
             JSONObject message = frame.optJSONObject("message");
@@ -390,13 +394,11 @@ final class CompanionSocketClient {
             String type = message.optString("type", "");
             if ("ready".equals(type)) {
                 synchronized (this) {
-                    if (socket != ws || !reconnectGate.isActiveGeneration(socketGeneration)) {
+                    if (socket != ws || !reconnectGate.onReady(ws)) {
                         return;
                     }
-                    reconnectGate.markConnected(socketGeneration);
+                    listener.onConnectionStateChanged(true);
                 }
-                connected = true;
-                listener.onConnectionStateChanged(true);
             } else if ("phone_photo_request".equals(type)) {
                 String requestId = message.optString("request_id", "");
                 if (!requestId.isEmpty()) {

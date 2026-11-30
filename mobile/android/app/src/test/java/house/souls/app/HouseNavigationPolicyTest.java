@@ -1,9 +1,7 @@
 package house.souls.app;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -74,45 +72,33 @@ public class HouseNavigationPolicyTest {
     }
 
     @Test
-    public void choosesRestoreActionAcrossColdStartRecentsAndDeepLinks() {
-        // Cold launch or Recents recreation where WebView history was not restored -> load saved chat.
-        HouseNavigationPolicy.RestoreDecision recentsFallback = HouseNavigationPolicy.chooseRestoreAction(
-            false,
-            false,
-            ORIGIN,
-            "/accounts/abc/chats/eVwpdj",
-            true
+    public void choosesSanitizedRestoreUrlForColdStartAndRecentsWhileKeepingDeepLinkPriority() {
+        // Cold launch and Recents recreation both restore only the sanitized last page.
+        assertEquals(
+            "https://souls.house/accounts/abc/chats/eVwpdj?room=main",
+            HouseNavigationPolicy.chooseRestoreUrl(
+                false,
+                ORIGIN,
+                "/accounts/abc/chats/eVwpdj?room=main&token=dummy_excluded",
+                true
+            )
         );
-        assertEquals(HouseNavigationPolicy.RestoreAction.LOAD_SAVED_URL, recentsFallback.action);
-        assertEquals("https://souls.house/accounts/abc/chats/eVwpdj", recentsFallback.url);
 
-        // Recents recreation where WebView.restoreState restored history -> keep WebView history.
-        HouseNavigationPolicy.RestoreDecision restoredHistory = HouseNavigationPolicy.chooseRestoreAction(
-            false,
+        // Deep link always takes priority over saved route.
+        assertNull(HouseNavigationPolicy.chooseRestoreUrl(
             true,
             ORIGIN,
             "/accounts/abc/chats/eVwpdj",
             true
-        );
-        assertEquals(HouseNavigationPolicy.RestoreAction.KEEP_WEBVIEW_STATE, restoredHistory.action);
-        assertNull(restoredHistory.url);
+        ));
 
-        // Deep link always takes priority over saved route and WebView history.
-        HouseNavigationPolicy.RestoreDecision deepLink = HouseNavigationPolicy.chooseRestoreAction(
-            true,
+        // Excluded one-shot/auth paths are never restored even if tampered in prefs.
+        assertNull(HouseNavigationPolicy.chooseRestoreUrl(
             false,
             ORIGIN,
-            "/accounts/abc/chats/eVwpdj",
+            "/email-confirmation?token=dummy_excluded",
             true
-        );
-        assertEquals(HouseNavigationPolicy.RestoreAction.NONE, deepLink.action);
-        assertNull(deepLink.url);
-
-        // WebView state preservation allows home and allowlisted destinations, never one-shot/auth URLs.
-        assertTrue(HouseNavigationPolicy.isSafeToPreserveWebViewState("https://souls.house/", ORIGIN, true));
-        assertTrue(HouseNavigationPolicy.isSafeToPreserveWebViewState("https://souls.house/accounts/abc/chats/eVwpdj", ORIGIN, true));
-        assertFalse(HouseNavigationPolicy.isSafeToPreserveWebViewState("https://souls.house/email-confirmation?token=abc", ORIGIN, true));
-        assertFalse(HouseNavigationPolicy.isSafeToPreserveWebViewState("https://souls.house/login", ORIGIN, true));
+        ));
     }
 
     @Test

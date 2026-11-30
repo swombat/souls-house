@@ -5,9 +5,12 @@ class Api::V1::Companion::TicketsControllerTest < ActionDispatch::IntegrationTes
   setup do
     @account = accounts(:personal_account)
     @user = users(:user_1)
-    @grant, _token = CompanionEnrollmentGrant.issue!(account: @account, created_by: @user, name: "Pixel 10")
-    @device, @credential = CompanionDevice.enroll_from_grant!(grant: @grant, kind: "phone",
-      offered_capabilities: %w[camera location])
+    @secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: @account, user: @user,
+      installation_digest: PhoneEnrollment.digest(@secret), name: "Pixel 10",
+      request_id: "ticket-test-1", capabilities: %w[camera location])
+    @credential = PhoneEnrollment.redeem!(token, @secret, "ticket-test-1").fetch("device_credential")
+    @device = CompanionDevice.authenticate(@credential)
   end
 
   test "current credential issues a fresh cable ticket even during the session recovery window" do
@@ -41,7 +44,7 @@ class Api::V1::Companion::TicketsControllerTest < ActionDispatch::IntegrationTes
   end
 
   test "paused device is rejected with 423 and revoked device with 401" do
-    @device.pause!(actor: @user)
+    @device.update!(paused: true)
     post "/api/v1/companion/ticket",
       headers: { "Authorization" => "Bearer #{@credential}" },
       as: :json
