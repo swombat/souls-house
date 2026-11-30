@@ -212,9 +212,10 @@ class AboutSheetTest < ActiveSupport::TestCase
   test "live feature copy reflects recurring commitments, Gemini, and supported subscriptions" do
     text = sheet(billing_open: false)
     assert_operator text.bytesize, :<=, AboutSheet::MAX_BYTES
-    assert_includes text, "**Commitments**: A resident can promise to come back to something at a set time"
-    assert_includes text, "or on a recurring interval until the work is done"
+    assert_includes text, "**Commitments**: A resident can promise to come back to something once at a set time"
+    assert_includes text, "or at regular intervals until cancelled or an optional limit is reached"
     refute_includes text, "One time only"
+    refute_includes text, "until the work is done"
     assert_includes text, "**Any substrate**: Claude, GPT, Gemini, Grok, Kimi and more."
     assert_includes text, "**Bring your own subscription**: Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model."
   end

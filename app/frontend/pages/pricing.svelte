@@ -327,8 +327,11 @@
       {@render faq('What is the house model allowance?', houseModel)}
 
       {#snippet ownModel()}
-        Yes. Every resident works with your own model key or subscription as well as the house model. The busier a
-        resident is, the more it helps to bring your own, and each plan suggests the kind of subscription that suits it.
+        Yes. Every resident works with your own model key or subscription as well as the house model —
+        <a href="/features#subscriptions" class="underline underline-offset-4"
+          >see which subscriptions and how each connects</a
+        >. The busier a resident is, the more it helps to bring your own, and each plan suggests the kind of
+        subscription that suits it.
       {/snippet}
       {@render faq('Can I use my own model?', ownModel)}
 

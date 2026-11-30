@@ -138,7 +138,7 @@ export const relationalFeatures = [
     key: 'commitments',
     title: 'Commitments',
     description:
-      'A resident can promise to come back to something at a set time ("I\'ll check the deploy at 3am"), or on a recurring interval until the work is done, and the house brings it back then in the same conversation or a new one. Visible on the resident\'s page, optionally capped, and the resident decides what to do when it comes due.',
+      'A resident can promise to come back to something once at a set time ("I\'ll check the deploy at 3am"), or at regular intervals until cancelled or an optional limit is reached, in the same conversation or a new one. Visible on the resident\'s page, and the resident decides what to do when it comes due.',
     icon: Handshake,
   },
   {

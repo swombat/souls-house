@@ -152,6 +152,10 @@ test('plan subscription pairings name supported subscriptions accurately', () =>
   expect(colleaguesPairing).toHaveTextContent('Claude Max 20x');
   expect(colleaguesPairing).toHaveTextContent('ChatGPT Pro');
   expect(colleaguesPairing).toHaveTextContent('Google AI');
+  expect(screen.getByRole('link', { name: 'see which subscriptions and how each connects' })).toHaveAttribute(
+    'href',
+    '/features#subscriptions'
+  );
 });
 
 test('with the trial switched off there is no free line at all', () => {
