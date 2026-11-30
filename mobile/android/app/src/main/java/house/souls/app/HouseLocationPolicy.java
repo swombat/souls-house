@@ -155,4 +155,45 @@ final class HouseLocationPolicy {
             }
         }
     }
+
+    /**
+     * Coordinates the race between the Android foreground service start callback
+     * and the startup timeout so a late onStarted() after timeout immediately
+     * stops its own share instead of leaving tracking running.
+     */
+    static final class StartHandoff {
+        enum Outcome {
+            ACCEPTED,
+            STOP_LATE_SERVICE,
+            IGNORED
+        }
+
+        private boolean settled = false;
+        private boolean timedOut = false;
+
+        synchronized boolean onTimeout() {
+            if (settled) {
+                return false;
+            }
+            settled = true;
+            timedOut = true;
+            return true;
+        }
+
+        synchronized Outcome onServiceStarted() {
+            if (!settled) {
+                settled = true;
+                return Outcome.ACCEPTED;
+            }
+            return timedOut ? Outcome.STOP_LATE_SERVICE : Outcome.IGNORED;
+        }
+
+        synchronized boolean onServiceFailed() {
+            if (settled) {
+                return false;
+            }
+            settled = true;
+            return true;
+        }
+    }
 }

@@ -130,6 +130,29 @@ public class HouseLocationPolicyTest {
     }
 
     @Test
+    public void startHandoff_timeoutBeforeServiceStartSignalsLateStop() {
+        HouseLocationPolicy.Lifecycle lifecycle = new HouseLocationPolicy.Lifecycle();
+        long gen = lifecycle.beginRequest();
+        HouseLocationPolicy.StartHandoff handoff = new HouseLocationPolicy.StartHandoff();
+
+        // Timeout fires before HouseLocationService starts and reports back.
+        assertTrue(handoff.onTimeout());
+        lifecycle.handleStop("share-timeout");
+
+        // Late onStarted() must stop that exact service share rather than silently returning.
+        assertEquals(HouseLocationPolicy.StartHandoff.Outcome.STOP_LATE_SERVICE, handoff.onServiceStarted());
+        assertFalse(lifecycle.acceptStart(gen, "share-timeout"));
+    }
+
+    @Test
+    public void startHandoff_serviceStartBeforeTimeoutAcceptsAndSuppressesTimeout() {
+        HouseLocationPolicy.StartHandoff handoff = new HouseLocationPolicy.StartHandoff();
+        assertEquals(HouseLocationPolicy.StartHandoff.Outcome.ACCEPTED, handoff.onServiceStarted());
+        assertFalse(handoff.onTimeout());
+        assertFalse(handoff.onServiceFailed());
+    }
+
+    @Test
     public void shouldClearPendingStop_clearsOnSuccessOrAlreadyGoneAndKeepsOnOfflineError() {
         assertTrue(HouseLocationPolicy.shouldClearPendingStop(true, 200));
         assertTrue(HouseLocationPolicy.shouldClearPendingStop(false, 409));

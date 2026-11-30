@@ -524,9 +524,10 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
             }
 
             final long expiresMs = HouseLocationPolicy.parseIsoEpochMs(res.expiresAtIso);
-            final AtomicBoolean settled = new AtomicBoolean(false);
+            final HouseLocationPolicy.StartHandoff handoff = new HouseLocationPolicy.StartHandoff();
             final Runnable timeout = () -> {
-                if (!settled.compareAndSet(false, true)) return;
+                if (!handoff.onTimeout()) return;
+                locationLifecycle.handleStop(shareId);
                 HouseLocationService.stopIfMatches(getContext(), shareId);
                 io.execute(() -> cleanupOrphanedServerShare(shareId));
                 sendError(replyProxy, callId, "Live location service did not start in time.");
@@ -536,8 +537,13 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
             HouseLocationService.startLive(getContext(), shareId, expiresMs, new HouseLocationService.StartCallback() {
                 @Override
                 public void onStarted() {
-                    if (!settled.compareAndSet(false, true)) return;
+                    HouseLocationPolicy.StartHandoff.Outcome outcome = handoff.onServiceStarted();
                     mainHandler.removeCallbacks(timeout);
+                    if (outcome == HouseLocationPolicy.StartHandoff.Outcome.STOP_LATE_SERVICE) {
+                        HouseLocationService.stopIfMatches(getContext(), shareId);
+                        return;
+                    }
+                    if (outcome != HouseLocationPolicy.StartHandoff.Outcome.ACCEPTED) return;
                     if (!locationLifecycle.acceptStart(startGen, shareId)) {
                         HouseLocationService.stopIfMatches(getContext(), shareId);
                         io.execute(() -> cleanupOrphanedServerShare(shareId));
@@ -549,8 +555,9 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
 
                 @Override
                 public void onFailed(String reason) {
-                    if (!settled.compareAndSet(false, true)) return;
+                    if (!handoff.onServiceFailed()) return;
                     mainHandler.removeCallbacks(timeout);
+                    locationLifecycle.handleStop(shareId);
                     io.execute(() -> cleanupOrphanedServerShare(shareId));
                     sendError(replyProxy, callId, reason != null && !reason.isEmpty() ? reason : "Could not start live location.");
                 }
