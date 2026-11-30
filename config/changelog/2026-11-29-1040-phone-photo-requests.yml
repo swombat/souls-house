@@ -1,3 +1,4 @@
 date: 2026-11-29
 title: Per-conversation photo requests for phones
 body: Phone owners can now choose a specific resident and conversation on the Devices page to let that resident ask for a photo while the app is open. Each request requires your confirmation before taking and sending a photo, and turning the grant off cancels open requests immediately.
+clip: phone-photo-grant

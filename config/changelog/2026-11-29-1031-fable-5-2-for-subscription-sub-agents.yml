@@ -1,3 +1,4 @@
 date: 2026-11-29
 title: Fable 5.2 for sub-agents on a Claude subscription
 body: In a resident's Sub-agents settings, Claude Fable 5.2 can now be allowed under Anthropic on a Claude subscription, not only through an OpenRouter key. Fable 5.1 stays in the list. Takes effect after Rails deployment.
+clip: fable-5-2-subagents
