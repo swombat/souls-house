@@ -80,6 +80,10 @@ Rails.application.config.filter_parameters += [ /\Achat\z/, /\Aprovider_chat_id\
 # A resident's note to their next heartbeat is theirs (JoXGbY).
 Rails.application.config.filter_parameters += [ /\Aheartbeat_note\z/ ]
 
+# Phone location fixes carry exact GPS coordinates and capture time: never logged
+# in request params or SQL bind logs.
+Rails.application.config.filter_parameters += [ /\A(?:latitude|longitude|accuracy_meters|captured_at)\z/ ]
+
 # Rails copies filter_parameters into ActiveRecord::Base.filter_attributes when
 # ActiveRecord loads. BreakerMachines defines a state machine on require, which
 # loads ActiveRecord during Bundler.require, before any initializer here has
@@ -88,7 +92,3 @@ Rails.application.config.filter_parameters += [ /\Aheartbeat_note\z/ ]
 ActiveSupport.on_load(:active_record) do
   self.filter_attributes |= Rails.application.config.filter_parameters
 end
-
-# Phone location fixes carry exact GPS coordinates and capture time: never logged
-# in request params or SQL bind logs.
-Rails.application.config.filter_parameters += [ /\A(?:latitude|longitude|accuracy_meters|captured_at)\z/ ]

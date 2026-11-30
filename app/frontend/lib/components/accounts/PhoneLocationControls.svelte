@@ -88,17 +88,19 @@
 
   async function handleStop() {
     errorMsg = '';
+    const shareId = share?.share_id;
+    if (!shareId) return;
     if (thisPhone) {
       nativeBusy = true;
       try {
-        await stopPhoneLiveLocation(share?.share_id);
+        await stopPhoneLiveLocation(shareId);
       } catch {
         // Fall through to server-side stop so coordinates are always cleared.
       } finally {
         nativeBusy = false;
       }
     }
-    onsend({ control: 'phone_location', location_action: 'stop', share_id: share?.share_id });
+    onsend({ control: 'phone_location', location_action: 'stop', share_id: shareId });
   }
 </script>
 

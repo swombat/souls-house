@@ -210,12 +210,16 @@ module CompanionDevice::Phone
   def clear_phone_location_share!
     return false unless phone?
 
-    deleted = PhoneLocationShare.where(companion_device_id: id).delete_all
+    share = PhoneLocationShare.find_by(companion_device_id: id)
+    return false unless share
+
+    share_id = share.share_token
+    deleted = PhoneLocationShare.where(id: share.id).delete_all
     return false if deleted == 0
 
     device = self
     ActiveRecord.after_all_transactions_commit do
-      CompanionChannel.broadcast_to(device, { type: "phone_location_stopped" })
+      CompanionChannel.broadcast_to(device, { type: "phone_location_stopped", share_id: share_id })
     end
     true
   end
