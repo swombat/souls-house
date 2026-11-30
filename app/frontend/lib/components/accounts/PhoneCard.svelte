@@ -194,9 +194,12 @@
       {/if}
 
       {#if action === 'location'}
+        {@const shareAudience = phone.location_share?.recipient_ids
+          ? granted.filter((g) => phone.location_share.recipient_ids.includes(g.resident_id))
+          : granted}
         <PhoneLocationControls
           share={phone.location_share}
-          grantedNames={names(granted.map((g) => g.resident_name))}
+          grantedNames={names(shareAudience.map((g) => g.resident_name))}
           hasGranted={granted.length > 0}
           {thisPhone}
           ownedByYou={phone.owned_by_you}

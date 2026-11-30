@@ -6,6 +6,7 @@ module Api
     # off an expired or old fix as current.
     class PhoneLocationsController < BaseController
 
+      before_action { response.headers["Cache-Control"] = "no-store" }
       before_action :require_resident
       before_action :find_device
 

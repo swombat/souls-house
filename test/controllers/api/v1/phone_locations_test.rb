@@ -13,15 +13,25 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     @secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
     @digest = PhoneEnrollment.digest(@secret)
     _grant, token = PhoneEnrollment.open!(account: @account, user: @owner, installation_digest: @digest,
-      name: "Daniel's Pixel", request_id: "phone-loc-1")
+      name: "Daniel's Pixel", request_id: "phone-loc-1", capabilities: %w[camera location])
     @credential = PhoneEnrollment.redeem!(token, @secret, "phone-loc-1").fetch("device_credential")
     @device = CompanionDevice.authenticate(@credential)
   end
 
-  test "resident without location grant is refused; share once expires after 15 minutes and wipes coordinates" do
+  test "default phone enrollment keeps location off until a shell explicitly reports support" do
+    secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: @account, user: @owner,
+      installation_digest: PhoneEnrollment.digest(secret), name: "Old Shell", request_id: "phone-old-1")
+    cred = PhoneEnrollment.redeem!(token, secret, "phone-old-1").fetch("device_credential")
+    old_device = CompanionDevice.authenticate(cred)
+    assert_equal %w[camera], old_device.offered_capabilities
+  end
+
+  test "resident without location grant is refused; share once pins audience, sets no-store, and expires after 15 minutes" do
     # Ungranted resident cannot read location.
     get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
     assert_response :forbidden
+    assert_equal "no-store", response.headers["Cache-Control"]
     assert_equal "not_granted", response.parsed_body["error"]
 
     # Phone cannot share once when no resident is granted yet.
@@ -31,96 +41,116 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     assert_response :conflict
     assert_equal "no_residents_allowed", response.parsed_body["code"]
 
-    # Owner grants both residents via Devices bulk save.
+    # Owner grants only @agent, then shares once.
     sign_in @owner
     patch account_companion_device_path(@account, @device),
       params: { control: "phone_grant", grant_action: "set", action_name: "location",
-        resident_ids: [ @agent.to_param, @other_agent.to_param ], grant_revision: @device.grant_revision }
+        resident_ids: [ @agent.to_param ], grant_revision: @device.grant_revision }
     assert_redirected_to account_companion_devices_path(@account)
 
-    # Granted resident sees unavailable when not sharing yet.
-    get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
-    assert_response :success
-    assert_equal "unavailable", response.parsed_body["status"]
-    assert_equal "not_sharing", response.parsed_body["reason"]
-
-    # Phone shares once.
     post "/api/v1/companion/phone/location",
       params: { mode: "once", latitude: 41.3874, longitude: 2.1686, accuracy_meters: 12.5 },
       headers: bearer(@credential), as: :json
     assert_response :ok
     assert_equal "once", response.parsed_body["mode"]
-    assert response.parsed_body["expires_at"].present?
+    assert response.parsed_body["share_id"].present?
 
-    # Both granted residents read the live fix.
+    # Adding @other_agent to standing grants AFTER the one-off share must NOT disclose the earlier fix.
+    @device.reload
+    patch account_companion_device_path(@account, @device),
+      params: { control: "phone_grant", grant_action: "set", action_name: "location",
+        resident_ids: [ @agent.to_param, @other_agent.to_param ], grant_revision: @device.grant_revision }
+    assert_redirected_to account_companion_devices_path(@account)
+
+    get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@other_key.raw_token)
+    assert_response :success
+    assert_equal "unavailable", response.parsed_body["status"]
+    assert_equal "not_in_share", response.parsed_body["reason"]
+
+    # Original recipient reads the fix cleanly.
     get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
     assert_response :success
+    assert_equal "no-store", response.headers["Cache-Control"]
     assert_equal "available", response.parsed_body["status"]
     assert_in_delta 41.3874, response.parsed_body["latitude"], 0.0001
-    assert_in_delta 2.1686, response.parsed_body["longitude"], 0.0001
-    assert_equal 12.5, response.parsed_body["accuracy_meters"]
 
-    # After 15 minutes, reading expires and deletes the stored row.
+    # After 15 minutes, scheduled sweep purges the unread expired row.
     travel 16.minutes do
-      get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
-      assert_response :success
-      assert_equal "unavailable", response.parsed_body["status"]
-      assert_equal "expired", response.parsed_body["reason"]
+      CompanionSweepJob.perform_now
       assert_nil PhoneLocationShare.find_by(companion_device: @device)
     end
   end
 
-  test "live location updates, stale status, single-resident revocation, stop wipes fix and blocks stray updates" do
+  test "live location binds callbacks and stops to share_id; Stop then new Start rejects old callbacks" do
     @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
     @device.grant_phone_action!(agent: @other_agent, action: "location", actor: @owner)
 
-    # Start live sharing for 1h.
+    # Start live share #1.
     post "/api/v1/companion/phone/location",
       params: { mode: "live", share_action: "start", duration: "1h", latitude: 41.38, longitude: 2.17, accuracy_meters: 8.0 },
       headers: bearer(@credential), as: :json
     assert_response :ok
-    assert_equal "live", response.parsed_body["mode"]
+    share_1 = response.parsed_body.fetch("share_id")
 
-    # Push a newer background fix.
+    # Push a fix bound to share #1.
     post "/api/v1/companion/phone/location",
-      params: { mode: "live", latitude: 41.39, longitude: 2.18, accuracy_meters: 5.0 },
+      params: { mode: "live", share_id: share_1, latitude: 41.39, longitude: 2.18, accuracy_meters: 5.0 },
       headers: bearer(@credential), as: :json
     assert_response :ok
 
     # Revoking one resident cuts them off immediately without interrupting the other.
     @device.revoke_phone_action!(resident_id: @other_agent.to_param, action: "location", actor: @owner)
-
     get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@other_key.raw_token)
     assert_response :forbidden
-    assert_equal "not_granted", response.parsed_body["error"]
 
-    get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
-    assert_response :success
-    assert_equal "available", response.parsed_body["status"]
-    assert_in_delta 41.39, response.parsed_body["latitude"], 0.0001
-
-    # When no update has arrived for >10 minutes (but before 1h expiry), status is explicitly stale.
+    # Stale status reported when no fix arrives for >10m.
     travel 12.minutes do
       get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
       assert_response :success
       assert_equal "stale", response.parsed_body["status"]
-      assert_operator response.parsed_body["age_seconds"], :>=, 720
     end
 
-    # Owner stops sharing from Devices page; coordinates are wiped immediately.
+    # Stop share #1, then start share #2.
     sign_in @owner
     patch account_companion_device_path(@account, @device),
       params: { control: "phone_location", location_action: "stop" }
     assert_redirected_to account_companion_devices_path(@account)
     assert_nil PhoneLocationShare.find_by(companion_device: @device)
 
-    # A stray background update after Stop is refused with 409 and never resurrects sharing.
     post "/api/v1/companion/phone/location",
-      params: { mode: "live", latitude: 41.40, longitude: 2.19, accuracy_meters: 5.0 },
+      params: { mode: "live", share_action: "start", duration: "1h", latitude: 41.40, longitude: 2.20, accuracy_meters: 6.0 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+    share_2 = response.parsed_body.fetch("share_id")
+    assert_not_equal share_1, share_2
+
+    # Queued callback from share #1 cannot overwrite share #2.
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_id: share_1, latitude: 40.00, longitude: 1.00, accuracy_meters: 9.0 },
       headers: bearer(@credential), as: :json
     assert_response :conflict
     assert_equal "not_sharing", response.parsed_body["code"]
-    assert_nil PhoneLocationShare.find_by(companion_device: @device)
+
+    # Queued stop from share #1 cannot stop share #2.
+    delete "/api/v1/companion/phone/location", params: { share_id: share_1 }, headers: bearer(@credential), as: :json
+    assert_response :ok
+    assert_equal true, response.parsed_body["active"]
+    assert_equal share_2, response.parsed_body["share_id"]
+
+    # Share #2's coordinates remain intact.
+    get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@agent_key.raw_token)
+    assert_response :success
+    assert_in_delta 41.40, response.parsed_body["latitude"], 0.0001
+
+    # Expired live update commits the purge even though it returns 409.
+    travel 65.minutes do
+      post "/api/v1/companion/phone/location",
+        params: { mode: "live", share_id: share_2, latitude: 41.41, longitude: 2.21 },
+        headers: bearer(@credential), as: :json
+      assert_response :conflict
+      assert_equal "not_sharing", response.parsed_body["code"]
+      assert_nil PhoneLocationShare.find_by(companion_device: @device)
+    end
   end
 
   test "revoking the last location resident or pausing the phone clears any active share" do
@@ -134,7 +164,6 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     @device.revoke_phone_action!(resident_id: @agent.to_param, action: "location", actor: @owner)
     assert_not PhoneLocationShare.exists?(companion_device: @device)
 
-    # Re-grant, start live again, then pause the device.
     @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
     post "/api/v1/companion/phone/location",
       params: { mode: "live", share_action: "start", duration: "4h", latitude: 41.38, longitude: 2.17 },

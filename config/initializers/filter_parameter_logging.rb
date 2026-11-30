@@ -88,3 +88,7 @@ Rails.application.config.filter_parameters += [ /\Aheartbeat_note\z/ ]
 ActiveSupport.on_load(:active_record) do
   self.filter_attributes |= Rails.application.config.filter_parameters
 end
+
+# Phone location fixes carry exact GPS coordinates and capture time: never logged
+# in request params or SQL bind logs.
+Rails.application.config.filter_parameters += [ /\A(?:latitude|longitude|accuracy_meters|captured_at)\z/ ]

@@ -30,6 +30,7 @@ class PhoneEnrollment
   TOKEN = /\Ashce_[A-Za-z0-9_-]{43}\z/
   # What the first slice offers residents to ask for. Off until granted.
   CAPABILITIES = %w[camera location].freeze
+  DEFAULT_CAPABILITIES = %w[camera].freeze
   # Advisory lock namespace ("phon" in ASCII) for pg_advisory_xact_lock(int, int).
   INSTALLATION_LOCK_NAMESPACE = 1_885_892_462
 
@@ -61,7 +62,7 @@ class PhoneEnrollment
   end
 
   # From the signed-in page. Returns [grant, enrollment_token].
-  def self.open!(account:, user:, installation_digest:, name:, request_id:, readd: false)
+  def self.open!(account:, user:, installation_digest:, name:, request_id:, readd: false, capabilities: nil)
     raise Refused, "invalid" unless installation_digest.is_a?(String) &&
       CompanionEnrollmentGrant::INSTALLATION_DIGEST.match?(installation_digest) &&
       name.is_a?(String) && name.strip.bytesize.between?(1, 100) && !name.match?(/[[:cntrl:]]/) &&
@@ -70,6 +71,8 @@ class PhoneEnrollment
     # a site admin's reach into other houses doesn't extend to this.
     raise Refused, "not_member" unless user&.confirmed_memberships&.exists?(account_id: account.id)
     raise Refused, "disabled" if account.disabled?
+    offered = capabilities.nil? ? DEFAULT_CAPABILITIES : Array(capabilities).map(&:to_s).uniq
+    raise Refused, "invalid" unless offered.any? && (offered - CAPABILITIES).empty?
 
     with_installation_lock(installation_digest) do
       raise Refused, "removed" if removed_for?(account, user, installation_digest) && readd != true
@@ -78,7 +81,7 @@ class PhoneEnrollment
       grant = CompanionEnrollmentGrant.create!(account: account, created_by_user: user, kind: "phone",
         name: name.strip, device_request_id: request_id, policy: { "residents" => [] },
         expires_at: LIFETIME.from_now, installation_digest: installation_digest, readd: readd == true,
-        offered_capabilities: CAPABILITIES, token_digest: Digest::SHA256.hexdigest(token))
+        offered_capabilities: offered, token_digest: Digest::SHA256.hexdigest(token))
       AuditLog.create!(user: user, account: account, auditable: grant, action: "companion.phone.enrollment_opened",
         data: { enrollment_grant_id: grant.obfuscated_id, readd: readd == true })
       [ grant, token ]

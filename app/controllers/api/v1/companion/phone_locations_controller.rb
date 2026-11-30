@@ -11,10 +11,12 @@ module Api
         before_action :authenticate_phone!
 
         def show
+          now = Time.current
           share = @device.phone_location_share
-          if share&.expired?
-            @device.with_lock { PhoneLocationShare.where(companion_device_id: @device.id).delete_all }
-            share = nil
+          if share&.expired?(at: now)
+            @device.with_lock { PhoneLocationShare.where(id: share.id, expires_at: ..now).delete_all }
+            share = @device.reload.phone_location_share
+            share = nil if share&.expired?(at: now)
           end
           render json: share ? share.status_json : { active: false }, status: :ok
         end
@@ -26,6 +28,7 @@ module Api
             mode: params[:mode].to_s,
             action: params[:share_action],
             duration: params[:duration],
+            share_id: params[:share_id],
             latitude: params[:latitude],
             longitude: params[:longitude],
             accuracy_meters: params[:accuracy_meters],
@@ -37,8 +40,9 @@ module Api
         end
 
         def destroy
-          PhoneLocationShare.stop!(device: @device, credential_digest: @credential_digest)
-          render json: { active: false }, status: :ok
+          PhoneLocationShare.stop!(device: @device, credential_digest: @credential_digest, share_id: params[:share_id])
+          share = @device.reload.phone_location_share
+          render json: share&.active_now? ? share.status_json : { active: false }, status: :ok
         rescue PhoneLocationShare::Refused => error
           render json: { code: error.code }, status: error.status
         end

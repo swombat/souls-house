@@ -1,12 +1,13 @@
 # Active location share and latest position fix for a phone device (eVwpdj).
 #
 # Owner-controlled: residents never pull a fix on their own. The owner either:
-#   - shares once ("once"): one fix readable by allowed residents for 15 minutes
+#   - shares once ("once"): one fix readable by the pinned audience for 15 minutes
 #   - starts live location ("live"): continuous updates (1h, 4h, or until_stopped)
 #
-# Only the latest fix is stored — no history trail. Stopping, clearing,
-# expiring, pausing, or revoking destroys the row immediately so coordinates
-# never linger.
+# Only the latest fix is stored — no history trail. Each start generates a fresh
+# share_token and snapshots recipient_ids (intersected with live grants on read).
+# Stopping, clearing, expiring (also swept every minute by CompanionSweepJob),
+# pausing, or revoking destroys the row immediately so coordinates never linger.
 class PhoneLocationShare < ApplicationRecord
 
   MODES = %w[once live].freeze
@@ -18,6 +19,8 @@ class PhoneLocationShare < ApplicationRecord
   }.freeze
   STALE_AFTER = 10.minutes
   MAX_FUTURE_SKEW = 5.minutes
+
+  self.filter_attributes += %i[latitude longitude accuracy_meters captured_at]
 
   class Refused < StandardError
 
@@ -35,7 +38,12 @@ class PhoneLocationShare < ApplicationRecord
   belongs_to :companion_device
 
   validates :mode, inclusion: { in: MODES }
+  validates :share_token, presence: true
   validates :started_at, presence: true
+
+  def self.sweep!(now = Time.current)
+    where(expires_at: ..now).delete_all
+  end
 
   def expired?(at: Time.current)
     expires_at.present? && expires_at <= at
@@ -49,15 +57,23 @@ class PhoneLocationShare < ApplicationRecord
     !expired?(at: at)
   end
 
+  def matches_token?(candidate)
+    candidate.is_a?(String) && candidate.present? &&
+      ActiveSupport::SecurityUtils.secure_compare(share_token, candidate)
+  end
+
   # Device API: share once, start live sharing, or push a background fix for an
-  # already-active live share. A stray fix update after Stop is refused with
-  # 409 (not_sharing) so background callbacks can never resurrect sharing.
+  # already-active live share. Background fix updates must carry the active
+  # share_id so queued callbacks from an older share can never write to a newer
+  # share or resurrect sharing after Stop/expiry.
   def self.record_from_device!(device:, credential_digest:, mode:, action: nil, duration: nil,
-    latitude: nil, longitude: nil, accuracy_meters: nil, captured_at: nil)
+    share_id: nil, latitude: nil, longitude: nil, accuracy_meters: nil, captured_at: nil)
     raise Refused.new("invalid_mode", :unprocessable_entity) unless MODES.include?(mode.to_s)
 
     now = Time.current
     coords = parse_coordinates(latitude, longitude, accuracy_meters, captured_at, now)
+    refusal = nil
+    result = nil
 
     device.with_lock do
       verify_device_credential!(device, credential_digest)
@@ -66,12 +82,15 @@ class PhoneLocationShare < ApplicationRecord
 
       if mode == "once"
         raise Refused.new("coordinates_required", :unprocessable_entity) unless coords
-        raise Refused.new("no_residents_allowed", :conflict) if device.phone_grants.none? { |g| g["action"] == "location" }
+        pinned = active_location_recipient_ids(device)
+        raise Refused.new("no_residents_allowed", :conflict) if pinned.empty?
 
         share = find_or_initialize_by(companion_device: device)
         share.assign_attributes(
           account: device.account,
+          share_token: SecureRandom.urlsafe_base64(24),
           mode: "once",
+          recipient_ids: pinned,
           started_at: now,
           expires_at: now + ONCE_TTL,
           latitude: coords[:latitude],
@@ -83,12 +102,10 @@ class PhoneLocationShare < ApplicationRecord
         AuditLog.create!(user: device.phone_owner, account: device.account, auditable: device,
           action: "companion.phone.location_shared_once",
           data: { device_id: device.obfuscated_id, expires_at: share.expires_at.iso8601 })
-        return share
-      end
-
-      # mode == "live"
-      if action.to_s == "start"
-        raise Refused.new("no_residents_allowed", :conflict) if device.phone_grants.none? { |g| g["action"] == "location" }
+        result = share
+      elsif action.to_s == "start"
+        pinned = active_location_recipient_ids(device)
+        raise Refused.new("no_residents_allowed", :conflict) if pinned.empty?
         dur_key = duration.to_s.presence || "1h"
         raise Refused.new("invalid_duration", :unprocessable_entity) unless LIVE_DURATIONS.key?(dur_key)
 
@@ -96,7 +113,9 @@ class PhoneLocationShare < ApplicationRecord
         share = find_or_initialize_by(companion_device: device)
         share.assign_attributes(
           account: device.account,
+          share_token: SecureRandom.urlsafe_base64(24),
           mode: "live",
+          recipient_ids: pinned,
           started_at: now,
           expires_at: ttl ? now + ttl : nil,
           latitude: coords&.fetch(:latitude),
@@ -108,31 +127,38 @@ class PhoneLocationShare < ApplicationRecord
         AuditLog.create!(user: device.phone_owner, account: device.account, auditable: device,
           action: "companion.phone.location_live_started",
           data: { device_id: device.obfuscated_id, duration: dur_key, expires_at: share.expires_at&.iso8601 })
-        return share
+        result = share
+      else
+        raise Refused.new("coordinates_required", :unprocessable_entity) unless coords
+
+        share = find_by(companion_device: device)
+        if share&.expired?(at: now)
+          # Delete the expired row and let the transaction commit before raising
+          # Refused so the purge is not rolled back.
+          where(id: share.id, expires_at: ..now).delete_all
+          refusal = Refused.new("not_sharing", :conflict)
+        elsif share.nil? || share.mode != "live" || !share.matches_token?(share_id)
+          refusal = Refused.new("not_sharing", :conflict)
+        else
+          share.update!(
+            latitude: coords[:latitude],
+            longitude: coords[:longitude],
+            accuracy_meters: coords[:accuracy_meters],
+            captured_at: coords[:captured_at]
+          )
+          result = share
+        end
       end
-
-      # Background fix update on an already-active live share.
-      raise Refused.new("coordinates_required", :unprocessable_entity) unless coords
-
-      share = find_by(companion_device: device)
-      if share.nil? || share.mode != "live" || share.expired?(at: now)
-        share&.destroy! if share&.expired?(at: now)
-        raise Refused.new("not_sharing", :conflict)
-      end
-
-      share.update!(
-        latitude: coords[:latitude],
-        longitude: coords[:longitude],
-        accuracy_meters: coords[:accuracy_meters],
-        captured_at: coords[:captured_at]
-      )
-      share
     end
+
+    raise refusal if refusal
+    result
   end
 
-  # Stop sharing and wipe coordinates immediately. Callable by the phone itself
-  # (with credential_digest) or from Devices web UI (owner or admin actor).
-  def self.stop!(device:, actor: nil, credential_digest: nil)
+  # Stop sharing and wipe coordinates immediately. When share_id is supplied
+  # (e.g., from a device callback), only stops if the active share matches that
+  # share_id so queued stops from an older share cannot end a newer one.
+  def self.stop!(device:, actor: nil, credential_digest: nil, share_id: nil)
     device.with_lock do
       if credential_digest
         verify_device_credential!(device, credential_digest)
@@ -140,6 +166,11 @@ class PhoneLocationShare < ApplicationRecord
         raise ArgumentError, "device revoked" if device.revoked_at
       else
         raise ArgumentError, "actor or credential_digest required"
+      end
+
+      if share_id.present?
+        current = find_by(companion_device: device)
+        return false unless current&.matches_token?(share_id)
       end
 
       existed = device.clear_phone_location_share!
@@ -152,8 +183,8 @@ class PhoneLocationShare < ApplicationRecord
     end
   end
 
-  # Resident API: live-evaluated grant check, never cached. Clears expired rows
-  # on read so stale expired coordinates are never returned.
+  # Resident API: live-evaluated grant check intersected with the share's pinned
+  # audience. Purges expired rows cleanly by row id + expiry predicate.
   def self.read_for_resident!(device:, agent:)
     raise Refused.new("not_granted", :forbidden) unless device.phone_location_allowed?(agent: agent)
 
@@ -162,11 +193,12 @@ class PhoneLocationShare < ApplicationRecord
     return { status: "unavailable", reason: "not_sharing" } unless share
 
     if share.expired?(at: now)
-      device.with_lock do
-        current = find_by(companion_device: device)
-        current.destroy! if current&.expired?(at: now)
-      end
+      device.with_lock { where(id: share.id, expires_at: ..now).delete_all }
       return { status: "unavailable", reason: "expired" }
+    end
+
+    unless Array(share.recipient_ids).include?(agent.to_param)
+      return { status: "unavailable", reason: "not_in_share" }
     end
 
     if share.latitude.nil? || share.longitude.nil? || share.captured_at.nil?
@@ -190,6 +222,12 @@ class PhoneLocationShare < ApplicationRecord
       started_at: share.started_at.iso8601(3),
       expires_at: share.expires_at&.iso8601(3)
     }
+  end
+
+  def self.active_location_recipient_ids(device)
+    active_ids = Agent.where(account_id: device.account_id, active: true).map(&:to_param)
+    device.phone_grants.select { |g| g["action"] == "location" && active_ids.include?(g["resident_id"]) }
+      .map { |g| g["resident_id"] }.uniq
   end
 
   def self.verify_device_credential!(device, credential_digest)
@@ -228,7 +266,9 @@ class PhoneLocationShare < ApplicationRecord
   def status_json
     {
       active: active_now?,
+      share_id: share_token,
       mode: mode,
+      recipient_ids: Array(recipient_ids),
       started_at: started_at.iso8601(3),
       expires_at: expires_at&.iso8601(3),
       captured_at: captured_at&.iso8601(3),

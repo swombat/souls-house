@@ -13,6 +13,7 @@ class CompanionSweepJob < ApplicationJob
     CompanionOperationBody.where(expires_at: ..now).delete_all
     CompanionOperationInput.where(expires_at: ..now).delete_all
     CompanionPairing.sweep!(now)
+    PhoneLocationShare.sweep!(now)
   end
 
 end

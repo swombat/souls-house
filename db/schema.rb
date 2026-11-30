@@ -2536,6 +2536,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
     t.decimal "latitude", precision: 10, scale: 7
     t.decimal "longitude", precision: 10, scale: 7
     t.string "mode", limit: 16, null: false
+    t.jsonb "recipient_ids", default: [], null: false
+    t.string "share_token", limit: 48, null: false
     t.datetime "started_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_phone_location_shares_on_account_id"
