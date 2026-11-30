@@ -25,6 +25,8 @@
   import DeviceConfirmDialog from '$lib/components/accounts/DeviceConfirmDialog.svelte';
   import { diskName } from '$lib/companion-volumes.js';
   import { createDynamicSync } from '$lib/use-sync';
+  import { thisPhoneDeviceId } from '$lib/phoneBridge.js';
+  import { orderDevices } from '$lib/deviceOrder.js';
 
   let { account, devices = [], can_manage = false, can_add = false, warnings = {} } = $props();
 
@@ -142,6 +144,10 @@
     return powers.length ? powers.join(' + ') : 'nothing allowed yet';
   }
 
+  let thisPhoneId = $state(null);
+  $effect(() => void thisPhoneDeviceId().then((id) => (thisPhoneId = id)));
+  let ordered = $derived(orderDevices(devices, thisPhoneId, status));
+
   let online = $derived(devices.filter((d) => status(d) === 'online').length);
   let jobsThisWeek = $derived(devices.reduce((sum, d) => sum + weekJobs(d), 0));
 
@@ -241,7 +247,7 @@
   {/if}
 
   <div class="space-y-3">
-    {#each devices as device (device.id)}
+    {#each ordered as device (device.id)}
       {@const state = status(device)}
       {@const open = isOpen(device)}
       {@const os = platform(device)}
@@ -259,6 +265,7 @@
         <PhoneCard
           {device}
           {state}
+          thisPhone={device.id === thisPhoneId}
           manages={manages(device)}
           {busy}
           onsend={(data) => send(device, data)}

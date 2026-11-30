@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isPhoneApp, signOutPhoneApp, syncPhoneEnrollment } from './phoneBridge.js';
+import { isPhoneApp, signOutPhoneApp, syncPhoneEnrollment, thisPhoneDeviceId } from './phoneBridge.js';
 
 function makeIosWindow(postMessage) {
   return {
@@ -76,7 +76,7 @@ describe('phoneBridge', () => {
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-xyz' }),
-      }),
+      })
     );
     expect(postMessage).toHaveBeenCalledWith({
       method: 'completeEnrollment',
@@ -121,5 +121,18 @@ describe('phoneBridge', () => {
     const postMessage = vi.fn().mockResolvedValue({ signedOut: true });
     expect(await signOutPhoneApp(makeIosWindow(postMessage))).toBe(true);
     expect(postMessage).toHaveBeenCalledWith({ method: 'signOut', params: {} });
+  });
+
+  it('names the enrolled device id for the "This phone" badge, and null outside the app or before enrolment', async () => {
+    expect(await thisPhoneDeviceId({ location: { origin: 'https://example.test' } })).toBe(null);
+
+    const enrolled = makeAndroidWindow(() => ({ ok: true, data: { enrolled: true, deviceId: 'AbCdEf' } }));
+    expect(await thisPhoneDeviceId(enrolled)).toBe('AbCdEf');
+
+    const fresh = vi.fn().mockResolvedValue({ enrolled: false, deviceId: null });
+    expect(await thisPhoneDeviceId(makeIosWindow(fresh))).toBe(null);
+
+    const failing = vi.fn().mockRejectedValue(new Error('bridge down'));
+    expect(await thisPhoneDeviceId(makeIosWindow(failing))).toBe(null);
   });
 });
