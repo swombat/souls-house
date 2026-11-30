@@ -116,16 +116,28 @@ final class CompanionSocketClient {
     func connect() {
         queue.async { [weak self] in
             guard let self = self else { return }
+            guard self.store.isEnrolled else { return }
             self.wantConnected = true
             self.cancelReconnectOnQueue()
-            guard self.wsTask == nil, !self.connecting, self.store.isEnrolled,
-                  let origin = self.store.serverOrigin,
-                  let credential = self.store.deviceCredential,
-                  let sessionUrl = URL(string: "\(origin)/api/v1/companion/session") else { return }
-
-            self.connecting = true
+            guard self.wsTask == nil, !self.connecting else { return }
+            self.reconnectAttempt = 0
             self.connectGeneration += 1
             let generation = self.connectGeneration
+            self.startConnectOnQueue(expectedGeneration: generation)
+        }
+    }
+
+    private func startConnectOnQueue(expectedGeneration generation: Int) {
+        guard self.wantConnected,
+              self.connectGeneration == generation,
+              self.wsTask == nil,
+              !self.connecting,
+              self.store.isEnrolled,
+              let origin = self.store.serverOrigin,
+              let credential = self.store.deviceCredential,
+              let sessionUrl = URL(string: "\(origin)/api/v1/companion/session") else { return }
+
+        self.connecting = true
             var req = URLRequest(url: sessionUrl)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -194,7 +206,6 @@ final class CompanionSocketClient {
                     self.openWebSocketOnQueue(origin: origin, ticket: ticket)
                 }
             }.resume()
-        }
     }
 
     private func fetchCableTicketOnQueue(origin: String, credential: String, generation: Int) {
@@ -269,12 +280,16 @@ final class CompanionSocketClient {
     private func scheduleReconnectOnQueue() {
         guard wantConnected, store.isEnrolled else { return }
         cancelReconnectOnQueue()
+        let scheduledGeneration = connectGeneration
         let idx = min(reconnectAttempt, Self.reconnectBackoffSeconds.count - 1)
         let delay = Self.reconnectBackoffSeconds[idx]
         reconnectAttempt = min(reconnectAttempt + 1, Self.reconnectBackoffSeconds.count)
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self, self.wantConnected, self.store.isEnrolled else { return }
-            self.connect()
+            guard let self = self,
+                  self.wantConnected,
+                  self.connectGeneration == scheduledGeneration,
+                  self.store.isEnrolled else { return }
+            self.startConnectOnQueue(expectedGeneration: scheduledGeneration)
         }
         reconnectWorkItem = item
         queue.asyncAfter(deadline: .now() + delay, execute: item)

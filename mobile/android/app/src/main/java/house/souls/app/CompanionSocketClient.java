@@ -97,11 +97,10 @@ final class CompanionSocketClient {
     private final Listener listener;
     private final OkHttpClient http;
     private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
-    private static final long[] RECONNECT_BACKOFF_SECONDS = new long[] { 2L, 4L, 8L, 15L, 30L };
+    private final CompanionReconnectGate reconnectGate = new CompanionReconnectGate();
     private WebSocket socket;
+    private long socketGeneration = 0L;
     private ScheduledFuture<?> reconnectFuture;
-    private int reconnectAttempt = 0;
-    private volatile boolean wantConnected = false;
     private volatile boolean connected = false;
 
     CompanionSocketClient(HousePhoneStore store, Listener listener) {
@@ -161,10 +160,32 @@ final class CompanionSocketClient {
         }
     }
 
-    synchronized void connect() {
-        wantConnected = true;
-        cancelReconnectLocked();
-        if (socket != null || !store.isEnrolled()) {
+    void connect() {
+        final long generation;
+        synchronized (this) {
+            if (!store.isEnrolled()) {
+                return;
+            }
+            cancelReconnectLocked();
+            if (socket != null) {
+                return;
+            }
+            generation = reconnectGate.requestForegroundConnect();
+        }
+        connectWithGeneration(generation);
+    }
+
+    private void connectForRetry(long expectedGeneration) {
+        synchronized (this) {
+            if (!reconnectGate.canStartRetry(expectedGeneration) || socket != null || !store.isEnrolled()) {
+                return;
+            }
+        }
+        connectWithGeneration(expectedGeneration);
+    }
+
+    private synchronized void connectWithGeneration(long expectedGeneration) {
+        if (!reconnectGate.isActiveGeneration(expectedGeneration) || socket != null || !store.isEnrolled()) {
             return;
         }
         String origin = store.getServerOrigin();
@@ -185,13 +206,13 @@ final class CompanionSocketClient {
             try (Response resp = http.newCall(sessionReq).execute()) {
                 String body = resp.body() != null ? resp.body().string() : "";
                 if (resp.code() == 401) {
-                    wantConnected = false;
+                    reconnectGate.requestDisconnect();
                     store.clearDeviceBinding();
                     listener.onDeviceRevokedOrPaused("revoked");
                     return;
                 }
                 if (resp.code() == 423) {
-                    wantConnected = false;
+                    reconnectGate.requestDisconnect();
                     listener.onDeviceRevokedOrPaused("paused");
                     return;
                 }
@@ -201,12 +222,12 @@ final class CompanionSocketClient {
                     // reconnects happen immediately instead of stalling for 60s.
                     ticket = fetchCableTicketLocked(origin, credential);
                     if (ticket == null) {
-                        if (wantConnected) scheduleReconnectLocked();
+                        scheduleReconnectLocked(expectedGeneration);
                         return;
                     }
                 } else if (!resp.isSuccessful()) {
                     Log.w(TAG, "Session creation failed: HTTP " + resp.code());
-                    if (wantConnected) scheduleReconnectLocked();
+                    scheduleReconnectLocked(expectedGeneration);
                     return;
                 } else {
                     JSONObject json = new JSONObject(body);
@@ -218,7 +239,7 @@ final class CompanionSocketClient {
             }
 
             flushPendingStop();
-            if (!wantConnected) {
+            if (!reconnectGate.isActiveGeneration(expectedGeneration) || socket != null) {
                 return;
             }
 
@@ -227,6 +248,7 @@ final class CompanionSocketClient {
                 .url(wsUrl)
                 .header("Sec-WebSocket-Protocol", "actioncable-v1-json, souls-house.companion." + ticket)
                 .build();
+            socketGeneration = expectedGeneration;
             socket = http.newWebSocket(wsReq, new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
@@ -242,7 +264,7 @@ final class CompanionSocketClient {
 
                 @Override
                 public void onMessage(WebSocket webSocket, String text) {
-                    handleCableFrame(text);
+                    handleCableFrame(webSocket, text);
                 }
 
                 @Override
@@ -258,7 +280,7 @@ final class CompanionSocketClient {
             });
         } catch (Exception e) {
             Log.w(TAG, "Companion connect error", e);
-            if (wantConnected) scheduleReconnectLocked();
+            scheduleReconnectLocked(expectedGeneration);
         }
     }
 
@@ -273,13 +295,13 @@ final class CompanionSocketClient {
         try (Response resp = http.newCall(ticketReq).execute()) {
             String body = resp.body() != null ? resp.body().string() : "";
             if (resp.code() == 401) {
-                wantConnected = false;
+                reconnectGate.requestDisconnect();
                 store.clearDeviceBinding();
                 listener.onDeviceRevokedOrPaused("revoked");
                 return null;
             }
             if (resp.code() == 423) {
-                wantConnected = false;
+                reconnectGate.requestDisconnect();
                 listener.onDeviceRevokedOrPaused("paused");
                 return null;
             }
@@ -292,7 +314,7 @@ final class CompanionSocketClient {
     }
 
     void disconnect() {
-        wantConnected = false;
+        reconnectGate.requestDisconnect();
         synchronized (this) {
             cancelReconnectLocked();
             if (socket != null) {
@@ -319,20 +341,17 @@ final class CompanionSocketClient {
         }
     }
 
-    private void scheduleReconnectLocked() {
-        if (!wantConnected || reconnectExecutor.isShutdown() || !store.isEnrolled()) {
+    private void scheduleReconnectLocked(long expectedGeneration) {
+        if (reconnectExecutor.isShutdown() || !store.isEnrolled()) {
+            return;
+        }
+        long delaySec = reconnectGate.nextRetryDelaySeconds(expectedGeneration);
+        if (delaySec < 0L) {
             return;
         }
         cancelReconnectLocked();
-        int idx = Math.min(reconnectAttempt, RECONNECT_BACKOFF_SECONDS.length - 1);
-        long delaySec = RECONNECT_BACKOFF_SECONDS[idx];
-        reconnectAttempt = Math.min(reconnectAttempt + 1, RECONNECT_BACKOFF_SECONDS.length);
         reconnectFuture = reconnectExecutor.schedule(
-            () -> {
-                if (wantConnected && store.isEnrolled()) {
-                    connect();
-                }
-            },
+            () -> connectForRetry(expectedGeneration),
             delaySec,
             TimeUnit.SECONDS
         );
@@ -340,6 +359,7 @@ final class CompanionSocketClient {
 
     private synchronized void markDisconnected(WebSocket ws) {
         boolean wasCurrent = (socket == ws);
+        long failedGeneration = socketGeneration;
         if (socket == ws) {
             socket = null;
         }
@@ -347,12 +367,12 @@ final class CompanionSocketClient {
             connected = false;
             listener.onConnectionStateChanged(false);
         }
-        if (wasCurrent && wantConnected && store.isEnrolled()) {
-            scheduleReconnectLocked();
+        if (wasCurrent && reconnectGate.isActiveGeneration(failedGeneration) && store.isEnrolled()) {
+            scheduleReconnectLocked(failedGeneration);
         }
     }
 
-    private void handleCableFrame(String text) {
+    private void handleCableFrame(WebSocket ws, String text) {
         try {
             JSONObject frame = new JSONObject(text);
             String frameType = frame.optString("type", "");
@@ -370,7 +390,10 @@ final class CompanionSocketClient {
             String type = message.optString("type", "");
             if ("ready".equals(type)) {
                 synchronized (this) {
-                    reconnectAttempt = 0;
+                    if (socket != ws || !reconnectGate.isActiveGeneration(socketGeneration)) {
+                        return;
+                    }
+                    reconnectGate.markConnected(socketGeneration);
                 }
                 connected = true;
                 listener.onConnectionStateChanged(true);
