@@ -16,6 +16,21 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    def debugKeystorePath = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
+    if (debugKeystorePath) {
+        def debugKeystoreFile = file(debugKeystorePath)
+        if (!debugKeystoreFile.exists()) {
+            throw new GradleException("ANDROID_DEBUG_KEYSTORE_PATH does not exist: ${debugKeystorePath}")
+        }
+        signingConfigs {
+            debug {
+                storeFile debugKeystoreFile
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false

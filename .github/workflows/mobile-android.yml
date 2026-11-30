@@ -91,14 +91,41 @@ jobs:
             echo "::error::ANDROID_DEBUG_KEYSTORE_BASE64 is not set in the android-debug-signing environment. Refusing to publish an ephemerally signed master APK."
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          KEYSTORE_PATH="$RUNNER_TEMP/debug.keystore"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey >/dev/null
 
       - name: Build Android debug APK
         working-directory: mobile/android
+        env:
+          ANDROID_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/debug.keystore
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Verify APK signing certificate matches protected keystore
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/debug.keystore"
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under Android SDK build-tools ($SDK_ROOT)."
+            exit 1
+          fi
+          EXPECTED_FP="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey | openssl x509 -inform DER -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          VERIFY_OUT="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+          ACTUAL_FP="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}')"
+          echo "Expected keystore SHA-256: $EXPECTED_FP"
+          echo "Actual APK SHA-256:        $ACTUAL_FP"
+          if [ -z "$EXPECTED_FP" ] || [ "$EXPECTED_FP" != "$ACTUAL_FP" ]; then
+            echo "::error::Signed APK certificate does not match ANDROID_DEBUG_KEYSTORE_BASE64!"
+            exit 1
+          fi
+
+      - name: Clean up temporary debug keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/debug.keystore"
 
       - name: Upload signed debug APK artifact
         uses: actions/upload-artifact@v4
