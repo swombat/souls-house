@@ -150,10 +150,10 @@ describe('phoneBridge', () => {
 
     await sharePhoneLocationOnce(win);
     await startPhoneLiveLocation('4h', win);
-    expect(await stopPhoneLiveLocation(win)).toBe(true);
+    expect(await stopPhoneLiveLocation('share-1', win)).toBe(true);
 
     expect(postMessage).toHaveBeenNthCalledWith(1, { method: 'shareLocationOnce', params: {} });
     expect(postMessage).toHaveBeenNthCalledWith(2, { method: 'startLiveLocation', params: { duration: '4h' } });
-    expect(postMessage).toHaveBeenNthCalledWith(3, { method: 'stopLiveLocation', params: {} });
+    expect(postMessage).toHaveBeenNthCalledWith(3, { method: 'stopLiveLocation', params: { shareId: 'share-1' } });
   });
 });

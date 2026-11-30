@@ -169,14 +169,14 @@ class Accounts::CompanionDevicesController < ApplicationController
   end
 
   def change_phone_location(device)
-    unless params[:location_action].to_s == "stop"
+    unless params[:location_action].to_s == "stop" && params[:share_id].present?
       return redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
     end
 
-    stopped = PhoneLocationShare.stop!(device: device, actor: Current.user)
+    stopped = PhoneLocationShare.stop!(device: device, actor: Current.user, share_id: params[:share_id].to_s)
     redirect_to account_companion_devices_path(@account),
-      notice: stopped ? "Location sharing stopped and cleared." : "Location sharing was already off."
-  rescue ArgumentError
+      notice: stopped ? "Location sharing stopped and cleared." : "That location share had already ended."
+  rescue ArgumentError, PhoneLocationShare::Refused
     redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
   end
 

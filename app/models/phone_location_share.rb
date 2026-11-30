@@ -155,10 +155,11 @@ class PhoneLocationShare < ApplicationRecord
     result
   end
 
-  # Stop sharing and wipe coordinates immediately. When share_id is supplied
-  # (e.g., from a device callback), only stops if the active share matches that
-  # share_id so queued stops from an older share cannot end a newer one.
-  def self.stop!(device:, actor: nil, credential_digest: nil, share_id: nil)
+  # Stop sharing and wipe coordinates immediately. Always bound to share_id so
+  # a stale tab or queued device stop from an older share cannot stop a newer one.
+  def self.stop!(device:, share_id:, actor: nil, credential_digest: nil)
+    raise Refused.new("share_id_required", :unprocessable_entity) unless share_id.is_a?(String) && share_id.present?
+
     device.with_lock do
       if credential_digest
         verify_device_credential!(device, credential_digest)
@@ -168,10 +169,8 @@ class PhoneLocationShare < ApplicationRecord
         raise ArgumentError, "actor or credential_digest required"
       end
 
-      if share_id.present?
-        current = find_by(companion_device: device)
-        return false unless current&.matches_token?(share_id)
-      end
+      current = find_by(companion_device: device)
+      return false unless current&.matches_token?(share_id)
 
       existed = device.clear_phone_location_share!
       if existed

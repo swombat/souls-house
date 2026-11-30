@@ -113,7 +113,7 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     # Stop share #1, then start share #2.
     sign_in @owner
     patch account_companion_device_path(@account, @device),
-      params: { control: "phone_location", location_action: "stop" }
+      params: { control: "phone_location", location_action: "stop", share_id: share_1 }
     assert_redirected_to account_companion_devices_path(@account)
     assert_nil PhoneLocationShare.find_by(companion_device: @device)
 
@@ -171,6 +171,46 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     assert_response :ok
 
     @device.apply_control!("pause")
+    assert_not PhoneLocationShare.exists?(companion_device: @device)
+  end
+
+  test "re-granting a revoked resident does not restore access to an earlier fix, and Stop without share_id is refused" do
+    @device.grant_phone_action!(agent: @agent, action: "location", actor: @owner)
+    @device.grant_phone_action!(agent: @other_agent, action: "location", actor: @owner)
+
+    post "/api/v1/companion/phone/location",
+      params: { mode: "live", share_action: "start", duration: "1h", latitude: 41.38, longitude: 2.17 },
+      headers: bearer(@credential), as: :json
+    assert_response :ok
+    share_id = response.parsed_body.fetch("share_id")
+
+    # Revoke @other_agent, then re-grant them while the old share is still active.
+    @device.revoke_phone_action!(resident_id: @other_agent.to_param, action: "location", actor: @owner)
+    @device.grant_phone_action!(agent: @other_agent, action: "location", actor: @owner)
+
+    # Re-granted resident still cannot read the earlier share.
+    get "/api/v1/companion_devices/#{@device.to_param}/phone_location", headers: bearer(@other_key.raw_token)
+    assert_response :success
+    assert_equal "unavailable", response.parsed_body["status"]
+    assert_equal "not_in_share", response.parsed_body["reason"]
+
+    # Device DELETE without share_id is refused with 422 and leaves the share active.
+    delete "/api/v1/companion/phone/location", headers: bearer(@credential), as: :json
+    assert_response :unprocessable_entity
+    assert_equal "share_id_required", response.parsed_body["code"]
+    assert PhoneLocationShare.exists?(companion_device: @device)
+
+    # Web Stop without share_id leaves the share active.
+    sign_in @owner
+    patch account_companion_device_path(@account, @device),
+      params: { control: "phone_location", location_action: "stop" }
+    assert_redirected_to account_companion_devices_path(@account)
+    assert PhoneLocationShare.exists?(companion_device: @device)
+
+    # Web Stop with the matching share_id stops and clears it.
+    patch account_companion_device_path(@account, @device),
+      params: { control: "phone_location", location_action: "stop", share_id: share_id }
+    assert_redirected_to account_companion_devices_path(@account)
     assert_not PhoneLocationShare.exists?(companion_device: @device)
   end
 

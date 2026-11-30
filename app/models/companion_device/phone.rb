@@ -115,7 +115,7 @@ module CompanionDevice::Phone
         data: { device_id: obfuscated_id, resident_id: resident_id.to_s, action: action, grant_revision: grant_revision })
 
       cancel_phone_requests_from!(resident_id) if action == "photo"
-      clear_phone_location_share! if action == "location" && current.none? { |g| g["action"] == "location" }
+      prune_phone_location_recipients!([ resident_id.to_s ]) if action == "location"
       true
     end
   end
@@ -163,7 +163,7 @@ module CompanionDevice::Phone
           data: { device_id: obfuscated_id, resident_id: id, action: action, grant_revision: grant_revision })
         cancel_phone_requests_from!(id) if action == "photo"
       end
-      clear_phone_location_share! if action == "location" && kept.none? { |g| g["action"] == "location" }
+      prune_phone_location_recipients!(removed) if action == "location" && removed.any?
       true
     end
   end
@@ -186,6 +186,27 @@ module CompanionDevice::Phone
 
   # Called inside the device lock: wipes the stored location fix and notifies
   # the phone to halt background tracking once the transaction commits.
+  # Called inside the device lock when one or more residents lose location
+  # access: removes them from the active share's pinned audience so re-granting
+  # later cannot restore access to the old fix, and clears the share if no
+  # pinned recipients remain.
+  def prune_phone_location_recipients!(removed_ids)
+    return false unless phone? && removed_ids.any?
+
+    share = PhoneLocationShare.find_by(companion_device_id: id)
+    return false unless share
+
+    remaining = Array(share.recipient_ids) - removed_ids.map(&:to_s)
+    if remaining.empty?
+      clear_phone_location_share!
+    elsif remaining != share.recipient_ids
+      share.update!(recipient_ids: remaining)
+      true
+    else
+      false
+    end
+  end
+
   def clear_phone_location_share!
     return false unless phone?
 

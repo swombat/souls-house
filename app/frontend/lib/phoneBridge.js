@@ -175,8 +175,8 @@ export async function startPhoneLiveLocation(duration = '1h', win = typeof windo
   return invokeNative(win, 'startLiveLocation', { duration });
 }
 
-export async function stopPhoneLiveLocation(win = typeof window !== 'undefined' ? window : null) {
+export async function stopPhoneLiveLocation(shareId = null, win = typeof window !== 'undefined' ? window : null) {
   if (!isPhoneApp(win)) return false;
-  await invokeNative(win, 'stopLiveLocation');
+  await invokeNative(win, 'stopLiveLocation', shareId ? { shareId } : {});
   return true;
 }

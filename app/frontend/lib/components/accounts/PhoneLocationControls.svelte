@@ -91,14 +91,14 @@
     if (thisPhone) {
       nativeBusy = true;
       try {
-        await stopPhoneLiveLocation();
+        await stopPhoneLiveLocation(share?.share_id);
       } catch {
         // Fall through to server-side stop so coordinates are always cleared.
       } finally {
         nativeBusy = false;
       }
     }
-    onsend({ control: 'phone_location', location_action: 'stop' });
+    onsend({ control: 'phone_location', location_action: 'stop', share_id: share?.share_id });
   }
 </script>
 
