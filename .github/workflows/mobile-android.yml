@@ -46,6 +46,24 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
+      - name: Verify APK signature with apksigner
+        run: |
+          set -euo pipefail
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under Android SDK build-tools ($SDK_ROOT)."
+            exit 1
+          fi
+          VERIFY_OUT="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+          printf '%s\n' "$VERIFY_OUT"
+          ACTUAL_FP="$(printf '%s\n' "$VERIFY_OUT" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}')"
+          if [ -z "$ACTUAL_FP" ]; then
+            echo "::error::Could not parse SHA-256 digest from apksigner output!"
+            exit 1
+          fi
+
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -115,7 +133,8 @@ jobs:
           fi
           EXPECTED_FP="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey | openssl x509 -inform DER -noout -fingerprint -sha256 | sed 's/^.*=//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           VERIFY_OUT="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
-          ACTUAL_FP="$(printf '%s\n' "$VERIFY_OUT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}')"
+          printf '%s\n' "$VERIFY_OUT"
+          ACTUAL_FP="$(printf '%s\n' "$VERIFY_OUT" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}')"
           echo "Expected keystore SHA-256: $EXPECTED_FP"
           echo "Actual APK SHA-256:        $ACTUAL_FP"
           if [ -z "$EXPECTED_FP" ] || [ "$EXPECTED_FP" != "$ACTUAL_FP" ]; then
