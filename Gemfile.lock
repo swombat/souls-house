@@ -96,9 +96,9 @@ GEM
     bcrypt_pbkdf (1.1.2)
     bigdecimal (4.1.3)
     bindex (0.8.1)
-    bootsnap (1.26.1)
+    bootsnap (1.26.2)
       msgpack (~> 1.5)
-    brakeman (8.1.0)
+    brakeman (8.1.1)
       racc
     breaker_machines (0.30.1)
       deadline_machines (>= 0.2.0)
@@ -175,7 +175,7 @@ GEM
       zeitwerk (>= 2.6)
     discard (2.0.0)
       activerecord (>= 7.0, < 9.0)
-    doorkeeper (5.9.9)
+    doorkeeper (5.9.10)
       railties (>= 5)
     dotenv (3.2.0)
     drb (2.2.3)
@@ -244,7 +244,7 @@ GEM
     i18n (1.15.2)
       concurrent-ruby (~> 1.0)
     ice_nine (0.11.2)
-    image_processing (2.2.0)
+    image_processing (2.2.2)
     imprimatur (0.9.1)
       rb_sys (~> 0.9.130)
     imprimatur (0.9.1-aarch64-linux-gnu)
@@ -666,11 +666,11 @@ DEPENDENCIES
   csv
   debug
   discard (~> 2.0)
-  doorkeeper (= 5.9.9)
+  doorkeeper (= 5.9.10)
   fiddle (~> 1.1)
   hashids
   honeybadger (~> 6.10)
-  image_processing (~> 2.2.0)
+  image_processing (~> 2.2.2)
   imprimatur (= 0.9.1)
   inertia_rails (~> 3.22)
   jbuilder
