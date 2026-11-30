@@ -18,6 +18,16 @@
 # list where the previous one stopped (Setting#stalled_sweep_cursor), wrapping
 # round. Rooms with a run going are skipped without a row and don't use the
 # per-tick verdict budget.
+#
+# So is a room where a seated resident's busy backup retry is due within a
+# tick either side of now (#1211): waking it then would make the retry find
+# it busy again. No row, so the room is judged on a later tick once the
+# backup has run. Retries come every 20 minutes and each holds the room for
+# at most 10, so one resident's retries still leave a free tick inside the
+# 15-minute WINDOW; if the window closes first (several residents' retries
+# overlapping), that state's nudge is lost, a known limit. A room whose
+# last message is this check's own notice is not a candidate (#1203): the
+# woken resident's silence after it is not a new state to wake anyone for.
 class StalledThreadSweeper
 
   INTERVALS = [ 0, 10, 30, 60 ].freeze
@@ -26,6 +36,9 @@ class StalledThreadSweeper
   MAX_CHECKS_PER_TICK = 200
   # How long past the interval a quiet room stays a candidate.
   WINDOW = 15.minutes
+  # How far either side of now a seated resident's backup retry holds the
+  # room: the sweep's tick (config/recurring.yml).
+  BACKUP_RETRY_MARGIN = 5.minutes
   PROMPT_VERSION = "v3".freeze
 
   def self.interval
@@ -81,6 +94,7 @@ class StalledThreadSweeper
     judged = StalledThreadSweep.where(message_id: quiet.map(&:id)).pluck(:message_id).to_set
     by_id = chats.index_by(&:id)
     quiet.reject { |message| judged.include?(message.id) }
+      .reject { |message| own_notice?(message) }
       .sort_by { |message| [ -message.created_at.to_f, -message.id ] }
       .filter_map do |message|
         chat = by_id[message.chat_id]
@@ -94,6 +108,9 @@ class StalledThreadSweeper
     # A run going (or queued) in the room: it isn't stalled, it's working.
     # No row, so a later tick looks again once it has settled.
     return if chat.agents.any? { |agent| chat.agent_response_active?(agent) }
+    # A seated resident's backup retry is about to run (or is due and not yet
+    # picked up): wait for it rather than make it find the resident busy.
+    return if backup_retry_due?(chat)
 
     snapshot = StalledThreadSnapshot.new(chat, at: @now, live: true)
     return if snapshot.last_message&.id != message.id
@@ -108,6 +125,19 @@ class StalledThreadSweeper
   end
 
   private
+
+  def backup_retry_due?(chat)
+    Backup::BusyRetry.due_around(chat.agents.map(&:id), at: @now,
+      lead: BACKUP_RETRY_MARGIN, grace: BACKUP_RETRY_MARGIN).any?
+  end
+
+  # The check's own nudge or stop notice. Nobody can author a message with
+  # neither a person nor a resident behind it, so the prefix can't be typed
+  # into one.
+  def own_notice?(message)
+    message.user_id.nil? && message.agent_id.nil? &&
+      message.content.to_s.start_with?(StalledThreadWake::NOTICE_PREFIX)
+  end
 
   # Scores are tied to the residents the snapshot seated, by position, so
   # a wake targets exactly the agent that was scored, whatever its name and

@@ -30,6 +30,10 @@
 # waking is on can wake anyone.
 class StalledThreadWake
 
+  # Every notice this check posts starts with it (StalledThreadSweeper skips
+  # a room whose last message is one).
+  NOTICE_PREFIX = "[System Notice] Stalled-thread check:".freeze
+
   def self.enabled?
     Setting.instance.stalled_sweep_wake?
   end
@@ -100,14 +104,14 @@ class StalledThreadWake
   end
 
   def nudge_notice(agent)
-    "[System Notice] Stalled-thread check: this room has been quiet for #{@sweep.quiet_minutes} minutes, and it looks " \
+    "#{NOTICE_PREFIX} this room has been quiet for #{@sweep.quiet_minutes} minutes, and it looks " \
       "like #{agent.name} has a step to take. Waking #{agent.name} to pick it up or say what's blocking."
   end
 
   def stopped_notice(agent)
     count = wake_count_in_chain(agent)
     times = count == 1 ? "once" : "#{count} times"
-    "[System Notice] Stalled-thread check: #{agent.name} was already woken #{times} here since the last message from a " \
+    "#{NOTICE_PREFIX} #{agent.name} was already woken #{times} here since the last message from a " \
       "person, and the room still looks stuck. This check won't wake anyone here again until someone posts."
   end
 

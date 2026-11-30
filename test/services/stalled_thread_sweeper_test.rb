@@ -176,6 +176,69 @@ class StalledThreadSweeperTest < ActiveSupport::TestCase
     assert_equal [ "error", "UtilityInference::InvalidResponse" ], [ error.outcome, error.error_class ]
   end
 
+  # #1211: 30 Nov 2026, Lume's 04:30 backup skipped as busy and queued a retry
+  # for 04:50:00; this check woke Lume at 04:50:03 and the retry, picked up at
+  # 04:50:50, skipped again.
+  test "a seated resident's backup retry due around now defers the room without a row" do
+    last = post(@lume, "On it, I'll post the PR here.", at: @now - 2.hours)
+    quiet = ->(**) { { "can_act:1" => 0.1, "can_act:2" => 0.1, "person_holds" => 0.1 } }
+
+    with_retry(@lume, due: @now - 3.seconds) do
+      sweeper(decide: ->(**) { flunk "the retry is due and not yet picked up" }).call
+    end
+    with_retry(@lume, due: @now + 4.minutes) do
+      sweeper(decide: ->(**) { flunk "the retry is due within the tick" }).call
+    end
+    assert_equal 0, StalledThreadSweep.count, "deferred, not judged: no row"
+
+    with_retry(@lume, due: @now + 4.minutes, pending: false) { sweeper(decide: quiet).call }
+    assert_equal last, StalledThreadSweep.sole.message, "judged once the retry has run"
+  end
+
+  test "a retry far off, long overdue, or owed to someone already backed up holds nothing" do
+    quiet = ->(**) { { "can_act:1" => 0.1, "can_act:2" => 0.1, "person_holds" => 0.1 } }
+    post(@lume, "Waiting on review.", at: @now - 2.hours)
+    judged = lambda do |due|
+      StalledThreadSweep.delete_all
+      with_retry(@lume, due: due) { sweeper(decide: quiet).call }
+      StalledThreadSweep.exists?(chat: @chat)
+    end
+
+    assert judged.call(@now + 20.minutes), "a short turn ends well before a retry 20 minutes out"
+    assert judged.call(@now - 10.minutes), "an abandoned job can't silence the room"
+    assert_not judged.call(@now + 1.minute)
+    AgentBackupSnapshot.create!(agent: @lume, restic_snapshot_id: "abc123", taken_at: @now - 10.minutes, ok: true)
+    assert judged.call(@now + 1.minute), "a caught-up resident's retry stands down without needing it idle"
+  end
+
+  test "an unseated resident's retry doesn't hold the room" do
+    post(@lume, "Done.", at: @now - 2.hours)
+    outsider = agents(:other_account_agent)
+
+    with_retry(outsider, due: @now + 1.minute) do
+      sweeper(decide: ->(**) { { "can_act:1" => 0.1, "can_act:2" => 0.1, "person_holds" => 0.1 } }).call
+    end
+
+    assert_equal [ @chat ], StalledThreadSweep.all.map(&:chat)
+  end
+
+  # #1203: a room whose last message was the check's own nudge was judged,
+  # built the same notice and failed Message#not_duplicate_of_last_message.
+  test "a room whose last message is the check's own notice is not judged; a person typing it is" do
+    post(@person, "Please build it.", at: @now - 3.hours)
+    notice = @chat.messages.create!(role: "user", content: "#{StalledThreadWake::NOTICE_PREFIX} this room has been quiet " \
+      "for 120 minutes, and it looks like #{@lume.name} has a step to take. Waking #{@lume.name} to pick it up or say " \
+      "what's blocking.")
+    notice.update_columns(created_at: @now - 2.hours)
+
+    sweeper(decide: ->(**) { flunk "the check's own notice is not a new state" }).call
+    assert_equal 0, StalledThreadSweep.count
+
+    typed = post(@person, "#{StalledThreadWake::NOTICE_PREFIX} Lume, are you there?", at: @now - 1.hour)
+    sweeper(decide: ->(**) { { "can_act:1" => 0.1, "can_act:2" => 0.1, "person_holds" => 0.1 } }).call
+    assert_equal typed, StalledThreadSweep.sole.message
+  end
+
   test "the interval setting accepts only the offered values" do
     setting = Setting.instance
     assert setting.update(stalled_sweep_minutes: 30)
@@ -208,6 +271,18 @@ class StalledThreadSweeperTest < ActiveSupport::TestCase
     chat.chat_agents.update_all(created_at: 1.day.ago)
     chat.messages.create!(role: "assistant", agent: agent, content: "#{title}: last word.").update_columns(created_at: quiet_since)
     chat
+  end
+
+  # A busy skip row for agent naming a retry job due at `due`; the queue
+  # database isn't loaded in tests, so its one query answers from `due` and
+  # whether the job is still queued.
+  def with_retry(agent, due:, pending: true)
+    job_id = SecureRandom.uuid
+    AgentBackupSnapshot.create!(agent: agent, restic_snapshot_id: "unknown", taken_at: due - Backup::BusyRetry::WAIT,
+      ok: false, stderr_tail: "#{Backup::BusyRetry::PREFIX} (Backup requires an idle resident); attempt 1 of 6, " \
+      "next try in 20 minutes [retry job #{job_id}]")
+    answer = ->(ids, range) { pending && range.cover?(due) ? ids & [ job_id ] : [] }
+    Backup::BusyRetry.stub(:pending_between, answer) { yield }
   end
 
   def post(author, content, at:)
