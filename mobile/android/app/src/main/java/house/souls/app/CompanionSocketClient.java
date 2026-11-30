@@ -4,6 +4,9 @@ import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -93,7 +96,12 @@ final class CompanionSocketClient {
     private final HousePhoneStore store;
     private final Listener listener;
     private final OkHttpClient http;
+    private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
+    private static final long[] RECONNECT_BACKOFF_SECONDS = new long[] { 2L, 4L, 8L, 15L, 30L };
     private WebSocket socket;
+    private ScheduledFuture<?> reconnectFuture;
+    private int reconnectAttempt = 0;
+    private volatile boolean wantConnected = false;
     private volatile boolean connected = false;
 
     CompanionSocketClient(HousePhoneStore store, Listener listener) {
@@ -154,6 +162,8 @@ final class CompanionSocketClient {
     }
 
     synchronized void connect() {
+        wantConnected = true;
+        cancelReconnectLocked();
         if (socket != null || !store.isEnrolled()) {
             return;
         }
@@ -175,26 +185,42 @@ final class CompanionSocketClient {
             try (Response resp = http.newCall(sessionReq).execute()) {
                 String body = resp.body() != null ? resp.body().string() : "";
                 if (resp.code() == 401) {
+                    wantConnected = false;
                     store.clearDeviceBinding();
                     listener.onDeviceRevokedOrPaused("revoked");
                     return;
                 }
                 if (resp.code() == 423) {
+                    wantConnected = false;
                     listener.onDeviceRevokedOrPaused("paused");
                     return;
                 }
-                if (!resp.isSuccessful()) {
+                if (resp.code() == 409) {
+                    // Inside the 60s credential-rotation recovery window: request a fresh
+                    // one-use ActionCable ticket using the current credential so foreground
+                    // reconnects happen immediately instead of stalling for 60s.
+                    ticket = fetchCableTicketLocked(origin, credential);
+                    if (ticket == null) {
+                        if (wantConnected) scheduleReconnectLocked();
+                        return;
+                    }
+                } else if (!resp.isSuccessful()) {
                     Log.w(TAG, "Session creation failed: HTTP " + resp.code());
+                    if (wantConnected) scheduleReconnectLocked();
                     return;
+                } else {
+                    JSONObject json = new JSONObject(body);
+                    String rotated = json.getString("device_credential");
+                    ticket = json.getString("cable_ticket");
+                    // Persist rotated credential immediately before opening the socket.
+                    store.updateDeviceCredential(rotated);
                 }
-                JSONObject json = new JSONObject(body);
-                String rotated = json.getString("device_credential");
-                ticket = json.getString("cable_ticket");
-                // Persist rotated credential immediately before opening the socket.
-                store.updateDeviceCredential(rotated);
             }
 
             flushPendingStop();
+            if (!wantConnected) {
+                return;
+            }
 
             String wsUrl = origin.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://") + "/cable";
             Request wsReq = new Request.Builder()
@@ -232,28 +258,97 @@ final class CompanionSocketClient {
             });
         } catch (Exception e) {
             Log.w(TAG, "Companion connect error", e);
+            if (wantConnected) scheduleReconnectLocked();
         }
     }
 
-    synchronized void disconnect() {
-        if (socket != null) {
-            WebSocket ws = socket;
-            socket = null;
-            ws.close(1000, "foreground_closed");
+    private String fetchCableTicketLocked(String origin, String credential) throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("capabilities", new JSONArray().put("camera").put("location"));
+        Request ticketReq = new Request.Builder()
+            .url(origin + "/api/v1/companion/ticket")
+            .header("Authorization", "Bearer " + credential)
+            .post(RequestBody.create(payload.toString(), JSON_TYPE))
+            .build();
+        try (Response resp = http.newCall(ticketReq).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            if (resp.code() == 401) {
+                wantConnected = false;
+                store.clearDeviceBinding();
+                listener.onDeviceRevokedOrPaused("revoked");
+                return null;
+            }
+            if (resp.code() == 423) {
+                wantConnected = false;
+                listener.onDeviceRevokedOrPaused("paused");
+                return null;
+            }
+            if (!resp.isSuccessful()) {
+                Log.w(TAG, "Ticket refresh failed: HTTP " + resp.code());
+                return null;
+            }
+            return new JSONObject(body).getString("cable_ticket");
         }
-        if (connected) {
-            connected = false;
-            listener.onConnectionStateChanged(false);
+    }
+
+    void disconnect() {
+        wantConnected = false;
+        synchronized (this) {
+            cancelReconnectLocked();
+            if (socket != null) {
+                WebSocket ws = socket;
+                socket = null;
+                ws.close(1000, "foreground_closed");
+            }
+            if (connected) {
+                connected = false;
+                listener.onConnectionStateChanged(false);
+            }
         }
+    }
+
+    synchronized void shutdown() {
+        disconnect();
+        reconnectExecutor.shutdownNow();
+    }
+
+    private void cancelReconnectLocked() {
+        if (reconnectFuture != null) {
+            reconnectFuture.cancel(false);
+            reconnectFuture = null;
+        }
+    }
+
+    private void scheduleReconnectLocked() {
+        if (!wantConnected || reconnectExecutor.isShutdown() || !store.isEnrolled()) {
+            return;
+        }
+        cancelReconnectLocked();
+        int idx = Math.min(reconnectAttempt, RECONNECT_BACKOFF_SECONDS.length - 1);
+        long delaySec = RECONNECT_BACKOFF_SECONDS[idx];
+        reconnectAttempt = Math.min(reconnectAttempt + 1, RECONNECT_BACKOFF_SECONDS.length);
+        reconnectFuture = reconnectExecutor.schedule(
+            () -> {
+                if (wantConnected && store.isEnrolled()) {
+                    connect();
+                }
+            },
+            delaySec,
+            TimeUnit.SECONDS
+        );
     }
 
     private synchronized void markDisconnected(WebSocket ws) {
+        boolean wasCurrent = (socket == ws);
         if (socket == ws) {
             socket = null;
         }
         if (connected) {
             connected = false;
             listener.onConnectionStateChanged(false);
+        }
+        if (wasCurrent && wantConnected && store.isEnrolled()) {
+            scheduleReconnectLocked();
         }
     }
 
@@ -274,6 +369,9 @@ final class CompanionSocketClient {
             }
             String type = message.optString("type", "");
             if ("ready".equals(type)) {
+                synchronized (this) {
+                    reconnectAttempt = 0;
+                }
                 connected = true;
                 listener.onConnectionStateChanged(true);
             } else if ("phone_photo_request".equals(type)) {

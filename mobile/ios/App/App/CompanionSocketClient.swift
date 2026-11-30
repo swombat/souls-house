@@ -44,6 +44,12 @@ final class CompanionSocketClient {
     private let session: URLSession
     private var wsTask: URLSessionWebSocketTask?
     private let queue = DispatchQueue(label: "house.souls.app.companion-socket")
+    private static let reconnectBackoffSeconds: [TimeInterval] = [2, 4, 8, 15, 30]
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var reconnectAttempt = 0
+    private var wantConnected = false
+    private var connecting = false
+    private var connectGeneration = 0
     private(set) var isConnected = false
 
     init(store: HousePhoneStore) {
@@ -109,11 +115,17 @@ final class CompanionSocketClient {
 
     func connect() {
         queue.async { [weak self] in
-            guard let self = self, self.wsTask == nil, self.store.isEnrolled,
+            guard let self = self else { return }
+            self.wantConnected = true
+            self.cancelReconnectOnQueue()
+            guard self.wsTask == nil, !self.connecting, self.store.isEnrolled,
                   let origin = self.store.serverOrigin,
                   let credential = self.store.deviceCredential,
                   let sessionUrl = URL(string: "\(origin)/api/v1/companion/session") else { return }
 
+            self.connecting = true
+            self.connectGeneration += 1
+            let generation = self.connectGeneration
             var req = URLRequest(url: sessionUrl)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -125,33 +137,121 @@ final class CompanionSocketClient {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
             self.session.dataTask(with: req) { [weak self] data, response, _ in
-                guard let self = self, let http = response as? HTTPURLResponse else { return }
+                guard let self = self else { return }
+                self.queue.async {
+                    guard let http = response as? HTTPURLResponse else {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.scheduleReconnectOnQueue()
+                        }
+                        return
+                    }
+                    if http.statusCode == 401 {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.wantConnected = false
+                            self.cancelReconnectOnQueue()
+                            self.store.clearDeviceBinding()
+                            self.delegate?.companionClient(self, didReceiveDeviceControl: "revoked")
+                        }
+                        return
+                    }
+                    if http.statusCode == 423 {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.wantConnected = false
+                            self.cancelReconnectOnQueue()
+                            self.delegate?.companionClient(self, didReceiveDeviceControl: "paused")
+                        }
+                        return
+                    }
+                    if http.statusCode == 409 {
+                        guard self.connectGeneration == generation else { return }
+                        // Inside the 60s credential-rotation recovery window: request a fresh
+                        // one-use ActionCable ticket using the current credential so foreground
+                        // reconnects happen immediately instead of stalling for 60s.
+                        self.fetchCableTicketOnQueue(origin: origin, credential: credential, generation: generation)
+                        return
+                    }
+                    guard (200..<300).contains(http.statusCode),
+                          let data = data,
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let rotated = json["device_credential"] as? String,
+                          let ticket = json["cable_ticket"] as? String else {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.scheduleReconnectOnQueue()
+                        }
+                        return
+                    }
+
+                    // Persist rotated credential immediately before opening WebSocket.
+                    self.store.updateDeviceCredential(rotated)
+                    guard self.connectGeneration == generation else { return }
+                    self.connecting = false
+                    guard self.wantConnected else { return }
+                    self.flushPendingStop()
+                    self.openWebSocketOnQueue(origin: origin, ticket: ticket)
+                }
+            }.resume()
+        }
+    }
+
+    private func fetchCableTicketOnQueue(origin: String, credential: String, generation: Int) {
+        guard let ticketUrl = URL(string: "\(origin)/api/v1/companion/ticket") else {
+            connecting = false
+            scheduleReconnectOnQueue()
+            return
+        }
+        var req = URLRequest(url: ticketUrl)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["capabilities": ["camera", "location"]])
+
+        session.dataTask(with: req) { [weak self] data, response, _ in
+            guard let self = self else { return }
+            self.queue.async {
+                guard self.connectGeneration == generation else { return }
+                self.connecting = false
+                guard let http = response as? HTTPURLResponse else {
+                    self.scheduleReconnectOnQueue()
+                    return
+                }
                 if http.statusCode == 401 {
+                    self.wantConnected = false
+                    self.cancelReconnectOnQueue()
                     self.store.clearDeviceBinding()
                     self.delegate?.companionClient(self, didReceiveDeviceControl: "revoked")
                     return
                 }
                 if http.statusCode == 423 {
+                    self.wantConnected = false
+                    self.cancelReconnectOnQueue()
                     self.delegate?.companionClient(self, didReceiveDeviceControl: "paused")
                     return
                 }
                 guard (200..<300).contains(http.statusCode),
                       let data = data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let rotated = json["device_credential"] as? String,
-                      let ticket = json["cable_ticket"] as? String else { return }
-
-                // Persist rotated credential immediately before opening WebSocket.
-                self.store.updateDeviceCredential(rotated)
+                      let ticket = json["cable_ticket"] as? String else {
+                    self.scheduleReconnectOnQueue()
+                    return
+                }
+                guard self.wantConnected else { return }
                 self.flushPendingStop()
-                self.openWebSocket(origin: origin, ticket: ticket)
-            }.resume()
-        }
+                self.openWebSocketOnQueue(origin: origin, ticket: ticket)
+            }
+        }.resume()
     }
 
     func disconnect() {
         queue.async { [weak self] in
             guard let self = self else { return }
+            self.wantConnected = false
+            self.connecting = false
+            self.connectGeneration += 1
+            self.cancelReconnectOnQueue()
             self.wsTask?.cancel(with: .normalClosure, reason: nil)
             self.wsTask = nil
             if self.isConnected {
@@ -161,23 +261,40 @@ final class CompanionSocketClient {
         }
     }
 
-    private func openWebSocket(origin: String, ticket: String) {
-        queue.async { [weak self] in
-            guard let self = self, self.wsTask == nil else { return }
-            let wsOrigin = origin
-                .replacingOccurrences(of: "https://", with: "wss://")
-                .replacingOccurrences(of: "http://", with: "ws://")
-            guard let url = URL(string: "\(wsOrigin)/cable") else { return }
-            var req = URLRequest(url: url)
-            req.setValue("actioncable-v1-json, souls-house.companion.\(ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-            let task = self.session.webSocketTask(with: req)
-            self.wsTask = task
-            task.resume()
+    private func cancelReconnectOnQueue() {
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+    }
 
-            let subscribe = #"{"command":"subscribe","identifier":"{\"channel\":\"CompanionChannel\"}"}"#
-            task.send(.string(subscribe)) { _ in }
-            self.receiveNext(task: task)
+    private func scheduleReconnectOnQueue() {
+        guard wantConnected, store.isEnrolled else { return }
+        cancelReconnectOnQueue()
+        let idx = min(reconnectAttempt, Self.reconnectBackoffSeconds.count - 1)
+        let delay = Self.reconnectBackoffSeconds[idx]
+        reconnectAttempt = min(reconnectAttempt + 1, Self.reconnectBackoffSeconds.count)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.wantConnected, self.store.isEnrolled else { return }
+            self.connect()
         }
+        reconnectWorkItem = item
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func openWebSocketOnQueue(origin: String, ticket: String) {
+        guard self.wsTask == nil, self.wantConnected else { return }
+        let wsOrigin = origin
+            .replacingOccurrences(of: "https://", with: "wss://")
+            .replacingOccurrences(of: "http://", with: "ws://")
+        guard let url = URL(string: "\(wsOrigin)/cable") else { return }
+        var req = URLRequest(url: url)
+        req.setValue("actioncable-v1-json, souls-house.companion.\(ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let task = self.session.webSocketTask(with: req)
+        self.wsTask = task
+        task.resume()
+
+        let subscribe = #"{"command":"subscribe","identifier":"{\"channel\":\"CompanionChannel\"}"}"#
+        task.send(.string(subscribe)) { _ in }
+        self.receiveNext(task: task)
     }
 
     private func receiveNext(task: URLSessionWebSocketTask) {
@@ -196,6 +313,9 @@ final class CompanionSocketClient {
                         if self.isConnected {
                             self.isConnected = false
                             self.delegate?.companionClient(self, didChangeConnection: false)
+                        }
+                        if self.wantConnected && self.store.isEnrolled {
+                            self.scheduleReconnectOnQueue()
                         }
                     }
                 }
@@ -217,8 +337,12 @@ final class CompanionSocketClient {
 
         switch type {
         case "ready":
-            isConnected = true
-            delegate?.companionClient(self, didChangeConnection: true)
+            queue.async { [weak self] in
+                guard let self = self else { return }
+                self.reconnectAttempt = 0
+                self.isConnected = true
+                self.delegate?.companionClient(self, didChangeConnection: true)
+            }
         case "phone_photo_request":
             if let requestId = message["request_id"] as? String, !requestId.isEmpty {
                 let prompt = PhotoRequestPrompt(

@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.graphics.Insets;
@@ -16,18 +17,26 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.CapConfig;
 import java.util.Collections;
 
 public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
+    private static final String NAV_PREFS_NAME = "house_phone_nav_v1";
+    private static final String KEY_LAST_PATH = "last_path";
     private static final int LIGHT_BAR_BACKGROUND = Color.WHITE;
     private static final int DARK_BAR_BACKGROUND = 0xFF09090B;
 
     private static volatile CapConfig testConfigOverride;
     private HousePhonePlugin housePhone;
     private View rootContainer;
+    private String configuredNormalizedOrigin;
+    private boolean requireHttpsOrigin = true;
+    private boolean launchedWithSavedInstanceState = false;
+    private String pendingRestoreUrl;
 
     @VisibleForTesting
     static void setTestConfigOverride(CapConfig override) {
@@ -38,7 +47,9 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // HousePhone is intentionally NOT registered on Capacitor's shared bridge so it
         // can never be reached via the unverified legacy JavascriptInterface fallback.
+        launchedWithSavedInstanceState = (savedInstanceState != null);
         super.onCreate(savedInstanceState);
+        installBackNavigationHandler();
     }
 
     @Override
@@ -53,6 +64,91 @@ public class MainActivity extends BridgeActivity {
         installVerifiedHousePhoneIngress(webView, effectiveConfig);
         installSystemBarInsets(webView);
         super.load();
+        installNavigationPersistence(webView);
+    }
+
+    private void installBackNavigationHandler() {
+        OnBackPressedCallback callback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    return;
+                }
+                setEnabled(false);
+                try {
+                    getOnBackPressedDispatcher().onBackPressed();
+                } finally {
+                    setEnabled(true);
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, callback);
+    }
+
+    private void installNavigationPersistence(WebView webView) {
+        if (webView == null || configuredNormalizedOrigin == null) return;
+        Bridge currentBridge = this.bridge;
+        if (currentBridge != null) {
+            currentBridge.setWebViewClient(new BridgeWebViewClient(currentBridge) {
+                @Override
+                public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                    super.doUpdateVisitedHistory(view, url, isReload);
+                    recordNavigationUrl(url);
+                }
+            });
+        }
+
+        boolean hasDeepLink = getIntent() != null && getIntent().getData() != null;
+        if (!launchedWithSavedInstanceState && !hasDeepLink) {
+            String savedPath = getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE).getString(KEY_LAST_PATH, null);
+            String restoredUrl = HouseNavigationPolicy.buildRestoredUrl(
+                configuredNormalizedOrigin,
+                savedPath,
+                requireHttpsOrigin
+            );
+            if (restoredUrl != null) {
+                pendingRestoreUrl = restoredUrl;
+                webView.stopLoading();
+                webView.loadUrl(restoredUrl);
+            }
+        }
+    }
+
+    private void recordNavigationUrl(String url) {
+        if (configuredNormalizedOrigin == null || url == null) return;
+        if (pendingRestoreUrl != null) {
+            if (url.equals(pendingRestoreUrl)) {
+                pendingRestoreUrl = null;
+            } else if (url.equals(configuredNormalizedOrigin) || url.equals(configuredNormalizedOrigin + "/")) {
+                // Ignore the cancelled initial root load while restoring the saved route.
+                return;
+            } else {
+                pendingRestoreUrl = null;
+            }
+        }
+        String persistable = HouseNavigationPolicy.normalizePersistablePath(
+            url,
+            configuredNormalizedOrigin,
+            requireHttpsOrigin
+        );
+        if (persistable != null) {
+            getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_PATH, persistable)
+                .apply();
+        } else if (url.equals(configuredNormalizedOrigin) || url.equals(configuredNormalizedOrigin + "/")) {
+            clearSavedNavigationPath();
+        }
+    }
+
+    private void clearSavedNavigationPath() {
+        pendingRestoreUrl = null;
+        getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_PATH)
+            .apply();
     }
 
     private void installSystemBarInsets(WebView webView) {
@@ -121,8 +217,10 @@ public class MainActivity extends BridgeActivity {
         }
         String normalizedOrigin = HousePhoneGuard.configuredNormalizedOrigin(configuredUrl, requireHttps);
         if (normalizedOrigin == null) return;
+        this.configuredNormalizedOrigin = normalizedOrigin;
+        this.requireHttpsOrigin = requireHttps;
 
-        HousePhonePlugin controller = new HousePhonePlugin(this, normalizedOrigin);
+        HousePhonePlugin controller = new HousePhonePlugin(this, normalizedOrigin, this::clearSavedNavigationPath);
         try {
             WebViewCompat.addWebMessageListener(
                 webView,
@@ -154,6 +252,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        if (webView != null) {
+            recordNavigationUrl(webView.getUrl());
+        }
         if (housePhone != null) housePhone.onStop();
     }
 

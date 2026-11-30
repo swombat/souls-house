@@ -29,8 +29,13 @@ private final class WeakHousePhoneIngressHandler: NSObject, WKScriptMessageHandl
 /// dispatches script messages without checking WKFrameInfo.
 class HouseBridgeViewController: CAPBridgeViewController {
     private static let ingressName = "housePhoneIngress"
+    private static let lastPathDefaultsKey = "house.souls.app.last_navigation_path"
     private var housePhone: HousePhonePlugin?
     private var ingressInstalled = false
+    private var configuredNormalizedOrigin: String?
+    private var requireHTTPSOrigin = true
+    private var urlObservation: NSKeyValueObservation?
+    private var pendingRestoreURL: String?
 
     override open func capacitorDidLoad() {
         #if DEBUG
@@ -50,7 +55,10 @@ class HouseBridgeViewController: CAPBridgeViewController {
             viewController: self,
             configuredOrigin: parsed.normalized,
             configuredURL: configuredURL,
-            requireHTTPS: requireHTTPS
+            requireHTTPS: requireHTTPS,
+            onSignOut: { [weak self] in
+                self?.clearSavedNavigationPath()
+            }
         )
         let trampoline = WeakHousePhoneIngressHandler(target: controller)
         webView.configuration.userContentController.addScriptMessageHandler(
@@ -58,6 +66,8 @@ class HouseBridgeViewController: CAPBridgeViewController {
             contentWorld: .page,
             name: Self.ingressName
         )
+        configuredNormalizedOrigin = parsed.normalized
+        requireHTTPSOrigin = requireHTTPS
         housePhone = controller
         ingressInstalled = true
     }
@@ -65,6 +75,70 @@ class HouseBridgeViewController: CAPBridgeViewController {
     override open func viewDidLoad() {
         super.viewDidLoad()
         installSafeAreaContainer()
+        installNavigationSupport()
+    }
+
+    private func installNavigationSupport() {
+        guard let webView = self.webView else { return }
+        // Native Safari-style edge-swipe back and forward navigation.
+        webView.allowsBackForwardNavigationGestures = true
+
+        guard let origin = configuredNormalizedOrigin else { return }
+        urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
+            guard let self = self, let newURL = change.newValue ?? nil else { return }
+            self.recordNavigationURL(newURL.absoluteString)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+
+        let savedPath = UserDefaults.standard.string(forKey: Self.lastPathDefaultsKey)
+        if let restored = HouseNavigationPolicy.buildRestoredURL(
+            configuredOrigin: origin,
+            savedPath: savedPath,
+            requireHTTPS: requireHTTPSOrigin
+        ) {
+            pendingRestoreURL = restored.absoluteString
+            webView.stopLoading()
+            webView.load(URLRequest(url: restored))
+        }
+    }
+
+    @objc private func handleDidEnterBackground() {
+        if let currentURL = webView?.url?.absoluteString {
+            recordNavigationURL(currentURL)
+        }
+    }
+
+    private func recordNavigationURL(_ urlString: String) {
+        guard let origin = configuredNormalizedOrigin else { return }
+        if let pending = pendingRestoreURL {
+            if urlString == pending {
+                pendingRestoreURL = nil
+            } else if urlString == origin || urlString == origin + "/" {
+                // Ignore the cancelled initial root load while restoring the saved route.
+                return
+            } else {
+                pendingRestoreURL = nil
+            }
+        }
+        if let persistable = HouseNavigationPolicy.normalizePersistablePath(
+            urlString: urlString,
+            configuredOrigin: origin,
+            requireHTTPS: requireHTTPSOrigin
+        ) {
+            UserDefaults.standard.set(persistable, forKey: Self.lastPathDefaultsKey)
+        } else if urlString == origin || urlString == origin + "/" {
+            clearSavedNavigationPath()
+        }
+    }
+
+    private func clearSavedNavigationPath() {
+        pendingRestoreURL = nil
+        UserDefaults.standard.removeObject(forKey: Self.lastPathDefaultsKey)
     }
 
     private func installSafeAreaContainer() {
@@ -91,6 +165,8 @@ class HouseBridgeViewController: CAPBridgeViewController {
     }
 
     deinit {
+        urlObservation?.invalidate()
+        NotificationCenter.default.removeObserver(self)
         if ingressInstalled {
             webView?.configuration.userContentController.removeScriptMessageHandler(
                 forName: Self.ingressName,

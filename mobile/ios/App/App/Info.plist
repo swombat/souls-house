@@ -45,6 +45,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Used only when you choose to take a photo in response to a resident's request.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used when you tap the microphone to record a voice message or use voice mode.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Used when you choose to share your current or live location with allowed residents.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

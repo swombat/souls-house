@@ -497,6 +497,7 @@ Rails.application.routes.draw do
           post :claim, on: :member
         end
         post :session, to: "sessions#create"
+        post :ticket, to: "tickets#create"
         post :revoke, to: "revocations#create"
         # A pocket device's voice clip or photo (CompanionDevice::Pocket).
         post "pocket/submissions", to: "pocket_submissions#create"

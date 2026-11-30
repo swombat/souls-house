@@ -36,10 +36,12 @@ jobs:
           npm run typecheck
           npx cap sync ios
 
-      - name: Run iOS location policy tests
+      - name: Run iOS policy tests
         run: |
           swiftc ios/App/App/HouseLocationPolicy.swift ios/Tests/HouseLocationPolicyTests.swift -o /tmp/house-location-policy-tests
           /tmp/house-location-policy-tests
+          swiftc ios/App/App/HouseNavigationPolicy.swift ios/Tests/HouseNavigationPolicyTests.swift -o /tmp/house-navigation-policy-tests
+          /tmp/house-navigation-policy-tests
 
       - name: Build unsigned iOS simulator app
         working-directory: mobile/ios/App
