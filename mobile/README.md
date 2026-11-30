@@ -19,7 +19,24 @@ Override defaults via environment variables before running `npm run sync`:
 
 ## Android (CI & local)
 
-GitHub Actions (`.github/workflows/mobile-android.yml`) builds a debug APK on every change to `mobile/` and uploads it as the `android-debug-apk` workflow artifact.
+GitHub Actions (`.github/workflows/mobile-android.yml`) builds an ephemerally signed debug APK on PRs (`android-debug-apk`) and a durably signed debug APK on `master` (`android-debug-apk-signed`).
+
+To let `master` CI debug APKs update in place on test phones without uninstalling (which otherwise wipes the app's installation secret and enrols a duplicate phone card):
+
+1. In GitHub repository settings → **Environments**, create an environment named `android-debug-signing` and restrict **Deployment branches and tags** to **Protected branches only** (or selected branch `master`).
+2. Add `ANDROID_DEBUG_KEYSTORE_BASE64` as an **environment secret** on `android-debug-signing` (**not** a repository secret, so PR workflows can never read it even if a PR edits workflow YAML), containing a base64-encoded standard Android debug keystore (`storepass`/`keypass` `android`, alias `androiddebugkey`).
+
+Note that transitioning from an older ephemerally signed APK still requires one last uninstall; every `master` build after that updates in place:
+
+```bash
+keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
+  -storepass android -alias androiddebugkey -keypass android \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -dname "CN=Android Debug,O=Android,C=US"
+base64 -w 0 debug.keystore   # on macOS: base64 -i debug.keystore | tr -d '\n'
+```
+
+On `master`, `android-debug-apk-master` fails explicitly if `ANDROID_DEBUG_KEYSTORE_BASE64` is missing from `android-debug-signing` (so it never silently publishes a fresh-key APK). PR builds (`android-debug-apk`) and local builds do not read the environment secret and continue to use Gradle's ephemeral `~/.android/debug.keystore`.
 
 Locally (requires Node 22+, JDK 17+, Android SDK):
 
