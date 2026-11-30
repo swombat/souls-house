@@ -25,6 +25,13 @@ class Api::V1::PhoneLocationsTest < ActionDispatch::IntegrationTest
     cred = PhoneEnrollment.redeem!(token, secret, "phone-old-1").fetch("device_credential")
     old_device = CompanionDevice.authenticate(cred)
     assert_equal %w[camera], old_device.offered_capabilities
+
+    # Upgrading the app in-place advertises location on session creation without re-enrolling.
+    post "/api/v1/companion/session",
+      params: { request_id: "phone-upgrade-1", capabilities: %w[camera location unknown_cap] },
+      headers: bearer(cred), as: :json
+    assert_response :created
+    assert_equal %w[camera location], old_device.reload.offered_capabilities
   end
 
   test "resident without location grant is refused; share once pins audience, sets no-store, and expires after 15 minutes" do

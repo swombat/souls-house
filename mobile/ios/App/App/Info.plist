@@ -45,6 +45,14 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Used only when you choose to take a photo in response to a resident's request.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Used when you choose to share your current or live location with allowed residents.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Used only while you have live location sharing turned on, so updates continue when your screen is locked.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

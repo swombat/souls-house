@@ -13,6 +13,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -28,6 +29,7 @@ final class CompanionSocketClient {
         void onConnectionStateChanged(boolean connected);
         void onPhotoRequest(PhotoRequestPrompt prompt);
         void onPhotoRequestCancelled(String requestId);
+        void onLocationStopped(String shareId);
         void onDeviceRevokedOrPaused(String reason);
     }
 
@@ -69,6 +71,22 @@ final class CompanionSocketClient {
             this.ok = ok;
             this.statusCode = statusCode;
             this.code = code;
+        }
+    }
+
+    static final class LocationResult {
+        final boolean ok;
+        final int statusCode;
+        final String code;
+        final String shareId;
+        final String expiresAtIso;
+
+        LocationResult(boolean ok, int statusCode, String code, String shareId, String expiresAtIso) {
+            this.ok = ok;
+            this.statusCode = statusCode;
+            this.code = code;
+            this.shareId = shareId;
+            this.expiresAtIso = expiresAtIso;
         }
     }
 
@@ -147,6 +165,7 @@ final class CompanionSocketClient {
         try {
             JSONObject payload = new JSONObject();
             payload.put("request_id", UUID.randomUUID().toString());
+            payload.put("capabilities", new JSONArray().put("camera").put("location"));
             Request sessionReq = new Request.Builder()
                 .url(origin + "/api/v1/companion/session")
                 .header("Authorization", "Bearer " + credential)
@@ -268,6 +287,8 @@ final class CompanionSocketClient {
                 }
             } else if ("phone_request_cancelled".equals(type)) {
                 listener.onPhotoRequestCancelled(message.optString("request_id", ""));
+            } else if ("phone_location_stopped".equals(type)) {
+                listener.onLocationStopped(message.optString("share_id", ""));
             } else if ("pause".equals(type) || "revoke".equals(type)) {
                 listener.onDeviceRevokedOrPaused(type);
                 if ("revoke".equals(type)) {
@@ -304,6 +325,122 @@ final class CompanionSocketClient {
             .post(body)
             .build();
         return executeApiCall(req);
+    }
+
+    LocationResult shareLocationOnce(double latitude, double longitude, Double accuracyMeters, String capturedAtIso) {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("mode", "once");
+            payload.put("latitude", latitude);
+            payload.put("longitude", longitude);
+            if (accuracyMeters != null) payload.put("accuracy_meters", accuracyMeters);
+            if (capturedAtIso != null && !capturedAtIso.isEmpty()) payload.put("captured_at", capturedAtIso);
+            return executeLocationPost(payload);
+        } catch (Exception e) {
+            return new LocationResult(false, 0, "invalid_payload", "", "");
+        }
+    }
+
+    LocationResult startLiveLocation(
+        String duration,
+        Double latitude,
+        Double longitude,
+        Double accuracyMeters,
+        String capturedAtIso
+    ) {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("mode", "live");
+            payload.put("share_action", "start");
+            payload.put("duration", duration);
+            if (latitude != null && longitude != null) {
+                payload.put("latitude", latitude);
+                payload.put("longitude", longitude);
+                if (accuracyMeters != null) payload.put("accuracy_meters", accuracyMeters);
+                if (capturedAtIso != null && !capturedAtIso.isEmpty()) payload.put("captured_at", capturedAtIso);
+            }
+            return executeLocationPost(payload);
+        } catch (Exception e) {
+            return new LocationResult(false, 0, "invalid_payload", "", "");
+        }
+    }
+
+    LocationResult updateLiveLocation(
+        String shareId,
+        double latitude,
+        double longitude,
+        Double accuracyMeters,
+        String capturedAtIso
+    ) {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("mode", "live");
+            payload.put("share_id", shareId);
+            payload.put("latitude", latitude);
+            payload.put("longitude", longitude);
+            if (accuracyMeters != null) payload.put("accuracy_meters", accuracyMeters);
+            if (capturedAtIso != null && !capturedAtIso.isEmpty()) payload.put("captured_at", capturedAtIso);
+            return executeLocationPost(payload);
+        } catch (Exception e) {
+            return new LocationResult(false, 0, "invalid_payload", "", "");
+        }
+    }
+
+    LocationResult stopLocation(String shareId) {
+        String origin = store.getServerOrigin();
+        String credential = store.getDeviceCredential();
+        if (origin == null || credential == null) {
+            return new LocationResult(false, 401, "unauthorized", "", "");
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("share_id", shareId != null ? shareId : "");
+            Request req = new Request.Builder()
+                .url(origin + "/api/v1/companion/phone/location")
+                .header("Authorization", "Bearer " + credential)
+                .delete(RequestBody.create(payload.toString(), JSON_TYPE))
+                .build();
+            return executeLocationCall(req);
+        } catch (Exception e) {
+            return new LocationResult(false, 0, "network_error", "", "");
+        }
+    }
+
+    private LocationResult executeLocationPost(JSONObject payload) {
+        String origin = store.getServerOrigin();
+        String credential = store.getDeviceCredential();
+        if (origin == null || credential == null) {
+            return new LocationResult(false, 401, "unauthorized", "", "");
+        }
+        Request req = new Request.Builder()
+            .url(origin + "/api/v1/companion/phone/location")
+            .header("Authorization", "Bearer " + credential)
+            .post(RequestBody.create(payload.toString(), JSON_TYPE))
+            .build();
+        return executeLocationCall(req);
+    }
+
+    private LocationResult executeLocationCall(Request req) {
+        try (Response resp = http.newCall(req).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            String code = "";
+            String shareId = "";
+            String expiresAt = "";
+            if (!body.isEmpty()) {
+                try {
+                    JSONObject json = new JSONObject(body);
+                    code = json.optString("code", json.optString("error", ""));
+                    shareId = json.optString("share_id", "");
+                    expiresAt = json.optString("expires_at", "");
+                } catch (Exception ignored) {
+                    // Non-JSON response body
+                }
+            }
+            return new LocationResult(resp.isSuccessful(), resp.code(), code, shareId, expiresAt);
+        } catch (Exception e) {
+            Log.w(TAG, "Location API call failed");
+            return new LocationResult(false, 0, "network_error", "", "");
+        }
     }
 
     private ApiResult postEmpty(String path) {

@@ -115,6 +115,7 @@ export async function syncPhoneEnrollment({
       name: info.deviceName,
       device_request_id: requestId,
       readd: Boolean(readd),
+      ...(Array.isArray(info.capabilities) ? { capabilities: info.capabilities } : {}),
     }),
   });
 

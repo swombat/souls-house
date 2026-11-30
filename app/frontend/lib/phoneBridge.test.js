@@ -55,6 +55,7 @@ describe('phoneBridge', () => {
           deviceName: 'Daniel iPhone',
           enrolled: false,
           deviceId: null,
+          capabilities: ['camera', 'location'],
         };
       }
       if (method === 'completeEnrollment') {
@@ -84,6 +85,7 @@ describe('phoneBridge', () => {
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf-xyz' }),
+        body: expect.stringContaining('"capabilities":["camera","location"]'),
       })
     );
     expect(postMessage).toHaveBeenCalledWith({
