@@ -43,17 +43,17 @@ class PhonePhotoRequestTest < ActiveSupport::TestCase
     assert_not @device.phone_grant_allowed?(agent: other, action: "photo", chat: @chat_a)
   end
 
-  test "a grant stored with a conversation reads as the resident-wide grant and revokes whole" do
+  test "a grant stored for one conversation grants nothing now and clears on the owner's next change" do
     @device.update!(policy: @device.policy.merge("phone_grants" => [
-      { "resident_id" => @agent.to_param, "action" => "photo", "chat_id" => @chat_a.to_param },
-      { "resident_id" => @agent.to_param, "action" => "photo", "chat_id" => @chat_b.to_param }
+      { "resident_id" => @agent.to_param, "action" => "photo", "chat_id" => @chat_a.to_param }
     ]))
-    assert_equal [ { "resident_id" => @agent.to_param, "action" => "photo" } ], @device.phone_grants
-    assert @device.phone_grant_allowed?(agent: @agent, action: "photo", chat: @chat_b)
-
-    assert @device.revoke_phone_action!(resident_id: @agent.to_param, action: "photo", actor: @owner)
-    assert_equal [], @device.reload.phone_grants
+    assert_equal [], @device.phone_grants
+    assert_equal 1, @device.retired_phone_grant_count
     assert_not @device.phone_grant_allowed?(agent: @agent, action: "photo", chat: @chat_a)
+
+    assert @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
+    assert_equal 0, @device.reload.retired_phone_grant_count
+    assert @device.phone_grant_allowed?(agent: @agent, action: "photo", chat: @chat_a)
   end
 
   test "foreground-only: without a live connection the phone reports unavailable" do

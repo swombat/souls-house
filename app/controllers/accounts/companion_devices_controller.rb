@@ -118,6 +118,13 @@ class Accounts::CompanionDevicesController < ApplicationController
     grant_action = params[:grant_action].to_s
     action = params[:action_name].to_s.presence || "photo"
     if grant_action == "add"
+      # A Devices tab opened before grants became per resident still sends
+      # a conversation and shows one-conversation wording. Its Allow must
+      # not become permission everywhere (Mira, #1219).
+      if params[:chat_id].present?
+        return redirect_to account_companion_devices_path(@account),
+          alert: "This page was out of date, so nothing changed. Choose the resident again."
+      end
       agent = @account.agents.find_by(id: Agent.decode_id(params[:resident_id].to_s))
       changed = device.grant_phone_action!(agent: agent, action: action, actor: Current.user)
       notice = changed ? "#{agent.name} can now ask #{device.name} for photos." : "Already allowed"
@@ -229,6 +236,7 @@ class Accounts::CompanionDevicesController < ApplicationController
       owner_name: owner && ResidentFacingName.for(owner),
       owned_by_you: device.owned_by?(Current.user),
       grants: grants,
+      retired_grants: device.owned_by?(Current.user) ? device.retired_phone_grant_count : 0,
       grant_choices: device.owned_by?(Current.user) ? phone_grant_choices(granted) : []
     }
   end

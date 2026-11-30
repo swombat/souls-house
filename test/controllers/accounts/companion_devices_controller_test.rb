@@ -309,6 +309,13 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to account_companion_devices_path(team)
     assert_equal [ { "resident_id" => agent.to_param, "action" => "photo" } ], phone.reload.phone_grants
 
+    # A tab left open from before still sends a conversation; it changes nothing.
+    patch account_companion_device_path(team, phone),
+      params: { control: "phone_grant", grant_action: "add", action_name: "photo", resident_id: other.to_param,
+        chat_id: "anything" }
+    assert_redirected_to account_companion_devices_path(team)
+    assert_equal 1, phone.reload.phone_grants.size
+
     get account_companion_devices_path(team), headers: inertia
     card = inertia_shared_props.fetch("devices").find { |d| d["id"] == phone.to_param }
     assert_equal [ { "resident_id" => agent.to_param, "resident_name" => "Granted Resident", "action" => "photo" } ],

@@ -87,6 +87,13 @@
 
   {#if phone.owned_by_you && choices.length > 0}
     <div class="border-t px-4 py-3 sm:px-5" data-testid="phone-grant-consent">
+      {#if phone.retired_grants > 0}
+        <p class="mb-2 text-sm text-muted-foreground" data-testid="phone-retired-grants">
+          Photo permission is now given to a resident for every conversation you share, not one conversation at a time.
+          {phone.retired_grants === 1 ? 'Your earlier permission' : 'Your earlier permissions'} for a single conversation
+          {phone.retired_grants === 1 ? 'was' : 'were'} turned off. Allow a resident again if you want them to ask.
+        </p>
+      {/if}
       <p class="text-sm font-medium">Let a resident ask you for photos?</p>
       <div class="mt-2 flex min-w-0 flex-wrap items-center gap-2">
         <Select.Root type="single" value={chosenResidentId} onValueChange={(value) => (chosenResidentId = value)}>
@@ -99,7 +106,7 @@
             {/each}
           </Select.Content>
         </Select.Root>
-        <Button size="sm" disabled={busy || !chosenResident} onclick={allowGrant}>Allow photo requests</Button>
+        <Button size="sm" disabled={busy || !chosenResident} onclick={allowGrant}>Allow from any conversation</Button>
       </div>
       {#if chosenResident}
         <p class="mt-2 text-xs text-muted-foreground" data-testid="phone-consent-copy">

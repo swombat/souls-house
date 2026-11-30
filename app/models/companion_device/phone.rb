@@ -23,9 +23,18 @@ module CompanionDevice::Phone
   end
 
   def phone_grants
-    # Grants stored before the per-resident change carried a chat_id; they
-    # read as the resident-wide grant they now are.
-    Array(policy["phone_grants"]).map { |g| g.slice("resident_id", "action") }.uniq
+    # Grants stored before the per-resident change carried a chat_id. They
+    # were consent for one conversation, so they grant nothing now (Mira,
+    # #1219 review): the owner allows the resident again, knowingly. The
+    # owner's next grant change clears them from storage.
+    Array(policy["phone_grants"]).reject { |g| g.key?("chat_id") }
+      .map { |g| g.slice("resident_id", "action") }.uniq
+  end
+
+  # How many one-conversation grants from before the change are still
+  # stored, so the card can say they were turned off.
+  def retired_phone_grant_count
+    Array(policy["phone_grants"]).count { |g| g.key?("chat_id") }
   end
 
   def phone_grants_for(agent)
