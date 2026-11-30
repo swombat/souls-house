@@ -20,7 +20,7 @@ namespace :state_machines do
       klass.state_machines.sort_by { |name, _| name.to_s }.each do |name, machine|
         document.puts "\n### #{name}" if klass.state_machines.size > 1
         document.puts "\n```mermaid"
-        machine.draw(io: document, show_conditions: true)
+        StateMachines::Mermaid::Renderer.draw_machine(machine, io: document, show_conditions: true)
         document.puts "```"
       end
     end
