@@ -58,6 +58,38 @@ module Backup
       SolidQueue::Job.where(active_job_id: job_id, finished_at: nil).where.missing(:failed_execution).exists?
     end
 
+    # The ids among agent_ids whose busy retry is due around `at`: queued,
+    # neither run nor failed, and scheduled from `grace` before `at` to
+    # `lead` after it. The grace covers a due job a worker hasn't reached yet
+    # (30 Nov 2026: the 04:50:00 retry ran at 04:50:50, and a stalled-thread
+    # wake at 04:50:03 had made Lume busy for it); bounding it keeps an
+    # abandoned job from holding anything for long. A resident already backed
+    # up inside the night's window is left out: its retry stands down without
+    # needing it idle (caught_up?).
+    def self.due_around(agent_ids, at:, lead:, grace:)
+      agent_ids = Array(agent_ids).compact.uniq
+      return [] if agent_ids.empty?
+
+      rows = AgentBackupSnapshot.where(agent_id: agent_ids, ok: false)
+        .where("stderr_tail LIKE ?", "#{PREFIX}%")
+        .where(taken_at: (at - window)..at)
+        .pluck(:agent_id, :stderr_tail)
+      jobs = rows.filter_map { |agent_id, tail| (job_id = tail.to_s[JOB, 1]) && [ job_id, agent_id ] }.to_h
+      return [] if jobs.empty?
+
+      backed_up = AgentBackupSnapshot.where(agent_id: jobs.values, ok: true)
+        .where(taken_at: (at - window)..at).distinct.pluck(:agent_id).to_set
+      pending = pending_between(jobs.keys, (at - grace)..(at + lead))
+      pending.filter_map { |job_id| jobs[job_id] }.uniq.reject { |agent_id| backed_up.include?(agent_id) }
+    end
+
+    # Of these retry job ids, the ones still queued (not run, not failed) and
+    # scheduled within range. One query on the queue database.
+    def self.pending_between(job_ids, range)
+      SolidQueue::Job.where(active_job_id: job_ids, finished_at: nil, scheduled_at: range)
+        .where.missing(:failed_execution).pluck(:active_job_id)
+    end
+
     def self.caught_up?(agent)
       agent.agent_backup_snapshots.where(ok: true).where("taken_at >= ?", window.ago).exists?
     end
