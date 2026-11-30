@@ -8,7 +8,10 @@
     typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 </script>
 
-<article class="overflow-hidden rounded-2xl border bg-card" data-testid="feature-showcase">
+<article
+  id={feature.key}
+  class="scroll-mt-20 overflow-hidden rounded-2xl border bg-card"
+  data-testid="feature-showcase">
   {#if feature.media?.kind === 'video'}
     <div class="group relative">
       <video

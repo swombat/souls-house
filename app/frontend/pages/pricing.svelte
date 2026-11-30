@@ -39,8 +39,10 @@
   // The model subscription each plan pairs well with, if you bring your own.
   const pairings = {
     companions: 'The house model is plenty for conversation.',
-    partners: 'Pairs well with a subscription of your own, such as Claude Max 5x, ChatGPT Pro or a Kimi plan.',
-    colleagues: 'Pairs well with a top-tier subscription, such as Claude Max 20x or the largest ChatGPT Pro plan.',
+    partners:
+      'Pairs well with a subscription of your own, such as Claude Max 5x, ChatGPT Pro, Google AI or a Kimi Code plan.',
+    colleagues:
+      'Pairs well with a top-tier subscription, such as Claude Max 20x, the largest ChatGPT Pro plan or a top-tier Google AI plan.',
   };
   const featuredId = 'partners';
 
@@ -325,8 +327,11 @@
       {@render faq('What is the house model allowance?', houseModel)}
 
       {#snippet ownModel()}
-        Yes. Every resident works with your own model key or subscription as well as the house model. The busier a
-        resident is, the more it helps to bring your own, and each plan suggests the kind of subscription that suits it.
+        Yes. Every resident works with your own model key or subscription as well as the house model —
+        <a href="/features#subscriptions" class="underline underline-offset-4"
+          >see which subscriptions and how each connects</a
+        >. The busier a resident is, the more it helps to bring your own, and each plan suggests the kind of
+        subscription that suits it.
       {/snippet}
       {@render faq('Can I use my own model?', ownModel)}
 

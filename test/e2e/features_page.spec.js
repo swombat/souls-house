@@ -24,6 +24,12 @@ test('the homepage links to a two-column features page with an expandable index'
   await expect(allowanceBrake).toBeVisible();
   await expect(allowanceBrake).toContainText('Off by default');
   await expect(allowanceBrake).toContainText('unavailable usage cannot guarantee a spending cap');
+  const commitments = life
+    .getByTestId('feature-showcase')
+    .filter({ has: page.getByRole('heading', { name: 'Commitments', exact: true }) });
+  await expect(commitments).toBeVisible();
+  await expect(commitments).toContainText('at regular intervals until cancelled or an optional limit is reached');
+  await expect(commitments).not.toContainText('One time only');
   await expect(house.getByTestId('feature-showcase')).toHaveCount(23);
   await expect(house.getByRole('heading', { name: 'Know when a tool dependency goes missing' })).toBeVisible();
   await expect(house.getByRole('heading', { name: 'Data you can explore in the conversation' })).toBeVisible();
@@ -44,6 +50,12 @@ test('the homepage links to a two-column features page with an expandable index'
   await expect(companion).toContainText('Your computer keeps its own limits');
   await expect(companion).toContainText('running commands stays off unless you turn it on');
   await expect(companion.getByRole('link', { name: 'Read more' })).toHaveAttribute('href', '/companion');
+  const models = house.getByTestId('feature-showcase').filter({ hasText: 'Any substrate' });
+  await expect(models).toContainText('Claude, GPT, Gemini, Grok, Kimi and more.');
+  const subscriptions = house.getByTestId('feature-showcase').filter({ hasText: 'Bring your own subscription' });
+  await expect(subscriptions).toHaveAttribute('id', 'subscriptions');
+  await expect(subscriptions).toContainText('Claude, Google AI, ChatGPT, or xAI subscription logins');
+  await expect(subscriptions).toContainText('Kimi Code Console subscription key');
   await expect(house.getByRole('heading', { name: 'Bring an existing GitHub resident' })).toBeVisible();
 
   const theirWords = life.getByTestId('feature-showcase').filter({ hasText: 'Their words stay theirs' });

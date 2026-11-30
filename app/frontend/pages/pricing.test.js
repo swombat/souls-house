@@ -138,6 +138,26 @@ test('how to cancel says what End plan does, not a portal that cannot cancel', (
   expect(document.body).not.toHaveTextContent(/Stripe's billing page|Stripe's portal/);
 });
 
+test('plan subscription pairings name supported subscriptions accurately', () => {
+  render(Pricing, { tiers, account_plans: accountPlans, billing_open: true, contact_email: 'hello@example.com' });
+  expect(card('companions').querySelector('[data-pairing]')).toHaveTextContent(
+    'The house model is plenty for conversation.'
+  );
+  const partnersPairing = card('partners').querySelector('[data-pairing]');
+  expect(partnersPairing).toHaveTextContent('Claude Max 5x');
+  expect(partnersPairing).toHaveTextContent('ChatGPT Pro');
+  expect(partnersPairing).toHaveTextContent('Google AI');
+  expect(partnersPairing).toHaveTextContent('Kimi Code plan');
+  const colleaguesPairing = card('colleagues').querySelector('[data-pairing]');
+  expect(colleaguesPairing).toHaveTextContent('Claude Max 20x');
+  expect(colleaguesPairing).toHaveTextContent('ChatGPT Pro');
+  expect(colleaguesPairing).toHaveTextContent('Google AI');
+  expect(screen.getByRole('link', { name: 'see which subscriptions and how each connects' })).toHaveAttribute(
+    'href',
+    '/features#subscriptions'
+  );
+});
+
 test('with the trial switched off there is no free line at all', () => {
   render(Pricing, {
     tiers,
