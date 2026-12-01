@@ -114,13 +114,13 @@ class Messages::PostFromHuman
       Message.transaction do
         next claimed = false unless claim_uploads
 
-        attach_audio(message) if @audio_signed_id.present?
+        audio_blob = @audio_signed_id.present? ? attach_audio(message) : nil
 
         persist = lambda do
           next true if message.save
 
           if @consume_own_duplicate && message.errors.added?(:base, :duplicate_message)
-            own_duplicate = find_own_duplicate_of_last_message(message)
+            own_duplicate = find_own_duplicate_of_last_message(message, audio_blob: audio_blob)
             next true if own_duplicate
           end
           false
@@ -172,14 +172,20 @@ class Messages::PostFromHuman
   private
 
   # When a web send retries a message that already landed as this user's last
-  # message (with no new files attached), treat the draft as consumed so the
-  # composer clears instead of stranding the already-sent text.
-  def find_own_duplicate_of_last_message(message)
+  # message (with no new files attached, and matching the exact audio blob for
+  # audio-bearing retries), treat the draft as consumed so the composer clears
+  # instead of stranding the already-sent text.
+  def find_own_duplicate_of_last_message(message, audio_blob:)
     return nil if @files.present? || message.content.blank?
 
     last_message = @chat.messages.kept.where.not(id: nil).reorder(created_at: :desc).first
     return nil unless last_message && last_message.user_id == @user.id
     return nil unless last_message.content == message.content && last_message.rich_ui == message.rich_ui
+
+    if @audio_signed_id.present?
+      return nil unless audio_blob && last_message.audio_recording.attached?
+      return nil unless last_message.audio_recording.blob_id == audio_blob.id
+    end
 
     last_message
   end
@@ -225,11 +231,12 @@ class Messages::PostFromHuman
     blob = VoiceNote.lock_for_send(@audio_signed_id)
     unless blob
       Rails.logger.warn "Invalid or removed audio_signed_id for message in chat #{@chat.id}"
-      return
+      return nil
     end
 
     message.audio_recording.attach(blob)
     message.audio_source = true
+    blob
   end
 
 end
