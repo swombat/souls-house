@@ -112,7 +112,7 @@ class HouseInferenceGrantTest < ActiveSupport::TestCase
       assert_operator @grant.spent, :<=, 10
       error = assert_raises(HouseInference::Error) { @grant.reserve!(@offering, @agent.model_id) }
       assert_equal 'house_allowance_exhausted', error.code
-      travel_to Time.utc(2026, 12, 1) do
+      travel_to Time.now.utc.beginning_of_month.next_month do
         assert_equal 0, @grant.spent
         assert @grant.reserve!(@offering, @agent.model_id)
       end
