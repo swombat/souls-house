@@ -155,4 +155,59 @@ class Chats::DraftsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, ConversationDraft.last.revision
   end
 
+  test "retrying own last message consumes the draft and returns the existing message" do
+    existing = @chat.messages.create!(user: @user, role: "user", content: "Already landed")
+    patch @path, params: { content: "Already landed", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Already landed" }, draft_revision: 1 }, as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_equal existing.to_param, body["id"]
+    assert_equal({ "content" => "", "revision" => 2 }, body["draft"])
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "", draft.content
+    assert_equal 2, draft.revision
+  end
+
+  test "duplicate of another author's last message keeps the draft unconsumed" do
+    other_user = users(:existing_user)
+    @chat.messages.create!(user: other_user, role: "user", content: "Same text")
+    patch @path, params: { content: "Same text", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Same text" }, draft_revision: 1 }, as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_nil body["draft"]
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "Same text", draft.content
+    assert_equal 1, draft.revision
+  end
+
+  test "retrying own last message with a stale draft revision still conflicts" do
+    @chat.messages.create!(user: @user, role: "user", content: "Already landed")
+    patch @path, params: { content: "Already landed", revision: 0 }, as: :json
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Already landed" }, draft_revision: 0 }, as: :json
+    end
+
+    assert_response :conflict
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "Already landed", draft.content
+    assert_equal 1, draft.revision
+  end
+
 end

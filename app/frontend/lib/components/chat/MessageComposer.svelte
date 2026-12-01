@@ -142,8 +142,15 @@
         throw new Error(Array.isArray(errorPayload) ? errorPayload.join(', ') : errorPayload);
       }
 
-      // A duplicate acknowledgement does not consume the draft on the server.
-      if (!data.draft) throw new Error('Message was not consumed; your draft has been kept');
+      // A duplicate acknowledgement only consumes the draft when the server
+      // confirmed this user's exact message was already the last message.
+      if (!data.draft) {
+        throw new Error(
+          data.duplicate
+            ? 'That matches the last message in this conversation; your draft has been kept'
+            : 'Message was not consumed; your draft has been kept'
+        );
+      }
       draft.sent(sent, data.draft);
       if (draft.disposed) return;
       logging.debug('Message sent successfully');
@@ -154,10 +161,12 @@
       autoResize();
 
       // Notify parent of successful send
-      onsent?.(data);
+      if (!data.duplicate || data.id) {
+        onsent?.(data);
+      }
 
       // For group chats, show the agent prompt briefly
-      if (manualResponses) {
+      if (manualResponses && !data.duplicate) {
         onagentprompt?.();
       }
     } catch (error) {

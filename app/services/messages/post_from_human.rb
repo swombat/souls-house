@@ -4,13 +4,14 @@
 # concerns (auth, audit, response shape) stay with the caller.
 class Messages::PostFromHuman
 
-  Result = Struct.new(:status, :message, :sole_resident, keyword_init: true) do
+  Result = Struct.new(:status, :message, :sole_resident, :draft_consumed, keyword_init: true) do
     def created? = status == :created
     def duplicate? = status == :duplicate
     def invalid? = status == :invalid
     def dispatch_unavailable? = status == :dispatch_unavailable
     def attachment_claimed? = status == :attachment_claimed
     def voice_mode_unavailable? = status == :voice_mode_unavailable
+    def draft_consumed? = !!draft_consumed
   end
 
   # What a retry is compared against (ADR 0004): written at create and never
@@ -35,7 +36,7 @@ class Messages::PostFromHuman
   # reply will be read aloud. Refused before anything is written when the mode
   # is not available to the account (VoiceMode), so the switch is enforced here
   # and not only by the composer hiding its button.
-  def initialize(chat:, user:, content:, files: nil, audio_signed_id: nil, client_message_id: nil, draft: nil, draft_revision: nil, stone_revisions: [], voice_mode: false, companion_device: nil)
+  def initialize(chat:, user:, content:, files: nil, audio_signed_id: nil, client_message_id: nil, draft: nil, draft_revision: nil, stone_revisions: [], voice_mode: false, companion_device: nil, consume_own_duplicate: false)
     @chat = chat
     @draft = draft
     @draft_revision = draft_revision
@@ -47,6 +48,7 @@ class Messages::PostFromHuman
     @stone_revisions = stone_revisions
     @voice_mode = voice_mode
     @companion_device = companion_device
+    @consume_own_duplicate = consume_own_duplicate
   end
 
   # Acceptance is one primary transaction: the message, the caller's audit
@@ -106,13 +108,33 @@ class Messages::PostFromHuman
     dispatch = nil
     saved_id = nil
     claimed = true
+    own_duplicate = nil
+    draft_consumed = false
     saved = begin
       Message.transaction do
         next claimed = false unless claim_uploads
 
         attach_audio(message) if @audio_signed_id.present?
 
-        next false unless @draft ? @draft.accept_send!(message, revision: @draft_revision) { message.save } : message.save
+        persist = lambda do
+          next true if message.save
+
+          if @consume_own_duplicate && message.errors.added?(:base, :duplicate_message)
+            own_duplicate = find_own_duplicate_of_last_message(message)
+            next true if own_duplicate
+          end
+          false
+        end
+
+        accepted = @draft ? @draft.accept_send!(message, revision: @draft_revision, &persist) : persist.call
+        next false unless accepted
+
+        if own_duplicate
+          draft_consumed = @draft.present?
+          next false
+        end
+
+        draft_consumed = @draft.present?
 
         on_persisted&.call(message)
         dispatch = MessageDispatch.accept!(message: message, target_agent_ids: target_ids) if target_ids.any?
@@ -137,15 +159,30 @@ class Messages::PostFromHuman
       Result.new(status: :attachment_claimed, message: message, sole_resident: sole_resident)
     elsif saved
       enqueue(dispatch) if dispatch
-      Result.new(status: :created, message: message, sole_resident: sole_resident)
+      Result.new(status: :created, message: message, sole_resident: sole_resident, draft_consumed: draft_consumed)
+    elsif own_duplicate
+      Result.new(status: :duplicate, message: own_duplicate, sole_resident: sole_resident, draft_consumed: draft_consumed)
     elsif message.errors.added?(:base, :duplicate_message)
-      Result.new(status: :duplicate, message: message, sole_resident: sole_resident)
+      Result.new(status: :duplicate, message: message, sole_resident: sole_resident, draft_consumed: false)
     else
       Result.new(status: :invalid, message: message, sole_resident: sole_resident)
     end
   end
 
   private
+
+  # When a web send retries a message that already landed as this user's last
+  # message (with no new files attached), treat the draft as consumed so the
+  # composer clears instead of stranding the already-sent text.
+  def find_own_duplicate_of_last_message(message)
+    return nil if @files.present? || message.content.blank?
+
+    last_message = @chat.messages.kept.where.not(id: nil).reorder(created_at: :desc).first
+    return nil unless last_message && last_message.user_id == @user.id
+    return nil unless last_message.content == message.content && last_message.rich_ui == message.rich_ui
+
+    last_message
+  end
 
   # The digest is only written for app sends, whose files are blobs.
   def app_blobs
