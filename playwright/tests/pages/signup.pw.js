@@ -14,7 +14,7 @@ test.describe('Signup Page Tests', () => {
     // Check all elements are present
     await expect(page).toContainText('Sign up');
     await expect(page).toContainText("Enter your email to create an account. We'll send you a confirmation link.");
-    await expect(page).toContainText("Confirm your email and you'll go straight to creating your first resident.");
+    await expect(page).toContainText('Confirm your email and set a password to finish opening your account.');
 
     // Check only email field is present (no password fields)
     await expect(page.locator('input[type="email"]')).toBeVisible();
@@ -31,14 +31,12 @@ test.describe('Signup Page Tests', () => {
   test('should show the free trial note when server props enable it', async ({ mount }) => {
     const page = await mount(SignupPage, {
       props: {
-        billing_open: true,
-        free_trial_enabled: true,
-        small_purchasable: true,
+        free_trial_offered: true,
       },
     });
 
     await expect(page).toContainText(
-      "Your first small resident is free for 14 days, no card asked for. Confirm your email and you'll go straight to creating them."
+      'Your first small resident is free for 14 days, no card asked for. Confirm your email and set a password to finish opening your account.'
     );
   });
 

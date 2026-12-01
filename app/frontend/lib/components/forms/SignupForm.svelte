@@ -5,17 +5,16 @@
   import { Link, page } from '@inertiajs/svelte';
   import { signupPath, loginPath } from '@/routes';
   import { billingNumbers } from '$lib/billing-numbers';
-  import { trialShown } from '$lib/pricing';
   import { Info } from 'phosphor-svelte';
 
-  let { onCancel, onSuccess, billingOpen = false, freeTrialEnabled = false, smallPurchasable = false } = $props();
+  let { onCancel, onSuccess, freeTrialOffered = false } = $props();
 
   let signupData = $state({
     email_address: '',
   });
 
-  const showTrial = $derived(trialShown({ billingOpen, freeTrialEnabled, smallPurchasable, user: null, trial: null }));
   const trialDays = $derived(billingNumbers($page.props).trialDays);
+  const showTrial = $derived(Boolean(freeTrialOffered && trialDays));
 </script>
 
 <Form
@@ -38,15 +37,15 @@
   <!-- Subtle account creation notice -->
   <div
     class="rounded-lg bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground"
-    data-testid={showTrial && trialDays ? 'signup-trial-note' : 'signup-house-note'}>
+    data-testid={showTrial ? 'signup-trial-note' : 'signup-house-note'}>
     <div class="flex gap-2">
       <Info size={14} class="mt-0.5 shrink-0" />
       <span>
-        {#if showTrial && trialDays}
-          Your first small resident is free for {trialDays} days, no card asked for. Confirm your email and you'll go straight
-          to creating them.
+        {#if showTrial}
+          Your first small resident is free for {trialDays} days, no card asked for. Confirm your email and set a password
+          to finish opening your account.
         {:else}
-          Confirm your email and you'll go straight to creating your first resident.
+          Confirm your email and set a password to finish opening your account.
         {/if}
       </span>
     </div>

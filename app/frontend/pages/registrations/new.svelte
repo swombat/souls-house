@@ -4,11 +4,7 @@
   import Logo from '$lib/components/misc/SiteLogo.svelte';
   import AuthLayout from '../../layouts/AuthLayout.svelte';
 
-  let {
-    billing_open: billingOpen = false,
-    free_trial_enabled: freeTrialEnabled = false,
-    small_purchasable: smallPurchasable = false,
-  } = $props();
+  let { free_trial_offered: freeTrialOffered = false } = $props();
 </script>
 
 <AuthLayout>
@@ -16,6 +12,6 @@
     <Link href="/" class="mb-8">
       <Logo class="h-8 w-48" />
     </Link>
-    <SignupForm {billingOpen} {freeTrialEnabled} {smallPurchasable} />
+    <SignupForm {freeTrialOffered} />
   </div>
 </AuthLayout>

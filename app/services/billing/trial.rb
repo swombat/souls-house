@@ -47,12 +47,20 @@ module Billing
     # Whether the house offers the trial to this kind of account at all.
     def offered?(account)
       return false unless account&.billing_required?
-      return false unless Setting.instance.free_trial_enabled?
       # The trial is Companions and the Small it includes; an account that
       # chose a bigger plan, or holds an at-cost code, pays from the start.
       return false unless account.plan_to_pay_for == AccountPlan.default && !account.at_cost_holder?
 
-      Billing.configured? && offer.purchasable? && offer.tier.offer("included").purchasable? &&
+      site_offered?
+    end
+
+    # Whether the house's settings and Stripe catalogue allow a new account to
+    # start the free trial at checkout.
+    def site_offered?
+      Setting.instance.free_trial_enabled? &&
+        Billing.configured? &&
+        offer.purchasable? &&
+        offer.tier.offer("included").purchasable? &&
         AccountPlan.default.purchasable?
     end
 
