@@ -6,6 +6,24 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     get signup_path
     assert_response :success
     assert_equal "registrations/new", inertia_component
+    props = inertia_props["props"]
+    assert_equal Billing.configured?, props["billing_open"]
+    assert_equal Setting.instance.free_trial_enabled?, props["free_trial_enabled"]
+    small_tier = Billing::Tier.all.find { |tier| tier.size == "small" }
+    assert_equal(small_tier&.purchasable? || false, props["small_purchasable"])
+  end
+
+  test "signup page reflects live free_trial_enabled setting" do
+    Setting.instance.update!(free_trial_enabled: false)
+    get signup_path
+    assert_response :success
+    assert_equal false, inertia_props["props"]["free_trial_enabled"]
+
+    @inertia_props = nil
+    Setting.instance.update!(free_trial_enabled: true)
+    get signup_path
+    assert_response :success
+    assert_equal true, inertia_props["props"]["free_trial_enabled"]
   end
 
   test "should redirect to root when accessing signup while authenticated" do

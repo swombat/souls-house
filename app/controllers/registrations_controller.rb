@@ -9,7 +9,12 @@ class RegistrationsController < ApplicationController
   before_action :load_pending_user, only: [ :set_password, :update_password ]
 
   def new
-    render inertia: "registrations/new"
+    small_tier = Billing::Tier.all.find { |tier| tier.size == "small" }
+    render inertia: "registrations/new", props: {
+      billing_open: Billing.configured?,
+      free_trial_enabled: Setting.instance.free_trial_enabled?,
+      small_purchasable: small_tier&.purchasable? || false
+    }
   end
 
   def create
