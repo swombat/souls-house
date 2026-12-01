@@ -12,7 +12,7 @@
   <dl data-plain-data>
     <% list.each do |feature| %>
       <dt id="<%= feature["key"] %>"><strong><%= feature["title"] %></strong></dt>
-      <dd style="margin:0 0 1rem"><%= feature["description"] %></dd>
+      <dd><%= feature["description"] %></dd>
     <% end %>
   </dl>
 <% end %>

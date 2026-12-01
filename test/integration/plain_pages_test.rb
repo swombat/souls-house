@@ -40,6 +40,17 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # The test house has billing closed, so the open intro needs its own pass.
+  test "pricing's open-billing intro is the Svelte page's too" do
+    Billing.stub(:configured?, true) do
+      get pricing_path
+    end
+    source = svelte_text(Rails.root.join(SVELTE.fetch("/pricing")).read)
+    intro = plain_page.css("main > p")[1].text.squish
+    assert_match(/You pay for the account's plan/, intro)
+    assert source.include?(intro), "the open-billing intro drifted from pricing.svelte"
+  end
+
   test "the features copy lists every feature with its description" do
     get features_path
     text = plain_page.text.squish
@@ -53,7 +64,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     get pricing_path
     text = plain_page.text.squish
     Billing::AccountPlan.all.each do |plan|
-      assert_includes text, "#{plan.name}: #{Billing.usd_label(plan.monthly_usd)} a month"
+      assert_includes text, "#{plan.name}: #{Billing.usd_label(plan.from_usd)} a month"
     end
     Billing::Tier.all.each { |tier| assert_includes text, tier.name }
   end
@@ -90,7 +101,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
   def svelte_text(source)
-    markup = source.sub(%r{<script>.*?</script>}m, "").gsub(%r{<style>.*?</style>}m, "")
+    markup = source.gsub(%r{<script\b[^>]*>.*?</script>}m, "").gsub(%r{<style\b[^>]*>.*?</style>}m, "")
     CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1'))
   end
 

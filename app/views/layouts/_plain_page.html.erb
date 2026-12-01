@@ -5,13 +5,22 @@
     inertia.js removes it once the Svelte page has mounted, and only then, so a
     bundle that fails to load leaves this text rather than a blank page. The
     words are kept honest by test/integration/plain_pages_test.rb. %>
-<div id="plain-page" data-plain-page style="max-width:42rem;margin:0 auto;padding:2.5rem 1.5rem 4rem;font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.6">
-  <nav aria-label="Site" style="display:flex;flex-wrap:wrap;gap:0.5rem 1.25rem;font-size:0.875rem;margin-bottom:2.5rem">
-    <a href="/" style="font-weight:600;color:inherit"><%= Setting.instance.site_name %></a>
-    <a href="/features" style="color:inherit">Features</a>
-    <a href="/pricing" style="color:inherit">Pricing</a>
-    <a href="/changelog" style="color:inherit">Changelog</a>
-    <a href="/self-host" style="color:inherit">Host your own</a>
+<div id="plain-page" data-plain-page>
+  <%# One nonced <style> rather than style attributes: once the CSP enforces,
+      its nonce makes browsers ignore unsafe-inline, and attributes can't carry one. %>
+  <style nonce="<%= content_security_policy_nonce %>">
+    #plain-page { max-width: 42rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1.6; }
+    #plain-page nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; font-size: 0.875rem; margin-bottom: 2.5rem; }
+    #plain-page nav a { color: inherit; }
+    #plain-page nav a:first-child { font-weight: 600; }
+    #plain-page dd { margin: 0 0 1rem; }
+  </style>
+  <nav aria-label="Site">
+    <a href="/"><%= Setting.instance.site_name %></a>
+    <a href="/features">Features</a>
+    <a href="/pricing">Pricing</a>
+    <a href="/changelog">Changelog</a>
+    <a href="/self-host">Host your own</a>
   </nav>
   <main>
     <%= render "plain_pages/#{plain_page[:name]}", **plain_page[:locals] %>

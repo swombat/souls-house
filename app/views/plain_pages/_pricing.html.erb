@@ -15,7 +15,7 @@
   <h2>Account plans</h2>
   <ul>
     <% account_plans.each do |plan| %>
-      <li><strong><%= plan.name %></strong>: <%= Billing.usd_label(plan.monthly_usd) %> a month</li>
+      <li><strong><%= plan.name %></strong>: <%= Billing.usd_label(plan.from_usd) %> a month</li>
     <% end %>
   </ul>
 </section>
