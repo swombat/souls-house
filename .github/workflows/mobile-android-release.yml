@@ -24,23 +24,22 @@ jobs:
       run:
         working-directory: mobile
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Validate release inputs
         env:
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::version_code must be a positive integer (got: $VERSION_CODE)"
-            exit 1
-          fi
-          if [[ ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::version_name must look like semver (got: $VERSION_NAME)"
-            exit 1
-          fi
+        run: ./scripts/release-preflight.sh android-inputs "$VERSION_NAME" "$VERSION_CODE"
 
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Verify required signing secrets (fail closed)
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./scripts/release-preflight.sh android-secrets
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -69,15 +68,7 @@ jobs:
           ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          missing=()
-          [ -n "$ANDROID_RELEASE_KEYSTORE_BASE64" ] || missing+=(ANDROID_RELEASE_KEYSTORE_BASE64)
-          [ -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD" ] || missing+=(ANDROID_RELEASE_KEYSTORE_PASSWORD)
-          [ -n "$ANDROID_RELEASE_KEY_ALIAS" ] || missing+=(ANDROID_RELEASE_KEY_ALIAS)
-          [ -n "$ANDROID_RELEASE_KEY_PASSWORD" ] || missing+=(ANDROID_RELEASE_KEY_PASSWORD)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required secrets in android-release-signing environment: ${missing[*]}. Refusing to build an unsigned or debug-signed release AAB."
-            exit 1
-          fi
+          ./scripts/release-preflight.sh android-secrets
           KEYSTORE_PATH="$RUNNER_TEMP/release-upload.keystore"
           printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
@@ -123,6 +114,7 @@ jobs:
 
       - name: Clean up release keystore
         if: always()
+        working-directory: ${{ github.workspace }}
         run: rm -f "$RUNNER_TEMP/release-upload.keystore"
 
       - name: Upload signed release AAB artifact

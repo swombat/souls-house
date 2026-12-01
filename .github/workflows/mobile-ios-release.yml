@@ -29,20 +29,14 @@ jobs:
       run:
         working-directory: mobile
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Validate release inputs
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::build_number must be a positive integer (got: $BUILD_NUMBER)"
-            exit 1
-          fi
-          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            echo "::error::marketing_version must be major.minor or major.minor.patch (got: $MARKETING_VERSION)"
-            exit 1
-          fi
+        run: ./scripts/release-preflight.sh ios-inputs "$MARKETING_VERSION" "$BUILD_NUMBER"
 
       - name: Verify required signing secrets (fail closed)
         env:
@@ -54,25 +48,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
           UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
-        run: |
-          set -euo pipefail
-          missing=()
-          [ -n "$APPLE_TEAM_ID" ] || missing+=(APPLE_TEAM_ID)
-          [ -n "$IOS_DIST_CERT_P12_BASE64" ] || missing+=(IOS_DIST_CERT_P12_BASE64)
-          [ -n "$IOS_DIST_CERT_PASSWORD" ] || missing+=(IOS_DIST_CERT_PASSWORD)
-          [ -n "$IOS_PROVISIONING_PROFILE_BASE64" ] || missing+=(IOS_PROVISIONING_PROFILE_BASE64)
-          if [ "$UPLOAD_TO_TESTFLIGHT" = "true" ]; then
-            [ -n "$ASC_KEY_ID" ] || missing+=(ASC_KEY_ID)
-            [ -n "$ASC_ISSUER_ID" ] || missing+=(ASC_ISSUER_ID)
-            [ -n "$ASC_KEY_P8_BASE64" ] || missing+=(ASC_KEY_P8_BASE64)
-          fi
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required secrets in ios-release-signing environment: ${missing[*]}. Refusing to skip signing."
-            exit 1
-          fi
-
-      - name: Checkout
-        uses: actions/checkout@v4
+        run: ./scripts/release-preflight.sh ios-secrets "$UPLOAD_TO_TESTFLIGHT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -122,8 +98,12 @@ jobs:
             exit 1
           fi
 
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          for profile_dir in \
+            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$profile_dir"
+            cp "$PROFILE_PATH" "$profile_dir/${PROFILE_UUID}.mobileprovision"
+          done
           echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
 
@@ -168,10 +148,10 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$ARCHIVE_PATH" \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            SOULS_APP_CODE_SIGN_STYLE=Manual \
+            SOULS_APP_DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            SOULS_APP_CODE_SIGN_IDENTITY="Apple Distribution" \
+            SOULS_APP_PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             archive
@@ -209,10 +189,12 @@ jobs:
 
       - name: Clean up signing assets
         if: always()
+        working-directory: ${{ github.workspace }}
         run: |
           security delete-keychain "$RUNNER_TEMP/ios-release.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/profile.plist"
           if [ -n "${PROFILE_UUID:-}" ]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
             rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
           fi
           rm -rf "$HOME/.appstoreconnect/private_keys"
