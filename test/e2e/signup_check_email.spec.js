@@ -39,7 +39,7 @@ test('signup redirects to /check-email without email in URL and allows resending
 
     await expect(page).toHaveURL(/\/check-email$/);
     expect(new URL(page.url()).search).toBe('');
-    await expect(page.getByText('Confirmation email resent. Please check your inbox.')).toBeVisible();
+    await expect(page.getByText('Confirmation email resent. Please check your inbox.').first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Resend in \d+s/ })).toBeDisabled();
   } finally {
     await request.post('/test/e2e/cleanup', { data: { run_id: runId } });
