@@ -1,4 +1,4 @@
 date: "2026-12-01"
 title: "Public pages readable without JavaScript, plus a sitemap"
 body: "The home page, Features, Pricing and each changelog entry now carry their words as plain HTML, so readers that don't run JavaScript (search crawlers, AI readers, curl) get the text, and if the page's script fails to load you see the words instead of a blank page. There is a /sitemap.xml listing the public pages, robots.txt points to it, and llms.txt points at the pages people read."
-clip: plain-pages
+clip: no-js-pages
