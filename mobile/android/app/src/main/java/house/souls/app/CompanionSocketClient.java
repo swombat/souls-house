@@ -36,6 +36,19 @@ final class CompanionSocketClient {
         void onDeviceRevokedOrPaused(String reason);
     }
 
+    interface BindingStore {
+        String getOrCreateInstallationSecret();
+        String getDeviceCredential();
+        String getServerOrigin();
+        boolean isEnrolled();
+        void saveDeviceBinding(String deviceId, String deviceCredential, String serverOrigin);
+        void updateDeviceCredential(String deviceCredential);
+        void clearDeviceBinding();
+        String getPendingStopShareId();
+        void setPendingStopShareId(String shareId);
+        void clearPendingStopShareId(String shareId);
+    }
+
     static final class PhotoRequestPrompt {
         final String requestId;
         final String residentName;
@@ -93,7 +106,7 @@ final class CompanionSocketClient {
         }
     }
 
-    private final HousePhoneStore store;
+    private final BindingStore store;
     private final Listener listener;
     private final OkHttpClient http;
     private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
@@ -101,7 +114,7 @@ final class CompanionSocketClient {
     private WebSocket socket;
     private ScheduledFuture<?> reconnectFuture;
 
-    CompanionSocketClient(HousePhoneStore store, Listener listener) {
+    CompanionSocketClient(BindingStore store, Listener listener) {
         this.store = store;
         this.listener = listener;
         this.http = new OkHttpClient.Builder()
@@ -330,6 +343,39 @@ final class CompanionSocketClient {
         }
     }
 
+    /**
+     * Atomically validates that {@code expectedSocket} is still the active socket
+     * and disconnects it under the same monitor without a lock boundary.
+     */
+    private void disconnectSocketLocked(WebSocket expectedSocket, String closeReason) {
+        if (socket != expectedSocket || !reconnectGate.isCurrentSocket(expectedSocket)) {
+            return;
+        }
+        boolean wasConnected = reconnectGate.requestDisconnect();
+        cancelReconnectLocked();
+        socket = null;
+        expectedSocket.close(1000, closeReason);
+        if (wasConnected) {
+            listener.onConnectionStateChanged(false);
+        }
+    }
+
+    /**
+     * Package-private test hook to install a fake active WebSocket without network I/O.
+     */
+    synchronized boolean attachSocketForTest(WebSocket fakeSocket) {
+        if (socket != null) {
+            reconnectGate.requestDisconnect();
+            socket = null;
+        }
+        long gen = reconnectGate.requestForegroundConnect();
+        if (reconnectGate.onSocketOpened(gen, fakeSocket)) {
+            socket = fakeSocket;
+            return true;
+        }
+        return false;
+    }
+
     synchronized void shutdown() {
         disconnect();
         reconnectExecutor.shutdownNow();
@@ -374,7 +420,7 @@ final class CompanionSocketClient {
         }
     }
 
-    private void handleCableFrame(WebSocket ws, String text) {
+    void handleCableFrame(WebSocket ws, String text) {
         try {
             JSONObject frame = new JSONObject(text);
             String frameType = frame.optString("type", "");
@@ -382,8 +428,8 @@ final class CompanionSocketClient {
                 return;
             }
             if ("reject_subscription".equals(frameType)) {
-                if (reconnectGate.isCurrentSocket(ws)) {
-                    disconnect();
+                synchronized (this) {
+                    disconnectSocketLocked(ws, "subscription_rejected");
                 }
                 return;
             }
@@ -392,33 +438,38 @@ final class CompanionSocketClient {
                 return;
             }
             String type = message.optString("type", "");
-            if ("ready".equals(type)) {
-                synchronized (this) {
+            synchronized (this) {
+                if ("ready".equals(type)) {
                     if (socket != ws || !reconnectGate.onReady(ws)) {
                         return;
                     }
                     listener.onConnectionStateChanged(true);
+                    return;
                 }
-            } else if ("phone_photo_request".equals(type)) {
-                String requestId = message.optString("request_id", "");
-                if (!requestId.isEmpty()) {
-                    listener.onPhotoRequest(new PhotoRequestPrompt(
-                        requestId,
-                        message.optString("resident_name", "A resident"),
-                        message.optString("chat_title", "this conversation"),
-                        message.optString("reason", ""),
-                        parseDeadlineMs(message.optString("deadline", ""))
-                    ));
+                if (socket != ws || !reconnectGate.isCurrentSocket(ws)) {
+                    return;
                 }
-            } else if ("phone_request_cancelled".equals(type)) {
-                listener.onPhotoRequestCancelled(message.optString("request_id", ""));
-            } else if ("phone_location_stopped".equals(type)) {
-                listener.onLocationStopped(message.optString("share_id", ""));
-            } else if ("pause".equals(type) || "revoke".equals(type)) {
-                listener.onDeviceRevokedOrPaused(type);
-                if ("revoke".equals(type)) {
+                if ("phone_photo_request".equals(type)) {
+                    String requestId = message.optString("request_id", "");
+                    if (!requestId.isEmpty()) {
+                        listener.onPhotoRequest(new PhotoRequestPrompt(
+                            requestId,
+                            message.optString("resident_name", "A resident"),
+                            message.optString("chat_title", "this conversation"),
+                            message.optString("reason", ""),
+                            parseDeadlineMs(message.optString("deadline", ""))
+                        ));
+                    }
+                } else if ("phone_request_cancelled".equals(type)) {
+                    listener.onPhotoRequestCancelled(message.optString("request_id", ""));
+                } else if ("phone_location_stopped".equals(type)) {
+                    listener.onLocationStopped(message.optString("share_id", ""));
+                } else if ("pause".equals(type)) {
+                    listener.onDeviceRevokedOrPaused(type);
+                } else if ("revoke".equals(type)) {
                     store.clearDeviceBinding();
-                    disconnect();
+                    disconnectSocketLocked(ws, "device_revoked");
+                    listener.onDeviceRevokedOrPaused(type);
                 }
             }
         } catch (Exception e) {

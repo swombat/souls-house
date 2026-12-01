@@ -13,7 +13,7 @@ import java.security.SecureRandom;
  * Keystore-backed storage for the phone installation secret and device credential.
  * Neither value is ever returned to WebView JavaScript.
  */
-final class HousePhoneStore {
+final class HousePhoneStore implements CompanionSocketClient.BindingStore {
     private static final String PREFS_NAME = "house_phone_secure_v1";
     private static final String KEY_INSTALL_SECRET = "installation_secret";
     private static final String KEY_DEVICE_CREDENTIAL = "device_credential";
@@ -36,7 +36,8 @@ final class HousePhoneStore {
         );
     }
 
-    synchronized String getOrCreateInstallationSecret() {
+    @Override
+    public synchronized String getOrCreateInstallationSecret() {
         String existing = prefs.getString(KEY_INSTALL_SECRET, null);
         if (existing != null && !existing.isEmpty()) {
             return existing;
@@ -60,7 +61,8 @@ final class HousePhoneStore {
         return hex.toString();
     }
 
-    synchronized String getDeviceCredential() {
+    @Override
+    public synchronized String getDeviceCredential() {
         return prefs.getString(KEY_DEVICE_CREDENTIAL, null);
     }
 
@@ -68,16 +70,19 @@ final class HousePhoneStore {
         return prefs.getString(KEY_DEVICE_ID, null);
     }
 
-    synchronized String getServerOrigin() {
+    @Override
+    public synchronized String getServerOrigin() {
         return prefs.getString(KEY_SERVER_ORIGIN, null);
     }
 
-    synchronized boolean isEnrolled() {
+    @Override
+    public synchronized boolean isEnrolled() {
         String cred = getDeviceCredential();
         return cred != null && !cred.isEmpty();
     }
 
-    synchronized void saveDeviceBinding(String deviceId, String deviceCredential, String serverOrigin) {
+    @Override
+    public synchronized void saveDeviceBinding(String deviceId, String deviceCredential, String serverOrigin) {
         prefs.edit()
             .putString(KEY_DEVICE_ID, deviceId)
             .putString(KEY_DEVICE_CREDENTIAL, deviceCredential)
@@ -85,11 +90,13 @@ final class HousePhoneStore {
             .apply();
     }
 
-    synchronized void updateDeviceCredential(String deviceCredential) {
+    @Override
+    public synchronized void updateDeviceCredential(String deviceCredential) {
         prefs.edit().putString(KEY_DEVICE_CREDENTIAL, deviceCredential).apply();
     }
 
-    synchronized void clearDeviceBinding() {
+    @Override
+    public synchronized void clearDeviceBinding() {
         prefs.edit()
             .remove(KEY_DEVICE_ID)
             .remove(KEY_DEVICE_CREDENTIAL)
@@ -97,16 +104,19 @@ final class HousePhoneStore {
             .apply();
     }
 
-    synchronized String getPendingStopShareId() {
+    @Override
+    public synchronized String getPendingStopShareId() {
         return prefs.getString(KEY_PENDING_STOP_SHARE_ID, null);
     }
 
-    synchronized void setPendingStopShareId(String shareId) {
+    @Override
+    public synchronized void setPendingStopShareId(String shareId) {
         if (shareId == null || shareId.isEmpty()) return;
         prefs.edit().putString(KEY_PENDING_STOP_SHARE_ID, shareId).apply();
     }
 
-    synchronized void clearPendingStopShareId(String shareId) {
+    @Override
+    public synchronized void clearPendingStopShareId(String shareId) {
         String current = prefs.getString(KEY_PENDING_STOP_SHARE_ID, null);
         if (current != null && (shareId == null || shareId.isEmpty() || current.equals(shareId))) {
             prefs.edit().remove(KEY_PENDING_STOP_SHARE_ID).apply();

@@ -42,6 +42,8 @@ jobs:
           /tmp/house-location-policy-tests
           swiftc ios/App/App/HouseNavigationPolicy.swift ios/Tests/HouseNavigationPolicyTests.swift -o /tmp/house-navigation-policy-tests
           /tmp/house-navigation-policy-tests
+          swiftc ios/App/App/HouseLocationPolicy.swift ios/App/App/CompanionSocketClient.swift ios/Tests/CompanionSocketClientTests.swift -o /tmp/companion-socket-client-tests
+          /tmp/companion-socket-client-tests
 
       - name: Build unsigned iOS simulator app
         working-directory: mobile/ios/App

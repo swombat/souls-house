@@ -29,6 +29,30 @@ protocol CompanionSocketClientDelegate: AnyObject {
     func companionClient(_ client: CompanionSocketClient, didReceiveDeviceControl reason: String)
 }
 
+protocol CompanionBindingStore: AnyObject {
+    var deviceCredential: String? { get }
+    var deviceId: String? { get }
+    var serverOrigin: String? { get }
+    var isEnrolled: Bool { get }
+    var pendingStopShareId: String? { get }
+    func getOrCreateInstallationSecret() -> String
+    func saveDeviceBinding(deviceId: String, deviceCredential: String, serverOrigin: String)
+    func updateDeviceCredential(_ credential: String)
+    func clearDeviceBinding()
+    func setPendingStopShareId(_ shareId: String)
+    func clearPendingStopShareId(_ shareId: String?)
+}
+
+protocol CompanionWebSocketTask: AnyObject {
+    func cancelSocket(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: CompanionWebSocketTask {
+    func cancelSocket(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        cancel(with: closeCode, reason: reason)
+    }
+}
+
 struct LocationShareResult {
     let ok: Bool
     let statusCode: Int
@@ -39,10 +63,10 @@ struct LocationShareResult {
 
 /// Native HTTP + ActionCable CompanionChannel client for iOS.
 final class CompanionSocketClient {
-    private let store: HousePhoneStore
+    private let store: CompanionBindingStore
     weak var delegate: CompanionSocketClientDelegate?
     private let session: URLSession
-    private var wsTask: URLSessionWebSocketTask?
+    private var wsTask: CompanionWebSocketTask?
     private let queue = DispatchQueue(label: "house.souls.app.companion-socket")
     private static let reconnectBackoffSeconds: [TimeInterval] = [2, 4, 8, 15, 30]
     private var reconnectWorkItem: DispatchWorkItem?
@@ -52,7 +76,7 @@ final class CompanionSocketClient {
     private var connectGeneration = 0
     private(set) var isConnected = false
 
-    init(store: HousePhoneStore) {
+    init(store: CompanionBindingStore) {
         self.store = store
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = false
@@ -258,17 +282,39 @@ final class CompanionSocketClient {
 
     func disconnect() {
         queue.async { [weak self] in
-            guard let self = self else { return }
-            self.wantConnected = false
+            self?.disconnectOnQueue()
+        }
+    }
+
+    private func disconnectOnQueue() {
+        wantConnected = false
+        connecting = false
+        connectGeneration += 1
+        cancelReconnectOnQueue()
+        wsTask?.cancelSocket(with: .normalClosure, reason: nil)
+        wsTask = nil
+        if isConnected {
+            isConnected = false
+            delegate?.companionClient(self, didChangeConnection: false)
+        }
+    }
+
+    /// Internal test helper to install a fake active socket without network I/O.
+    func installSocketForTesting(_ task: CompanionWebSocketTask) {
+        queue.sync {
+            self.wantConnected = true
             self.connecting = false
             self.connectGeneration += 1
             self.cancelReconnectOnQueue()
-            self.wsTask?.cancel(with: .normalClosure, reason: nil)
-            self.wsTask = nil
-            if self.isConnected {
-                self.isConnected = false
-                self.delegate?.companionClient(self, didChangeConnection: false)
-            }
+            self.wsTask = task
+            self.isConnected = false
+        }
+    }
+
+    /// Internal test helper to wait for queued frame/disconnect operations to complete.
+    func drainQueueForTesting() {
+        queue.sync {}
+    }
         }
     }
 
@@ -338,14 +384,14 @@ final class CompanionSocketClient {
         }
     }
 
-    private func handleFrame(_ text: String, task: URLSessionWebSocketTask) {
+    func handleFrame(_ text: String, task: CompanionWebSocketTask) {
         guard let data = text.data(using: .utf8),
               let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let frameType = frame["type"] as? String {
             if frameType == "reject_subscription" {
                 queue.async { [weak self] in
                     guard let self = self, self.wsTask === task else { return }
-                    self.disconnect()
+                    self.disconnectOnQueue()
                 }
             }
             return
@@ -353,37 +399,38 @@ final class CompanionSocketClient {
         guard let message = frame["message"] as? [String: Any],
               let type = message["type"] as? String else { return }
 
-        switch type {
-        case "ready":
-            queue.async { [weak self] in
-                guard let self = self, self.wsTask === task, self.wantConnected else { return }
+        queue.async { [weak self] in
+            guard let self = self, self.wsTask === task else { return }
+            switch type {
+            case "ready":
+                guard self.wantConnected else { return }
                 self.reconnectAttempt = 0
                 self.isConnected = true
                 self.delegate?.companionClient(self, didChangeConnection: true)
+            case "phone_photo_request":
+                if let requestId = message["request_id"] as? String, !requestId.isEmpty {
+                    let prompt = PhotoRequestPrompt(
+                        requestId: requestId,
+                        residentName: (message["resident_name"] as? String) ?? "A resident",
+                        chatTitle: (message["chat_title"] as? String) ?? "this conversation",
+                        reason: (message["reason"] as? String) ?? "",
+                        deadline: PhotoRequestPrompt.parseDeadline(message["deadline"] as? String)
+                    )
+                    self.delegate?.companionClient(self, didReceivePhotoRequest: prompt)
+                }
+            case "phone_request_cancelled":
+                self.delegate?.companionClient(self, didCancelPhotoRequest: (message["request_id"] as? String) ?? "")
+            case "phone_location_stopped":
+                self.delegate?.companionClient(self, didStopLocation: (message["share_id"] as? String) ?? "")
+            case "pause":
+                self.delegate?.companionClient(self, didReceiveDeviceControl: type)
+            case "revoke":
+                self.store.clearDeviceBinding()
+                self.disconnectOnQueue()
+                self.delegate?.companionClient(self, didReceiveDeviceControl: type)
+            default:
+                break
             }
-        case "phone_photo_request":
-            if let requestId = message["request_id"] as? String, !requestId.isEmpty {
-                let prompt = PhotoRequestPrompt(
-                    requestId: requestId,
-                    residentName: (message["resident_name"] as? String) ?? "A resident",
-                    chatTitle: (message["chat_title"] as? String) ?? "this conversation",
-                    reason: (message["reason"] as? String) ?? "",
-                    deadline: PhotoRequestPrompt.parseDeadline(message["deadline"] as? String)
-                )
-                delegate?.companionClient(self, didReceivePhotoRequest: prompt)
-            }
-        case "phone_request_cancelled":
-            delegate?.companionClient(self, didCancelPhotoRequest: (message["request_id"] as? String) ?? "")
-        case "phone_location_stopped":
-            delegate?.companionClient(self, didStopLocation: (message["share_id"] as? String) ?? "")
-        case "pause", "revoke":
-            delegate?.companionClient(self, didReceiveDeviceControl: type)
-            if type == "revoke" {
-                store.clearDeviceBinding()
-                disconnect()
-            }
-        default:
-            break
         }
     }
 

@@ -312,6 +312,41 @@ class CompanionDevice < ApplicationRecord
     response
   end
 
+  # Issues a fresh one-use ActionCable ticket for a device holding the current
+  # credential without rotating it (for example, during the 60-second session
+  # recovery window). Never accepts previous credentials.
+  def self.issue_ticket!(value, capabilities: nil)
+    raise InvalidCredential unless credential?(value)
+
+    supplied_digest = digest(value)
+    device = find_by(credential_digest: supplied_digest, revoked_at: nil)
+    raise InvalidCredential unless device
+
+    device.with_lock do
+      device.reload
+      raise InvalidCredential unless device.revoked_at.nil? &&
+        !device.account.reload.disabled? &&
+        (!device.phone? || device.owner_still_member?)
+      raise InvalidCredential unless ActiveSupport::SecurityUtils.secure_compare(device.credential_digest, supplied_digest)
+      raise Paused if device.paused?
+
+      if device.phone? && capabilities.is_a?(Array)
+        offered = capabilities.map(&:to_s).uniq & PhoneEnrollment::CAPABILITIES
+        if offered.any? && offered != device.offered_capabilities
+          device.update!(offered_capabilities: offered)
+          device.clear_phone_location_share! unless offered.include?("location")
+        end
+      end
+
+      ticket_value, ticket = CompanionCableTicket.issue!(device)
+      {
+        "device_id" => device.to_param,
+        "cable_ticket" => ticket_value,
+        "expires_at" => ticket.expires_at.iso8601(3)
+      }
+    end
+  end
+
   private
 
   def apply_control_locked!(control, reason: nil)
