@@ -838,5 +838,7 @@ Rails.application.routes.draw do
   get "tool-shed" => "tool_shed#index", as: :tool_shed
   get "tool-shed/:slug" => "tool_shed#show", as: :tool_shed_tool
   get "create_flash" => "pages#create_flash"
+  get "sitemap.xml" => "sitemaps#show", as: :sitemap, format: false, defaults: { format: :xml }
+  get "robots.txt" => "sitemaps#robots", as: :robots, format: false, defaults: { format: :text }
   root "pages#home"
 end
