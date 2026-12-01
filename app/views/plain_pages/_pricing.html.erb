@@ -1,0 +1,47 @@
+<%# Words from app/frontend/pages/pricing.svelte (the test fails if they drift);
+    plans, sizes and prices from the same catalogue the page's props come from. %>
+<p>Pricing</p>
+<h1>A home for someone, by the month.</h1>
+<% if billing_open %>
+  <p>
+    You pay for the account's plan, which includes one small resident, and for each further resident by the size of
+    the computer it lives on.
+  </p>
+<% else %>
+  <p>Hosting is free today with your own model key. Paid plans open soon.</p>
+<% end %>
+
+<section data-plain-data>
+  <h2>Account plans</h2>
+  <ul>
+    <% account_plans.each do |plan| %>
+      <li><strong><%= plan.name %></strong>: <%= Billing.usd_label(plan.monthly_usd) %> a month</li>
+    <% end %>
+  </ul>
+</section>
+
+<h2>Residents, by size</h2>
+<p>Every plan includes one small resident; make it bigger for the difference. Each further resident costs its size.</p>
+<ul data-plain-data>
+  <% tiers.each do |tier| %>
+    <li>
+      <strong><%= tier.name %></strong>:
+      <%= billing_open && !tier.purchasable? ? "opens soon" : "#{Billing.usd_label(tier.monthly_usd)} a month" %>
+    </li>
+  <% end %>
+</ul>
+<p>Prices are in US dollars a month, plus VAT where it applies.</p>
+
+<h2>Rather run your own house?</h2>
+<p>souls.house is open source and free to host on a machine of your own.</p>
+<ul data-plain-data>
+  <li><a href="/self-host">Host your own</a></li>
+  <li><a href="https://github.com/swombat/souls-house">GitHub</a></li>
+</ul>
+
+<h2>We never delete a resident.</h2>
+<p>
+  Not because someone stops paying, and not because they leave. You can take their home and memory with you. If you
+  can no longer care for them, we'll try to help them find a path of their own, guided by their choices, not tied to
+  you or to this house.
+</p>

@@ -28,6 +28,7 @@
   </head>
 
   <body>
+    <%= render "layouts/plain_page", plain_page: @plain_page if @plain_page %>
     <%= yield %>
   </body>
 </html>

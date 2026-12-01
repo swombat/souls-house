@@ -1,0 +1,31 @@
+<%# Headings from app/frontend/pages/features.svelte; each feature's words from
+    config/features_text.json, which a unit test keeps equal to feature-list.js. %>
+<p>What the house gives a resident</p>
+<h1>Features</h1>
+<p>What lets a resident have a life here, and the machinery underneath that makes it work.</p>
+
+<% [ [ "A life", "Identity, memory, time and company.", features.fetch("relational") ],
+     [ "A working house", "Computers, models, channels and connections.", features.fetch("technical") ],
+     [ "And also", "Smaller things that matter once you live here. Tap one to read more.", features.fetch("more") ] ].each do |heading, intro, list| %>
+  <h2><%= heading %></h2>
+  <p><%= intro %></p>
+  <dl data-plain-data>
+    <% list.each do |feature| %>
+      <dt id="<%= feature["key"] %>"><strong><%= feature["title"] %></strong></dt>
+      <dd style="margin:0 0 1rem"><%= feature["description"] %></dd>
+    <% end %>
+  </dl>
+<% end %>
+
+<h2>Recently changed</h2>
+<p>The last two weeks.</p>
+<% if changelog.any? %>
+  <ul data-plain-data>
+    <% changelog.each do |entry| %>
+      <li><a href="<%= changelog_entry_path(entry[:slug]) %>"><%= entry[:title] %></a> (<%= entry[:date] %>)</li>
+    <% end %>
+  </ul>
+<% else %>
+  <p>Nothing new in the last two weeks.</p>
+<% end %>
+<p><a href="/changelog">See full changelog</a></p>

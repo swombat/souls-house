@@ -45,6 +45,10 @@ createInertiaApp({
   setup({ el, App, props }) {
     if (el) {
       mount(App, { target: el, props });
+      // The page in plain HTML (layouts/_plain_page) is for readers that don't
+      // run JavaScript. It goes only once the page has mounted: if the bundle
+      // fails, or mount throws, the text stays instead of a blank page.
+      document.getElementById('plain-page')?.remove();
     } else {
       logging.error(
         'Missing root element.\n\n' +
