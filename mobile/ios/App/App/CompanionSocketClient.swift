@@ -29,6 +29,30 @@ protocol CompanionSocketClientDelegate: AnyObject {
     func companionClient(_ client: CompanionSocketClient, didReceiveDeviceControl reason: String)
 }
 
+protocol CompanionBindingStore: AnyObject {
+    var deviceCredential: String? { get }
+    var deviceId: String? { get }
+    var serverOrigin: String? { get }
+    var isEnrolled: Bool { get }
+    var pendingStopShareId: String? { get }
+    func getOrCreateInstallationSecret() -> String
+    func saveDeviceBinding(deviceId: String, deviceCredential: String, serverOrigin: String)
+    func updateDeviceCredential(_ credential: String)
+    func clearDeviceBinding()
+    func setPendingStopShareId(_ shareId: String)
+    func clearPendingStopShareId(_ shareId: String?)
+}
+
+protocol CompanionWebSocketTask: AnyObject {
+    func cancelSocket(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: CompanionWebSocketTask {
+    func cancelSocket(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        cancel(with: closeCode, reason: reason)
+    }
+}
+
 struct LocationShareResult {
     let ok: Bool
     let statusCode: Int
@@ -39,14 +63,20 @@ struct LocationShareResult {
 
 /// Native HTTP + ActionCable CompanionChannel client for iOS.
 final class CompanionSocketClient {
-    private let store: HousePhoneStore
+    private let store: CompanionBindingStore
     weak var delegate: CompanionSocketClientDelegate?
     private let session: URLSession
-    private var wsTask: URLSessionWebSocketTask?
+    private var wsTask: CompanionWebSocketTask?
     private let queue = DispatchQueue(label: "house.souls.app.companion-socket")
+    private static let reconnectBackoffSeconds: [TimeInterval] = [2, 4, 8, 15, 30]
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var reconnectAttempt = 0
+    private var wantConnected = false
+    private var connecting = false
+    private var connectGeneration = 0
     private(set) var isConnected = false
 
-    init(store: HousePhoneStore) {
+    init(store: CompanionBindingStore) {
         self.store = store
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = false
@@ -109,11 +139,29 @@ final class CompanionSocketClient {
 
     func connect() {
         queue.async { [weak self] in
-            guard let self = self, self.wsTask == nil, self.store.isEnrolled,
-                  let origin = self.store.serverOrigin,
-                  let credential = self.store.deviceCredential,
-                  let sessionUrl = URL(string: "\(origin)/api/v1/companion/session") else { return }
+            guard let self = self else { return }
+            guard self.store.isEnrolled else { return }
+            self.wantConnected = true
+            self.cancelReconnectOnQueue()
+            guard self.wsTask == nil, !self.connecting else { return }
+            self.reconnectAttempt = 0
+            self.connectGeneration += 1
+            let generation = self.connectGeneration
+            self.startConnectOnQueue(expectedGeneration: generation)
+        }
+    }
 
+    private func startConnectOnQueue(expectedGeneration generation: Int) {
+        guard self.wantConnected,
+              self.connectGeneration == generation,
+              self.wsTask == nil,
+              !self.connecting,
+              self.store.isEnrolled,
+              let origin = self.store.serverOrigin,
+              let credential = self.store.deviceCredential,
+              let sessionUrl = URL(string: "\(origin)/api/v1/companion/session") else { return }
+
+        self.connecting = true
             var req = URLRequest(url: sessionUrl)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -125,59 +173,187 @@ final class CompanionSocketClient {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
             self.session.dataTask(with: req) { [weak self] data, response, _ in
-                guard let self = self, let http = response as? HTTPURLResponse else { return }
+                guard let self = self else { return }
+                self.queue.async {
+                    guard let http = response as? HTTPURLResponse else {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.scheduleReconnectOnQueue()
+                        }
+                        return
+                    }
+                    if http.statusCode == 401 {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.wantConnected = false
+                            self.cancelReconnectOnQueue()
+                            self.store.clearDeviceBinding()
+                            self.delegate?.companionClient(self, didReceiveDeviceControl: "revoked")
+                        }
+                        return
+                    }
+                    if http.statusCode == 423 {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.wantConnected = false
+                            self.cancelReconnectOnQueue()
+                            self.delegate?.companionClient(self, didReceiveDeviceControl: "paused")
+                        }
+                        return
+                    }
+                    if http.statusCode == 409 {
+                        guard self.connectGeneration == generation else { return }
+                        // Inside the 60s credential-rotation recovery window: request a fresh
+                        // one-use ActionCable ticket using the current credential so foreground
+                        // reconnects happen immediately instead of stalling for 60s.
+                        self.fetchCableTicketOnQueue(origin: origin, credential: credential, generation: generation)
+                        return
+                    }
+                    guard (200..<300).contains(http.statusCode),
+                          let data = data,
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let rotated = json["device_credential"] as? String,
+                          let ticket = json["cable_ticket"] as? String else {
+                        if self.connectGeneration == generation {
+                            self.connecting = false
+                            self.scheduleReconnectOnQueue()
+                        }
+                        return
+                    }
+
+                    // Persist rotated credential immediately before opening WebSocket.
+                    self.store.updateDeviceCredential(rotated)
+                    guard self.connectGeneration == generation else { return }
+                    self.connecting = false
+                    guard self.wantConnected else { return }
+                    self.flushPendingStop()
+                    self.openWebSocketOnQueue(origin: origin, ticket: ticket)
+                }
+            }.resume()
+    }
+
+    private func fetchCableTicketOnQueue(origin: String, credential: String, generation: Int) {
+        guard let ticketUrl = URL(string: "\(origin)/api/v1/companion/ticket") else {
+            connecting = false
+            scheduleReconnectOnQueue()
+            return
+        }
+        var req = URLRequest(url: ticketUrl)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["capabilities": ["camera", "location"]])
+
+        session.dataTask(with: req) { [weak self] data, response, _ in
+            guard let self = self else { return }
+            self.queue.async {
+                guard self.connectGeneration == generation else { return }
+                self.connecting = false
+                guard let http = response as? HTTPURLResponse else {
+                    self.scheduleReconnectOnQueue()
+                    return
+                }
                 if http.statusCode == 401 {
+                    self.wantConnected = false
+                    self.cancelReconnectOnQueue()
                     self.store.clearDeviceBinding()
                     self.delegate?.companionClient(self, didReceiveDeviceControl: "revoked")
                     return
                 }
                 if http.statusCode == 423 {
+                    self.wantConnected = false
+                    self.cancelReconnectOnQueue()
                     self.delegate?.companionClient(self, didReceiveDeviceControl: "paused")
                     return
                 }
                 guard (200..<300).contains(http.statusCode),
                       let data = data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let rotated = json["device_credential"] as? String,
-                      let ticket = json["cable_ticket"] as? String else { return }
-
-                // Persist rotated credential immediately before opening WebSocket.
-                self.store.updateDeviceCredential(rotated)
+                      let ticket = json["cable_ticket"] as? String else {
+                    self.scheduleReconnectOnQueue()
+                    return
+                }
+                guard self.wantConnected else { return }
                 self.flushPendingStop()
-                self.openWebSocket(origin: origin, ticket: ticket)
-            }.resume()
-        }
+                self.openWebSocketOnQueue(origin: origin, ticket: ticket)
+            }
+        }.resume()
     }
 
     func disconnect() {
         queue.async { [weak self] in
-            guard let self = self else { return }
-            self.wsTask?.cancel(with: .normalClosure, reason: nil)
-            self.wsTask = nil
-            if self.isConnected {
-                self.isConnected = false
-                self.delegate?.companionClient(self, didChangeConnection: false)
-            }
+            self?.disconnectOnQueue()
         }
     }
 
-    private func openWebSocket(origin: String, ticket: String) {
-        queue.async { [weak self] in
-            guard let self = self, self.wsTask == nil else { return }
-            let wsOrigin = origin
-                .replacingOccurrences(of: "https://", with: "wss://")
-                .replacingOccurrences(of: "http://", with: "ws://")
-            guard let url = URL(string: "\(wsOrigin)/cable") else { return }
-            var req = URLRequest(url: url)
-            req.setValue("actioncable-v1-json, souls-house.companion.\(ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-            let task = self.session.webSocketTask(with: req)
-            self.wsTask = task
-            task.resume()
-
-            let subscribe = #"{"command":"subscribe","identifier":"{\"channel\":\"CompanionChannel\"}"}"#
-            task.send(.string(subscribe)) { _ in }
-            self.receiveNext(task: task)
+    private func disconnectOnQueue() {
+        wantConnected = false
+        connecting = false
+        connectGeneration += 1
+        cancelReconnectOnQueue()
+        wsTask?.cancelSocket(with: .normalClosure, reason: nil)
+        wsTask = nil
+        if isConnected {
+            isConnected = false
+            delegate?.companionClient(self, didChangeConnection: false)
         }
+    }
+
+    /// Internal test helper to install a fake active socket without network I/O.
+    func installSocketForTesting(_ task: CompanionWebSocketTask) {
+        queue.sync {
+            self.wantConnected = true
+            self.connecting = false
+            self.connectGeneration += 1
+            self.cancelReconnectOnQueue()
+            self.wsTask = task
+            self.isConnected = false
+        }
+    }
+
+    /// Internal test helper to wait for queued frame/disconnect operations to complete.
+    func drainQueueForTesting() {
+        queue.sync {}
+    }
+
+    private func cancelReconnectOnQueue() {
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+    }
+
+    private func scheduleReconnectOnQueue() {
+        guard wantConnected, store.isEnrolled else { return }
+        cancelReconnectOnQueue()
+        let scheduledGeneration = connectGeneration
+        let idx = min(reconnectAttempt, Self.reconnectBackoffSeconds.count - 1)
+        let delay = Self.reconnectBackoffSeconds[idx]
+        reconnectAttempt = min(reconnectAttempt + 1, Self.reconnectBackoffSeconds.count)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  self.wantConnected,
+                  self.connectGeneration == scheduledGeneration,
+                  self.store.isEnrolled else { return }
+            self.startConnectOnQueue(expectedGeneration: scheduledGeneration)
+        }
+        reconnectWorkItem = item
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func openWebSocketOnQueue(origin: String, ticket: String) {
+        guard self.wsTask == nil, self.wantConnected else { return }
+        let wsOrigin = origin
+            .replacingOccurrences(of: "https://", with: "wss://")
+            .replacingOccurrences(of: "http://", with: "ws://")
+        guard let url = URL(string: "\(wsOrigin)/cable") else { return }
+        var req = URLRequest(url: url)
+        req.setValue("actioncable-v1-json, souls-house.companion.\(ticket)", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let task = self.session.webSocketTask(with: req)
+        self.wsTask = task
+        task.resume()
+
+        let subscribe = #"{"command":"subscribe","identifier":"{\"channel\":\"CompanionChannel\"}"}"#
+        task.send(.string(subscribe)) { _ in }
+        self.receiveNext(task: task)
     }
 
     private func receiveNext(task: URLSessionWebSocketTask) {
@@ -186,7 +362,7 @@ final class CompanionSocketClient {
             switch result {
             case .success(let message):
                 if case .string(let text) = message {
-                    self.handleFrame(text)
+                    self.handleFrame(text, task: task)
                 }
                 self.receiveNext(task: task)
             case .failure:
@@ -197,51 +373,62 @@ final class CompanionSocketClient {
                             self.isConnected = false
                             self.delegate?.companionClient(self, didChangeConnection: false)
                         }
+                        if self.wantConnected && self.store.isEnrolled {
+                            self.scheduleReconnectOnQueue()
+                        }
                     }
                 }
             }
         }
     }
 
-    private func handleFrame(_ text: String) {
+    func handleFrame(_ text: String, task: CompanionWebSocketTask) {
         guard let data = text.data(using: .utf8),
               let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let frameType = frame["type"] as? String {
             if frameType == "reject_subscription" {
-                disconnect()
+                queue.async { [weak self] in
+                    guard let self = self, self.wsTask === task else { return }
+                    self.disconnectOnQueue()
+                }
             }
             return
         }
         guard let message = frame["message"] as? [String: Any],
               let type = message["type"] as? String else { return }
 
-        switch type {
-        case "ready":
-            isConnected = true
-            delegate?.companionClient(self, didChangeConnection: true)
-        case "phone_photo_request":
-            if let requestId = message["request_id"] as? String, !requestId.isEmpty {
-                let prompt = PhotoRequestPrompt(
-                    requestId: requestId,
-                    residentName: (message["resident_name"] as? String) ?? "A resident",
-                    chatTitle: (message["chat_title"] as? String) ?? "this conversation",
-                    reason: (message["reason"] as? String) ?? "",
-                    deadline: PhotoRequestPrompt.parseDeadline(message["deadline"] as? String)
-                )
-                delegate?.companionClient(self, didReceivePhotoRequest: prompt)
+        queue.async { [weak self] in
+            guard let self = self, self.wsTask === task else { return }
+            switch type {
+            case "ready":
+                guard self.wantConnected else { return }
+                self.reconnectAttempt = 0
+                self.isConnected = true
+                self.delegate?.companionClient(self, didChangeConnection: true)
+            case "phone_photo_request":
+                if let requestId = message["request_id"] as? String, !requestId.isEmpty {
+                    let prompt = PhotoRequestPrompt(
+                        requestId: requestId,
+                        residentName: (message["resident_name"] as? String) ?? "A resident",
+                        chatTitle: (message["chat_title"] as? String) ?? "this conversation",
+                        reason: (message["reason"] as? String) ?? "",
+                        deadline: PhotoRequestPrompt.parseDeadline(message["deadline"] as? String)
+                    )
+                    self.delegate?.companionClient(self, didReceivePhotoRequest: prompt)
+                }
+            case "phone_request_cancelled":
+                self.delegate?.companionClient(self, didCancelPhotoRequest: (message["request_id"] as? String) ?? "")
+            case "phone_location_stopped":
+                self.delegate?.companionClient(self, didStopLocation: (message["share_id"] as? String) ?? "")
+            case "pause":
+                self.delegate?.companionClient(self, didReceiveDeviceControl: type)
+            case "revoke":
+                self.store.clearDeviceBinding()
+                self.disconnectOnQueue()
+                self.delegate?.companionClient(self, didReceiveDeviceControl: type)
+            default:
+                break
             }
-        case "phone_request_cancelled":
-            delegate?.companionClient(self, didCancelPhotoRequest: (message["request_id"] as? String) ?? "")
-        case "phone_location_stopped":
-            delegate?.companionClient(self, didStopLocation: (message["share_id"] as? String) ?? "")
-        case "pause", "revoke":
-            delegate?.companionClient(self, didReceiveDeviceControl: type)
-            if type == "revoke" {
-                store.clearDeviceBinding()
-                disconnect()
-            }
-        default:
-            break
         }
     }
 

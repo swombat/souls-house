@@ -53,6 +53,7 @@ import org.json.JSONObject;
 final class HousePhonePlugin implements CompanionSocketClient.Listener {
     private final ComponentActivity activity;
     private final String configuredOrigin;
+    private final Runnable onSignOutCallback;
     private final HousePhoneStore store;
     private final CompanionSocketClient client;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -85,9 +86,10 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     private File pendingPhotoFile;
     private AlertDialog activeDialog;
 
-    HousePhonePlugin(ComponentActivity activity, String configuredOrigin) {
+    HousePhonePlugin(ComponentActivity activity, String configuredOrigin, Runnable onSignOutCallback) {
         this.activity = activity;
         this.configuredOrigin = configuredOrigin;
+        this.onSignOutCallback = onSignOutCallback;
         try {
             this.store = new HousePhoneStore(activity.getApplicationContext());
             this.client = new CompanionSocketClient(store, this);
@@ -131,7 +133,7 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
         locationLifecycle.stopUnconditionally();
         coordinator.clearAll();
         cleanupPendingPhoto();
-        io.execute(client::disconnect);
+        io.execute(client::shutdown);
         io.shutdown();
     }
 
@@ -226,6 +228,9 @@ final class HousePhonePlugin implements CompanionSocketClient.Listener {
     private void handleSignOut(String callId, JavaScriptReplyProxy replyProxy) {
         locationLifecycle.stopUnconditionally();
         activity.runOnUiThread(this::dismissActiveUi);
+        if (onSignOutCallback != null) {
+            activity.runOnUiThread(onSignOutCallback);
+        }
         HouseLocationService.stopUnconditionally(getContext());
         io.execute(() -> {
             client.revokeOnSignOut();

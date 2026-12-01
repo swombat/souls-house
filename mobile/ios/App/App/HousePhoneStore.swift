@@ -5,7 +5,7 @@ import Security
 /// Keychain-backed storage for the phone installation secret and device credential.
 /// Uses AfterFirstUnlockThisDeviceOnly so credentials never migrate via iCloud backup
 /// and never cross into WebView JavaScript.
-final class HousePhoneStore {
+final class HousePhoneStore: CompanionBindingStore {
     private let service = "house.souls.app.phone"
     private let installSecretKey = "installation_secret"
     private let deviceCredentialKey = "device_credential"

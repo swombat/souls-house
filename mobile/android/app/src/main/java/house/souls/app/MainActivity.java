@@ -3,12 +3,21 @@ package house.souls.app;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -16,18 +25,26 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.CapConfig;
 import java.util.Collections;
 
 public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
+    private static final String NAV_PREFS_NAME = "house_phone_nav_v1";
+    private static final String KEY_LAST_PATH = "last_path";
     private static final int LIGHT_BAR_BACKGROUND = Color.WHITE;
     private static final int DARK_BAR_BACKGROUND = 0xFF09090B;
 
     private static volatile CapConfig testConfigOverride;
     private HousePhonePlugin housePhone;
     private View rootContainer;
+    private TextView forwardButton;
+    private String configuredNormalizedOrigin;
+    private boolean requireHttpsOrigin = true;
+    private String pendingRestoreUrl;
 
     @VisibleForTesting
     static void setTestConfigOverride(CapConfig override) {
@@ -39,6 +56,7 @@ public class MainActivity extends BridgeActivity {
         // HousePhone is intentionally NOT registered on Capacitor's shared bridge so it
         // can never be reached via the unverified legacy JavascriptInterface fallback.
         super.onCreate(savedInstanceState);
+        installBackNavigationHandler();
     }
 
     @Override
@@ -53,6 +71,175 @@ public class MainActivity extends BridgeActivity {
         installVerifiedHousePhoneIngress(webView, effectiveConfig);
         installSystemBarInsets(webView);
         super.load();
+        installForwardNavigationButton(webView);
+        installNavigationPersistence(webView);
+    }
+
+    private void installBackNavigationHandler() {
+        OnBackPressedCallback callback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge != null ? bridge.getWebView() : null;
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                    webView.post(() -> updateForwardButtonVisibility(webView));
+                    return;
+                }
+                setEnabled(false);
+                try {
+                    getOnBackPressedDispatcher().onBackPressed();
+                } finally {
+                    setEnabled(true);
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, callback);
+    }
+
+    private void installForwardNavigationButton(WebView webView) {
+        if (webView == null || !(webView.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) webView.getParent();
+
+        int widthPx = dpToPx(36);
+        int heightPx = dpToPx(48);
+        TextView button = new TextView(this);
+        button.setText("\u2192");
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        button.setGravity(Gravity.CENTER);
+        button.setContentDescription("Forward");
+        button.setVisibility(View.GONE);
+        button.setElevation(dpToPx(4));
+        button.setOnClickListener(v -> {
+            if (webView.canGoForward()) {
+                webView.goForward();
+                webView.post(() -> updateForwardButtonVisibility(webView));
+            } else {
+                updateForwardButtonVisibility(webView);
+            }
+        });
+        button.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (v.getVisibility() == View.VISIBLE && right > left && bottom > top) {
+                    v.setSystemGestureExclusionRects(
+                        Collections.singletonList(new Rect(0, 0, right - left, bottom - top))
+                    );
+                } else {
+                    v.setSystemGestureExclusionRects(Collections.emptyList());
+                }
+            }
+        });
+
+        ViewGroup.LayoutParams lp;
+        if (parent instanceof CoordinatorLayout) {
+            CoordinatorLayout.LayoutParams clp = new CoordinatorLayout.LayoutParams(widthPx, heightPx);
+            clp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            lp = clp;
+        } else {
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(widthPx, heightPx);
+            flp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            lp = flp;
+        }
+        parent.addView(button, lp);
+        forwardButton = button;
+        styleForwardButton(getResources().getConfiguration());
+        updateForwardButtonVisibility(webView);
+    }
+
+    private void styleForwardButton(Configuration configuration) {
+        if (forwardButton == null) return;
+        boolean isNight =
+            (configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        float radius = dpToPx(20);
+        bg.setCornerRadii(new float[] { radius, radius, 0f, 0f, 0f, 0f, radius, radius });
+        bg.setColor(isNight ? 0xD927272A : 0xE6F4F4F5);
+        bg.setStroke(dpToPx(1), isNight ? 0xFF3F3F46 : 0xFFD4D4D8);
+        forwardButton.setBackground(bg);
+        forwardButton.setTextColor(isNight ? 0xFFF4F4F5 : 0xFF18181B);
+    }
+
+    private void updateForwardButtonVisibility(WebView webView) {
+        if (forwardButton == null || webView == null) return;
+        boolean canForward = webView.canGoForward();
+        forwardButton.setVisibility(canForward ? View.VISIBLE : View.GONE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !canForward) {
+            forwardButton.setSystemGestureExclusionRects(Collections.emptyList());
+        }
+    }
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    private void installNavigationPersistence(WebView webView) {
+        if (webView == null || configuredNormalizedOrigin == null) return;
+        Bridge currentBridge = this.bridge;
+        if (currentBridge != null) {
+            currentBridge.setWebViewClient(new BridgeWebViewClient(currentBridge) {
+                @Override
+                public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                    super.doUpdateVisitedHistory(view, url, isReload);
+                    recordNavigationUrl(url);
+                    updateForwardButtonVisibility(view);
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    updateForwardButtonVisibility(view);
+                }
+            });
+        }
+
+        boolean hasDeepLink = getIntent() != null && getIntent().getData() != null;
+        String savedPath = getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE).getString(KEY_LAST_PATH, null);
+        String restoredUrl = HouseNavigationPolicy.chooseRestoreUrl(
+            hasDeepLink,
+            configuredNormalizedOrigin,
+            savedPath,
+            requireHttpsOrigin
+        );
+        if (restoredUrl != null) {
+            pendingRestoreUrl = restoredUrl;
+            webView.stopLoading();
+            webView.loadUrl(restoredUrl);
+        }
+    }
+
+    private void recordNavigationUrl(String url) {
+        if (configuredNormalizedOrigin == null || url == null) return;
+        if (pendingRestoreUrl != null) {
+            if (url.equals(pendingRestoreUrl)) {
+                pendingRestoreUrl = null;
+            } else if (url.equals(configuredNormalizedOrigin) || url.equals(configuredNormalizedOrigin + "/")) {
+                // Ignore the cancelled initial root load while restoring the saved route.
+                return;
+            } else {
+                pendingRestoreUrl = null;
+            }
+        }
+        String persistable = HouseNavigationPolicy.normalizePersistablePath(
+            url,
+            configuredNormalizedOrigin,
+            requireHttpsOrigin
+        );
+        if (persistable != null) {
+            getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_PATH, persistable)
+                .apply();
+        } else if (url.equals(configuredNormalizedOrigin) || url.equals(configuredNormalizedOrigin + "/")) {
+            clearSavedNavigationPath();
+        }
+    }
+
+    private void clearSavedNavigationPath() {
+        pendingRestoreUrl = null;
+        getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_PATH)
+            .apply();
     }
 
     private void installSystemBarInsets(WebView webView) {
@@ -83,6 +270,7 @@ public class MainActivity extends BridgeActivity {
         if (rootContainer != null) {
             rootContainer.setBackgroundColor(isNight ? DARK_BAR_BACKGROUND : LIGHT_BAR_BACKGROUND);
         }
+        styleForwardButton(configuration);
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
@@ -121,8 +309,10 @@ public class MainActivity extends BridgeActivity {
         }
         String normalizedOrigin = HousePhoneGuard.configuredNormalizedOrigin(configuredUrl, requireHttps);
         if (normalizedOrigin == null) return;
+        this.configuredNormalizedOrigin = normalizedOrigin;
+        this.requireHttpsOrigin = requireHttps;
 
-        HousePhonePlugin controller = new HousePhonePlugin(this, normalizedOrigin);
+        HousePhonePlugin controller = new HousePhonePlugin(this, normalizedOrigin, this::clearSavedNavigationPath);
         try {
             WebViewCompat.addWebMessageListener(
                 webView,
@@ -154,6 +344,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
+        WebView webView = bridge != null ? bridge.getWebView() : null;
+        if (webView != null) {
+            recordNavigationUrl(webView.getUrl());
+        }
         if (housePhone != null) housePhone.onStop();
     }
 

@@ -282,6 +282,7 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
     private let configuredOrigin: String
     private let configuredURL: String
     private let requireHTTPS: Bool
+    private let onSignOut: (() -> Void)?
     private let store = HousePhoneStore()
     private lazy var client = CompanionSocketClient(store: store)
     private lazy var locationManager = HouseLocationManager(client: client)
@@ -290,11 +291,12 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
     private var pendingCaptureSession: HousePhonePromptCoordinator.CaptureSession?
     private var cameraCaptureInFlight = false
 
-    init(viewController: UIViewController, configuredOrigin: String, configuredURL: String, requireHTTPS: Bool) {
+    init(viewController: UIViewController, configuredOrigin: String, configuredURL: String, requireHTTPS: Bool, onSignOut: (() -> Void)? = nil) {
         self.viewController = viewController
         self.configuredOrigin = configuredOrigin
         self.configuredURL = configuredURL
         self.requireHTTPS = requireHTTPS
+        self.onSignOut = onSignOut
         super.init()
         client.delegate = self
         NotificationCenter.default.addObserver(
@@ -394,7 +396,10 @@ final class HousePhonePlugin: NSObject, CompanionSocketClientDelegate,
 
         case "signOut":
             locationManager.stopUnconditionally()
-            DispatchQueue.main.async { self.dismissActiveUi() }
+            DispatchQueue.main.async {
+                self.dismissActiveUi()
+                self.onSignOut?()
+            }
             client.revokeOnSignOut {
                 DispatchQueue.main.async {
                     replyHandler(["signedOut": true], nil)

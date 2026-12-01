@@ -16,6 +16,7 @@
 		A10000081FED79650016851F /* HousePhonePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000071FED79650016851F /* HousePhonePlugin.swift */; };
 		A100000A1FED79650016851F /* HouseLocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000091FED79650016851F /* HouseLocationManager.swift */; };
 		A100000C1FED79650016851F /* HouseLocationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000B1FED79650016851F /* HouseLocationPolicy.swift */; };
+		A100000E1FED79650016851F /* HouseNavigationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000D1FED79650016851F /* HouseNavigationPolicy.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -34,6 +35,7 @@
 		A10000071FED79650016851F /* HousePhonePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HousePhonePlugin.swift; sourceTree = "<group>"; };
 		A10000091FED79650016851F /* HouseLocationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseLocationManager.swift; sourceTree = "<group>"; };
 		A100000B1FED79650016851F /* HouseLocationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseLocationPolicy.swift; sourceTree = "<group>"; };
+		A100000D1FED79650016851F /* HouseNavigationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseNavigationPolicy.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -93,6 +95,7 @@
 				A10000071FED79650016851F /* HousePhonePlugin.swift */,
 				A10000091FED79650016851F /* HouseLocationManager.swift */,
 				A100000B1FED79650016851F /* HouseLocationPolicy.swift */,
+				A100000D1FED79650016851F /* HouseNavigationPolicy.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -234,6 +237,7 @@
 				A10000081FED79650016851F /* HousePhonePlugin.swift in Sources */,
 				A100000A1FED79650016851F /* HouseLocationManager.swift in Sources */,
 				A100000C1FED79650016851F /* HouseLocationPolicy.swift in Sources */,
+				A100000E1FED79650016851F /* HouseNavigationPolicy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

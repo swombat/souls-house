@@ -4,6 +4,9 @@ import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -31,6 +34,19 @@ final class CompanionSocketClient {
         void onPhotoRequestCancelled(String requestId);
         void onLocationStopped(String shareId);
         void onDeviceRevokedOrPaused(String reason);
+    }
+
+    interface BindingStore {
+        String getOrCreateInstallationSecret();
+        String getDeviceCredential();
+        String getServerOrigin();
+        boolean isEnrolled();
+        void saveDeviceBinding(String deviceId, String deviceCredential, String serverOrigin);
+        void updateDeviceCredential(String deviceCredential);
+        void clearDeviceBinding();
+        String getPendingStopShareId();
+        void setPendingStopShareId(String shareId);
+        void clearPendingStopShareId(String shareId);
     }
 
     static final class PhotoRequestPrompt {
@@ -90,13 +106,15 @@ final class CompanionSocketClient {
         }
     }
 
-    private final HousePhoneStore store;
+    private final BindingStore store;
     private final Listener listener;
     private final OkHttpClient http;
+    private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
+    private final CompanionReconnectGate reconnectGate = new CompanionReconnectGate();
     private WebSocket socket;
-    private volatile boolean connected = false;
+    private ScheduledFuture<?> reconnectFuture;
 
-    CompanionSocketClient(HousePhoneStore store, Listener listener) {
+    CompanionSocketClient(BindingStore store, Listener listener) {
         this.store = store;
         this.listener = listener;
         this.http = new OkHttpClient.Builder()
@@ -107,7 +125,7 @@ final class CompanionSocketClient {
     }
 
     boolean isConnected() {
-        return connected;
+        return reconnectGate.isConnected();
     }
 
     String redeemEnrollment(String serverOrigin, String enrollmentToken, String deviceRequestId) throws Exception {
@@ -153,8 +171,32 @@ final class CompanionSocketClient {
         }
     }
 
-    synchronized void connect() {
-        if (socket != null || !store.isEnrolled()) {
+    void connect() {
+        final long generation;
+        synchronized (this) {
+            if (!store.isEnrolled()) {
+                return;
+            }
+            cancelReconnectLocked();
+            if (socket != null) {
+                return;
+            }
+            generation = reconnectGate.requestForegroundConnect();
+        }
+        connectWithGeneration(generation);
+    }
+
+    private void connectForRetry(long expectedGeneration) {
+        synchronized (this) {
+            if (!reconnectGate.canStartRetry(expectedGeneration) || socket != null || !store.isEnrolled()) {
+                return;
+            }
+        }
+        connectWithGeneration(expectedGeneration);
+    }
+
+    private synchronized void connectWithGeneration(long expectedGeneration) {
+        if (!reconnectGate.isActiveGeneration(expectedGeneration) || socket != null || !store.isEnrolled()) {
             return;
         }
         String origin = store.getServerOrigin();
@@ -175,33 +217,49 @@ final class CompanionSocketClient {
             try (Response resp = http.newCall(sessionReq).execute()) {
                 String body = resp.body() != null ? resp.body().string() : "";
                 if (resp.code() == 401) {
+                    reconnectGate.requestDisconnect();
                     store.clearDeviceBinding();
                     listener.onDeviceRevokedOrPaused("revoked");
                     return;
                 }
                 if (resp.code() == 423) {
+                    reconnectGate.requestDisconnect();
                     listener.onDeviceRevokedOrPaused("paused");
                     return;
                 }
-                if (!resp.isSuccessful()) {
+                if (resp.code() == 409) {
+                    // Inside the 60s credential-rotation recovery window: request a fresh
+                    // one-use ActionCable ticket using the current credential so foreground
+                    // reconnects happen immediately instead of stalling for 60s.
+                    ticket = fetchCableTicketLocked(origin, credential);
+                    if (ticket == null) {
+                        scheduleReconnectLocked(expectedGeneration);
+                        return;
+                    }
+                } else if (!resp.isSuccessful()) {
                     Log.w(TAG, "Session creation failed: HTTP " + resp.code());
+                    scheduleReconnectLocked(expectedGeneration);
                     return;
+                } else {
+                    JSONObject json = new JSONObject(body);
+                    String rotated = json.getString("device_credential");
+                    ticket = json.getString("cable_ticket");
+                    // Persist rotated credential immediately before opening the socket.
+                    store.updateDeviceCredential(rotated);
                 }
-                JSONObject json = new JSONObject(body);
-                String rotated = json.getString("device_credential");
-                ticket = json.getString("cable_ticket");
-                // Persist rotated credential immediately before opening the socket.
-                store.updateDeviceCredential(rotated);
             }
 
             flushPendingStop();
+            if (!reconnectGate.isActiveGeneration(expectedGeneration) || socket != null) {
+                return;
+            }
 
             String wsUrl = origin.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://") + "/cable";
             Request wsReq = new Request.Builder()
                 .url(wsUrl)
                 .header("Sec-WebSocket-Protocol", "actioncable-v1-json, souls-house.companion." + ticket)
                 .build();
-            socket = http.newWebSocket(wsReq, new WebSocketListener() {
+            WebSocket opened = http.newWebSocket(wsReq, new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
                     try {
@@ -216,7 +274,7 @@ final class CompanionSocketClient {
 
                 @Override
                 public void onMessage(WebSocket webSocket, String text) {
-                    handleCableFrame(text);
+                    handleCableFrame(webSocket, text);
                 }
 
                 @Override
@@ -230,34 +288,139 @@ final class CompanionSocketClient {
                     markDisconnected(webSocket);
                 }
             });
+            if (reconnectGate.onSocketOpened(expectedGeneration, opened)) {
+                socket = opened;
+            } else {
+                opened.close(1000, "stale_connect");
+            }
         } catch (Exception e) {
             Log.w(TAG, "Companion connect error", e);
+            scheduleReconnectLocked(expectedGeneration);
         }
     }
 
-    synchronized void disconnect() {
-        if (socket != null) {
-            WebSocket ws = socket;
-            socket = null;
-            ws.close(1000, "foreground_closed");
+    private String fetchCableTicketLocked(String origin, String credential) throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("capabilities", new JSONArray().put("camera").put("location"));
+        Request ticketReq = new Request.Builder()
+            .url(origin + "/api/v1/companion/ticket")
+            .header("Authorization", "Bearer " + credential)
+            .post(RequestBody.create(payload.toString(), JSON_TYPE))
+            .build();
+        try (Response resp = http.newCall(ticketReq).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            if (resp.code() == 401) {
+                reconnectGate.requestDisconnect();
+                store.clearDeviceBinding();
+                listener.onDeviceRevokedOrPaused("revoked");
+                return null;
+            }
+            if (resp.code() == 423) {
+                reconnectGate.requestDisconnect();
+                listener.onDeviceRevokedOrPaused("paused");
+                return null;
+            }
+            if (!resp.isSuccessful()) {
+                Log.w(TAG, "Ticket refresh failed: HTTP " + resp.code());
+                return null;
+            }
+            return new JSONObject(body).getString("cable_ticket");
         }
-        if (connected) {
-            connected = false;
+    }
+
+    void disconnect() {
+        boolean wasConnected = reconnectGate.requestDisconnect();
+        synchronized (this) {
+            cancelReconnectLocked();
+            if (socket != null && !reconnectGate.isCurrentSocket(socket)) {
+                WebSocket ws = socket;
+                socket = null;
+                ws.close(1000, "foreground_closed");
+            }
+            if (wasConnected && !reconnectGate.isConnected()) {
+                listener.onConnectionStateChanged(false);
+            }
+        }
+    }
+
+    /**
+     * Atomically validates that {@code expectedSocket} is still the active socket
+     * and disconnects it under the same monitor without a lock boundary.
+     */
+    private void disconnectSocketLocked(WebSocket expectedSocket, String closeReason) {
+        if (socket != expectedSocket || !reconnectGate.isCurrentSocket(expectedSocket)) {
+            return;
+        }
+        boolean wasConnected = reconnectGate.requestDisconnect();
+        cancelReconnectLocked();
+        socket = null;
+        expectedSocket.close(1000, closeReason);
+        if (wasConnected) {
             listener.onConnectionStateChanged(false);
         }
+    }
+
+    /**
+     * Package-private test hook to install a fake active WebSocket without network I/O.
+     */
+    synchronized boolean attachSocketForTest(WebSocket fakeSocket) {
+        if (socket != null) {
+            reconnectGate.requestDisconnect();
+            socket = null;
+        }
+        long gen = reconnectGate.requestForegroundConnect();
+        if (reconnectGate.onSocketOpened(gen, fakeSocket)) {
+            socket = fakeSocket;
+            return true;
+        }
+        return false;
+    }
+
+    synchronized void shutdown() {
+        disconnect();
+        reconnectExecutor.shutdownNow();
+    }
+
+    private void cancelReconnectLocked() {
+        if (reconnectFuture != null) {
+            reconnectFuture.cancel(false);
+            reconnectFuture = null;
+        }
+    }
+
+    private void scheduleReconnectLocked(long expectedGeneration) {
+        if (reconnectExecutor.isShutdown() || !store.isEnrolled()) {
+            return;
+        }
+        long delaySec = reconnectGate.nextRetryDelaySeconds(expectedGeneration);
+        if (delaySec < 0L) {
+            return;
+        }
+        cancelReconnectLocked();
+        reconnectFuture = reconnectExecutor.schedule(
+            () -> connectForRetry(expectedGeneration),
+            delaySec,
+            TimeUnit.SECONDS
+        );
     }
 
     private synchronized void markDisconnected(WebSocket ws) {
+        CompanionReconnectGate.SocketCloseResult result = reconnectGate.onSocketClosed(ws);
+        if (!result.wasCurrent) {
+            return;
+        }
         if (socket == ws) {
             socket = null;
         }
-        if (connected) {
-            connected = false;
+        if (result.wasConnected) {
             listener.onConnectionStateChanged(false);
+        }
+        if (result.shouldScheduleReconnect && store.isEnrolled()) {
+            scheduleReconnectLocked(result.failedGeneration);
         }
     }
 
-    private void handleCableFrame(String text) {
+    void handleCableFrame(WebSocket ws, String text) {
         try {
             JSONObject frame = new JSONObject(text);
             String frameType = frame.optString("type", "");
@@ -265,7 +428,9 @@ final class CompanionSocketClient {
                 return;
             }
             if ("reject_subscription".equals(frameType)) {
-                disconnect();
+                synchronized (this) {
+                    disconnectSocketLocked(ws, "subscription_rejected");
+                }
                 return;
             }
             JSONObject message = frame.optJSONObject("message");
@@ -273,29 +438,38 @@ final class CompanionSocketClient {
                 return;
             }
             String type = message.optString("type", "");
-            if ("ready".equals(type)) {
-                connected = true;
-                listener.onConnectionStateChanged(true);
-            } else if ("phone_photo_request".equals(type)) {
-                String requestId = message.optString("request_id", "");
-                if (!requestId.isEmpty()) {
-                    listener.onPhotoRequest(new PhotoRequestPrompt(
-                        requestId,
-                        message.optString("resident_name", "A resident"),
-                        message.optString("chat_title", "this conversation"),
-                        message.optString("reason", ""),
-                        parseDeadlineMs(message.optString("deadline", ""))
-                    ));
+            synchronized (this) {
+                if ("ready".equals(type)) {
+                    if (socket != ws || !reconnectGate.onReady(ws)) {
+                        return;
+                    }
+                    listener.onConnectionStateChanged(true);
+                    return;
                 }
-            } else if ("phone_request_cancelled".equals(type)) {
-                listener.onPhotoRequestCancelled(message.optString("request_id", ""));
-            } else if ("phone_location_stopped".equals(type)) {
-                listener.onLocationStopped(message.optString("share_id", ""));
-            } else if ("pause".equals(type) || "revoke".equals(type)) {
-                listener.onDeviceRevokedOrPaused(type);
-                if ("revoke".equals(type)) {
+                if (socket != ws || !reconnectGate.isCurrentSocket(ws)) {
+                    return;
+                }
+                if ("phone_photo_request".equals(type)) {
+                    String requestId = message.optString("request_id", "");
+                    if (!requestId.isEmpty()) {
+                        listener.onPhotoRequest(new PhotoRequestPrompt(
+                            requestId,
+                            message.optString("resident_name", "A resident"),
+                            message.optString("chat_title", "this conversation"),
+                            message.optString("reason", ""),
+                            parseDeadlineMs(message.optString("deadline", ""))
+                        ));
+                    }
+                } else if ("phone_request_cancelled".equals(type)) {
+                    listener.onPhotoRequestCancelled(message.optString("request_id", ""));
+                } else if ("phone_location_stopped".equals(type)) {
+                    listener.onLocationStopped(message.optString("share_id", ""));
+                } else if ("pause".equals(type)) {
+                    listener.onDeviceRevokedOrPaused(type);
+                } else if ("revoke".equals(type)) {
                     store.clearDeviceBinding();
-                    disconnect();
+                    disconnectSocketLocked(ws, "device_revoked");
+                    listener.onDeviceRevokedOrPaused(type);
                 }
             }
         } catch (Exception e) {

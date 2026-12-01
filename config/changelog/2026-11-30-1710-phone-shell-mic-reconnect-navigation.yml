@@ -1,0 +1,3 @@
+date: "2026-11-30"
+title: "Phone app microphone, faster reconnect, and navigation fixes"
+body: "The Android and iOS phone apps now request microphone access for voice recording, reconnect immediately after switching back to the app (with automatic foreground retry), support both Back and Forward navigation, and reopen to your last visited page across cold starts and task restoration. These shell updates require installing a new build of the app."
