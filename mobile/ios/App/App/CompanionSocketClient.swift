@@ -315,8 +315,6 @@ final class CompanionSocketClient {
     func drainQueueForTesting() {
         queue.sync {}
     }
-        }
-    }
 
     private func cancelReconnectOnQueue() {
         reconnectWorkItem?.cancel()

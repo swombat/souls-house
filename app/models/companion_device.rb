@@ -74,7 +74,11 @@ class CompanionDevice < ApplicationRecord
 
   def active?
     # A phone acts for its person only while they still belong to the house.
-    revoked_at.nil? && !paused? && !account.reload.disabled? && (!phone? || owner_still_member?)
+    !paused? && ticket_authenticatable?
+  end
+
+  def ticket_authenticatable?
+    revoked_at.nil? && !account.reload.disabled? && (!phone? || owner_still_member?)
   end
 
   # The owner's pause, resume or revoke, from the API or the Computers page.
@@ -324,9 +328,7 @@ class CompanionDevice < ApplicationRecord
 
     device.with_lock do
       device.reload
-      raise InvalidCredential unless device.revoked_at.nil? &&
-        !device.account.reload.disabled? &&
-        (!device.phone? || device.owner_still_member?)
+      raise InvalidCredential unless device.ticket_authenticatable?
       raise InvalidCredential unless ActiveSupport::SecurityUtils.secure_compare(device.credential_digest, supplied_digest)
       raise Paused if device.paused?
 
