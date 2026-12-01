@@ -110,6 +110,7 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     get check_email_path
     assert_response :success
     assert_equal "registrations/check_email", inertia_component
+    assert_nil inertia_props["props"]["email"]
   end
 
   test "signup blocked when disabled" do
@@ -220,6 +221,66 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to set_password_path
     assert_nil user.reload.password_digest
+  end
+
+  test "check_email carries normalized signup email in session without exposing it in the URL and supports resend" do
+    assert_enqueued_emails 1 do
+      post signup_path, params: { email_address: "  ResendMe@Example.com " }
+    end
+
+    assert_redirected_to check_email_path
+    assert_nil URI.parse(response.location).query
+    assert_not_includes response.location, "resendme"
+
+    follow_redirect!
+    assert_response :success
+    assert_equal "registrations/check_email", inertia_component
+    rendered_email = inertia_props["props"]["email"]
+    assert_equal "resendme@example.com", rendered_email
+
+    # Visitor triggers resend using the email prop from /check-email
+    assert_no_difference("User.count") do
+      assert_enqueued_emails 1 do
+        post signup_path, params: { email_address: rendered_email }
+      end
+    end
+
+    assert_redirected_to check_email_path
+    assert_nil URI.parse(response.location).query
+    assert_equal "Confirmation email resent. Please check your inbox.", flash[:notice]
+
+    @inertia_props = nil
+    follow_redirect!
+    assert_equal "resendme@example.com", inertia_props["props"]["email"]
+  end
+
+  test "confirming email clears pending confirmation email from session" do
+    post signup_path, params: { email_address: "clearme@example.com" }
+    follow_redirect!
+    assert_equal "clearme@example.com", inertia_props["props"]["email"]
+
+    user = User.find_by!(email_address: "clearme@example.com")
+    get email_confirmation_path(token: user.personal_membership.confirmation_token_for_url)
+    assert_redirected_to set_password_path
+
+    @inertia_props = nil
+    get check_email_path
+    assert_response :success
+    assert_nil inertia_props["props"]["email"]
+  end
+
+  test "confirmed email signup attempt clears stale pending confirmation email from session" do
+    post signup_path, params: { email_address: "stale-pending@example.com" }
+    follow_redirect!
+    assert_equal "stale-pending@example.com", inertia_props["props"]["email"]
+
+    post signup_path, params: { email_address: users(:user_1).email_address }
+    assert_redirected_to signup_path
+
+    @inertia_props = nil
+    get check_email_path
+    assert_response :success
+    assert_nil inertia_props["props"]["email"]
   end
 
 end
