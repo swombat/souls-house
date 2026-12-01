@@ -5,11 +5,13 @@ on:
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-android.yml'
+      - '.github/workflows/mobile-android-release.yml'
   push:
     branches: [master]
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-android.yml'
+      - '.github/workflows/mobile-android-release.yml'
   workflow_dispatch:
 
 jobs:
@@ -41,10 +43,20 @@ jobs:
           npm ci
           npm run typecheck
           npx cap sync android
+          ./scripts/test-release-preflight.sh
 
       - name: Build Android debug APK
         working-directory: mobile/android
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Verify unsigned Android release AAB packaging (credential-free)
+        working-directory: mobile/android
+        env:
+          ANDROID_VERSION_NAME: '1.0.0'
+          ANDROID_VERSION_CODE: '1'
+        run: |
+          ./gradlew testReleaseUnitTest bundleRelease --no-daemon
+          test -s app/build/outputs/bundle/release/app-release.aab
 
       - name: Verify APK signature with apksigner
         run: |
