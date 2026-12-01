@@ -16,7 +16,7 @@ class HostedAgentRuntimeReconcileJobTest < ActiveJob::TestCase
     )
   end
 
-  test "recreates stale hosted sandbox while preserving volumes" do
+  test "recreates stale hosted sandbox" do
     sandbox = Minitest::Mock.new
     sandbox.expect(:stale_container?, true)
     sandbox.expect(:active_turn?, false)
@@ -40,8 +40,55 @@ class HostedAgentRuntimeReconcileJobTest < ActiveJob::TestCase
       perform_reconcile
     end
 
-    sandbox.verify
-    assert true
+    assert sandbox.verify, "a current sandbox was asked more than whether it is stale"
+  end
+
+  test "a resident asleep on a billing hold is left stopped, even on a forced restart" do
+    ResidentEntitlement.create!(agent: @agent, account: @agent.account, source: "stripe", state: "held", tier: "work")
+    Agents::Sandbox.stub(:new, ->(*) { flunk "sandbox touched for a billing-held resident" }) do
+      perform_reconcile
+      Agents::Config.stub(:default_image, "helixkit-agent-runtime:latest") do
+        HostedAgentRuntimeReconcileJob.perform_now(@agent.id, force: true)
+      end
+    end
+    assert_no_enqueued_jobs only: HostedAgentRuntimeReconcileJob
+  end
+
+  test "the sweep marks a failing resident unhealthy and goes on to the next; a single run retries" do
+    other = agents(:code_reviewer)
+    other.update!(runtime: "external", uuid: SecureRandom.uuid_v7, container_name: "hk-agent-other",
+      container_image: "helixkit-agent-runtime:latest", health_state: "healthy")
+    recreated = []
+    failing = @agent
+    sandbox_for = lambda do |agent|
+      sandbox = Object.new
+      sandbox.define_singleton_method(:stale_container?) { true }
+      sandbox.define_singleton_method(:active_turn?) { false }
+      sandbox.define_singleton_method(:recreate!) do
+        raise Agents::Sandbox::SandboxError, "docker refused" if agent == failing
+        recreated << agent
+      end
+      sandbox
+    end
+
+    Agents::Config.stub(:default_image, "helixkit-agent-runtime:latest") do
+      Agent.stub(:externally_hosted, Agent.where(id: [ @agent.id, other.id ])) do
+        Agents::Sandbox.stub(:new, sandbox_for) { HostedAgentRuntimeReconcileJob.perform_now }
+      end
+    end
+
+    assert_equal [ other ], recreated
+    assert_no_enqueued_jobs only: HostedAgentRuntimeReconcileJob
+    @agent.reload
+    assert_equal "unhealthy", @agent.health_state
+    assert_equal "Agents::Sandbox::SandboxError: docker refused", @agent.sandbox_last_error
+    assert @agent.sandbox_last_error_at
+
+    assert_enqueued_with(job: HostedAgentRuntimeReconcileJob, args: [ @agent.id ]) do
+      Agents::Config.stub(:default_image, "helixkit-agent-runtime:latest") do
+        Agents::Sandbox.stub(:new, sandbox_for) { HostedAgentRuntimeReconcileJob.perform_now(@agent.id) }
+      end
+    end
   end
 
   test "forced restart recreates a current sandbox (an unhealthy container on a current image)" do

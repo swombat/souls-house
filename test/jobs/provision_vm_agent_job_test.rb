@@ -1499,6 +1499,30 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
     end
   end
 
+  test "approved again when ready, a refresh its server can't take fails the request plainly, never the birth" do
+    with_house do
+      request, agent = github_import_ready!
+      placement = agent.placement
+      request.update!(status: "pending_review")
+      approve_fixture(request)
+      run_import(request, reviewed_checkout)
+      answer_trust(placement, "trusted")
+      refusal = ->(*) { raise Agents::RemoteRuntime::Unavailable, "No enrolled runner for this placement" }
+      assert_no_enqueued_jobs(only: VmCleanupJob) do
+        Agents::RemoteRuntime.stub(:begin_refresh!, refusal) { run_job(agent) }
+      end
+
+      assert_equal "failed", request.reload.status
+      assert_equal "No enrolled runner for this placement", request.last_error
+      agent.reload
+      assert agent.paused?
+      assert_nil agent.sandbox_last_error, "a ready resident is not told its birth failed"
+      assert_equal "ready", placement.reload.state
+      assert_not placement.cleanup_requested?
+      assert_no_enqueued_jobs(only: ProvisionVmAgentJob) { VmBirthSweepJob.perform_now }
+    end
+  end
+
   # #426, slice 3A: an existing house resident moving to its own server.
 
   # A stopped house resident's three volumes, as Portability::Transport

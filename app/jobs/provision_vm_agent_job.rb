@@ -263,7 +263,10 @@ class ProvisionVmAgentJob < ApplicationJob
                                                   "(#{last&.result&.dig('error') || last&.result&.dig('result', 'trust') || 'no check'}).")
       :done
     end
-  rescue Agent::RuntimeAvailability::Unavailable => e
+  rescue Agent::RuntimeAvailability::Unavailable, Agents::RemoteRuntime::Unavailable => e
+    # Either refusal (asleep; its runner or image not there for the refresh)
+    # fails this approval, not the birth: advance's rescue would tell a ready
+    # resident its birth failed and leave the request provisioning for ever.
     agent.update_columns(active: false, paused: true, updated_at: Time.current)
     request&.update!(status: "failed", last_error: e.message.to_s.first(1000))
     :done
