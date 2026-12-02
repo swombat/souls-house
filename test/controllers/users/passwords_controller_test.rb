@@ -63,4 +63,17 @@ class Users::PasswordsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to login_path
   end
 
+  test "guessing the current password stops after ten tries" do
+    RateLimitStore.override = ActiveSupport::Cache::MemoryStore.new
+    10.times do
+      patch user_password_path, params: { current_password: "wrong", password: "newpassword123", password_confirmation: "newpassword123" }
+    end
+    patch user_password_path, params: { current_password: "password123", password: "newpassword123", password_confirmation: "newpassword123" }
+    assert_redirected_to edit_user_password_path
+    assert_equal [ "Too many tries. Try again later." ], flash[:errors]
+    refute @user.reload.authenticate("newpassword123")
+  ensure
+    RateLimitStore.override = nil
+  end
+
 end

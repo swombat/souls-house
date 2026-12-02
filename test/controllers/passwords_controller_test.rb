@@ -117,4 +117,29 @@ class PasswordsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "asking for reset mail stops after five tries from one address" do
+    RateLimitStore.override = ActiveSupport::Cache::MemoryStore.new
+    5.times { post passwords_path, params: { email_address: "nobody@example.com" } }
+    assert_no_enqueued_emails do
+      post passwords_path, params: { email_address: @user.email_address }
+    end
+    assert_redirected_to new_password_path
+    assert_equal "Too many tries. Try again later.", flash[:alert]
+  ensure
+    RateLimitStore.override = nil
+  end
+
+  test "bad reset tokens count, and the eleventh submit is refused even with a good one" do
+    RateLimitStore.override = ActiveSupport::Cache::MemoryStore.new
+    10.times { patch password_path("not-a-token"), params: { password: "x", password_confirmation: "x" } }
+    @user.send_password_reset
+    token = @user.reload.password_reset_token_for_url
+    patch password_path(token), params: { password: "newpassword123", password_confirmation: "newpassword123" }
+    assert_redirected_to new_password_path
+    assert_equal "Too many tries. Try again later.", flash[:alert]
+    refute @user.reload.authenticate("newpassword123")
+  ensure
+    RateLimitStore.override = nil
+  end
+
 end

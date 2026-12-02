@@ -1,6 +1,16 @@
 class PasswordsController < ApplicationController
 
   allow_unauthenticated_access
+
+  # Both forms are reachable without signing in: one sends mail to any
+  # address, the other guesses at reset tokens. Counted per IP in
+  # RateLimitStore so a test can trip them (the test cache never counts).
+  rate_limit to: 5, within: 15.minutes, only: :create, store: RateLimitStore, scope: "password-reset-request",
+    with: -> { redirect_to new_password_path, alert: "Too many tries. Try again later." }
+  rate_limit to: 10, within: 15.minutes, only: :update, store: RateLimitStore, scope: "password-reset-submit",
+    with: -> { redirect_to new_password_path, alert: "Too many tries. Try again later." }
+
+  # After the limits, so a bad token still counts against them.
   before_action :set_user_by_token, only: %i[ edit update ]
 
   def new
