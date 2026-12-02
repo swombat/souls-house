@@ -168,24 +168,32 @@ struct HouseNavigationPolicyTests {
         )
         expectEqual(
             HouseNavigationPolicy.isErrorPageURL(
-                candidateURL: "file:///app/public/offline.html?retry=1",
-                errorURL: "file:///app/public/offline.html"
+                candidateURL: "capacitor://localhost/offline.html?retry=1",
+                errorURL: "capacitor://localhost/offline.html"
             ),
             true,
-            "matches local file error page ignoring query"
+            "matches Capacitor local error page ignoring query"
         )
         expectEqual(
             HouseNavigationPolicy.isErrorPageURL(
                 candidateURL: "https://souls.house/offline.html",
-                errorURL: "file:///app/public/offline.html"
+                errorURL: "capacitor://localhost/offline.html"
             ),
             false,
             "does not treat app origin URL as local error page"
         )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "http://localhost/offline.html",
+                errorURL: "capacitor://localhost/offline.html"
+            ),
+            false,
+            "requires matching scheme for local error page"
+        )
         if let retryURL = URL(string: "https://souls.house/accounts/abc/chats/eVwpdj") {
             expectEqual(
                 HouseNavigationPolicy.retryScript(retryURL: retryURL),
-                "window.__SOULS_RETRY_URL__ = \"https://souls.house/accounts/abc/chats/eVwpdj\";",
+                "window.__SOULS_RETRY_URL__ = \"https://souls.house/accounts/abc/chats/eVwpdj\";if (typeof window.__soulsSetRetryUrl === 'function') { window.__soulsSetRetryUrl(\"https://souls.house/accounts/abc/chats/eVwpdj\"); }",
                 "builds JSON-quoted retry target injection script"
             )
         }

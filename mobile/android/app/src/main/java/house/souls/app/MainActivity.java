@@ -226,8 +226,10 @@ public class MainActivity extends BridgeActivity {
                     if (HouseNavigationPolicy.isErrorPageUrl(url, currentBridge.getErrorUrl())) {
                         String retryUrl = resolveOfflineRetryUrl();
                         if (retryUrl != null) {
+                            String quoted = JSONObject.quote(retryUrl);
                             view.evaluateJavascript(
-                                "window.__SOULS_RETRY_URL__ = " + JSONObject.quote(retryUrl) + ";",
+                                "window.__SOULS_RETRY_URL__ = " + quoted + ";"
+                                    + "if (typeof window.__soulsSetRetryUrl === 'function') { window.__soulsSetRetryUrl(" + quoted + "); }",
                                 null
                             );
                         }

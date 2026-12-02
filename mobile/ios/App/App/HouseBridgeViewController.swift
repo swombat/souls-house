@@ -162,8 +162,84 @@ class HouseBridgeViewController: CAPBridgeViewController {
         ), let script = HouseNavigationPolicy.retryScript(retryURL: retryURL) else {
             return
         }
+        #if DEBUG
+        if let smokeControlURL = ProcessInfo.processInfo.environment["SOULS_OFFLINE_RETRY_SMOKE_CONTROL_URL"],
+           !smokeControlURL.isEmpty {
+            runDebugOfflineRetrySmokeStep(
+                webView: webView,
+                currentURL: currentURL,
+                retryURL: retryURL.absoluteString,
+                injectScript: script,
+                controlURLString: smokeControlURL
+            )
+            return
+        }
+        #endif
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
+
+    #if DEBUG
+    private func runDebugOfflineRetrySmokeStep(
+        webView: WKWebView,
+        currentURL: String,
+        retryURL: String,
+        injectScript: String,
+        controlURLString: String
+    ) {
+        let probeScript = """
+        (function() {
+          var btn = document.getElementById('retry-button');
+          var disabledBefore = !!(btn && btn.disabled);
+          \(injectScript)
+          var disabledAfter = !!(btn && btn.disabled);
+          return {
+            disabledBefore: disabledBefore,
+            disabledAfter: disabledAfter,
+            retryUrl: window.__SOULS_RETRY_URL__ || null
+          };
+        })();
+        """
+        webView.evaluateJavaScript(probeScript) { result, _ in
+            guard let dict = result as? [String: Any],
+                  let controlURL = URL(string: controlURLString + "/event") else {
+                return
+            }
+            let appState: String
+            switch UIApplication.shared.applicationState {
+            case .active: appState = "active"
+            case .inactive: appState = "inactive"
+            case .background: appState = "background"
+            @unknown default: appState = "unknown"
+            }
+            let payload: [String: Any] = [
+                "event": "offline_loaded",
+                "url": currentURL,
+                "retryUrl": dict["retryUrl"] as? String ?? "",
+                "expectedRetryUrl": retryURL,
+                "disabledBefore": dict["disabledBefore"] as? Bool ?? false,
+                "disabledAfter": dict["disabledAfter"] as? Bool ?? true,
+                "appState": appState,
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return
+            }
+            var request = URLRequest(url: controlURL)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            URLSession.shared.dataTask(with: request) { data, _, _ in
+                guard let data = data,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      json["action"] as? String == "click" else {
+                    return
+                }
+                DispatchQueue.main.async {
+                    webView.evaluateJavaScript("document.getElementById('retry-button')?.click();", completionHandler: nil)
+                }
+            }.resume()
+        }
+    }
+    #endif
 
     private func installSafeAreaContainer() {
         guard let webView = self.webView, self.view === webView else {

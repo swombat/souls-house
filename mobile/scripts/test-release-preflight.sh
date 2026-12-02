@@ -142,8 +142,12 @@ if grep -Fq "window.location.reload" "$OFFLINE_HTML"; then
   echo "FAIL: mobile/www/offline.html must not call window.location.reload()" >&2
   exit 1
 fi
-if ! grep -Fq "https://souls.house/" "$OFFLINE_HTML"; then
-  echo "FAIL: mobile/www/offline.html must include https://souls.house/ fallback retry target" >&2
+if grep -Fq "https://souls.house" "$OFFLINE_HTML"; then
+  echo "FAIL: mobile/www/offline.html must not hard-code production https://souls.house fallback" >&2
+  exit 1
+fi
+if ! grep -Fq 'id="retry-button" disabled' "$OFFLINE_HTML" || ! grep -Fq "__soulsSetRetryUrl" "$OFFLINE_HTML"; then
+  echo "FAIL: mobile/www/offline.html must keep Try again disabled until native supplies the configured house URL" >&2
   exit 1
 fi
 

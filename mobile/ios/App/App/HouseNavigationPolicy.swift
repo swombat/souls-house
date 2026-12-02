@@ -179,7 +179,7 @@ enum HouseNavigationPolicy {
             return nil
         }
         let quoted = String(encoded.dropFirst().dropLast())
-        return "window.__SOULS_RETRY_URL__ = \(quoted);"
+        return "window.__SOULS_RETRY_URL__ = \(quoted);if (typeof window.__soulsSetRetryUrl === 'function') { window.__soulsSetRetryUrl(\(quoted)); }"
     }
 
     private static func validateRelativePath(rawPath: String, rawQuery: String?) -> String? {
