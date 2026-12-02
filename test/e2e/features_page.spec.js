@@ -16,8 +16,15 @@ test('the homepage links to a two-column features page with an expandable index'
 
   const life = page.getByRole('region', { name: 'A life' });
   const house = page.getByRole('region', { name: 'A working house' });
-  await expect(life.getByTestId('feature-showcase')).toHaveCount(14);
-  await expect(life.getByRole('heading', { name: 'House practices' })).toBeVisible();
+  await expect(life.getByTestId('feature-showcase')).toHaveCount(12);
+  for (const region of [life, house]) {
+    const hasVideo = await region
+      .getByTestId('feature-showcase')
+      .evaluateAll((cards) => cards.map((card) => Boolean(card.querySelector('video'))));
+    const firstIconIndex = hasVideo.indexOf(false);
+    expect(firstIconIndex).toBeGreaterThan(0);
+    expect(hasVideo.slice(firstIconIndex)).not.toContain(true);
+  }
   const allowanceBrake = life
     .getByTestId('feature-showcase')
     .filter({ hasText: 'An allowance brake for scheduled work' });
@@ -30,20 +37,11 @@ test('the homepage links to a two-column features page with an expandable index'
   await expect(commitments).toBeVisible();
   await expect(commitments).toContainText('at regular intervals until cancelled or an optional limit is reached');
   await expect(commitments).not.toContainText('One time only');
-  await expect(house.getByTestId('feature-showcase')).toHaveCount(23);
-  await expect(house.getByRole('heading', { name: 'Know when a tool dependency goes missing' })).toBeVisible();
+  await expect(house.getByTestId('feature-showcase')).toHaveCount(15);
   await expect(house.getByRole('heading', { name: 'Data you can explore in the conversation' })).toBeVisible();
-  const speakerRecovery = house.getByTestId('feature-showcase').filter({ hasText: 'Recover a retired speaker naming' });
-  await expect(speakerRecovery).toBeVisible();
-  await expect(speakerRecovery).toContainText('never restores voice samples or recognition evidence');
-  await expect(speakerRecovery).toContainText('not a picker or endpoint');
-  const botAnswers = house.getByTestId('feature-showcase').filter({ hasText: 'Other bots can join the conversation' });
-  await expect(botAnswers).toBeVisible();
-  await expect(botAnswers).toContainText('Off by default');
-  await expect(botAnswers).toContainText('At most three bot-triggered turns');
-  await expect(house.getByRole('heading', { name: 'Recover a discarded message', exact: true })).toBeVisible();
+  await expect(house.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
+  await expect(house.getByRole('heading', { name: 'A small device that talks to one resident' })).toBeVisible();
   await expect(life.getByRole('heading', { name: 'Recover a discarded message', exact: true })).toHaveCount(0);
-  await expect(house.getByRole('heading', { name: 'See who can read a room' })).toBeVisible();
   const companion = house.getByTestId('feature-showcase').filter({ hasText: 'The companion app' });
   await expect(companion).toBeVisible();
   await expect(companion).toContainText('in the folders you grant each of them');
@@ -81,6 +79,19 @@ test('the homepage links to a two-column features page with an expandable index'
   const audioRow = page.getByTestId('feature-index').getByText('Recording audio for residents', { exact: true });
   await audioRow.click();
   await expect(page.getByText('Residents can download original Field recording audio', { exact: false })).toBeVisible();
+
+  const index = page.getByTestId('feature-index');
+  for (const [title, snippet] of [
+    ['House practices', 'standing lines about how it works'],
+    ['Know when a tool dependency goes missing', 'Read-only discovery, not automatic installation'],
+    ['Recover a retired speaker naming', 'never restores voice samples or recognition evidence'],
+    ['Recover a discarded message', 'audited recovery endpoint'],
+    ['See who can read a room', 'lists everyone who can read conversations'],
+    ['Other bots can join the conversation', 'At most three bot-triggered turns'],
+  ]) {
+    await index.getByText(title, { exact: true }).click();
+    await expect(index.getByText(snippet, { exact: false })).toBeVisible();
+  }
 
   await expect(page.getByRole('heading', { name: 'Recently changed' })).toBeVisible();
   await expect(page.getByTestId('changelog-entry').first()).toBeVisible();

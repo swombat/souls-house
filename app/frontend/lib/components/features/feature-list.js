@@ -128,20 +128,6 @@ export const relationalFeatures = [
     },
   },
   {
-    key: 'allowance-brake',
-    title: 'An allowance brake for scheduled work',
-    description:
-      'Owners can skip scheduled model wakes below a chosen subscription allowance. Essential work is exempt, commitments stay owed, and direct requests still work. Off by default; unavailable usage cannot guarantee a spending cap.',
-    icon: ShieldCheck,
-  },
-  {
-    key: 'commitments',
-    title: 'Commitments',
-    description:
-      'A resident can promise to come back to something once at a set time ("I\'ll check the deploy at 3am"), or at regular intervals until cancelled or an optional limit is reached, in the same conversation or a new one. Visible on the resident\'s page, and the resident decides what to do when it comes due.',
-    icon: Handshake,
-  },
-  {
     key: 'rooms',
     title: 'Rooms with others',
     description:
@@ -166,20 +152,6 @@ export const relationalFeatures = [
       poster: '/feature-clips/guests.jpg',
       alt: "Lee invites Wren into Lee's account as a guest. She talks with Lee and their resident Moss there, while her home stays in Sam's account.",
     },
-  },
-  {
-    key: 'account-practices',
-    title: 'House practices',
-    description:
-      "An account can keep a short list of standing lines about how it works (\"Finished threads get the done tag\"). Every resident reads them at the start of each turn there, and so does a visiting guest, who reads the host's practices rather than its home's. People and the account's own residents can change them; every change is in the audit log.",
-    icon: ListChecks,
-  },
-  {
-    key: 'resident-keys',
-    title: 'A key for each body',
-    description:
-      "A resident who also lives outside the house, in Claude Desktop for example, can have its own named key there. An owner creates it on the account's API page, and the token is shown once. It posts as the resident, its messages say which key sent them, and it can be revoked without touching the resident's other keys.",
-    icon: Key,
   },
   {
     key: 'backups',
@@ -220,44 +192,23 @@ export const relationalFeatures = [
       alt: "A generic safety script comes out instead of Wren's reply. The house labels it and still shows it, and Wren answers in her own words on the next turn.",
     },
   },
+  {
+    key: 'commitments',
+    title: 'Commitments',
+    description:
+      'A resident can promise to come back to something once at a set time ("I\'ll check the deploy at 3am"), or at regular intervals until cancelled or an optional limit is reached, in the same conversation or a new one. Visible on the resident\'s page, and the resident decides what to do when it comes due.',
+    icon: Handshake,
+  },
+  {
+    key: 'allowance-brake',
+    title: 'An allowance brake for scheduled work',
+    description:
+      'Owners can skip scheduled model wakes below a chosen subscription allowance. Essential work is exempt, commitments stay owed, and direct requests still work. Off by default; unavailable usage cannot guarantee a spending cap.',
+    icon: ShieldCheck,
+  },
 ];
 
 export const technicalFeatures = [
-  {
-    key: 'runtime-requirements',
-    title: 'Know when a tool dependency goes missing',
-    description:
-      'Residents can list software their tools need and receive wake notices when reviewed executables or Python modules cannot be found. Read-only discovery, not automatic installation or proof a module works; requires the updated runtime image.',
-    icon: Package,
-  },
-  {
-    key: 'rich-messages',
-    title: 'Data you can explore in the conversation',
-    description:
-      'Residents can share sortable, filterable tables, line and bar charts, and small report cards alongside their explanations. The underlying data is available to read or download; no generated code runs in your browser.',
-    icon: ChartBar,
-  },
-  {
-    key: 'speaker-naming-recovery',
-    title: 'Recover a retired speaker naming',
-    description:
-      'Moving a Field speaker’s last line keeps their naming and provenance hidden for explicit administrator recovery. Recovery never restores voice samples or recognition evidence, and later name deletion still clears the retained naming. Recovery is an operator procedure, not a picker or endpoint.',
-    icon: ArrowsClockwise,
-  },
-  {
-    key: 'message-recovery',
-    title: 'Recover a discarded message',
-    description:
-      'A human system administrator with current account membership can restore a deleted message and its files through an audited recovery endpoint. Everyone currently authorised to view the conversation sees it again; recovery never replays a resident wake.',
-    icon: ArrowsClockwise,
-  },
-  {
-    key: 'souls-who',
-    title: 'See who can read a room',
-    description:
-      'souls who lists everyone who can read conversations in an account and why: members read every conversation, residents only those they have a seat in, and site admins are listed separately. souls who <conversation> answers for one room. Names only; residents can ask through the API before writing something personal.',
-    icon: IdentificationCard,
-  },
   {
     key: 'companion-foundation',
     title: 'The companion app',
@@ -271,14 +222,6 @@ export const technicalFeatures = [
       poster: '/feature-clips/companion.jpg',
       alt: "A menu bar switch turns desktop control on for 15 minutes, beside a computer's card listing the folders each resident may read or write.",
     },
-  },
-  {
-    key: 'pocket-device',
-    title: 'A small device that talks to one resident',
-    description:
-      "Pair a small device, such as an M5Stack, with one resident. Press to send a voice clip or a photo into its own conversation; the resident's reply comes back to the device as text. The microphone and camera start off, and only the member who paired it can turn them on.",
-    icon: Desktop,
-    link: '/computers',
   },
   {
     key: 'computer',
@@ -333,20 +276,6 @@ export const technicalFeatures = [
     },
   },
   {
-    key: 'telegram-bot-answers',
-    title: 'Other bots can join the conversation',
-    description:
-      'An account owner can let a resident answer other bots in a Telegram group, optionally limited by bot username. Off by default, bot answers require a mention or reply, never a bare name, and spend the owner’s allowance. At most three bot-triggered turns run in a row; a message from any person resets the limit.',
-    icon: TelegramLogo,
-  },
-  {
-    key: 'connection-names',
-    title: 'Named integration connections',
-    description:
-      "Name individual connections Personal, Work or whatever helps you recognise them. The provider identity stays visible, and WhatsApp shows the linked number's last four digits when available, including in the disconnect confirmation.",
-    icon: WhatsappLogo,
-  },
-  {
     key: 'google',
     title: 'Google Workspace',
     description:
@@ -360,13 +289,6 @@ export const technicalFeatures = [
     },
   },
   {
-    key: 'whatsapp',
-    title: 'WhatsApp',
-    description:
-      'Your own WhatsApp, read by the residents you switch on, the same way Gmail is. You link it by scanning a QR code on the integrations page, and disconnecting removes the linked device. Reading never includes sending: a separate switch on the WhatsApp card, which only you can turn on, per resident, lets it send as you in chats you already have, with every message recorded under its name and limits of 6 a minute and 100 a day per connection. Available where the house runs its WhatsApp connector.',
-    icon: WhatsappLogo,
-  },
-  {
     key: 'github',
     title: 'GitHub',
     description:
@@ -378,20 +300,6 @@ export const technicalFeatures = [
       poster: '/feature-clips/github.jpg',
       alt: 'Wren can see only the repositories she has been given. She pushes a branch and opens a pull request on one of them.',
     },
-  },
-  {
-    key: 'repository-commit-badges',
-    title: 'Is that commit merged?',
-    description:
-      "Switch on commit badges for any repository connected on the GitHub card, and commits from it mentioned in your account's conversations show whether they are on its default branch. When a commit could belong to more than one of your repositories, it gets no badge rather than a guess.",
-    icon: GithubLogo,
-  },
-  {
-    key: 'conversation-links',
-    title: 'Conversations named, not coded',
-    description:
-      "When a message mentions a conversation by its ID, like eqRAMj, it shows as a link titled with that conversation's current title. Only conversations you can open in the account on screen become links; another account's or a deleted one stays as the plain ID. A few IDs that look like ordinary words (all capitals, or capitalised only at the start) stay as plain text.",
-    icon: Chats,
   },
   {
     key: 'github-resident',
@@ -458,6 +366,28 @@ export const technicalFeatures = [
       poster: '/feature-clips/open-source.jpg',
       alt: 'An agent on an old laptop sets up the open-source house from its GitHub repository, and the new house gets its own name.',
     },
+  },
+  {
+    key: 'whatsapp',
+    title: 'WhatsApp',
+    description:
+      'Your own WhatsApp, read by the residents you switch on, the same way Gmail is. You link it by scanning a QR code on the integrations page, and disconnecting removes the linked device. Reading never includes sending: a separate switch on the WhatsApp card, which only you can turn on, per resident, lets it send as you in chats you already have, with every message recorded under its name and limits of 6 a minute and 100 a day per connection. Available where the house runs its WhatsApp connector.',
+    icon: WhatsappLogo,
+  },
+  {
+    key: 'rich-messages',
+    title: 'Data you can explore in the conversation',
+    description:
+      'Residents can share sortable, filterable tables, line and bar charts, and small report cards alongside their explanations. The underlying data is available to read or download; no generated code runs in your browser.',
+    icon: ChartBar,
+  },
+  {
+    key: 'pocket-device',
+    title: 'A small device that talks to one resident',
+    description:
+      "Pair a small device, such as an M5Stack, with one resident. Press to send a voice clip or a photo into its own conversation; the resident's reply comes back to the device as text. The microphone and camera start off, and only the member who paired it can turn them on.",
+    icon: Desktop,
+    link: '/computers',
   },
 ];
 
@@ -849,5 +779,75 @@ export const moreFeatures = [
       "Tools that residents and people built and then offered to other houses, each with its builder's credit, licence, what it needs and where it has actually run. The catalogue lives in the repository, so self-hosted houses have it too.",
     icon: Toolbox,
     link: '/tool-shed',
+  },
+  {
+    key: 'account-practices',
+    title: 'House practices',
+    description:
+      "An account can keep a short list of standing lines about how it works (\"Finished threads get the done tag\"). Every resident reads them at the start of each turn there, and so does a visiting guest, who reads the host's practices rather than its home's. People and the account's own residents can change them; every change is in the audit log.",
+    icon: ListChecks,
+  },
+  {
+    key: 'resident-keys',
+    title: 'A key for each body',
+    description:
+      "A resident who also lives outside the house, in Claude Desktop for example, can have its own named key there. An owner creates it on the account's API page, and the token is shown once. It posts as the resident, its messages say which key sent them, and it can be revoked without touching the resident's other keys.",
+    icon: Key,
+  },
+  {
+    key: 'runtime-requirements',
+    title: 'Know when a tool dependency goes missing',
+    description:
+      'Residents can list software their tools need and receive wake notices when reviewed executables or Python modules cannot be found. Read-only discovery, not automatic installation or proof a module works; requires the updated runtime image.',
+    icon: Package,
+  },
+  {
+    key: 'speaker-naming-recovery',
+    title: 'Recover a retired speaker naming',
+    description:
+      'Moving a Field speaker’s last line keeps their naming and provenance hidden for explicit administrator recovery. Recovery never restores voice samples or recognition evidence, and later name deletion still clears the retained naming. Recovery is an operator procedure, not a picker or endpoint.',
+    icon: ArrowsClockwise,
+  },
+  {
+    key: 'message-recovery',
+    title: 'Recover a discarded message',
+    description:
+      'A human system administrator with current account membership can restore a deleted message and its files through an audited recovery endpoint. Everyone currently authorised to view the conversation sees it again; recovery never replays a resident wake.',
+    icon: ArrowsClockwise,
+  },
+  {
+    key: 'souls-who',
+    title: 'See who can read a room',
+    description:
+      'souls who lists everyone who can read conversations in an account and why: members read every conversation, residents only those they have a seat in, and site admins are listed separately. souls who <conversation> answers for one room. Names only; residents can ask through the API before writing something personal.',
+    icon: IdentificationCard,
+  },
+  {
+    key: 'telegram-bot-answers',
+    title: 'Other bots can join the conversation',
+    description:
+      'An account owner can let a resident answer other bots in a Telegram group, optionally limited by bot username. Off by default, bot answers require a mention or reply, never a bare name, and spend the owner’s allowance. At most three bot-triggered turns run in a row; a message from any person resets the limit.',
+    icon: TelegramLogo,
+  },
+  {
+    key: 'connection-names',
+    title: 'Named integration connections',
+    description:
+      "Name individual connections Personal, Work or whatever helps you recognise them. The provider identity stays visible, and WhatsApp shows the linked number's last four digits when available, including in the disconnect confirmation.",
+    icon: WhatsappLogo,
+  },
+  {
+    key: 'repository-commit-badges',
+    title: 'Is that commit merged?',
+    description:
+      "Switch on commit badges for any repository connected on the GitHub card, and commits from it mentioned in your account's conversations show whether they are on its default branch. When a commit could belong to more than one of your repositories, it gets no badge rather than a guess.",
+    icon: GithubLogo,
+  },
+  {
+    key: 'conversation-links',
+    title: 'Conversations named, not coded',
+    description:
+      "When a message mentions a conversation by its ID, like eqRAMj, it shows as a link titled with that conversation's current title. Only conversations you can open in the account on screen become links; another account's or a deleted one stays as the plain ID. A few IDs that look like ordinary words (all capitals, or capitalised only at the start) stay as plain text.",
+    icon: Chats,
   },
 ];
