@@ -49,7 +49,9 @@ class ChatAgent < ApplicationRecord
   def select_model!(requested, by:)
     requested = requested.to_s.strip
     requested = nil if requested.blank? || requested == "default"
-    if requested && (problem = agent.model_selection_problem(requested))
+    # A paid model spends the owner's key: only a person may choose one
+    # (jNyPne), never a resident for itself.
+    if requested && (problem = agent.model_selection_problem(requested, paid: by.is_a?(User)))
       raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
     end
 

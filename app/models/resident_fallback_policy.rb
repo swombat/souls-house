@@ -13,12 +13,16 @@ class ResidentFallbackPolicy < ApplicationRecord
 
   belongs_to :agent
   belongs_to :enabled_by_user, class_name: "User", optional: true
+  # The owner's separate consent to paid models a conversation selects
+  # (jNyPne). The cap and payer are shared with the fallback; the switch isn't.
+  belongs_to :paid_selection_enabled_by_user, class_name: "User", optional: true
 
   validates :cap_period, inclusion: { in: CAP_PERIODS }
   validates :payer, inclusion: { in: PAYERS }
   validates :cap_usd, numericality: { greater_than: 0, less_than_or_equal_to: MAX_CAP_USD }, allow_nil: true
   validate { errors.add(:cap_usd, "must be finite") if cap_usd && !cap_usd.finite? }
   validate :enabled_policy_is_complete
+  validate :paid_selection_is_complete
 
   def model_config = ResidentFallback::Models.find(model_id)
 
@@ -66,6 +70,13 @@ class ResidentFallbackPolicy < ApplicationRecord
     errors.add(:model_id, "is not a model the fallback can use") if model_id.present? && model_config.nil?
     errors.add(:cap_usd, "must be set to turn fallback on") if cap_usd.blank?
     errors.add(:enabled_by_user, "must be recorded to turn fallback on") if enabled_by_user_id.blank?
+  end
+
+  def paid_selection_is_complete
+    return unless paid_selection_enabled?
+
+    errors.add(:cap_usd, "must be set to turn paid models on") if cap_usd.blank?
+    errors.add(:paid_selection_enabled_by_user, "must be recorded to turn paid models on") if paid_selection_enabled_by_user_id.blank?
   end
 
 end

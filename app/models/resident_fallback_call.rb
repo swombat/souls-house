@@ -8,8 +8,12 @@ class ResidentFallbackCall < ApplicationRecord
 
   belongs_to :agent
   belongs_to :resident_fallback_turn, optional: true
+  # The run that made the call; set for a selected paid model's calls
+  # (jNyPne), so a run's paid calls can be listed and checked.
+  belongs_to :agent_runtime_interaction, optional: true
 
   validates :status, inclusion: { in: STATUSES }
+  validates :purpose, inclusion: { in: ResidentFallback::Decision::PURPOSES }
   validates :upstream_model, :admitted_at, :max_price, presence: true
   validates :reservation_usd, numericality: { greater_than_or_equal_to: 0 }
   validates :charge_usd, presence: true, if: -> { status == "settled" }

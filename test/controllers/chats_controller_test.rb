@@ -290,7 +290,7 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
       agent_json.keys.sort
     )
     assert_equal(
-      [ "choices", "default_label", "default_model_id", "label", "model_id", "problem", "reasoning_effort", "seat_model_id", "selected_by_conversation" ],
+      [ "choices", "default_label", "default_model_id", "label", "model_id", "paid", "problem", "reasoning_effort", "seat_model_id", "selected_by_conversation" ],
       agent_json.fetch("model_selection").keys.sort
     )
     assert_equal agent.to_param, agent_json.fetch("id")

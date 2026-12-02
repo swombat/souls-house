@@ -3,6 +3,7 @@
   import AgentRuntimeStatus from '$lib/components/agents/AgentRuntimeStatus.svelte';
   import AgentSubscriptionSettings from '$lib/components/agents/AgentSubscriptionSettings.svelte';
   import AgentPaidFallbackCard from '$lib/components/agents/AgentPaidFallbackCard.svelte';
+  import AgentPaidConversationModels from '$lib/components/agents/AgentPaidConversationModels.svelte';
   import AgentHookExpectationsCard from '$lib/components/agents/AgentHookExpectationsCard.svelte';
   import AgentVisitsCard from '$lib/components/agents/AgentVisitsCard.svelte';
   import { useForm, router } from '@inertiajs/svelte';
@@ -303,6 +304,7 @@
             {/snippet}
           </AgentSettingsPanel>
           {#if paidFallbackUrl}
+            <AgentPaidConversationModels url={paidFallbackUrl} agentName={agent.name} />
             <AgentPaidFallbackCard url={paidFallbackUrl} agentName={agent.name} />
           {/if}
           {#if hookExpectationsUrl}

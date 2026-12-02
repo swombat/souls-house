@@ -23,16 +23,22 @@ module Agents
       selected = seat&.model_id.presence
       @selected_by_conversation = selected.present? && selected != agent.model_id
       @model_id = selected || agent.model_id
-      @problem = agent.model_selection_problem(@model_id) if @selected_by_conversation
+      @problem = agent.model_selection_problem(@model_id, paid: true) if @selected_by_conversation
       resolve! unless @problem
     end
 
     def ok? = problem.nil?
 
+    # A paid model selected for this seat (jNyPne): it runs through the
+    # house gateway on the account's own OpenRouter key, on its own lane.
+    def paid? = ResidentFallback::Selection.paid_model?(model_id)
+
     # The selection's problem is that the conversation pinned a model the
     # resident's list no longer carries (#1118). Read from the list itself,
     # not from the problem's wording.
     def off_list?
+      return selected_by_conversation && !agent.paid_model_ids.include?(ResidentFallback::Selection.base_id(model_id)) if paid?
+
       selected_by_conversation && !agent.switchable_model_ids.include?(model_id.to_s)
     end
 
@@ -77,13 +83,16 @@ module Agents
         seat_model_id: seat&.model_id,
         reasoning_effort: reasoning_effort,
         problem: problem && "#{label} #{problem}",
-        choices: agent.model_choices
+        paid: paid?,
+        choices: agent.model_choices(paid: true)
       }
     end
 
     private
 
     def resolve!
+      return resolve_paid! if paid?
+
       selection = Agents::Sandbox.chaos_selection_for(agent, model_id: model_id)
       @provider = selection.fetch(:provider)
       @model = selection.fetch(:model)
@@ -95,6 +104,13 @@ module Agents
       raise unless selected_by_conversation
 
       @problem = "cannot be reached with this account's connections (#{e.message})"
+    end
+
+    def resolve_paid!
+      @provider = "house"
+      @model = model_id
+      config = Chat.reasoning_effort_config(ResidentFallback::Selection.base_id(model_id))
+      @reasoning_effort = config ? config[:default].to_s : "default"
     end
 
     # The resident's configured effort belongs to its default model. A model

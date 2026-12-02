@@ -108,13 +108,14 @@ class ExternalAgentResponseRequest
   def perform
     return notify_unreachable if agent.offline? || agent_unhealthy?
     return notify_model_unavailable unless selection.ok?
+    return refuse_paid_turn if paid_selection? && !paid_turn_allowed?
 
     endpoint_url = Agents::Endpoint.url_for(agent)
     @safeguard_roll = SafeguardRoll.snapshot_for(agent: agent, chat: chat)
     request = request_text
     # A safeguard roll starts a fresh session: send the full request, not a delta.
     delta = @safeguard_roll ? nil : request_delta_text
-    auth_mode = fallback? ? "api_key" : agent.provider_auth_mode(provider)
+    auth_mode = paid_lane? ? "api_key" : agent.provider_auth_mode(provider)
 
     attributes = {
       agent: agent,
@@ -158,7 +159,7 @@ class ExternalAgentResponseRequest
       # The subscription refused before anything ran and the owner's paid
       # fallback takes the turn (#690): the same run goes again on the
       # fallback lane, and its result is the fallback's.
-      if !fallback? && (hop = ResidentFallback::Hop.open!(interaction: @interaction, result: response))
+      if !paid_lane? && (hop = ResidentFallback::Hop.open!(interaction: @interaction, result: response))
         return self.class.new(agent: agent, chat: chat, requested_by: requested_by, initiation_reason: initiation_reason,
           interaction: @interaction, wake_source_kinds: @wake_source_kinds, requested_at: @requested_at, fallback_turn: hop).send(:perform)
       end
@@ -197,7 +198,8 @@ class ExternalAgentResponseRequest
     payload = payload.merge(runtime_session_generation: generation) if generation.positive?
     # The runtime gives a paid-fallback turn no paid key of any kind, so
     # nothing in it can spend outside the gateway's cap (#690).
-    payload = payload.merge(paid_fallback: true) if fallback?
+    # A selected paid model's turn (jNyPne) gets the same treatment.
+    payload = payload.merge(paid_fallback: true) if paid_lane?
     # The runtime's silence clock speeds up for a spoken turn (every ~20 s
     # rather than at two minutes); it can't see the transcript, so say so.
     payload = payload.merge(voice_mode: true) if voice_mode_wake?
@@ -227,6 +229,7 @@ class ExternalAgentResponseRequest
 
   # The resident is told which model it is on and who pays (#690).
   def fallback_notice_text
+    return paid_selection_notice_text if paid_selection?
     return unless fallback?
 
     "Paid fallback: your subscription's allowance ran out before this turn started, so this turn runs on " \
@@ -235,20 +238,68 @@ class ExternalAgentResponseRequest
       "is not in this session, only what was said in the room."
   end
 
+  def paid_selection_notice_text
+    "Paid model: this conversation selected #{selection.label} for you. It runs through the house on this account's " \
+      "own OpenRouter key at API rates (#{ResidentFallback::Models.rate_label(ResidentFallback::Selection.base_id(selection.model_id))}), " \
+      "not your subscription, under a cap your owner set; each call is checked against what is left. It is a separate " \
+      "Chaos session from your usual one: what you did there with tools is not in this session, only what was said in the room."
+  end
+
   def fallback? = @fallback_turn.present?
 
+  # This seat selected a paid model (jNyPne): its own lane, the house
+  # gateway, the account's own OpenRouter key, a person's turns only.
+  def paid_selection? = !fallback? && selection.ok? && selection.paid?
+
+  def paid_lane? = fallback? || paid_selection?
+
+  # Only a person's turn in the conversation runs on a paid model: never a
+  # rhythm, a resident's handoff, a commitment or a wake of unknown origin.
+  # The same predicate the gateway asks on every call, read from the run's
+  # persisted provenance only, never from a caller's hint (Mira, #1247).
+  def paid_turn_allowed? = ResidentFallback::Selection.human_initiated?(@interaction)
+
+  def refuse_paid_turn
+    text = "#{agent.name} did not respond: #{selection.label} is selected in this conversation, and a paid model " \
+      "answers only a person's turn, not a rhythm, another resident or a scheduled wake. Choose another model from " \
+      "#{agent.name}'s button for those."
+    AgentRuntimeInteraction.transaction do
+      # The room's own validator decides whether this line would repeat the
+      # last one, whatever that line's role. If it would, the refusal is
+      # already explained just above: no new line, and the run is still
+      # recorded as refused. Any other failure to post is raised.
+      notice = chat.messages.create(role: "system", content: text)
+      unless notice.persisted?
+        raise ActiveRecord::RecordInvalid, notice unless notice.errors.details[:base].map { |e| e[:error] } == [ :duplicate_message ] &&
+          notice.errors.attribute_names == [ :base ]
+
+        notice = nil
+      end
+      @interaction&.update!(failure_notice_message: notice,
+        response_body: { "error_kind" => "paid_selection_unavailable", "selected_model_id" => selection.model_id.to_s })
+      @interaction&.finish_execution!("failed")
+    end
+    { status: 409, error: "paid model refused", body: { "status" => "paid_selection_unavailable" } }
+  end
+
   def session_id
-    @session_id ||= ResidentFallback::Lane.session_id(agent, chat, fallback: fallback?)
+    @session_id ||= if paid_selection?
+      ResidentFallback::Selection.session_id(agent, chat, selection.model_id)
+    else
+      ResidentFallback::Lane.session_id(agent, chat, fallback: fallback?)
+    end
   end
 
   # This lane's runs. Runs from before lanes existed, whatever their
   # session_id, are the subscription lane's.
   def lane_runs
     fallback_like = "%#{ResidentFallback::Lane::SUFFIX}"
-    if fallback?
+    paid_like = "%#{ResidentFallback::Selection::LANE_INFIX}%"
+    if paid_lane?
       AgentRuntimeInteraction.where(session_id: session_id)
     else
-      AgentRuntimeInteraction.where("agent_runtime_interactions.session_id IS NULL OR agent_runtime_interactions.session_id NOT LIKE ?", fallback_like)
+      AgentRuntimeInteraction.where("agent_runtime_interactions.session_id IS NULL OR " \
+        "(agent_runtime_interactions.session_id NOT LIKE ? AND agent_runtime_interactions.session_id NOT LIKE ?)", fallback_like, paid_like)
     end
   end
 
@@ -830,7 +881,7 @@ class ExternalAgentResponseRequest
   # window's limits the fallback resumes on the bounded full request instead
   # (the shim resumes with `request` when there is no delta).
   def fallback_delta_over_budget?
-    return false unless fallback?
+    return false unless paid_lane?
 
     messages = delta_messages
     return true if messages.length > TRANSCRIPT_MESSAGE_LIMIT
