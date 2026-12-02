@@ -45,6 +45,7 @@ gem "tzinfo-data", platforms: %i[ windows jruby ]
 gem "solid_cache"
 gem "solid_queue", "~> 1.7.2"
 gem "solid_cable", "~> 3.0", ">= 3.0.12" # Fix the broadcast/disconnect deadlock (rails/solid_cable#72).
+gem "websocket-driver", ">= 0.9.2", require: false # GHSA-pf93-24xc-xgxc: disable legacy draft-75/76 framing and cap buffered data.
 
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
