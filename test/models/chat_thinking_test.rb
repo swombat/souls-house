@@ -57,6 +57,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "deepseek/deepseek-v4.1-flash-1017" => [ "DeepSeek", %w[none high] ],
       "minimax/minimax-m3.1-flash" => [ "MiniMax", %w[none high] ],
       "inception/mercury-3" => [ "Inception", %w[none high] ],
+      "amazon/ergo-1.0" => [ "Amazon", %w[none high] ],
       "moonshotai/kimi-k3.1-pro" => [ "Moonshot / Kimi", %w[none high] ],
       "google/gemini-4-argon" => [ "Google", %w[low medium high] ],
       "google/gemini-4-carbon" => [ "Google", %w[low medium high] ]

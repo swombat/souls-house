@@ -484,6 +484,17 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.2", cost.dig(:components_usd, :cache_read_input)
   end
 
+  test "Amazon Ergo 1.0 is priced from the Amazon Bedrock endpoint" do
+    cost = build_interaction(
+      provider: "openrouter", model: "amazon/ergo-1.0",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "4.03", cost[:amount_usd]
+    assert_equal "0.03", cost.dig(:components_usd, :cache_read_input)
+  end
+
   test "Mercury 3 is priced at Inception's launch rate" do
     cost = build_interaction(
       provider: "openrouter", model: "inception/mercury-3",
