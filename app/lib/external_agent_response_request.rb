@@ -255,31 +255,26 @@ class ExternalAgentResponseRequest
 
   # Only a person's turn in the conversation runs on a paid model: never a
   # rhythm, a resident's handoff, a commitment or a wake of unknown origin.
-  # Asked of the run before anything is dispatched; the gateway asks again
-  # on every call.
-  def paid_turn_allowed?
-    return false unless @interaction
-
-    kinds = Array(@interaction.wake_source_kinds.presence || @wake_source_kinds).map(&:to_s)
-    return false if kinds.empty? || !(kinds - ResidentFallback::Selection::HUMAN_WAKE_SOURCES).empty?
-    return false if @interaction.message_dispatch&.rhythm?
-    return false if Commitment.exists?(wake_interaction_id: @interaction.id)
-
-    true
-  end
+  # The same predicate the gateway asks on every call, read from the run's
+  # persisted provenance only, never from a caller's hint (Mira, #1247).
+  def paid_turn_allowed? = ResidentFallback::Selection.human_initiated?(@interaction)
 
   def refuse_paid_turn
     text = "#{agent.name} did not respond: #{selection.label} is selected in this conversation, and a paid model " \
       "answers only a person's turn, not a rhythm, another resident or a scheduled wake. Choose another model from " \
       "#{agent.name}'s button for those."
     AgentRuntimeInteraction.transaction do
-      # A second refusal in a row is already explained by the line just
-      # above it (a room can't hold the same line twice running, and a line
-      # explains one run): no new line, and the run's own failure line, if
-      # any, follows from its category.
-      last = chat.messages.kept.reorder(created_at: :desc).first
-      repeated = last&.role == "system" && last.content == text
-      notice = chat.messages.create!(role: "system", content: text) unless repeated
+      # The room's own validator decides whether this line would repeat the
+      # last one, whatever that line's role. If it would, the refusal is
+      # already explained just above: no new line, and the run is still
+      # recorded as refused. Any other failure to post is raised.
+      notice = chat.messages.create(role: "system", content: text)
+      unless notice.persisted?
+        raise ActiveRecord::RecordInvalid, notice unless notice.errors.details[:base].map { |e| e[:error] } == [ :duplicate_message ] &&
+          notice.errors.attribute_names == [ :base ]
+
+        notice = nil
+      end
       @interaction&.update!(failure_notice_message: notice,
         response_body: { "error_kind" => "paid_selection_unavailable", "selected_model_id" => selection.model_id.to_s })
       @interaction&.finish_execution!("failed")

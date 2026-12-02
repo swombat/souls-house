@@ -20,11 +20,28 @@
   let saved = $state(false);
   let enabled = $state(false);
   let selected = $state([]);
+  // What was loaded, so a save sends only what the owner changed, with the
+  // version it saw; the server refuses it if paid use changed elsewhere.
+  let loadedEnabled = false;
+  let loadedSelected = [];
 
   function adopt(json) {
     policy = json;
     enabled = json.paid_selection_enabled;
     selected = (json.paid_model_choices || []).filter((choice) => choice.selected).map((choice) => choice.model_id);
+    loadedEnabled = enabled;
+    loadedSelected = [...selected];
+  }
+
+  function sameIds(a, b) {
+    return a.length === b.length && [...a].sort().every((id, i) => id === [...b].sort()[i]);
+  }
+
+  function changes() {
+    const change = {};
+    if (enabled !== loadedEnabled) change.paid_selection_enabled = enabled;
+    if (!sameIds(selected, loadedSelected)) change.paid_model_ids = selected;
+    return change;
   }
 
   async function load() {
@@ -39,6 +56,11 @@
   }
 
   async function save() {
+    const change = changes();
+    if (Object.keys(change).length === 0) {
+      saved = true;
+      return;
+    }
     saving = true;
     saved = false;
     saveError = '';
@@ -46,11 +68,12 @@
       const response = await fetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrfToken() },
-        body: JSON.stringify({ fallback_policy: { paid_selection_enabled: enabled, paid_model_ids: selected } }),
+        body: JSON.stringify({ fallback_policy: { ...change, paid_selection_version: policy.paid_selection_version } }),
       });
       const json = await response.json();
       if (!response.ok) {
         saveError = json.error || `Couldn't save (HTTP ${response.status}).`;
+        if (response.status === 409) await load();
         return;
       }
       adopt(json);
