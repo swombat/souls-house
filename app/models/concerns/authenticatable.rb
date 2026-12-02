@@ -41,6 +41,33 @@ module Authenticatable
     update_columns(password_reset_token: nil, password_reset_sent_at: nil)
   end
 
+  # A new password ends what the old one let in. A reset (keep: nil) ends
+  # every web session and every app session; a change from a signed-in
+  # browser keeps only that browser's Session. Unredeemed authorization codes
+  # go first, so an app sign-in already halfway through can't mint an
+  # AppSession after the sweep. Every access token belongs to an AppSession,
+  # so revoking those revokes the tokens. Companion devices and phone
+  # enrolments are paired, not signed in, and are left alone.
+  def end_sessions_after_password_change!(keep: nil)
+    now = Time.current
+    Doorkeeper::AccessGrant.where(resource_owner_id: id, revoked_at: nil).update_all(revoked_at: now)
+    sessions.where.not(id: keep&.id).delete_all
+    AppSession.live.where(user: self).find_each { |app_session| app_session.revoke!(:user_revoked) }
+    ActiveRecord.after_all_transactions_commit { disconnect_browser_cable(reconnect: keep.present?) }
+  end
+
+  # The cable checks the Session row only when it connects, so a deleted row
+  # leaves an open tab streaming until it is told to go. Browser connections
+  # are identified by the user alone; with reconnect the kept browser comes
+  # back on its cookie and the others are refused.
+  def disconnect_browser_cable(reconnect:)
+    ActionCable.server.remote_connections.where(current_user: self, current_app_session: nil,
+      current_companion_device: nil).disconnect(reconnect: reconnect)
+  rescue StandardError => error
+    Rails.logger.warn("browser cable disconnect failed for user #{id}: #{error.class}")
+  end
+  private :disconnect_browser_cable
+
   def can_login?
     confirmed? && password_digest?
   end

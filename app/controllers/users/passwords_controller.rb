@@ -31,7 +31,11 @@ class Users::PasswordsController < ApplicationController
   end
 
   def update_password_successfully
-    return false unless Current.user.update(password: params[:password], password_confirmation: params[:password_confirmation])
+    changed = User.transaction do
+      Current.user.update(password: params[:password], password_confirmation: params[:password_confirmation])
+        .tap { |ok| Current.user.end_sessions_after_password_change!(keep: Current.session) if ok }
+    end
+    return false unless changed
 
     audit(:change_password, Current.user)
     flash[:success] = "Password updated successfully"

@@ -53,7 +53,10 @@ class PasswordsController < ApplicationController
   end
 
   def reset_password
-    return false unless @user.update(password_params)
+    reset = User.transaction do
+      @user.update(password_params).tap { |ok| @user.end_sessions_after_password_change! if ok }
+    end
+    return false unless reset
 
     audit_as(@user, :password_reset_completed, @user)
     @user.clear_password_reset_token!
