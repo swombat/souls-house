@@ -142,24 +142,21 @@
         throw new Error(Array.isArray(errorPayload) ? errorPayload.join(', ') : errorPayload);
       }
 
-      // A duplicate acknowledgement does not consume the draft on the server.
-      if (!data.draft) throw new Error('Message was not consumed; your draft has been kept');
+      if (!data.draft) {
+        const reason =
+          data.duplicate
+            ? 'That matches the last message in this conversation; your draft has been kept'
+            : 'Message was not consumed; your draft has been kept';
+        throw new Error(reason);
+      }
       draft.sent(sent, data.draft);
       if (draft.disposed) return;
-      logging.debug('Message sent successfully');
       submitting = false;
       selectedFiles = [];
       setPendingAudio(null);
-      // Reset textarea height
       autoResize();
-
-      // Notify parent of successful send
-      onsent?.(data);
-
-      // For group chats, show the agent prompt briefly
-      if (manualResponses) {
-        onagentprompt?.();
-      }
+      if (!data.duplicate || data.id) onsent?.(data);
+      if (manualResponses && !data.duplicate) onagentprompt?.();
     } catch (error) {
       logging.error('Message send failed:', error);
       draft.failed();

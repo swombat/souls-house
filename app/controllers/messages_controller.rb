@@ -57,7 +57,8 @@ class MessagesController < ApplicationController
       voice_mode: ActiveModel::Type::Boolean.new.cast(params[:voice_mode]) || false,
       client_message_id: client_message_id,
       draft: draft,
-      draft_revision: params[:draft_revision]
+      draft_revision: params[:draft_revision],
+      consume_own_duplicate: true
     ).call(on_persisted: ->(message) { audit("create_message", message, **message_params.to_h) })
     @message = result.message
 
@@ -86,7 +87,11 @@ class MessagesController < ApplicationController
       # Duplicate message - just refresh the page silently
       respond_to do |format|
         format.html { redirect_to account_chat_path(@chat.account, @chat) }
-        format.json { render json: { duplicate: true }, status: :ok }
+        format.json do
+          payload = result.message.persisted? ? result.message.as_json.merge(duplicate: true) : { duplicate: true }
+          payload[:draft] = draft.as_json if draft && result.draft_consumed?
+          render json: payload, status: :ok
+        end
       end
     else
       respond_to do |format|

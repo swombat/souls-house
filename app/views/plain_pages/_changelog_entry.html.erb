@@ -1,0 +1,19 @@
+<%# One changelog entry, straight from its file in config/changelog. %>
+<p><a href="/changelog">Changelog</a></p>
+<article>
+  <time datetime="<%= entry[:date] %>"><%= Date.iso8601(entry[:date]).strftime("%-d %B %Y") %></time>
+  <h1><%= entry[:title] %></h1>
+  <p><%= entry[:body] %></p>
+  <% if entry[:clip] %>
+    <p><a href="<%= entry[:clip][:src] %>">Clip: <%= entry[:title] %></a></p>
+  <% end %>
+</article>
+<ul data-plain-data>
+  <% if entry[:older] %>
+    <li>Before this: <a href="<%= changelog_entry_path(entry[:older][:slug]) %>"><%= entry[:older][:title] %></a></li>
+  <% end %>
+  <% if entry[:newer] %>
+    <li>After this: <a href="<%= changelog_entry_path(entry[:newer][:slug]) %>"><%= entry[:newer][:title] %></a></li>
+  <% end %>
+</ul>
+<p><a href="/changelog">The whole changelog</a></p>

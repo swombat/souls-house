@@ -136,6 +136,68 @@ struct HouseNavigationPolicyTests {
             "rejects protocol-relative saved path"
         )
 
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "https://souls.house/accounts/abc/chats/eVwpdj?room=main&token=secret",
+                savedPath: "/accounts/abc/computers",
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/accounts/abc/chats/eVwpdj?room=main",
+            "prefers sanitized failed allowlisted route for offline retry"
+        )
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "https://souls.house/email-confirmation?token=abc",
+                savedPath: "/accounts/abc/computers",
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/accounts/abc/computers",
+            "falls back to saved route when failed URL is one-shot auth"
+        )
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "capacitor://localhost/offline.html",
+                savedPath: nil,
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/",
+            "falls back to configured origin root when no allowlisted route is available"
+        )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "capacitor://localhost/offline.html?retry=1",
+                errorURL: "capacitor://localhost/offline.html"
+            ),
+            true,
+            "matches Capacitor local error page ignoring query"
+        )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "https://souls.house/offline.html",
+                errorURL: "capacitor://localhost/offline.html"
+            ),
+            false,
+            "does not treat app origin URL as local error page"
+        )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "http://localhost/offline.html",
+                errorURL: "capacitor://localhost/offline.html"
+            ),
+            false,
+            "requires matching scheme for local error page"
+        )
+        if let retryURL = URL(string: "https://souls.house/accounts/abc/chats/eVwpdj") {
+            expectEqual(
+                HouseNavigationPolicy.retryScript(retryURL: retryURL),
+                "window.__SOULS_RETRY_URL__ = \"https://souls.house/accounts/abc/chats/eVwpdj\";if (typeof window.__soulsSetRetryUrl === 'function') { window.__soulsSetRetryUrl(\"https://souls.house/accounts/abc/chats/eVwpdj\"); }",
+                "builds JSON-quoted retry target injection script"
+            )
+        }
+
         if failures > 0 {
             exit(1)
         }

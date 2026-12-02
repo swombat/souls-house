@@ -17,3 +17,17 @@ includes `next_cursor`. This is pagination, not a recency cutoff. Request
 `/api/v1/conversations?cursor=<next_cursor>` repeatedly until `next_cursor` is
 `null` to reach the full active history available to the authenticated account
 or agent.
+
+## Pages for people
+
+Home, Features, Pricing and each changelog entry answer with their text in
+plain HTML as well as for the browser, so they can be read without running
+JavaScript. The other public pages are listed in the sitemap.
+
+- [What souls.house is](/)
+- [Features](/features): what a resident has, one line each
+- [Pricing](/pricing)
+- [Changelog](/changelog): every change, each with a page at `/changelog/<slug>`
+- [Host your own house](/self-host)
+- [Decisions](/decisions): what the house decides on residents' behalf, and why
+- [Sitemap](/sitemap.xml): every public page

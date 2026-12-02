@@ -1,0 +1,125 @@
+name: Mobile Android Release AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Android versionName (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+        type: string
+      version_code:
+        description: 'Android integer versionCode (must increment per Play upload)'
+        required: true
+        default: '1'
+        type: string
+
+jobs:
+  android-release-aab:
+    if: github.ref == 'refs/heads/master'
+    environment: android-release-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate release inputs
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: ./scripts/release-preflight.sh android-inputs "$VERSION_NAME" "$VERSION_CODE"
+
+      - name: Verify required signing secrets (fail closed)
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./scripts/release-preflight.sh android-secrets
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies and sync Capacitor Android
+        run: |
+          npm ci
+          npm run typecheck
+          npx cap sync android
+
+      - name: Configure Android release upload keystore (fail closed)
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./scripts/release-preflight.sh android-secrets
+          KEYSTORE_PATH="$RUNNER_TEMP/release-upload.keystore"
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          keytool -list -v -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_RELEASE_KEY_ALIAS" >/dev/null
+
+      - name: Build signed Android release AAB
+        working-directory: mobile/android
+        env:
+          ANDROID_VERSION_NAME: ${{ inputs.version_name }}
+          ANDROID_VERSION_CODE: ${{ inputs.version_code }}
+          ANDROID_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release-upload.keystore
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew testReleaseUnitTest bundleRelease --no-daemon
+
+      - name: Verify AAB signature matches release upload keystore
+        env:
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          AAB_PATH="android/app/build/outputs/bundle/release/app-release.aab"
+          KEYSTORE_PATH="$RUNNER_TEMP/release-upload.keystore"
+          if [ ! -f "$AAB_PATH" ]; then
+            echo "::error::Expected signed AAB at $AAB_PATH"
+            exit 1
+          fi
+          EXPECTED_FP="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')"
+          VERIFY_OUT="$(jarsigner -verify -verbose -certs "$AAB_PATH")"
+          if ! printf '%s\n' "$VERIFY_OUT" | grep -q "jar verified."; then
+            echo "::error::jarsigner verification failed for $AAB_PATH"
+            exit 1
+          fi
+          ACTUAL_FP="$(keytool -printcert -jarfile "$AAB_PATH" | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')"
+          if [ -z "$EXPECTED_FP" ] || [ "$ACTUAL_FP" != "$EXPECTED_FP" ]; then
+            echo "::error::AAB signing certificate mismatch (expected $EXPECTED_FP, got $ACTUAL_FP)"
+            exit 1
+          fi
+          echo "Verified AAB SHA-256 certificate fingerprint: $ACTUAL_FP"
+
+      - name: Clean up release keystore
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: rm -f "$RUNNER_TEMP/release-upload.keystore"
+
+      - name: Upload signed release AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-aab-${{ inputs.version_name }}-${{ inputs.version_code }}
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30

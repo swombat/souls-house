@@ -155,4 +155,136 @@ class Chats::DraftsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, ConversationDraft.last.revision
   end
 
+  test "retrying own last message consumes the draft and returns the existing message" do
+    existing = @chat.messages.create!(user: @user, role: "user", content: "Already landed")
+    patch @path, params: { content: "Already landed", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Already landed" }, draft_revision: 1 }, as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_equal existing.to_param, body["id"]
+    assert_equal({ "content" => "", "revision" => 2 }, body["draft"])
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "", draft.content
+    assert_equal 2, draft.revision
+  end
+
+  test "duplicate of another author's last message keeps the draft unconsumed" do
+    other_user = users(:existing_user)
+    @chat.messages.create!(user: other_user, role: "user", content: "Same text")
+    patch @path, params: { content: "Same text", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Same text" }, draft_revision: 1 }, as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_nil body["draft"]
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "Same text", draft.content
+    assert_equal 1, draft.revision
+  end
+
+  test "retrying own last message with a stale draft revision still conflicts" do
+    @chat.messages.create!(user: @user, role: "user", content: "Already landed")
+    patch @path, params: { content: "Already landed", revision: 0 }, as: :json
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Already landed" }, draft_revision: 0 }, as: :json
+    end
+
+    assert_response :conflict
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "Already landed", draft.content
+    assert_equal 1, draft.revision
+  end
+
+  test "retrying the same voice recording consumes the draft and returns the existing message" do
+    recording = ActiveStorage::Blob.create_and_upload!(
+      io: StringIO.new("recording-one"), filename: "recording.webm", content_type: "audio/webm"
+    )
+    existing = @chat.messages.create!(user: @user, role: "user", content: "Voice note transcript", audio_source: true)
+    existing.audio_recording.attach(recording)
+    patch @path, params: { content: "Voice note transcript", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Voice note transcript" }, draft_revision: 1, audio_signed_id: recording.signed_id },
+        as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_equal existing.to_param, body["id"]
+    assert_equal({ "content" => "", "revision" => 2 }, body["draft"])
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "", draft.content
+    assert_equal 2, draft.revision
+  end
+
+  test "a different voice recording with the same transcript keeps the draft unconsumed" do
+    first_recording = ActiveStorage::Blob.create_and_upload!(
+      io: StringIO.new("recording-one"), filename: "first.webm", content_type: "audio/webm"
+    )
+    second_recording = ActiveStorage::Blob.create_and_upload!(
+      io: StringIO.new("recording-two"), filename: "second.webm", content_type: "audio/webm"
+    )
+    existing = @chat.messages.create!(user: @user, role: "user", content: "Same transcript", audio_source: true)
+    existing.audio_recording.attach(first_recording)
+    patch @path, params: { content: "Same transcript", revision: 0 }, as: :json
+    assert_response :ok
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Same transcript" }, draft_revision: 1, audio_signed_id: second_recording.signed_id },
+        as: :json
+    end
+
+    assert_response :ok
+    body = response.parsed_body
+    assert_equal true, body["duplicate"]
+    assert_nil body["draft"]
+    draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+    assert_equal "Same transcript", draft.content
+    assert_equal 1, draft.revision
+  end
+
+  test "a voice recording matching a prior text-only message or invalid audio_signed_id keeps the draft unconsumed" do
+    recording = ActiveStorage::Blob.create_and_upload!(
+      io: StringIO.new("recording-new"), filename: "new.webm", content_type: "audio/webm"
+    )
+    @chat.messages.create!(user: @user, role: "user", content: "Text first")
+    patch @path, params: { content: "Text first", revision: 0 }, as: :json
+    assert_response :ok
+
+    [ recording.signed_id, "invalid-signed-id" ].each do |signed_id|
+      assert_no_difference "Message.count" do
+        post account_chat_messages_path(@account, @chat),
+          params: { message: { content: "Text first" }, draft_revision: 1, audio_signed_id: signed_id },
+          as: :json
+      end
+
+      assert_response :ok
+      body = response.parsed_body
+      assert_equal true, body["duplicate"]
+      assert_nil body["draft"]
+      draft = ConversationDraft.find_by!(chat: @chat, user: @user)
+      assert_equal "Text first", draft.content
+      assert_equal 1, draft.revision
+    end
+  end
+
 end

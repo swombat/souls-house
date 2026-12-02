@@ -6,13 +6,17 @@ class PagesController < ApplicationController
 
   def home
     @share_video = true
-    render inertia: "home", props: { changelog: Changelog.clipped(HOME_CHANGELOG_SIZE),
+    changelog = Changelog.clipped(HOME_CHANGELOG_SIZE)
+    plain_page :home, changelog: changelog
+    render inertia: "home", props: { changelog:,
       from_usd: Billing.usd(Billing::AccountPlan.all.map(&:from_usd).min) }
   end
 
   def features
     @link_preview = LinkPreview.for(:features)
-    render inertia: "features", props: { changelog: Changelog.recent }
+    changelog = Changelog.recent
+    plain_page :features, features: FeaturesText.all, changelog: changelog
+    render inertia: "features", props: { changelog: }
   end
 
   def companion
@@ -48,6 +52,7 @@ class PagesController < ApplicationController
     raise ActiveRecord::RecordNotFound, "no changelog entry #{params[:slug]}" unless entry
 
     @link_preview = LinkPreview.for_changelog_entry(entry)
+    plain_page :changelog_entry, entry: entry
     render inertia: "changelog-entry", props: { entry:, description: @link_preview.description }
   end
 
@@ -88,6 +93,7 @@ class PagesController < ApplicationController
   # hosting is a free container with your own key, and the page says so.
   def pricing
     @link_preview = LinkPreview.for(:pricing)
+    plain_page :pricing, account_plans: Billing::AccountPlan.all, tiers: Billing::Tier.all, billing_open: Billing.configured?
     render inertia: "pricing", props: {
       tiers: Billing::Tier.all.map { |tier| pricing_tier_json(tier) },
       account_plans: Billing::AccountPlan.all.as_json,
@@ -112,6 +118,12 @@ class PagesController < ApplicationController
   end
 
   private
+
+  # The page as plain HTML beside Inertia's root, for readers that don't run
+  # JavaScript (layouts/_plain_page, app/views/plain_pages/).
+  def plain_page(name, **locals)
+    @plain_page = { name:, locals: }
+  end
 
   def pricing_tier_json(tier)
     {

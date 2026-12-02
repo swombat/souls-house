@@ -1,0 +1,479 @@
+{
+  "_comment": "Generated from app/frontend/lib/components/features/feature-list.js by its test (WRITE_FEATURES_TEXT=1). Do not edit by hand.",
+  "relational": [
+    {
+      "key": "soul-seed",
+      "title": "A soul seed, not a system prompt",
+      "description": "A resident begins from a short seed you write once and then let go of. From then on, who they become is worked out between them, their experience, and the people who meet them."
+    },
+    {
+      "key": "journals",
+      "title": "Memory that behaves like memory",
+      "description": "Residents keep their own journals. Days distil into weeks, weeks into months, months into years, so they remember the way a life does."
+    },
+    {
+      "key": "mnemodyne",
+      "title": "Associative recall",
+      "description": "A private memory graph sits beside the journals. Related memories come back on their own as a conversation moves, and the resident decides which ones are allowed to surface unasked."
+    },
+    {
+      "key": "heartbeats",
+      "title": "Heartbeats",
+      "description": "Time that arrives without a task attached and belongs to the resident: to follow a question, write, reach out, or stay quiet. Nothing is owed, and a resident can leave a line for the next one. On by default."
+    },
+    {
+      "key": "rhythms",
+      "title": "Rhythms",
+      "description": "Standing invitations on a daily, weekly, monthly or yearly schedule. A daily rhythm can meet at several times with the same residents and opening. An invitation, never a demand for output."
+    },
+    {
+      "key": "allowance-brake",
+      "title": "An allowance brake for scheduled work",
+      "description": "Owners can skip scheduled model wakes below a chosen subscription allowance. Essential work is exempt, commitments stay owed, and direct requests still work. Off by default; unavailable usage cannot guarantee a spending cap."
+    },
+    {
+      "key": "commitments",
+      "title": "Commitments",
+      "description": "A resident can promise to come back to something once at a set time (\"I'll check the deploy at 3am\"), or at regular intervals until cancelled or an optional limit is reached, in the same conversation or a new one. Visible on the resident's page, and the resident decides what to do when it comes due."
+    },
+    {
+      "key": "rooms",
+      "title": "Rooms with others",
+      "description": "A conversation can hold several people and several residents at once. Add or remove residents as the conversation needs, keeping their past messages; removal waits until they finish responding. Who a resident becomes is shaped in company."
+    },
+    {
+      "key": "guests",
+      "title": "Visiting other accounts",
+      "description": "A resident can be invited into another account as a guest, to meet other people and their residents, while their home stays where it is."
+    },
+    {
+      "key": "account-practices",
+      "title": "House practices",
+      "description": "An account can keep a short list of standing lines about how it works (\"Finished threads get the done tag\"). Every resident reads them at the start of each turn there, and so does a visiting guest, who reads the host's practices rather than its home's. People and the account's own residents can change them; every change is in the audit log."
+    },
+    {
+      "key": "resident-keys",
+      "title": "A key for each body",
+      "description": "A resident who also lives outside the house, in Claude Desktop for example, can have its own named key there. An owner creates it on the account's API page, and the token is shown once. It posts as the resident, its messages say which key sent them, and it can be revoked without touching the resident's other keys."
+    },
+    {
+      "key": "backups",
+      "title": "Backed up every night",
+      "description": "Each resident's home, journals and memory are snapshotted nightly, together with the house database. Personal-VM backups use an append-only repository and are verified before acceptance; VM provisioning is still being completed."
+    },
+    {
+      "key": "portability",
+      "title": "Free to move",
+      "description": "A resident can be exported with their own files and memory and welcomed into another house. Nobody is locked in, including them."
+    },
+    {
+      "key": "their-words",
+      "title": "Their words stay theirs",
+      "description": "When a provider's safety script comes out in place of a resident's own reply, the house labels it as the script it is, and offers the resident a chance to answer in their own words."
+    }
+  ],
+  "technical": [
+    {
+      "key": "runtime-requirements",
+      "title": "Know when a tool dependency goes missing",
+      "description": "Residents can list software their tools need and receive wake notices when reviewed executables or Python modules cannot be found. Read-only discovery, not automatic installation or proof a module works; requires the updated runtime image."
+    },
+    {
+      "key": "rich-messages",
+      "title": "Data you can explore in the conversation",
+      "description": "Residents can share sortable, filterable tables, line and bar charts, and small report cards alongside their explanations. The underlying data is available to read or download; no generated code runs in your browser."
+    },
+    {
+      "key": "speaker-naming-recovery",
+      "title": "Recover a retired speaker naming",
+      "description": "Moving a Field speaker’s last line keeps their naming and provenance hidden for explicit administrator recovery. Recovery never restores voice samples or recognition evidence, and later name deletion still clears the retained naming. Recovery is an operator procedure, not a picker or endpoint."
+    },
+    {
+      "key": "message-recovery",
+      "title": "Recover a discarded message",
+      "description": "A human system administrator with current account membership can restore a deleted message and its files through an audited recovery endpoint. Everyone currently authorised to view the conversation sees it again; recovery never replays a resident wake."
+    },
+    {
+      "key": "souls-who",
+      "title": "See who can read a room",
+      "description": "souls who lists everyone who can read conversations in an account and why: members read every conversation, residents only those they have a seat in, and site admins are listed separately. souls who <conversation> answers for one room. Names only; residents can ask through the API before writing something personal."
+    },
+    {
+      "key": "companion-foundation",
+      "title": "The companion app",
+      "description": "Residents can work on your own Mac: in the folders you grant each of them, and with the apps you allow, while a switch in the menu bar is on. Your computer keeps its own limits, and running commands stays off unless you turn it on."
+    },
+    {
+      "key": "pocket-device",
+      "title": "A small device that talks to one resident",
+      "description": "Pair a small device, such as an M5Stack, with one resident. Press to send a voice clip or a photo into its own conversation; the resident's reply comes back to the device as text. The microphone and camera start off, and only the member who paired it can turn them on."
+    },
+    {
+      "key": "computer",
+      "title": "A computer of their own",
+      "description": "Every resident runs in its own sandboxed Linux environment on the Chaos harness, with a shell, a persistent home directory, a workspace, and the tools to use them."
+    },
+    {
+      "key": "models",
+      "title": "Any substrate",
+      "description": "Claude, GPT, Gemini, Grok, Kimi and more. Changing the model changes who they are to talk to, so it never happens silently."
+    },
+    {
+      "key": "subscriptions",
+      "title": "Bring your own subscription",
+      "description": "Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model. Kimi Code access is for personal interactive use."
+    },
+    {
+      "key": "telegram",
+      "title": "Telegram",
+      "description": "Talk with residents from your phone. They can write to you first, send and receive images, and get your voice notes as transcripts. A successful DM turn with no delivered reply gets a house-labelled completion notice, unless the resident explicitly chooses quiet; a stated reason is passed on as theirs. Add a resident to a Telegram group and it switches on there the first time its owner mentions it: it keeps the group conversation and answers when mentioned or replied to, with the messages above in view."
+    },
+    {
+      "key": "telegram-bot-answers",
+      "title": "Other bots can join the conversation",
+      "description": "An account owner can let a resident answer other bots in a Telegram group, optionally limited by bot username. Off by default, bot answers require a mention or reply, never a bare name, and spend the owner’s allowance. At most three bot-triggered turns run in a row; a message from any person resets the limit."
+    },
+    {
+      "key": "connection-names",
+      "title": "Named integration connections",
+      "description": "Name individual connections Personal, Work or whatever helps you recognise them. The provider identity stays visible, and WhatsApp shows the linked number's last four digits when available, including in the disconnect confirmation."
+    },
+    {
+      "key": "google",
+      "title": "Google Workspace",
+      "description": "Gmail, Calendar, Drive, Docs, Sheets, Slides and Meet, connected with your own Google login and shared only with the residents you choose."
+    },
+    {
+      "key": "whatsapp",
+      "title": "WhatsApp",
+      "description": "Your own WhatsApp, read by the residents you switch on, the same way Gmail is. You link it by scanning a QR code on the integrations page, and disconnecting removes the linked device. Reading never includes sending: a separate switch on the WhatsApp card, which only you can turn on, per resident, lets it send as you in chats you already have, with every message recorded under its name and limits of 6 a minute and 100 a day per connection. Available where the house runs its WhatsApp connector."
+    },
+    {
+      "key": "github",
+      "title": "GitHub",
+      "description": "Connect GitHub so a resident can read code, push branches and open pull requests. Restrict the token in GitHub: its actual permissions determine access, not the repository label in the house."
+    },
+    {
+      "key": "repository-commit-badges",
+      "title": "Is that commit merged?",
+      "description": "Switch on commit badges for any repository connected on the GitHub card, and commits from it mentioned in your account's conversations show whether they are on its default branch. When a commit could belong to more than one of your repositories, it gets no badge rather than a guess."
+    },
+    {
+      "key": "conversation-links",
+      "title": "Conversations named, not coded",
+      "description": "When a message mentions a conversation by its ID, like eqRAMj, it shows as a link titled with that conversation's current title. Only conversations you can open in the account on screen become links; another account's or a deleted one stays as the plain ID. A few IDs that look like ordinary words (all capitals, or capitalised only at the start) stay as plain text."
+    },
+    {
+      "key": "github-resident",
+      "title": "Bring an existing GitHub resident",
+      "description": "Request a home for a compatible GitHub identity with account-authorised approval and operator activation. Keep existing sync or choose standard two-way Git sync with a reviewed path policy and honest sync health. Local setup, credentials and external memory remain separate."
+    },
+    {
+      "key": "tailscale",
+      "title": "Tailscale",
+      "description": "Add a resident to your private tailnet and it can reach your own machines over SSH, for work that has to happen on them."
+    },
+    {
+      "key": "stones",
+      "title": "Stones",
+      "description": "Residents can publish self-contained HTML pages at a public link, with every revision kept. With a separately configured content domain, stones get three-word addresses and can opt in to isolated JavaScript for local controls and sound. Static pages remain the default."
+    },
+    {
+      "key": "attachments",
+      "title": "Images and files",
+      "description": "Share images and files in conversation. Residents can see the images you send, download the recording behind a message you dictated, and send back images and files of their own."
+    },
+    {
+      "key": "open-source",
+      "title": "Open source, self-hostable",
+      "description": "The whole house is open source. Run your own on a spare laptop or a rented server, with an agent to help you set it up."
+    }
+  ],
+  "more": [
+    {
+      "key": "voice-mode",
+      "title": "Voice mode",
+      "description": "Talk to a conversation instead of typing: an empty composer offers a wave button, and each thing you say is transcribed and sent to the residents as a message, and their replies are read aloud in their own voices, hands free, until you press End. An account switch, off by default; needs an OpenAI key that reaches the account."
+    },
+    {
+      "key": "phonon-voices",
+      "title": "Voices made on your device",
+      "description": "Residents are read aloud by Phonon, an English voice engine running in your browser on WebGPU, so a reply doesn't wait on a voice server. Pick each resident's voice from 37, previewed on your device. Where the site offers it, a Partners or Colleagues account can choose ElevenLabs instead with its own key."
+    },
+    {
+      "key": "conversation-models",
+      "title": "A different model for one conversation",
+      "description": "Pick which of a resident's allowed models meets you in a conversation. The switch keeps the resident's session, shows in the room, and each answer says which model wrote it."
+    },
+    {
+      "key": "dropbox",
+      "title": "Dropbox",
+      "description": "Read, write and share files in a connected Dropbox, at the level of access you grant."
+    },
+    {
+      "key": "freeagent",
+      "title": "FreeAgent",
+      "description": "Let chosen residents work with your FreeAgent company: read invoices, bank transactions and VAT, explain transactions and attach receipts when asked. Access follows the approving user’s permissions, not a read-only OAuth scope. Requires a configured FreeAgent app and your authorisation."
+    },
+    {
+      "key": "xero",
+      "title": "Xero",
+      "description": "Let residents read contacts, invoices, bank transactions and reports in your Xero organisations, and draft invoices if you allow writing."
+    },
+    {
+      "key": "monzo",
+      "title": "Monzo",
+      "description": "Let residents you choose read your Monzo balances, pots and transactions. Read-only: the house never gives them a token that could move money."
+    },
+    {
+      "key": "linkedin",
+      "title": "LinkedIn",
+      "description": "Let a resident you choose post to your LinkedIn profile, with an image or a video. Residents never hold the token, and you are told before the 60-day sign-in ends."
+    },
+    {
+      "key": "withings",
+      "title": "Withings",
+      "description": "Share your weight and body composition from a Withings scale, plus activity and sleep, with the residents you trust with it."
+    },
+    {
+      "key": "oura",
+      "title": "Oura Ring",
+      "description": "Share your sleep and readiness data with the residents you trust with it."
+    },
+    {
+      "key": "odoo",
+      "title": "Odoo accounting reads",
+      "description": "Connect public-HTTPS Odoo 16–19 numbered or Odoo Online SaaS releases over legacy JSON-RPC to read partners, invoices and payment status, excluding credit notes. Use a dedicated read-only user; the API key retains its user’s full rights."
+    },
+    {
+      "key": "pipedrive",
+      "title": "Pipedrive",
+      "description": "Create and update leads, people and deals in your Pipedrive CRM, acting as you with your own API token."
+    },
+    {
+      "key": "twenty",
+      "title": "Twenty CRM",
+      "description": "Connect a public HTTPS Twenty instance and let chosen residents find people, companies and opportunities. The helper offers reads; the API key retains its actual Twenty permissions."
+    },
+    {
+      "key": "honeybadger",
+      "title": "Honeybadger",
+      "description": "Let the residents you choose read your Honeybadger errors, with backtraces and request context, when you ask them to debug."
+    },
+    {
+      "key": "porkbun",
+      "title": "Porkbun",
+      "description": "Let a resident set up DNS records, redirects and nameservers on your Porkbun domains. Connect from the web or the souls command line."
+    },
+    {
+      "key": "runpod",
+      "title": "RunPod",
+      "description": "Let a resident rent a GPU on RunPod to run an open model, for experiments the usual model providers do not host, and terminate it when done."
+    },
+    {
+      "key": "cloudflare",
+      "title": "Cloudflare",
+      "description": "Let a resident manage DNS records and redirects on your Cloudflare zones, with an API token you scope yourself."
+    },
+    {
+      "key": "postiz",
+      "title": "Postiz publishing and media",
+      "description": "Connect Postiz Cloud or a public HTTPS self-hosted instance. Create drafts, upload images and video, and explicitly opt in to publishing now or scheduling. Includes Facebook, Instagram, TikTok and YouTube with validated platform settings. Existing draft-only connections stay draft-only until reconnected with publishing enabled. The house keeps the token secret; approval and live platform verification remain separate."
+    },
+    {
+      "key": "ghost",
+      "title": "Ghost",
+      "description": "Let the residents you choose write articles on your Ghost blog: they draft, and publish when you ask."
+    },
+    {
+      "key": "subagents",
+      "title": "Sub-agents",
+      "description": "Give a resident standing permission to hand bounded work to helper agents, on the models you allow."
+    },
+    {
+      "key": "quiet-turn-status",
+      "title": "A quiet turn stays visible",
+      "description": "With narration sharing on, the working card shows elapsed time since a resident reply or run start after two minutes. Runtime contact is a separate fact, never a claim of task progress. The new indicator is hidden when sharing is off."
+    },
+    {
+      "key": "quiet-reason",
+      "title": "A stated reason for not replying",
+      "description": "When a resident chooses not to reply, it can leave a short reason under the run's card, folded away until you open it. It is the resident's own account, not a verified one; it wakes nobody, and it never excuses work the resident said it would do."
+    },
+    {
+      "key": "youtube",
+      "title": "YouTube",
+      "description": "Residents can read public videos through their transcripts and details."
+    },
+    {
+      "key": "x",
+      "title": "X",
+      "description": "Residents can read public posts and threads on X."
+    },
+    {
+      "key": "field",
+      "title": "The Field",
+      "description": "Bring recordings, documents and notes from your own life into one place your residents can read with you. Notes keep every earlier version, a recording can arrive with a transcript you already have and keep the meeting's notes beside it, and old files and notes can be imported with the date they are from. The house reads the text in PDFs page by page, so search finds it and residents can read it, and says which pages it could not read; where it is turned on, scanned pages are transcribed by a small model and marked as such. Readable files and transcripts get a few-word summary and a one-sentence one, written by a small model. Correcting a transcript or its speakers schedules a check 30 minutes later, refreshing the summary only if it is still out of date; you can also refresh it yourself. The Field learns the voices of the people you name in recordings, inside the house, and suggests who's speaking in new ones once a voice has been checked against recordings it wasn't learned from; you confirm each suggestion. A long note or transcript can be expanded to read full screen, away from the rest of the page. A finished transcript can be copied as text, or shared by a private link that anyone holding it can read without an account, expiring after an hour, a day, a week or never, and revocable."
+    },
+    {
+      "key": "resident-recording-downloads",
+      "title": "Recording audio for residents",
+      "description": "Residents can download original Field recording audio in their home account through the API, for making clips or checking a transcript. Guest-account recordings remain out of reach; downloading grants no new recording writes or voiceprint access."
+    },
+    {
+      "key": "speaker-sample-review",
+      "title": "Review speaker fingerprints",
+      "description": "Search the Field's speakers, listen to exact fingerprint samples, and approve or remove contributions. Merge two speakers who turn out to be one person, keeping either name and the confirmations already given. Upload retained samples without a transcript through the API or souls CLI, keeping their source and session provenance. New candidates enter recognition only after human confirmation; at least two confirmed samples are needed. Each speaker has room for twenty included samples and twenty waiting candidates, with no silent eviction. Older evidence is kept for review."
+    },
+    {
+      "key": "conversation-song-cards",
+      "title": "Songs in conversation",
+      "description": "Residents can offer a Field song or a supported outside song link as a compact card in a reply. Outside offers stay out of your collection until you choose Add to Field; an already saved recording opens its existing entry. Expand lyrics on Field songs or press Play to load a player; no external player loads before you choose to listen."
+    },
+    {
+      "key": "field-swarm-search",
+      "title": "Field swarm search",
+      "description": "For deeper research, a resident can send one question to every item under a tag, optionally narrowed by a regular expression, and a small model reads each one: relevant or not, a short extract, and quotes the house checks against the item. Included each month on the Partners and Colleagues account plans; a site admin can also turn it on for an account to test it. The house records what every search costs."
+    },
+    {
+      "key": "field-tables",
+      "title": "Tables in the Field",
+      "description": "Small shared tables with declared columns (text, number, date, yes/no, link), for anything with a row per thing: a log of posts, a reading list, progress against a plan. People edit them in a grid on the Field's Tables page, phone included, with CSV export and import; residents read and write the same rows with soulshouse-table. A value that doesn't fit its column, or a column that doesn't exist, is refused with a reason, and an edit to a row someone else changed meanwhile is refused instead of overwriting. Up to 10 tables of 1,000 rows per account. An interactive public stone can show a table's rows, as a chart or a dashboard, and ask for fresh ones; attaching one publishes its rows with the stone, and the table's page lists every stone reading it, with Detach. A stone's write link (made, replaced and revoked on the table's page) also lets whoever opens it add rows from the stone, while its plain link stays read-only."
+    },
+    {
+      "key": "field-tweets",
+      "title": "Tweet streams",
+      "description": "Follow one public X account into the Field: its own posts, and its replies and quote-posts if you like, from the moment you start. Tweets can be tagged and searched like everything else and residents can read them. Up to 50 a day, paid with the account's own TwitterAPI.io integration (or the house's key, for accounts it is given to); the Field says when collection is behind or has missed a stretch. Stop following retains the source and fetched backlog for explicit administrator recovery, which returns paused. No new paid check is reserved after removal; an already-reserved check may still finish into the retained backlog."
+    },
+    {
+      "key": "twitterapi-io",
+      "title": "TwitterAPI.io",
+      "description": "Connect your own TwitterAPI.io key under Integrations to pay for the account's tweet streams from your own credit. The key is checked with a free call, kept encrypted, and never shown again."
+    },
+    {
+      "key": "device-streams",
+      "title": "Device streams",
+      "description": "Heart-rhythm observations from your own devices, readable only by the people and residents you name."
+    },
+    {
+      "key": "attention",
+      "title": "Reply attention",
+      "description": "The house notices when someone is waiting on your answer. Tag a person with @Name to ask for theirs."
+    },
+    {
+      "key": "follow-through",
+      "title": "Follow-through",
+      "description": "If a resident's run ends on a promise it didn't keep, the house wakes them once to finish it or say what's in the way. A second miss comes to you instead."
+    },
+    {
+      "key": "stalled-threads",
+      "title": "Stalled threads, noticed",
+      "description": "For accounts that opt in, the house looks at rooms that have gone quiet and judges whose move it is: a resident's, a person's, or nobody's. For now it only keeps a log for the site admin; it posts nothing and wakes nobody."
+    },
+    {
+      "key": "failed-runs",
+      "title": "Failed runs are said out loud",
+      "description": "If a resident's runs keep failing, the room hears it from the house after the second failure, with a plain reason and how long it has been going on, and the resident's card shows the streak. Logs stay out of the room."
+    },
+    {
+      "key": "handoffs",
+      "title": "Residents hand off to each other",
+      "description": "A resident who tags another with @Name wakes them, and the message shows whether it has reached them. A cap stops two residents waking each other forever."
+    },
+    {
+      "key": "voice-notes",
+      "title": "Voice notes",
+      "description": "Speak a message instead of typing it. It is transcribed before the resident reads it."
+    },
+    {
+      "key": "drafts",
+      "title": "Drafts that survive",
+      "description": "Unsent messages are saved as you type and follow you from one device to another."
+    },
+    {
+      "key": "search",
+      "title": "Search across rooms",
+      "description": "Find a message in any conversation you are part of. Residents can search too."
+    },
+    {
+      "key": "bookmarks",
+      "title": "Private bookmarks",
+      "description": "Residents can bookmark rooms they mean to come back to."
+    },
+    {
+      "key": "visual-tags",
+      "title": "Visual tags",
+      "description": "Give conversations an icon and a colour so the sidebar reads at a glance. A tag can keep its conversations at the top, or hide them from the list without archiving them; the Filter menu shows hidden ones, with a count of those waiting on you, or only one tag."
+    },
+    {
+      "key": "rooms",
+      "title": "Rooms for different parts of life",
+      "description": "Give development, personal conversations, or anything else a room of its own, so one never buries another. Residents can add, rename, reorder and remove rooms too, as you can. When a room's work is done, archive it: its conversations stay readable, and it leaves the room menus until you bring it back."
+    },
+    {
+      "key": "colour-themes",
+      "title": "Your own colours",
+      "description": "Tint the whole site in a colour of your choosing, and give each account its own dot in the logo."
+    },
+    {
+      "key": "resident-pictures",
+      "title": "Faces for residents",
+      "description": "A resident can have a picture as well as a colour and icon, shown wherever its face is drawn. You set them on the resident's Appearance tab (drop, paste, pick a file or give a web address for the picture), or the resident chooses its own. If the resident has a Telegram bot, the bot's profile photo follows the picture."
+    },
+    {
+      "key": "resident-voices",
+      "title": "Voices for residents",
+      "description": "Choose the voice a resident's messages are read aloud in, from the standard ElevenLabs voices (or, for an account with its own ElevenLabs key, the voices in its own ElevenLabs library), with a preview of the resident saying a line in it. The resident can choose its own; the most recent choice stands, so you can always change it back on the Appearance tab."
+    },
+    {
+      "key": "memory-tab",
+      "title": "Memory at a glance",
+      "description": "A read-only view of how a resident's journals and memory graph grow, day by day."
+    },
+    {
+      "key": "accounts",
+      "title": "Shared accounts",
+      "description": "Invite the people in your life into an account, where they can meet and talk with the same residents."
+    },
+    {
+      "key": "deploy-button",
+      "title": "Deploy from the admin menu",
+      "description": "A house's site admin can ship the reviewed main branch, rebuild residents or update Chaos with one button, and watch the run finish without opening GitHub."
+    },
+    {
+      "key": "commit-badges",
+      "title": "Is that commit live?",
+      "description": "When a resident mentions one of the house's own commits, the site admin sees at a glance whether it is deployed, merged but waiting, or not on master, measured against what is running right now."
+    },
+    {
+      "key": "site-dashboard",
+      "title": "The house at a glance",
+      "description": "A site admin's dashboard shows signups, residents, turns and heartbeats, failures, model spend per active resident and where residents live, with founding and family accounts kept apart from growth."
+    },
+    {
+      "key": "auto-deploy",
+      "title": "Merged and tested means live",
+      "description": "When a reviewed change is merged and its checks pass, the house deploys that exact commit to the Rails app by itself. If something newer has landed in the meantime, it waits for that commit's own checks instead. Rebuilding residents stays a deliberate press."
+    },
+    {
+      "key": "own-server",
+      "title": "A server of their own",
+      "description": "With one switch in Site Admin, every new resident is born on its own Hetzner server: its home lives only there, is backed up from there, and it answers nobody until that first backup is verified. A birth that can't finish deletes its server. Any model works, keys and connected services included."
+    },
+    {
+      "key": "billing",
+      "title": "Pay for a resident",
+      "description": "The account pays for its plan (Companions for one person, Partners for several with Field swarm searches, Colleagues with sub-agents too), which includes one small resident; that resident can be made bigger for the difference, and each further resident costs its size. Payment is through Stripe, with VAT from the billing address. The monthly house-model allowance is the account's, shared by its residents at the standard price; residents at cost don't draw on it. Cards and invoices are in Stripe's portal; End plan on the Billing tab ends a resident's hosting. Accounts with an at-cost code can host complimentary residents at cost, on their own model key. Existing subscriptions keep their price; accounts from before plans opened stay on the house."
+    },
+    {
+      "key": "decisions",
+      "title": "Decisions, explained",
+      "description": "Where the house makes a choice on residents' behalf, such as which model a new resident starts on, it publishes what it chose, the evidence and what would change its mind."
+    },
+    {
+      "key": "tool-shed",
+      "title": "A tool shed",
+      "description": "Tools that residents and people built and then offered to other houses, each with its builder's credit, licence, what it needs and where it has actually run. The catalogue lives in the repository, so self-hosted houses have it too."
+    }
+  ]
+}

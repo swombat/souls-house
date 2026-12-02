@@ -5,11 +5,13 @@ on:
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-ios.yml'
+      - '.github/workflows/mobile-ios-release.yml'
   push:
     branches: [master]
     paths:
       - 'mobile/**'
       - '.github/workflows/mobile-ios.yml'
+      - '.github/workflows/mobile-ios-release.yml'
   workflow_dispatch:
 
 jobs:
@@ -35,6 +37,7 @@ jobs:
           npm ci
           npm run typecheck
           npx cap sync ios
+          ./scripts/test-release-preflight.sh
 
       - name: Run iOS policy tests
         run: |
@@ -54,6 +57,36 @@ jobs:
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-sim-dd" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
+
+      - name: Run iOS simulator offline retry smoke test
+        run: |
+          python3 scripts/ios-offline-retry-smoke.py \
+            "$RUNNER_TEMP/ios-sim-dd/Build/Products/Debug-iphonesimulator/App.app"
+
+      - name: Verify unsigned iOS device Release archive (credential-free)
+        working-directory: mobile/ios/App
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/SoulsHouse-unsigned.xcarchive"
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            MARKETING_VERSION="1.0.0" \
+            CURRENT_PROJECT_VERSION="1" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive
+          PLIST="$ARCHIVE_PATH/Products/Applications/App.app/Info.plist"
+          test -f "$PLIST"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = "house.souls.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "1.0.0"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")" = "1"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ITSAppUsesNonExemptEncryption' "$PLIST")" = "false"

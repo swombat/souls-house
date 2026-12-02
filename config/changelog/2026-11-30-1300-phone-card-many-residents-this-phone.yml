@@ -1,3 +1,4 @@
 date: 2026-11-30
 title: Give several residents phone permission at once
 body: On the Devices page, each thing your phone can do (for now, taking a photo) has a list of your residents to tick, a "Select all current residents" button and one Save. Unticking someone there turns their permission off. Residents who join later aren't included until you tick them. Inside the phone app, the card for the phone you're holding says "This phone", and the list puts it first, then online devices, so a card left behind by a reinstall sits further down.
+clip: phone-tick-residents

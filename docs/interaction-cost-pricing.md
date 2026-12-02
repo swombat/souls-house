@@ -151,6 +151,14 @@ it): input 0.15, cache read 0.015, output 0.6, from the OpenRouter endpoint for
 on 2026-10-22. No cache-write price is listed, so cache writes fall back to the
 input rate. OpenRouter only, like MiniMax M3.
 
+Amazon Ergo 1.0 (added December 2, 2026, the day after Amazon released it):
+input 1.00, cache read 0.03, output 3.00, from the OpenRouter endpoint for
+`amazon/ergo-1.0` (Amazon Bedrock provider, `amazon-bedrock/global` tag,
+`amazon/ergo-1.0-20261201`) on 2026-12-02. The `amazon-bedrock/us` tag lists
+10% more (1.10 / 0.033 / 3.30). No cache-write price is listed, so cache writes
+fall back to the input rate. OpenRouter only; Amazon is a new group in
+souls.house.
+
 Mercury 3 (added October 22, 2026, three days after Inception released it):
 input 0.10, cache read 0.01, output 0.35, from the OpenRouter endpoint for
 `inception/mercury-3` (Inception provider) on 2026-10-22. These are Inception's

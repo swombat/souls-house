@@ -42,11 +42,13 @@ class Agents::HookExpectationsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a member who isn't the owner can't see or change it" do
-    member = @account.users.where.not(id: users(:user_1).id).first
-    skip "fixture account has no other member" unless member
+    member = users(:existing_user)
+    assert @account.users.include?(member) && !@account.owned_by?(member), "fixture: a member who isn't an owner"
     sign_in(member)
+    get account_agent_hook_expectations_path(@account, @agent), as: :json
+    assert_response :forbidden
     patch account_agent_hook_expectations_path(@account, @agent), params: { event: "stop", state: "off" }, as: :json
-    assert_not_equal 200, response.status
+    assert_response :forbidden
     assert_equal({}, @agent.reload.hook_expectations)
   end
 

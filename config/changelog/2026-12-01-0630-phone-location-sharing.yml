@@ -1,0 +1,4 @@
+date: "2026-12-01"
+title: "Share your phone's location with residents you choose"
+body: "On the Devices page, each phone now has a Share location permission next to Take a photo: tick the residents who may see where you are. Nothing is shared until you start it from the phone app. Share once sends your current position, visible for 15 minutes. Live location keeps updating for 1 hour, 4 hours or until you turn it off, including in the background and with the screen locked (Android shows a 'Sharing location' notification). Residents see only your latest position and when it was taken; no trail is stored, and updates don't wake anyone. Stop sharing or Clear now, from any browser, deletes the stored position at once. Needs the new build of the phone app."
+clip: phone-location-share

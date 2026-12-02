@@ -11,6 +11,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -30,6 +33,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.CapConfig;
 import java.util.Collections;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final String INGRESS_OBJECT_NAME = "housePhoneIngress";
@@ -45,6 +49,7 @@ public class MainActivity extends BridgeActivity {
     private String configuredNormalizedOrigin;
     private boolean requireHttpsOrigin = true;
     private String pendingRestoreUrl;
+    private String lastFailedMainFrameUrl;
 
     @VisibleForTesting
     static void setTestConfigOverride(CapConfig override) {
@@ -178,6 +183,37 @@ public class MainActivity extends BridgeActivity {
         if (currentBridge != null) {
             currentBridge.setWebViewClient(new BridgeWebViewClient(currentBridge) {
                 @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    String targetUrl = request != null && request.getUrl() != null
+                        ? request.getUrl().toString()
+                        : null;
+                    if (HouseNavigationPolicy.isErrorPageUrl(targetUrl, currentBridge.getErrorUrl())) {
+                        String retryUrl = resolveOfflineRetryUrl();
+                        if (retryUrl != null) {
+                            view.loadUrl(retryUrl);
+                        }
+                        return true;
+                    }
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                    captureFailedMainFrameUrl(request, currentBridge.getErrorUrl());
+                    super.onReceivedError(view, request, error);
+                }
+
+                @Override
+                public void onReceivedHttpError(
+                    WebView view,
+                    WebResourceRequest request,
+                    WebResourceResponse errorResponse
+                ) {
+                    captureFailedMainFrameUrl(request, currentBridge.getErrorUrl());
+                    super.onReceivedHttpError(view, request, errorResponse);
+                }
+
+                @Override
                 public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                     super.doUpdateVisitedHistory(view, url, isReload);
                     recordNavigationUrl(url);
@@ -187,6 +223,19 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
+                    if (HouseNavigationPolicy.isErrorPageUrl(url, currentBridge.getErrorUrl())) {
+                        String retryUrl = resolveOfflineRetryUrl();
+                        if (retryUrl != null) {
+                            String quoted = JSONObject.quote(retryUrl);
+                            view.evaluateJavascript(
+                                "window.__SOULS_RETRY_URL__ = " + quoted + ";"
+                                    + "if (typeof window.__soulsSetRetryUrl === 'function') { window.__soulsSetRetryUrl(" + quoted + "); }",
+                                null
+                            );
+                        }
+                    } else if (HousePhoneGuard.isAllowedDocumentUrl(url, configuredNormalizedOrigin, requireHttpsOrigin)) {
+                        lastFailedMainFrameUrl = null;
+                    }
                     updateForwardButtonVisibility(view);
                 }
             });
@@ -236,10 +285,29 @@ public class MainActivity extends BridgeActivity {
 
     private void clearSavedNavigationPath() {
         pendingRestoreUrl = null;
+        lastFailedMainFrameUrl = null;
         getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE)
             .edit()
             .remove(KEY_LAST_PATH)
             .apply();
+    }
+
+    private void captureFailedMainFrameUrl(WebResourceRequest request, String errorUrl) {
+        if (request == null || !request.isForMainFrame() || request.getUrl() == null) return;
+        String failed = request.getUrl().toString();
+        if (!HouseNavigationPolicy.isErrorPageUrl(failed, errorUrl)) {
+            lastFailedMainFrameUrl = failed;
+        }
+    }
+
+    private String resolveOfflineRetryUrl() {
+        String savedPath = getSharedPreferences(NAV_PREFS_NAME, MODE_PRIVATE).getString(KEY_LAST_PATH, null);
+        return HouseNavigationPolicy.chooseOfflineRetryUrl(
+            configuredNormalizedOrigin,
+            lastFailedMainFrameUrl,
+            savedPath,
+            requireHttpsOrigin
+        );
     }
 
     private void installSystemBarInsets(WebView webView) {

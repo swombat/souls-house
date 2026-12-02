@@ -43,13 +43,43 @@
       color: #ffffff;
       cursor: pointer;
     }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
   </style>
 </head>
 <body>
   <main class="card">
     <h1>You’re offline</h1>
     <p>Couldn’t reach your house right now. Check your connection and try again.</p>
-    <button type="button" onclick="window.location.reload()">Try again</button>
+    <button type="button" id="retry-button" disabled>Try again</button>
   </main>
+  <script>
+    (function () {
+      var button = document.getElementById('retry-button');
+      var retryTarget = null;
+      function isValidTarget(url) {
+        return typeof url === 'string' && /^https?:\/\//i.test(url);
+      }
+      window.__soulsSetRetryUrl = function (url) {
+        if (!isValidTarget(url)) return false;
+        retryTarget = url;
+        if (button) {
+          button.disabled = false;
+        }
+        return true;
+      };
+      if (isValidTarget(window.__SOULS_RETRY_URL__)) {
+        window.__soulsSetRetryUrl(window.__SOULS_RETRY_URL__);
+      }
+      if (button) {
+        button.addEventListener('click', function () {
+          if (!retryTarget) return;
+          window.location.replace(retryTarget);
+        });
+      }
+    })();
+  </script>
 </body>
 </html>
