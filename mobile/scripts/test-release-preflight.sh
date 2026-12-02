@@ -136,4 +136,19 @@ if "Xcode/UserData/Provisioning Profiles" not in ios_wf:
 PY
 fi
 
+# Offline page must navigate back to the app origin rather than reloading localhost/offline.html
+OFFLINE_HTML="$REPO_ROOT/mobile/www/offline.html"
+if grep -Fq "window.location.reload" "$OFFLINE_HTML"; then
+  echo "FAIL: mobile/www/offline.html must not call window.location.reload()" >&2
+  exit 1
+fi
+if grep -Fq "https://souls.house" "$OFFLINE_HTML"; then
+  echo "FAIL: mobile/www/offline.html must not hard-code production https://souls.house fallback" >&2
+  exit 1
+fi
+if ! grep -Fq 'id="retry-button" disabled' "$OFFLINE_HTML" || ! grep -Fq "__soulsSetRetryUrl" "$OFFLINE_HTML"; then
+  echo "FAIL: mobile/www/offline.html must keep Try again disabled until native supplies the configured house URL" >&2
+  exit 1
+fi
+
 echo "release-preflight tests passed"

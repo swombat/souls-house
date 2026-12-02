@@ -35,6 +35,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
     private var configuredNormalizedOrigin: String?
     private var requireHTTPSOrigin = true
     private var urlObservation: NSKeyValueObservation?
+    private var loadingObservation: NSKeyValueObservation?
     private var pendingRestoreURL: String?
 
     override open func capacitorDidLoad() {
@@ -87,6 +88,13 @@ class HouseBridgeViewController: CAPBridgeViewController {
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
             guard let self = self, let newURL = change.newValue ?? nil else { return }
             self.recordNavigationURL(newURL.absoluteString)
+        }
+        loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, change in
+            guard let self = self, change.newValue == false else { return }
+            self.injectOfflineRetryTargetIfNeeded(webView: webView)
+            #if DEBUG && targetEnvironment(simulator)
+            self.reportDebugSimulatorRecoveredLoadIfNeeded(webView: webView)
+            #endif
         }
         NotificationCenter.default.addObserver(
             self,
@@ -141,6 +149,150 @@ class HouseBridgeViewController: CAPBridgeViewController {
         UserDefaults.standard.removeObject(forKey: Self.lastPathDefaultsKey)
     }
 
+    private func injectOfflineRetryTargetIfNeeded(webView: WKWebView) {
+        guard let origin = configuredNormalizedOrigin,
+              let currentURL = webView.url?.absoluteString,
+              let errorURL = bridge?.config.errorPathURL?.absoluteString,
+              HouseNavigationPolicy.isErrorPageURL(candidateURL: currentURL, errorURL: errorURL) else {
+            return
+        }
+        let savedPath = UserDefaults.standard.string(forKey: Self.lastPathDefaultsKey)
+        guard let retryURL = HouseNavigationPolicy.chooseOfflineRetryURL(
+            configuredOrigin: origin,
+            failedURL: nil,
+            savedPath: savedPath,
+            requireHTTPS: requireHTTPSOrigin
+        ), let script = HouseNavigationPolicy.retryScript(retryURL: retryURL) else {
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if let controlBaseURL = debugSimulatorLoopbackSmokeControlURL() {
+            runDebugOfflineRetrySmokeStep(
+                webView: webView,
+                currentURL: currentURL,
+                retryURL: retryURL.absoluteString,
+                injectScript: script,
+                controlBaseURL: controlBaseURL
+            )
+            return
+        }
+        #endif
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func debugSimulatorLoopbackSmokeControlURL() -> URL? {
+        guard let raw = ProcessInfo.processInfo.environment["SOULS_OFFLINE_RETRY_SMOKE_CONTROL_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let comps = URLComponents(string: raw),
+              comps.scheme?.lowercased() == "http",
+              comps.host == "127.0.0.1",
+              let port = comps.port,
+              (1...65535).contains(port),
+              let url = comps.url else {
+            return nil
+        }
+        return url
+    }
+
+    private func currentDebugAppState() -> String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func reportDebugSimulatorRecoveredLoadIfNeeded(webView: WKWebView) {
+        guard let controlBaseURL = debugSimulatorLoopbackSmokeControlURL(),
+              let origin = configuredNormalizedOrigin,
+              let currentURL = webView.url?.absoluteString,
+              currentURL == origin || currentURL.hasPrefix(origin + "/") else {
+            return
+        }
+        webView.evaluateJavaScript("String(document.title || '')") { [weak self] result, _ in
+            guard let self = self else { return }
+            let title = result as? String ?? ""
+            let payload: [String: Any] = [
+                "event": "webview_recovered",
+                "url": currentURL,
+                "title": title,
+                "appState": self.currentDebugAppState(),
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return
+            }
+            var request = URLRequest(url: controlBaseURL.appendingPathComponent("event"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            URLSession.shared.dataTask(with: request).resume()
+        }
+    }
+
+    private func runDebugOfflineRetrySmokeStep(
+        webView: WKWebView,
+        currentURL: String,
+        retryURL: String,
+        injectScript: String,
+        controlBaseURL: URL
+    ) {
+        let probeScript = """
+        (function() {
+          var btn = document.getElementById('retry-button');
+          var disabledBefore = !!(btn && btn.disabled);
+          var hasGen = window.__testOfflineGen === 1;
+          \(injectScript)
+          var disabledAfter = !!(btn && btn.disabled);
+          return {
+            disabledBefore: disabledBefore,
+            disabledAfter: disabledAfter,
+            hasGen: hasGen,
+            retryUrl: window.__SOULS_RETRY_URL__ || null
+          };
+        })();
+        """
+        webView.evaluateJavaScript(probeScript) { [weak self] result, _ in
+            guard let self = self,
+                  let dict = result as? [String: Any] else {
+                return
+            }
+            let payload: [String: Any] = [
+                "event": "offline_loaded",
+                "url": currentURL,
+                "retryUrl": dict["retryUrl"] as? String ?? "",
+                "expectedRetryUrl": retryURL,
+                "disabledBefore": dict["disabledBefore"] as? Bool ?? false,
+                "disabledAfter": dict["disabledAfter"] as? Bool ?? true,
+                "hasGen": dict["hasGen"] as? Bool ?? false,
+                "appState": self.currentDebugAppState(),
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return
+            }
+            var request = URLRequest(url: controlBaseURL.appendingPathComponent("event"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            URLSession.shared.dataTask(with: request) { data, _, _ in
+                guard let data = data,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      json["action"] as? String == "click" else {
+                    return
+                }
+                DispatchQueue.main.async {
+                    webView.evaluateJavaScript(
+                        "window.__testOfflineGen = 1; document.getElementById('retry-button')?.click();",
+                        completionHandler: nil
+                    )
+                }
+            }.resume()
+        }
+    }
+    #endif
+
     private func installSafeAreaContainer() {
         guard let webView = self.webView, self.view === webView else {
             return
@@ -166,6 +318,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
 
     deinit {
         urlObservation?.invalidate()
+        loadingObservation?.invalidate()
         NotificationCenter.default.removeObserver(self)
         if ingressInstalled {
             webView?.configuration.userContentController.removeScriptMessageHandler(

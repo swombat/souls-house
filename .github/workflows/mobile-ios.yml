@@ -57,9 +57,15 @@ jobs:
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-sim-dd" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
+
+      - name: Run iOS simulator offline retry smoke test
+        run: |
+          python3 scripts/ios-offline-retry-smoke.py \
+            "$RUNNER_TEMP/ios-sim-dd/Build/Products/Debug-iphonesimulator/App.app"
 
       - name: Verify unsigned iOS device Release archive (credential-free)
         working-directory: mobile/ios/App

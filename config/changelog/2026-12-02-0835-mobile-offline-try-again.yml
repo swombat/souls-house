@@ -1,0 +1,3 @@
+date: "2026-12-02"
+title: "Mobile app Try again button now reconnects inside the app"
+body: "When the mobile app couldn't reach your house, tapping Try again used to reload the local offline page and open Chrome to a broken localhost link. Now Try again stays inside the app and retries your configured house once your connection is back. Requires an updated mobile app build."
