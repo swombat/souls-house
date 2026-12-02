@@ -39,6 +39,7 @@ class Agents::FallbackPoliciesController < ApplicationController
     if params[:fallback_policy].key?(:paid_model_ids)
       @agent.paid_model_ids = Array(params[:fallback_policy][:paid_model_ids])
     end
+    stale = false
     saved = ResidentFallbackPolicy.transaction do
       # Checked again under the policy's row lock, so two saves from the same
       # version can't both pass.
@@ -46,12 +47,16 @@ class Agents::FallbackPoliciesController < ApplicationController
         current = ResidentFallbackPolicy.lock.find(policy.id)
         current_ids = Agent.where(id: @agent.id).pick(:paid_model_ids)
         if params[:fallback_policy][:paid_selection_version] != version_for(current, current_ids)
-          policy.errors.add(:base, "These paid model settings were changed elsewhere. Reload the page to see them, then save again.")
+          stale = true
           raise ActiveRecord::Rollback
         end
       end
       (policy.save && (!@agent.changed? || @agent.save)) or raise ActiveRecord::Rollback
       true
+    end
+    if stale
+      return render json: { error: "These paid model settings were changed elsewhere. Reload the page to see them, then save again.",
+        status: "stale" }, status: :conflict
     end
     policy.errors.merge!(@agent.errors) unless saved
     if saved

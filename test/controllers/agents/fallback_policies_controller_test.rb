@@ -175,6 +175,28 @@ class Agents::FallbackPoliciesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ KIMI ], @agent.reload.paid_model_ids
   end
 
+  test "a change that lands between the page's check and the row lock is refused as stale too, so the card reloads" do
+    sign_in(users(:user_1))
+    stale = paid_version
+    # Passes the first check (as if read before a concurrent save), then
+    # meets the newer row under the lock.
+    ResidentFallbackPolicy.create!(agent: @agent, cap_usd: 5, paid_selection_enabled: true,
+      paid_selection_enabled_by_user: users(:user_1), paid_selection_enabled_at: Time.current)
+    controller = Agents::FallbackPoliciesController
+    original = controller.instance_method(:paid_selection_version)
+    controller.define_method(:paid_selection_version) { |_policy| stale }
+    begin
+      patch account_agent_fallback_policy_path(@account, @agent),
+        params: { fallback_policy: { paid_model_ids: [ KIMI ], paid_selection_version: stale } }, as: :json
+    ensure
+      controller.define_method(:paid_selection_version, original)
+      controller.send(:private, :paid_selection_version)
+    end
+    assert_response :conflict
+    assert_equal "stale", response.parsed_body["status"]
+    assert_empty @agent.reload.paid_model_ids
+  end
+
   private
 
   def paid_version
