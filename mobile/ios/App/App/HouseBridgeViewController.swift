@@ -92,6 +92,9 @@ class HouseBridgeViewController: CAPBridgeViewController {
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, change in
             guard let self = self, change.newValue == false else { return }
             self.injectOfflineRetryTargetIfNeeded(webView: webView)
+            #if DEBUG && targetEnvironment(simulator)
+            self.reportDebugSimulatorRecoveredLoadIfNeeded(webView: webView)
+            #endif
         }
         NotificationCenter.default.addObserver(
             self,
@@ -162,15 +165,14 @@ class HouseBridgeViewController: CAPBridgeViewController {
         ), let script = HouseNavigationPolicy.retryScript(retryURL: retryURL) else {
             return
         }
-        #if DEBUG
-        if let smokeControlURL = ProcessInfo.processInfo.environment["SOULS_OFFLINE_RETRY_SMOKE_CONTROL_URL"],
-           !smokeControlURL.isEmpty {
+        #if DEBUG && targetEnvironment(simulator)
+        if let controlBaseURL = debugSimulatorLoopbackSmokeControlURL() {
             runDebugOfflineRetrySmokeStep(
                 webView: webView,
                 currentURL: currentURL,
                 retryURL: retryURL.absoluteString,
                 injectScript: script,
-                controlURLString: smokeControlURL
+                controlBaseURL: controlBaseURL
             )
             return
         }
@@ -178,13 +180,64 @@ class HouseBridgeViewController: CAPBridgeViewController {
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    #if DEBUG
+    #if DEBUG && targetEnvironment(simulator)
+    private func debugSimulatorLoopbackSmokeControlURL() -> URL? {
+        guard let raw = ProcessInfo.processInfo.environment["SOULS_OFFLINE_RETRY_SMOKE_CONTROL_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let comps = URLComponents(string: raw),
+              comps.scheme?.lowercased() == "http",
+              comps.host == "127.0.0.1",
+              let port = comps.port,
+              (1...65535).contains(port),
+              let url = comps.url else {
+            return nil
+        }
+        return url
+    }
+
+    private func currentDebugAppState() -> String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func reportDebugSimulatorRecoveredLoadIfNeeded(webView: WKWebView) {
+        guard let controlBaseURL = debugSimulatorLoopbackSmokeControlURL(),
+              let origin = configuredNormalizedOrigin,
+              let currentURL = webView.url?.absoluteString,
+              currentURL == origin || currentURL.hasPrefix(origin + "/") else {
+            return
+        }
+        webView.evaluateJavaScript("String(document.title || '')") { [weak self] result, _ in
+            guard let self = self else { return }
+            let title = result as? String ?? ""
+            let payload: [String: Any] = [
+                "event": "webview_recovered",
+                "url": currentURL,
+                "title": title,
+                "appState": self.currentDebugAppState(),
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return
+            }
+            var request = URLRequest(url: controlBaseURL.appendingPathComponent("event"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            URLSession.shared.dataTask(with: request).resume()
+        }
+    }
+
     private func runDebugOfflineRetrySmokeStep(
         webView: WKWebView,
         currentURL: String,
         retryURL: String,
         injectScript: String,
-        controlURLString: String
+        controlBaseURL: URL
     ) {
         let probeScript = """
         (function() {
@@ -199,17 +252,10 @@ class HouseBridgeViewController: CAPBridgeViewController {
           };
         })();
         """
-        webView.evaluateJavaScript(probeScript) { result, _ in
-            guard let dict = result as? [String: Any],
-                  let controlURL = URL(string: controlURLString + "/event") else {
+        webView.evaluateJavaScript(probeScript) { [weak self] result, _ in
+            guard let self = self,
+                  let dict = result as? [String: Any] else {
                 return
-            }
-            let appState: String
-            switch UIApplication.shared.applicationState {
-            case .active: appState = "active"
-            case .inactive: appState = "inactive"
-            case .background: appState = "background"
-            @unknown default: appState = "unknown"
             }
             let payload: [String: Any] = [
                 "event": "offline_loaded",
@@ -218,12 +264,12 @@ class HouseBridgeViewController: CAPBridgeViewController {
                 "expectedRetryUrl": retryURL,
                 "disabledBefore": dict["disabledBefore"] as? Bool ?? false,
                 "disabledAfter": dict["disabledAfter"] as? Bool ?? true,
-                "appState": appState,
+                "appState": self.currentDebugAppState(),
             ]
             guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
                 return
             }
-            var request = URLRequest(url: controlURL)
+            var request = URLRequest(url: controlBaseURL.appendingPathComponent("event"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body

@@ -66,8 +66,8 @@ def main() -> int:
 
     house_port = pick_closed_port()
     expected_retry_url = f"http://127.0.0.1:{house_port}/"
-    events = []
-    recovered_href = {"value": None}
+    offline_events = []
+    recovered_event_payload = {"value": None}
     recovered_event = threading.Event()
     error_holder = {"msg": None}
     house_server_holder = {"server": None}
@@ -79,10 +79,8 @@ def main() -> int:
 
             def do_GET(self):
                 html = (
-                    "<!doctype html><html><head><title>HOUSE_RECOVERED</title></head><body><script>"
-                    "fetch('/recovered', { method: 'POST', headers: { 'Content-Type': 'application/json' },"
-                    " body: JSON.stringify({ href: window.location.href }) });"
-                    "</script></body></html>"
+                    "<!doctype html><html><head><title>HOUSE_RECOVERED</title></head>"
+                    "<body><h1>House recovered</h1></body></html>"
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -90,22 +88,6 @@ def main() -> int:
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(html)
-
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length).decode("utf-8", errors="replace")
-                if self.path == "/recovered":
-                    try:
-                        recovered_href["value"] = json.loads(raw).get("href")
-                    except Exception:
-                        recovered_href["value"] = raw
-                    recovered_event.set()
-                resp = b'{"ok":true}'
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(resp)))
-                self.end_headers()
-                self.wfile.write(resp)
 
         srv = ReusableHTTPServer(("127.0.0.1", house_port), HouseHandler)
         house_server_holder["server"] = srv
@@ -120,24 +102,35 @@ def main() -> int:
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            events.append(payload)
-            step = len(events)
-            print(f"iOS offline event #{step}: {json.dumps(payload)}", flush=True)
+            kind = payload.get("event")
+            print(f"iOS smoke event ({kind}): {json.dumps(payload)}", flush=True)
 
             action = "noop"
             try:
-                assert payload.get("url") == "capacitor://localhost/offline.html", f"Unexpected error page URL: {payload}"
-                assert payload.get("disabledBefore") is True, f"Button was not disabled before native injection: {payload}"
-                assert payload.get("disabledAfter") is False, f"Button was not enabled after native injection: {payload}"
-                assert payload.get("retryUrl") == expected_retry_url, f"Unexpected retryUrl: {payload}"
-                assert payload.get("appState") == "active", f"App left active state: {payload}"
-                if step == 1:
-                    # First tap while test house is still offline.
-                    action = "click"
-                elif step == 2:
-                    # Failed retry reloaded capacitor://localhost/offline.html; bring house online and tap again.
-                    start_house_server()
-                    action = "click"
+                if kind == "offline_loaded":
+                    offline_events.append(payload)
+                    step = len(offline_events)
+                    assert payload.get("url") == "capacitor://localhost/offline.html", f"Unexpected error page URL: {payload}"
+                    assert payload.get("disabledBefore") is True, f"Button was not disabled before native injection: {payload}"
+                    assert payload.get("disabledAfter") is False, f"Button was not enabled after native injection: {payload}"
+                    assert payload.get("retryUrl") == expected_retry_url, f"Unexpected retryUrl: {payload}"
+                    assert payload.get("appState") == "active", f"App left active state: {payload}"
+                    if step == 1:
+                        # First tap while test house is still offline.
+                        action = "click"
+                    elif step == 2:
+                        # Failed retry reloaded capacitor://localhost/offline.html; bring house online and tap again.
+                        start_house_server()
+                        action = "click"
+                elif kind == "webview_recovered":
+                    assert len(offline_events) >= 2, f"Recovered before second offline_loaded event: {payload}"
+                    assert payload.get("url") == expected_retry_url, f"WKWebView recovered to unexpected URL: {payload}"
+                    assert payload.get("title") == "HOUSE_RECOVERED", f"WKWebView did not render recovered house page: {payload}"
+                    assert payload.get("appState") == "active", f"App was not active on WKWebView recovery: {payload}"
+                    recovered_event_payload["value"] = payload
+                    recovered_event.set()
+                else:
+                    raise AssertionError(f"Unexpected smoke event type: {payload}")
             except AssertionError as exc:
                 error_holder["msg"] = str(exc)
                 recovered_event.set()
@@ -186,19 +179,19 @@ def main() -> int:
         subprocess.run(["xcrun", "simctl", "launch", udid, BUNDLE_ID], env=env, check=True)
 
         if not recovered_event.wait(timeout=60):
-            print(f"FAIL: Timed out waiting for iOS offline retry recovery. Events seen: {events}", file=sys.stderr)
+            print(f"FAIL: Timed out waiting for iOS WKWebView recovery. Offline events seen: {offline_events}", file=sys.stderr)
             return 1
         if error_holder["msg"]:
             print(f"FAIL: {error_holder['msg']}", file=sys.stderr)
             return 1
-        if len(events) < 2:
-            print(f"FAIL: Expected at least 2 offline_loaded events (initial + after failed retry), saw {len(events)}", file=sys.stderr)
+        if len(offline_events) < 2:
+            print(f"FAIL: Expected at least 2 offline_loaded events (initial + after failed retry), saw {len(offline_events)}", file=sys.stderr)
             return 1
-        if recovered_href["value"] != expected_retry_url:
-            print(f"FAIL: Expected recovered href {expected_retry_url!r}, got {recovered_href['value']!r}", file=sys.stderr)
+        if not recovered_event_payload["value"]:
+            print("FAIL: Missing webview_recovered event from app's WKWebView", file=sys.stderr)
             return 1
 
-        print(f"PASS: iOS Simulator verified capacitor://localhost/offline.html -> failed retry -> recovery to {expected_retry_url}", flush=True)
+        print(f"PASS: iOS Simulator verified capacitor://localhost/offline.html -> failed retry -> active WKWebView recovery to {expected_retry_url}", flush=True)
         return 0
     finally:
         subprocess.run(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
