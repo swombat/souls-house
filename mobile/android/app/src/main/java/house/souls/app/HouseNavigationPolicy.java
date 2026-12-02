@@ -112,6 +112,58 @@ final class HouseNavigationPolicy {
         return validated != null ? normalizedOrigin + validated : null;
     }
 
+    /**
+     * Chooses the safe in-app URL to load when retrying from the bundled
+     * offline error page. Never replays auth, callback, one-shot, or
+     * cross-origin URLs; falls back to the configured origin root.
+     */
+    static String chooseOfflineRetryUrl(
+        String configuredOrigin,
+        String failedUrl,
+        String savedPath,
+        boolean requireHttps
+    ) {
+        String normalizedOrigin = HousePhoneGuard.configuredNormalizedOrigin(configuredOrigin, requireHttps);
+        if (normalizedOrigin == null) return null;
+
+        String validatedFailedPath = normalizePersistablePath(failedUrl, normalizedOrigin, requireHttps);
+        if (validatedFailedPath != null) {
+            return normalizedOrigin + validatedFailedPath;
+        }
+        String restored = buildRestoredUrl(normalizedOrigin, savedPath, requireHttps);
+        if (restored != null) {
+            return restored;
+        }
+        return normalizedOrigin + "/";
+    }
+
+    /**
+     * Returns true when candidateUrl points to Capacitor's local error page
+     * (ignoring query/fragment), so WebView navigation never launches
+     * http://localhost/offline.html in an external browser.
+     */
+    static boolean isErrorPageUrl(String candidateUrl, String errorUrl) {
+        if (candidateUrl == null || errorUrl == null) return false;
+        String trimmedCandidate = candidateUrl.trim();
+        String trimmedError = errorUrl.trim();
+        if (trimmedCandidate.isEmpty() || trimmedError.isEmpty()) return false;
+        try {
+            URI c = URI.create(trimmedCandidate);
+            URI e = URI.create(trimmedError);
+            if (c.getScheme() == null || e.getScheme() == null) return false;
+            if (!c.getScheme().equalsIgnoreCase(e.getScheme())) return false;
+            String cHost = c.getHost() == null ? "" : c.getHost().toLowerCase(Locale.ROOT);
+            String eHost = e.getHost() == null ? "" : e.getHost().toLowerCase(Locale.ROOT);
+            if (!cHost.equals(eHost)) return false;
+            if (c.getPort() != e.getPort()) return false;
+            String cPath = c.getRawPath() == null ? "" : c.getRawPath();
+            String ePath = e.getRawPath() == null ? "" : e.getRawPath();
+            return cPath.equals(ePath);
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
     private static String validateRelativePath(String rawPath, String rawQuery) {
         if (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath)) {
             return null;

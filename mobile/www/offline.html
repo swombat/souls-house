@@ -49,7 +49,22 @@
   <main class="card">
     <h1>You’re offline</h1>
     <p>Couldn’t reach your house right now. Check your connection and try again.</p>
-    <button type="button" onclick="window.location.reload()">Try again</button>
+    <button type="button" id="retry-button">Try again</button>
   </main>
+  <script>
+    (function () {
+      var DEFAULT_APP_URL = 'https://souls.house/';
+      var button = document.getElementById('retry-button');
+      function retry() {
+        var target = (typeof window.__SOULS_RETRY_URL__ === 'string' && window.__SOULS_RETRY_URL__)
+          ? window.__SOULS_RETRY_URL__
+          : DEFAULT_APP_URL;
+        window.location.replace(target);
+      }
+      if (button) {
+        button.addEventListener('click', retry);
+      }
+    })();
+  </script>
 </body>
 </html>

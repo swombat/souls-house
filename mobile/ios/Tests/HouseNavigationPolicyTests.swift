@@ -136,6 +136,60 @@ struct HouseNavigationPolicyTests {
             "rejects protocol-relative saved path"
         )
 
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "https://souls.house/accounts/abc/chats/eVwpdj?room=main&token=secret",
+                savedPath: "/accounts/abc/computers",
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/accounts/abc/chats/eVwpdj?room=main",
+            "prefers sanitized failed allowlisted route for offline retry"
+        )
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "https://souls.house/email-confirmation?token=abc",
+                savedPath: "/accounts/abc/computers",
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/accounts/abc/computers",
+            "falls back to saved route when failed URL is one-shot auth"
+        )
+        expectEqual(
+            HouseNavigationPolicy.chooseOfflineRetryURL(
+                configuredOrigin: origin,
+                failedURL: "capacitor://localhost/offline.html",
+                savedPath: nil,
+                requireHTTPS: true
+            )?.absoluteString,
+            "https://souls.house/",
+            "falls back to configured origin root when no allowlisted route is available"
+        )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "file:///app/public/offline.html?retry=1",
+                errorURL: "file:///app/public/offline.html"
+            ),
+            true,
+            "matches local file error page ignoring query"
+        )
+        expectEqual(
+            HouseNavigationPolicy.isErrorPageURL(
+                candidateURL: "https://souls.house/offline.html",
+                errorURL: "file:///app/public/offline.html"
+            ),
+            false,
+            "does not treat app origin URL as local error page"
+        )
+        if let retryURL = URL(string: "https://souls.house/accounts/abc/chats/eVwpdj") {
+            expectEqual(
+                HouseNavigationPolicy.retryScript(retryURL: retryURL),
+                "window.__SOULS_RETRY_URL__ = \"https://souls.house/accounts/abc/chats/eVwpdj\";",
+                "builds JSON-quoted retry target injection script"
+            )
+        }
+
         if failures > 0 {
             exit(1)
         }

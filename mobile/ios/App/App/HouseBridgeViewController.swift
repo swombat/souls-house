@@ -35,6 +35,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
     private var configuredNormalizedOrigin: String?
     private var requireHTTPSOrigin = true
     private var urlObservation: NSKeyValueObservation?
+    private var loadingObservation: NSKeyValueObservation?
     private var pendingRestoreURL: String?
 
     override open func capacitorDidLoad() {
@@ -87,6 +88,10 @@ class HouseBridgeViewController: CAPBridgeViewController {
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
             guard let self = self, let newURL = change.newValue ?? nil else { return }
             self.recordNavigationURL(newURL.absoluteString)
+        }
+        loadingObservation = webView.observe(\.isLoading, options: [.new]) { [weak self] webView, change in
+            guard let self = self, change.newValue == false else { return }
+            self.injectOfflineRetryTargetIfNeeded(webView: webView)
         }
         NotificationCenter.default.addObserver(
             self,
@@ -141,6 +146,25 @@ class HouseBridgeViewController: CAPBridgeViewController {
         UserDefaults.standard.removeObject(forKey: Self.lastPathDefaultsKey)
     }
 
+    private func injectOfflineRetryTargetIfNeeded(webView: WKWebView) {
+        guard let origin = configuredNormalizedOrigin,
+              let currentURL = webView.url?.absoluteString,
+              let errorURL = bridge?.config.errorPathURL?.absoluteString,
+              HouseNavigationPolicy.isErrorPageURL(candidateURL: currentURL, errorURL: errorURL) else {
+            return
+        }
+        let savedPath = UserDefaults.standard.string(forKey: Self.lastPathDefaultsKey)
+        guard let retryURL = HouseNavigationPolicy.chooseOfflineRetryURL(
+            configuredOrigin: origin,
+            failedURL: nil,
+            savedPath: savedPath,
+            requireHTTPS: requireHTTPSOrigin
+        ), let script = HouseNavigationPolicy.retryScript(retryURL: retryURL) else {
+            return
+        }
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
     private func installSafeAreaContainer() {
         guard let webView = self.webView, self.view === webView else {
             return
@@ -166,6 +190,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
 
     deinit {
         urlObservation?.invalidate()
+        loadingObservation?.invalidate()
         NotificationCenter.default.removeObserver(self)
         if ingressInstalled {
             webView?.configuration.userContentController.removeScriptMessageHandler(

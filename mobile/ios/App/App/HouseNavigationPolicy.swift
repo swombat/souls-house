@@ -119,6 +119,69 @@ enum HouseNavigationPolicy {
         return URL(string: allowed.normalized + validated)
     }
 
+    /// Chooses the safe in-app URL to load when retrying from the bundled
+    /// offline error page. Never replays auth, callback, one-shot, or
+    /// cross-origin URLs; falls back to the configured origin root.
+    static func chooseOfflineRetryURL(
+        configuredOrigin: String?,
+        failedURL: String?,
+        savedPath: String?,
+        requireHTTPS: Bool
+    ) -> URL? {
+        guard let allowed = parseOrigin(configuredOrigin, requireHTTPS: requireHTTPS) else {
+            return nil
+        }
+        if let validatedFailed = normalizePersistablePath(
+            urlString: failedURL,
+            configuredOrigin: allowed.normalized,
+            requireHTTPS: requireHTTPS
+        ), let url = URL(string: allowed.normalized + validatedFailed) {
+            return url
+        }
+        if let restored = buildRestoredURL(
+            configuredOrigin: allowed.normalized,
+            savedPath: savedPath,
+            requireHTTPS: requireHTTPS
+        ) {
+            return restored
+        }
+        return URL(string: allowed.normalized + "/")
+    }
+
+    /// Returns true when candidateURL points to Capacitor's local error page
+    /// (ignoring query/fragment).
+    static func isErrorPageURL(candidateURL: String?, errorURL: String?) -> Bool {
+        guard let rawCandidate = candidateURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let rawError = errorURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawCandidate.isEmpty,
+              !rawError.isEmpty,
+              let c = URLComponents(string: rawCandidate),
+              let e = URLComponents(string: rawError),
+              let cScheme = c.scheme?.lowercased(),
+              let eScheme = e.scheme?.lowercased(),
+              cScheme == eScheme else {
+            return false
+        }
+        let cHost = c.host?.lowercased() ?? ""
+        let eHost = e.host?.lowercased() ?? ""
+        return cHost == eHost && c.port == e.port && c.percentEncodedPath == e.percentEncodedPath
+    }
+
+    /// Builds a safely JSON-quoted JS snippet setting window.__SOULS_RETRY_URL__
+    /// on the bundled offline page.
+    static func retryScript(retryURL: URL) -> String? {
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: [retryURL.absoluteString],
+            options: [.withoutEscapingSlashes]
+        ),
+              let encoded = String(data: data, encoding: .utf8),
+              encoded.count >= 2 else {
+            return nil
+        }
+        let quoted = String(encoded.dropFirst().dropLast())
+        return "window.__SOULS_RETRY_URL__ = \(quoted);"
+    }
+
     private static func validateRelativePath(rawPath: String, rawQuery: String?) -> String? {
         guard !rawPath.isEmpty,
               rawPath != "/",
