@@ -38,4 +38,18 @@ class Agents::ProvisioningRetriesControllerTest < ActionDispatch::IntegrationTes
     assert_redirected_to onboarding_account_agent_path(@account, @agent)
   end
 
+  test "a resident that is already up is not provisioned again" do
+    @agent.update!(runtime: "external", health_state: "healthy", provisioning_started_at: 1.day.ago)
+
+    assert_no_enqueued_jobs(only: ProvisionAgentJob) do
+      post account_agent_provisioning_retry_path(@account, @agent)
+    end
+
+    assert_redirected_to onboarding_account_agent_path(@account, @agent)
+    assert_equal "This resident is not waiting for provisioning", flash[:alert]
+    @agent.reload
+    assert_equal "healthy", @agent.health_state
+    assert_in_delta 1.day.ago.to_f, @agent.provisioning_started_at.to_f, 5
+  end
+
 end
