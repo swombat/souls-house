@@ -17,7 +17,9 @@ class RegistrationsController < ApplicationController
   end
 
   def check_email
-    render inertia: "registrations/check_email"
+    render inertia: "registrations/check_email", props: {
+      email: session[:pending_confirmation_email]
+    }
   end
 
   def confirm_email
@@ -44,8 +46,12 @@ class RegistrationsController < ApplicationController
   def register_user
     user = User.register!(normalized_email)
 
-    return redirect_for_existing_user if user.confirmed?
+    if user.confirmed?
+      session.delete(:pending_confirmation_email)
+      return redirect_for_existing_user
+    end
 
+    session[:pending_confirmation_email] = user.email_address
     redirect_with_confirmation_sent(user.was_new_record?)
     true
   rescue ActiveRecord::RecordInvalid => e
@@ -73,6 +79,7 @@ class RegistrationsController < ApplicationController
   def confirm_account_and_redirect
     membership = Membership.confirm_by_token!(params[:token])
     user = membership.user
+    session.delete(:pending_confirmation_email)
 
     if user.password_digest?
       redirect_confirmed_user
@@ -124,6 +131,7 @@ class RegistrationsController < ApplicationController
     end
 
     session.delete(:pending_password_user_id)
+    session.delete(:pending_confirmation_email)
     invited_account = @user.confirmed_accounts.find_by(id: session.delete(:pending_invitation_account_id))
     start_new_session_for @user
     audit(:complete_registration, @user)

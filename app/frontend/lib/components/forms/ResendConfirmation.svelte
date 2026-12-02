@@ -6,12 +6,14 @@
 
   let { email } = $props();
   let cooldown = $state(0);
+  let cooldownInterval;
 
   const form = useForm({
-    email_address: email,
+    email_address: '',
   });
 
   function resend() {
+    $form.email_address = email;
     $form.post(signupPath(), {
       onSuccess: () => {
         startCooldown();
@@ -20,14 +22,19 @@
   }
 
   function startCooldown() {
+    clearInterval(cooldownInterval);
     cooldown = 60;
-    const interval = setInterval(() => {
+    cooldownInterval = setInterval(() => {
       cooldown--;
       if (cooldown <= 0) {
-        clearInterval(interval);
+        clearInterval(cooldownInterval);
       }
     }, 1000);
   }
+
+  $effect(() => {
+    return () => clearInterval(cooldownInterval);
+  });
 </script>
 
 <Button variant="outline" onclick={resend} disabled={$form.processing || cooldown > 0} class="w-full">
