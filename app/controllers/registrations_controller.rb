@@ -9,7 +9,9 @@ class RegistrationsController < ApplicationController
   before_action :load_pending_user, only: [ :set_password, :update_password ]
 
   def new
-    render inertia: "registrations/new"
+    render inertia: "registrations/new", props: {
+      free_trial_offered: Billing::Trial.site_offered?
+    }
   end
 
   def create

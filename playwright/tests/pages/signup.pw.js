@@ -14,7 +14,7 @@ test.describe('Signup Page Tests', () => {
     // Check all elements are present
     await expect(page).toContainText('Sign up');
     await expect(page).toContainText("Enter your email to create an account. We'll send you a confirmation link.");
-    await expect(page).toContainText("We'll create a personal workspace for you to get started.");
+    await expect(page).toContainText('Confirm your email and set a password to finish opening your account.');
 
     // Check only email field is present (no password fields)
     await expect(page.locator('input[type="email"]')).toBeVisible();
@@ -26,6 +26,18 @@ test.describe('Signup Page Tests', () => {
 
     // Check login link
     await expect(page.locator('a').filter({ hasText: 'Log in' })).toBeVisible();
+  });
+
+  test('should show the free trial note when server props enable it', async ({ mount }) => {
+    const page = await mount(SignupPage, {
+      props: {
+        free_trial_offered: true,
+      },
+    });
+
+    await expect(page).toContainText(
+      'Your first small resident is free for 14 days, no card asked for. Confirm your email and set a password to finish opening your account.'
+    );
   });
 
   test('should successfully submit signup with valid new email', async ({ mount, page }) => {

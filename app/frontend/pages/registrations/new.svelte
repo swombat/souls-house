@@ -3,6 +3,8 @@
   import SignupForm from '$lib/components/forms/SignupForm.svelte';
   import Logo from '$lib/components/misc/SiteLogo.svelte';
   import AuthLayout from '../../layouts/AuthLayout.svelte';
+
+  let { free_trial_offered: freeTrialOffered = false } = $props();
 </script>
 
 <AuthLayout>
@@ -10,6 +12,6 @@
     <Link href="/" class="mb-8">
       <Logo class="h-8 w-48" />
     </Link>
-    <SignupForm />
+    <SignupForm {freeTrialOffered} />
   </div>
 </AuthLayout>

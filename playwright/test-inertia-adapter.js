@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import Link from './MockLink.svelte';
+import { BILLING_NUMBERS } from '../app/frontend/test/billing-numbers-fixture.js';
 
 // Export the Link component for tests
 export { Link };
@@ -230,6 +231,7 @@ export const page = writable({
     user: null,
     errors: {},
     flash: {},
+    billing_numbers: BILLING_NUMBERS,
   },
   component: 'TestComponent',
   url: '/',

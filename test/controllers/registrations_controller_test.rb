@@ -1,4 +1,5 @@
 require "test_helper"
+require "support/fake_stripe"
 
 class RegistrationsControllerTest < ActionDispatch::IntegrationTest
 
@@ -6,6 +7,42 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     get signup_path
     assert_response :success
     assert_equal "registrations/new", inertia_component
+    assert_equal Billing::Trial.site_offered?, inertia_props["props"]["free_trial_offered"]
+  end
+
+  test "signup page only offers the free trial when settings and all checkout catalogue prerequisites hold" do
+    with_stripe_env do
+      Setting.instance.update!(free_trial_enabled: true)
+      get signup_path
+      assert_response :success
+      assert_equal true, inertia_props["props"]["free_trial_offered"]
+
+      @inertia_props = nil
+      Setting.instance.update!(free_trial_enabled: false)
+      get signup_path
+      assert_response :success
+      assert_equal false, inertia_props["props"]["free_trial_offered"]
+    end
+
+    Setting.instance.update!(free_trial_enabled: true)
+
+    # Missing Small included offer price: standard Small and Companions are purchasable,
+    # but checkout cannot open a trial without the included Small offer.
+    with_stripe_env("STRIPE_PRICE_CONVERSATION_INCLUDED" => "") do
+      @inertia_props = nil
+      get signup_path
+      assert_response :success
+      assert_equal false, inertia_props["props"]["free_trial_offered"]
+    end
+
+    # Missing default account plan (Companions) price: Small offers are purchasable,
+    # but checkout cannot open a trial without the default plan.
+    with_stripe_env("STRIPE_PRICE_ACCOUNT_COMPANIONS" => "") do
+      @inertia_props = nil
+      get signup_path
+      assert_response :success
+      assert_equal false, inertia_props["props"]["free_trial_offered"]
+    end
   end
 
   test "should redirect to root when accessing signup while authenticated" do
@@ -281,6 +318,17 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     get check_email_path
     assert_response :success
     assert_nil inertia_props["props"]["email"]
+  end
+
+  private
+
+  def with_stripe_env(overrides = {})
+    env = FakeStripe::Helpers::STRIPE_ENV.merge(overrides)
+    saved = env.keys.index_with { |key| ENV[key] }
+    ENV.update(env)
+    yield
+  ensure
+    saved&.each { |key, value| ENV[key] = value }
   end
 
 end

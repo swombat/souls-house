@@ -2,15 +2,19 @@
   import Form from './Form.svelte';
   import Input from '$lib/components/shadcn/input/input.svelte';
   import Label from '$lib/components/shadcn/label/label.svelte';
-  import { Link } from '@inertiajs/svelte';
+  import { Link, page } from '@inertiajs/svelte';
   import { signupPath, loginPath } from '@/routes';
+  import { billingNumbers } from '$lib/billing-numbers';
   import { Info } from 'phosphor-svelte';
 
-  let { onCancel, onSuccess } = $props();
+  let { onCancel, onSuccess, freeTrialOffered = false } = $props();
 
   let signupData = $state({
     email_address: '',
   });
+
+  const trialDays = $derived(billingNumbers($page.props).trialDays);
+  const showTrial = $derived(Boolean(freeTrialOffered && trialDays));
 </script>
 
 <Form
@@ -31,10 +35,19 @@
   </div>
 
   <!-- Subtle account creation notice -->
-  <div class="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
+  <div
+    class="rounded-lg bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground"
+    data-testid={showTrial ? 'signup-trial-note' : 'signup-house-note'}>
     <div class="flex gap-2">
-      <Info size={14} class="mt-0.5 flex-shrink-0" />
-      <span>We'll create a personal workspace for you to get started.</span>
+      <Info size={14} class="mt-0.5 shrink-0" />
+      <span>
+        {#if showTrial}
+          Your first small resident is free for {trialDays} days, no card asked for. Confirm your email and set a password
+          to finish opening your account.
+        {:else}
+          Confirm your email and set a password to finish opening your account.
+        {/if}
+      </span>
     </div>
   </div>
 
