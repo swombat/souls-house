@@ -2035,7 +2035,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["approved_by_id"], name: "index_github_resident_imports_on_approved_by_id"
     t.index ["requested_by_id"], name: "index_github_resident_imports_on_requested_by_id"
     t.index ["service_connection_id"], name: "index_github_resident_imports_on_service_connection_id"
-    t.check_constraint "placement IS NULL OR (placement::text = ANY (ARRAY['main_server'::character varying, 'own_server'::character varying]::text[]))", name: "github_resident_import_placement"
+    t.check_constraint "placement IS NULL OR (placement::text = ANY (ARRAY['main_server'::character varying::text, 'own_server'::character varying::text]))", name: "github_resident_import_placement"
     t.check_constraint "sync_strategy::text = ANY (ARRAY['existing'::character varying::text, 'standard'::character varying::text])", name: "github_resident_import_sync_strategy"
   end
 
@@ -3533,18 +3533,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["item_type", "item_id", "created_at"], name: "index_versions_on_item_type_and_item_id_and_created_at"
   end
 
+  create_table "visit_wakes", force: :cascade do |t|
+    t.bigint "visit_id", null: false
+    t.string "remote_wake_id", null: false
+    t.string "remote_conversation_id", null: false
+    t.string "remote_message_id"
+    t.string "reason"
+    t.bigint "agent_runtime_interaction_id"
+    t.datetime "dispatched_at"
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["agent_runtime_interaction_id"], name: "index_visit_wakes_on_agent_runtime_interaction_id"
+    t.index ["visit_id", "created_at"], name: "index_visit_wakes_on_visit_id_and_created_at"
+    t.index ["visit_id", "remote_wake_id"], name: "index_visit_wakes_on_visit_id_and_remote_wake_id", unique: true
+    t.index ["visit_id"], name: "index_visit_wakes_on_visit_id"
+  end
+
   create_table "visitor_admissions", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "agent_id", null: false
-    t.datetime "created_at", null: false
-    t.datetime "ended_at"
-    t.string "ended_by"
-    t.string "home_name"
-    t.string "home_origin", null: false
-    t.datetime "last_seen_at"
-    t.datetime "updated_at", null: false
     t.bigint "visitor_invitation_id", null: false
     t.string "visit_token_digest", null: false
+    t.string "home_origin", null: false
+    t.string "home_name"
+    t.datetime "ended_at"
+    t.string "ended_by"
+    t.datetime "last_seen_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_visitor_admissions_on_account_id"
     t.index ["agent_id"], name: "index_visitor_admissions_on_agent_id", unique: true
     t.index ["visit_token_digest"], name: "index_visitor_admissions_on_visit_token_digest", unique: true
@@ -3552,14 +3569,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   end
 
   create_table "visitor_invitations", force: :cascade do |t|
-    t.datetime "accepted_at"
     t.bigint "account_id", null: false
-    t.datetime "created_at", null: false
     t.bigint "created_by_user_id"
-    t.datetime "expires_at", null: false
-    t.string "local_name"
-    t.datetime "revoked_at"
     t.string "token_digest", null: false
+    t.string "local_name"
+    t.datetime "expires_at", null: false
+    t.datetime "accepted_at"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_visitor_invitations_on_account_id"
     t.index ["created_by_user_id"], name: "index_visitor_invitations_on_created_by_user_id"
@@ -3567,23 +3584,46 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   end
 
   create_table "visitor_wakes", force: :cascade do |t|
+    t.bigint "visitor_admission_id", null: false
     t.bigint "agent_runtime_interaction_id", null: false
     t.bigint "chat_id", null: false
+    t.bigint "message_id"
+    t.string "reason", default: "conversation", null: false
+    t.string "state", default: "pending", null: false
+    t.datetime "lease_expires_at"
     t.integer "claim_count", default: 0, null: false
     t.datetime "collected_at"
     t.datetime "completed_at"
     t.datetime "created_at", null: false
-    t.datetime "lease_expires_at"
-    t.bigint "message_id"
-    t.string "reason", default: "conversation", null: false
-    t.string "state", default: "pending", null: false
     t.datetime "updated_at", null: false
-    t.bigint "visitor_admission_id", null: false
     t.index ["agent_runtime_interaction_id"], name: "index_visitor_wakes_on_agent_runtime_interaction_id", unique: true
     t.index ["chat_id"], name: "index_visitor_wakes_on_chat_id"
     t.index ["message_id"], name: "index_visitor_wakes_on_message_id"
     t.index ["visitor_admission_id", "state"], name: "index_visitor_wakes_on_visitor_admission_id_and_state"
     t.index ["visitor_admission_id"], name: "index_visitor_wakes_on_visitor_admission_id"
+  end
+
+  create_table "visits", force: :cascade do |t|
+    t.bigint "agent_id", null: false
+    t.bigint "created_by_id"
+    t.string "visited_origin", null: false
+    t.string "visited_house_name"
+    t.string "visited_account_name"
+    t.string "local_name"
+    t.text "visit_token", null: false
+    t.string "status", default: "active", null: false
+    t.integer "max_wakes_per_hour", default: 12, null: false
+    t.datetime "ended_at"
+    t.datetime "last_polled_at"
+    t.datetime "last_wake_at"
+    t.string "last_error"
+    t.integer "consecutive_errors", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["agent_id", "status"], name: "index_visits_on_agent_id_and_status"
+    t.index ["agent_id"], name: "index_visits_on_agent_id"
+    t.index ["created_by_id"], name: "index_visits_on_created_by_id"
+    t.index ["status"], name: "index_visits_on_status"
   end
 
   create_table "visual_tags", force: :cascade do |t|
@@ -4114,6 +4154,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "tweet_logs", "agents", column: "resolved_by_agent_id"
   add_foreign_key "tweet_logs", "x_integrations"
   add_foreign_key "users", "accounts", column: "default_account_id", on_delete: :nullify
+  add_foreign_key "visit_wakes", "agent_runtime_interactions"
+  add_foreign_key "visit_wakes", "visits"
   add_foreign_key "visitor_admissions", "accounts"
   add_foreign_key "visitor_admissions", "agents"
   add_foreign_key "visitor_admissions", "visitor_invitations"
@@ -4123,6 +4165,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "visitor_wakes", "chats"
   add_foreign_key "visitor_wakes", "messages"
   add_foreign_key "visitor_wakes", "visitor_admissions"
+  add_foreign_key "visits", "agents"
+  add_foreign_key "visits", "users", column: "created_by_id"
   add_foreign_key "visual_tags", "accounts"
   add_foreign_key "vm_backups", "agent_backup_snapshots"
   add_foreign_key "vm_backups", "agents"

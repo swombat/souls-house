@@ -42,7 +42,9 @@ class ExternalAgentVisitRequest
       session_id: session_id,
       endpoint_url: endpoint_url,
       request_text: request,
-      provider_auth_mode: auth_mode
+      provider_auth_mode: auth_mode,
+      provider: provider,
+      model: Agents::Sandbox.chaos_model_for(agent)
     ) do |interaction|
       visit_wake.update!(agent_runtime_interaction: interaction)
       ChaosTriggerClient.new(endpoint_url, agent.trigger_bearer_token).request_response(
