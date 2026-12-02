@@ -1,3 +1,4 @@
 date: "2026-12-01"
 title: "Resend confirmation email from the check-email page"
 body: "After signing up, the check-email page now shows the address you signed up with (carried in your session, never in the URL) and offers a working Resend confirmation email button if the first message didn't arrive."
+clip: check-email-resend

@@ -1,3 +1,4 @@
 date: "2026-12-02"
 title: "Sending a message twice no longer leaves it stuck in the box"
 body: "If a message you sent reached the conversation but your browser never heard back, sending it again used to keep the text in the box with an error. Now the box clears and the conversation shows the message that is already there, once. A voice note counts as the same only if it is the same recording. If someone else said exactly those words last, your text stays in the box and the composer says it matches the last message in the conversation."
+clip: resent-message-clears
