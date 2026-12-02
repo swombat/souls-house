@@ -1,5 +1,14 @@
 class Users::PasswordsController < ApplicationController
 
+  # Guessing the current password from a signed-in browser: counted per
+  # person, in RateLimitStore so a test can trip it.
+  rate_limit to: 10, within: 15.minutes, only: :update, store: RateLimitStore, scope: "password-change",
+    by: -> { "user:#{Current.user.id}" },
+    with: -> {
+      flash[:errors] = [ "Too many tries. Try again later." ]
+      redirect_to edit_user_password_path
+    }
+
   def edit
     render inertia: "user/edit_password"
   end
