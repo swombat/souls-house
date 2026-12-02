@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -642,6 +642,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.text "heartbeat_note"
     t.jsonb "home_storage", default: {}, null: false
     t.datetime "home_storage_requested_at"
+    t.jsonb "paid_model_ids", default: [], null: false
     t.index ["account_id", "active"], name: "index_agents_on_account_id_and_active"
     t.index ["account_id", "name"], name: "index_agents_on_account_id_and_name", unique: true
     t.index ["account_id", "paused"], name: "index_agents_on_account_id_and_paused"
@@ -2796,9 +2797,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.string "upstream_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "purpose", default: "fallback", null: false
+    t.bigint "agent_runtime_interaction_id"
+    t.string "upstream_provider"
     t.index ["agent_id", "admitted_at"], name: "index_resident_fallback_calls_on_agent_id_and_admitted_at"
     t.index ["agent_id"], name: "index_resident_fallback_calls_on_agent_id"
+    t.index ["agent_runtime_interaction_id"], name: "index_resident_fallback_calls_on_agent_runtime_interaction_id"
     t.index ["resident_fallback_turn_id"], name: "index_resident_fallback_calls_on_resident_fallback_turn_id"
+    t.check_constraint "purpose::text = ANY (ARRAY['fallback'::character varying, 'selection'::character varying]::text[])", name: "fallback_calls_purpose"
     t.check_constraint "reservation_usd >= 0::numeric AND reservation_usd <> 'NaN'::numeric AND (charge_usd IS NULL OR charge_usd >= 0::numeric AND charge_usd <> 'NaN'::numeric)", name: "fallback_calls_nonnegative"
     t.check_constraint "status::text <> 'settled'::text OR charge_usd IS NOT NULL", name: "fallback_calls_settled_have_charge"
   end
@@ -2816,8 +2822,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.datetime "updated_at", null: false
     t.datetime "use_notice_at"
     t.datetime "use_notice_period_start"
+    t.boolean "paid_selection_enabled", default: false, null: false
+    t.bigint "paid_selection_enabled_by_user_id"
+    t.datetime "paid_selection_enabled_at"
     t.index ["agent_id"], name: "index_resident_fallback_policies_on_agent_id", unique: true
     t.index ["enabled_by_user_id"], name: "index_resident_fallback_policies_on_enabled_by_user_id"
+    t.index ["paid_selection_enabled_by_user_id"], name: "idx_on_paid_selection_enabled_by_user_id_9b05d4c580"
     t.check_constraint "cap_usd IS NULL OR cap_usd > 0::numeric AND cap_usd <> 'NaN'::numeric", name: "fallback_policies_positive_cap"
   end
 
@@ -4075,10 +4085,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "resident_entitlements", "accounts"
   add_foreign_key "resident_entitlements", "agents"
   add_foreign_key "resident_entitlements", "resident_subscriptions", column: "current_subscription_id"
+  add_foreign_key "resident_fallback_calls", "agent_runtime_interactions", on_delete: :nullify
   add_foreign_key "resident_fallback_calls", "agents"
   add_foreign_key "resident_fallback_calls", "resident_fallback_turns", on_delete: :nullify
   add_foreign_key "resident_fallback_policies", "agents"
   add_foreign_key "resident_fallback_policies", "users", column: "enabled_by_user_id"
+  add_foreign_key "resident_fallback_policies", "users", column: "paid_selection_enabled_by_user_id"
   add_foreign_key "resident_fallback_turns", "agent_runtime_interactions", column: "fallback_interaction_id", on_delete: :nullify
   add_foreign_key "resident_fallback_turns", "agent_runtime_interactions", column: "primary_interaction_id", on_delete: :nullify
   add_foreign_key "resident_fallback_turns", "agents"

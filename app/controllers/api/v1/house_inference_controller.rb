@@ -12,6 +12,7 @@ module Api
         if (fallback = fallback_model_entry)
           data << fallback
         end
+        data.concat(paid_model_entries)
         render json: { object: 'list', data: data }
       end
 
@@ -31,6 +32,8 @@ module Api
         response.headers['X-Accel-Buffering'] = 'no'
         gateway = if ResidentFallback::Gateway.fallback_model?(input['model'])
           ResidentFallback::Gateway.new(agent: current_api_agent, input: input, run_id: request.headers['X-Soulshouse-Run'])
+        elsif ResidentFallback::Selection.paid_model?(input['model'])
+          ResidentFallback::SelectionGateway.new(agent: current_api_agent, input: input, run_id: request.headers['X-Soulshouse-Run'])
         else
           HouseInference::Gateway.new(agent: current_api_agent, input: input)
         end
@@ -75,6 +78,19 @@ module Api
 
         { id: ResidentFallback::Gateway.model_id_for(policy.model_id), object: 'model', owned_by: 'house',
           context_length: config.fetch(:context_tokens) }
+      end
+
+      # The paid models a conversation can select (jNyPne), listed while the
+      # owner's paid-selection opt-in is on; the gateway still serves one only
+      # to a person's turn dispatched on it.
+      def paid_model_entries
+        return [] unless ResidentFallback::Selection.available?(current_api_agent)
+
+        current_api_agent.paid_model_ids.filter_map do |id|
+          config = ResidentFallback::Models.find(id) or next
+          { id: ResidentFallback::Selection.model_id_for(id), object: 'model', owned_by: 'house',
+            context_length: config.fetch(:context_tokens) }
+        end
       end
 
       # A refused call says why on the run that made it (#678), so the owner

@@ -84,4 +84,44 @@ class Agents::FallbackPoliciesControllerTest < ActionDispatch::IntegrationTest
     assert_not @agent.reload.fallback_policy&.enabled?
   end
 
+  test "paid models for conversations: the owner's own switch and list, recorded and audited, separate from the fallback" do
+    sign_in(users(:user_1))
+    patch account_agent_fallback_policy_path(@account, @agent),
+      params: { fallback_policy: { paid_selection_enabled: true, cap_usd: "5", paid_model_ids: [ "moonshotai/kimi-k3.1-pro" ] } },
+      as: :json
+
+    assert_response :success
+    policy = @agent.reload.fallback_policy
+    assert policy.paid_selection_enabled?
+    assert_not policy.enabled?, "the fallback stays off"
+    assert_equal users(:user_1), policy.paid_selection_enabled_by_user
+    assert_not_nil policy.paid_selection_enabled_at
+    assert_equal [ "moonshotai/kimi-k3.1-pro" ], @agent.paid_model_ids
+    body = response.parsed_body
+    assert_equal true, body["paid_selection_enabled"]
+    kimi = body["paid_model_choices"].find { |choice| choice["model_id"] == "moonshotai/kimi-k3.1-pro" }
+    assert_equal [ true, "$2 in / $10 out per M tokens" ], kimi.values_at("selected", "rate")
+    audit = AuditLog.where(action: "update_resident_fallback", auditable: @agent).last
+    assert_equal [ true, [ "moonshotai/kimi-k3.1-pro" ] ], audit.data.values_at("paid_selection_enabled", "paid_model_ids")
+  end
+
+  test "a model the house doesn't offer can't be listed, and nothing is half saved" do
+    sign_in(users(:user_1))
+    patch account_agent_fallback_policy_path(@account, @agent),
+      params: { fallback_policy: { paid_selection_enabled: true, cap_usd: "5", paid_model_ids: [ "openai/gpt-6-sol-pro" ] } },
+      as: :json
+
+    assert_response :unprocessable_entity
+    assert_match "not a paid model the house offers", response.parsed_body["error"]
+    assert_nil @agent.reload.fallback_policy
+    assert_empty @agent.paid_model_ids
+  end
+
+  test "a member who isn't the owner can't add paid models" do
+    sign_in(users(:existing_user))
+    patch account_agent_fallback_policy_path(@account, @agent),
+      params: { fallback_policy: { paid_model_ids: [ "moonshotai/kimi-k3.1-pro" ] } }, as: :json
+    assert_empty @agent.reload.paid_model_ids
+  end
+
 end

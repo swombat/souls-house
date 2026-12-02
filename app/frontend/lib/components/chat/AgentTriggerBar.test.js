@@ -622,3 +622,36 @@ test('a selection that cannot be used is shown visibly with the default one clic
     fetchMock.mockRestore();
   }
 });
+
+test('paid models sit in their own group, with the rate, after the subscription models (jNyPne)', async () => {
+  render(AgentTriggerBar, {
+    accountId: 'account',
+    chatId: 'chat',
+    agents: [
+      {
+        id: 'one',
+        name: 'One',
+        model_selection: selection({
+          choices: [
+            { model_id: 'openai/gpt-6.1-sol', label: 'GPT-6.1 Sol' },
+            {
+              model_id: 'paid/moonshotai/kimi-k3.1-pro',
+              label: 'Kimi K3.1 Pro (paid per use)',
+              paid: true,
+              rate: '$2 in / $10 out per M tokens',
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  const menu = await openModelMenu('One');
+  expect(menu.querySelector('[data-testid="paid-models-group"]')).toHaveTextContent(
+    'Paid per use (not on the subscription)'
+  );
+  const items = Array.from(menu.querySelectorAll('[role="menuitemradio"]')).map((el) => el.textContent.trim());
+  expect(items[0]).toBe('Use resident default (GPT-6.1 Sol)');
+  expect(items[1]).toBe('GPT-6.1 Sol');
+  expect(items[2]).toContain('Kimi K3.1 Pro (paid per use)');
+  expect(items[2]).toContain('$2 in / $10 out per M tokens');
+});

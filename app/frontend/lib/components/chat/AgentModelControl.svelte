@@ -11,6 +11,11 @@
 
   const DEFAULT_VALUE = 'default';
 
+  // Paid models (jNyPne) are their own group: billed per use to the
+  // account's OpenRouter key, never the subscription.
+  const subscriptionChoices = $derived((selection.choices || []).filter((choice) => !choice.paid));
+  const paidChoices = $derived((selection.choices || []).filter((choice) => choice.paid));
+
   const nextLabel = $derived(selection.label || selection.model_id);
   // A seat pinned to the default model by name differs from one following
   // the default; seat_model_id says which (null means following).
@@ -89,9 +94,23 @@
         Use resident default ({selection.default_label})
       </DropdownMenu.RadioItem>
       <DropdownMenu.Separator />
-      {#each selection.choices as choice (choice.model_id)}
+      {#each subscriptionChoices as choice (choice.model_id)}
         <DropdownMenu.RadioItem value={choice.model_id} class="text-sm">{choice.label}</DropdownMenu.RadioItem>
       {/each}
+      {#if paidChoices.length > 0}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Label class="text-xs font-normal text-muted-foreground" data-testid="paid-models-group">
+          Paid per use (not on the subscription)
+        </DropdownMenu.Label>
+        {#each paidChoices as choice (choice.model_id)}
+          <DropdownMenu.RadioItem value={choice.model_id} class="text-sm">
+            <span class="flex flex-col">
+              <span>{choice.label}</span>
+              {#if choice.rate}<span class="text-xs text-muted-foreground">{choice.rate}</span>{/if}
+            </span>
+          </DropdownMenu.RadioItem>
+        {/each}
+      {/if}
     </DropdownMenu.RadioGroup>
   </DropdownMenu.Content>
 </DropdownMenu.Root>

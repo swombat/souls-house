@@ -65,15 +65,30 @@ module ResidentFallback
         reservation_rate: { prompt: BigDecimal("5.3"), completion: BigDecimal("15.9") },
         context_tokens: 400_000,
         max_output_tokens: 32_000
+      }.freeze,
+      # Moonshot's own endpoints (read 2026-12-02): `moonshotai/mxfp4` at
+      # $2/$10 and `moonshotai/highspeed` at $4/$20, both with function
+      # tools. max_price at the mxfp4 rates rules highspeed out by price; no
+      # cache-write rate is listed, so the prompt rate is the dearest input.
+      "moonshotai/kimi-k3.1-pro" => {
+        upstream_model: "moonshotai/kimi-k3.1-pro",
+        provider: "moonshotai",
+        list_price: { prompt: 2, completion: 10 },
+        max_price: { prompt: 2, completion: 10 },
+        reservation_rate: { prompt: BigDecimal("2.12"), completion: BigDecimal("10.6") },
+        context_tokens: 1_000_000,
+        max_output_tokens: 32_000
       }.freeze
     }.freeze
 
     # What the pinned vendor endpoint charged per million tokens on
-    # RATES_AS_OF, every input-side and output-side rate including tiers.
+    # RATES_AS_OF (Kimi: 2026-12-02), every input-side and output-side rate
+    # including tiers, for the endpoints max_price admits.
     ROUTE_PRICES = {
       "anthropic/claude-sonnet-5" => { input: [ 2, 2.5, 4, 0.2 ], output: [ 10 ] },
       "anthropic/claude-opus-5.5" => { input: [ 4, 5, 8, 0.2 ], output: [ 20 ] },
-      "openai/gpt-6-sol" => { input: [ 2, 2.5, 0.2, 4, 5, 0.4 ], output: [ 10, 15 ] }
+      "openai/gpt-6-sol" => { input: [ 2, 2.5, 0.2, 4, 5, 0.4 ], output: [ 10, 15 ] },
+      "moonshotai/kimi-k3.1-pro" => { input: [ 2, 0.2 ], output: [ 10 ] }
     }.freeze
 
     TOKENS_PER_MILLION = BigDecimal("1000000")
@@ -86,6 +101,18 @@ module ResidentFallback
 
     def choices
       ELIGIBLE.keys.map { |id| { model_id: id, label: label(id) } }
+    end
+
+    # The list price per million tokens, as shown to the owner beside a paid
+    # choice ("$2 in / $10 out per M").
+    def rate_label(model_id)
+      price = find(model_id)&.fetch(:list_price) or return
+      "$#{format_rate(price.fetch(:prompt))} in / $#{format_rate(price.fetch(:completion))} out per M tokens"
+    end
+
+    def format_rate(value)
+      value = BigDecimal(value.to_s)
+      value.frac.zero? ? value.to_i.to_s : value.to_s("F")
     end
 
     # The shape HouseInference::Request builds a pinned upstream body from.

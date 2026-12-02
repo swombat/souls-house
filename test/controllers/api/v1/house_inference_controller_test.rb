@@ -197,4 +197,28 @@ class Api::V1::HouseInferenceControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, ResidentFallbackCall.count
   end
 
+
+  test 'paid models for conversations are discoverable only while the owner has them on, and a refusal names the run' do
+    @agent.account.update_columns(openrouter_api_key: 'sk-or-own')
+    @agent.update!(paid_model_ids: [ 'moonshotai/kimi-k3.1-pro' ])
+    Setting.instance.update!(paid_fallback_enabled: true)
+    get '/api/v1/house_inference/models', headers: @headers
+    assert_not_includes response.parsed_body['data'].pluck('id'), 'paid/moonshotai/kimi-k3.1-pro'
+
+    ResidentFallbackPolicy.create!(agent: @agent, cap_usd: 5, paid_selection_enabled: true,
+      paid_selection_enabled_by_user: @user, paid_selection_enabled_at: Time.current)
+    get '/api/v1/house_inference/models', headers: @headers
+    entry = response.parsed_body['data'].find { |model| model['id'] == 'paid/moonshotai/kimi-k3.1-pro' }
+    assert_equal 1_000_000, entry['context_length']
+
+    # A call outside a person's turn on that model is refused by the selection gateway, and recorded.
+    run = @agent.agent_runtime_interactions.create!(trigger_kind: 'wake', requested_by: 'house', started_at: 1.minute.ago)
+    post @path, params: @input.merge(model: 'paid/moonshotai/kimi-k3.1-pro', stream: false),
+      headers: @headers.merge('X-Soulshouse-Run' => run.id.to_s), as: :json
+    assert_response :forbidden
+    assert_equal 'paid_selection_unavailable', response.parsed_body.dig('error', 'code')
+    assert_equal 'paid_selection_unavailable', run.reload.inference_refusal
+    assert_equal 0, ResidentFallbackCall.count
+  end
+
 end

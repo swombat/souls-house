@@ -23,8 +23,12 @@ module AgentRuntimeInteraction::FailureReport
   # house's side, not the owner's (Soul Horse, 1 Nov 2026: every run).
   # The paid fallback's refusals (#690): the owner's cap, key or choice, or
   # the fallback provider answering with an error status.
+  # paid_selection_unavailable: a conversation's selected paid model refused
+  # (jNyPne): the owner's opt-in off, the model off the list, no key, or a
+  # turn that wasn't a person's.
   FALLBACK_REFUSALS = %w[
     fallback_off fallback_cap_reached fallback_payer_key_missing fallback_model_unavailable fallback_provider_refused
+    paid_selection_unavailable
   ].freeze
   INFERENCE_REFUSALS = (ALLOWANCE_REFUSALS + %w[house_provider_refused] + FALLBACK_REFUSALS).freeze
   # Categories that mean the resident can't pay for its model as set up:
@@ -33,7 +37,7 @@ module AgentRuntimeInteraction::FailureReport
   FAILURE_CATEGORIES = %w[
     needs_setup house_allowance_exhausted house_allowance_none house_provider_refused subscription_limit
     fallback_off fallback_cap_reached fallback_payer_key_missing fallback_model_unavailable fallback_provider_refused
-    runtime_unavailable container_paused model_not_on_list model_selection_refused model_unavailable provider_challenge
+    paid_selection_unavailable runtime_unavailable container_paused model_not_on_list model_selection_refused model_unavailable provider_challenge
     provider_transient provider_credit_exhausted authentication_error runtime_error timed_out unknown
   ].freeze
   # The model provider failing a request it would normally serve, positively
@@ -50,8 +54,10 @@ module AgentRuntimeInteraction::FailureReport
   REMOTE_UNAVAILABLE_ERROR_CLASSES = %w[
     Agents::RemoteRuntime::Unavailable Agents::RemoteRuntime::Settling Agents::RemoteRuntime::RunnerTooOld
   ].freeze
-  # The house's own model-selection check refused the run (#1118).
-  SELECTION_REFUSALS = %w[model_not_on_list model_selection_refused].freeze
+  # The house's own model-selection check refused the run (#1118), or a
+  # paid model selected for the seat refused a turn that wasn't a person's
+  # (jNyPne).
+  SELECTION_REFUSALS = %w[model_not_on_list model_selection_refused paid_selection_unavailable].freeze
   # The request never reached a runtime that could answer it.
   UNAVAILABLE_ERROR_CLASSES = (%w[
     Errno::ECONNREFUSED Errno::EHOSTUNREACH Errno::ENETUNREACH SocketError Net::OpenTimeout

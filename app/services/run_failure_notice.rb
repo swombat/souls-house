@@ -16,6 +16,7 @@ class RunFailureNotice
     "fallback_payer_key_missing" => "its paid fallback is on but the account has no OpenRouter key of its own",
     "fallback_model_unavailable" => "its paid fallback model is no longer one it can use",
     "fallback_provider_refused" => "its paid fallback's provider refused a request it made",
+    "paid_selection_unavailable" => "the paid model selected for that conversation couldn't be used for this turn",
     "runtime_unavailable" => "its runtime couldn't be reached",
     "container_paused" => "its container is paused, and what paused it isn't confirmed",
     "model_not_on_list" => "the model selected for that conversation is no longer on its list of models for conversations",

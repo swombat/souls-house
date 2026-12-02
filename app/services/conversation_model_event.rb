@@ -7,11 +7,15 @@ class ConversationModelEvent
   def self.changed!(seat:, from_model_id:, to_model_id:, by:)
     agent = seat.agent
     describe = ->(id) { id ? Agent.label_for_model(id) : "its default, #{agent.model_label}," }
-    seat.chat.messages.create!(
-      role: "system",
-      content: "#{agent.name} will run on #{describe.(to_model_id)} in this conversation from its next turn, " \
-        "instead of #{describe.(from_model_id).delete_suffix(',')}. Changed by #{actor_label(by)}."
-    )
+    content = "#{agent.name} will run on #{describe.(to_model_id)} in this conversation from its next turn, " \
+      "instead of #{describe.(from_model_id).delete_suffix(',')}. Changed by #{actor_label(by)}."
+    if ResidentFallback::Selection.paid_model?(to_model_id)
+      base = ResidentFallback::Selection.base_id(to_model_id)
+      content += " It is billed to the account's OpenRouter key at API rates " \
+        "(#{ResidentFallback::Models.rate_label(base)}), not the subscription, " \
+        "and answers only a person's turn here, not rhythms or other residents."
+    end
+    seat.chat.messages.create!(role: "system", content: content)
   end
 
   def self.unavailable!(chat:, agent:, selection:)
