@@ -76,4 +76,27 @@ class Users::PasswordsControllerTest < ActionDispatch::IntegrationTest
     RateLimitStore.override = nil
   end
 
+  test "changing the password keeps this browser and ends the others" do
+    this_browser = @user.sessions.order(:id).last
+    other_browser = @user.sessions.create!
+    client = Doorkeeper::Application.create!(name: "App", uid: "change-#{SecureRandom.hex(4)}",
+      redirect_uri: "https://souls.house/cb", scopes: "chat", confidential: false)
+    phone = AppSession.create!(user: @user, oauth_application: client)
+
+    patch user_password_path, params: { current_password: "password123", password: "newpassword123", password_confirmation: "newpassword123" }
+
+    assert_redirected_to edit_user_path
+    assert_equal [ this_browser ], @user.sessions.reload.to_a
+    refute Session.exists?(other_browser.id)
+    assert phone.reload.revoked?
+    get edit_user_password_path
+    assert_response :success
+  end
+
+  test "a wrong current password ends nothing" do
+    other_browser = @user.sessions.create!
+    patch user_password_path, params: { current_password: "wrong", password: "newpassword123", password_confirmation: "newpassword123" }
+    assert Session.exists?(other_browser.id)
+  end
+
 end

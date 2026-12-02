@@ -142,4 +142,29 @@ class PasswordsControllerTest < ActionDispatch::IntegrationTest
     RateLimitStore.override = nil
   end
 
+  test "a reset signs the person out everywhere, web and app" do
+    other_browser = @user.sessions.create!
+    client = Doorkeeper::Application.create!(name: "App", uid: "reset-#{SecureRandom.hex(4)}",
+      redirect_uri: "https://souls.house/cb", scopes: "chat", confidential: false)
+    phone = AppSession.create!(user: @user, oauth_application: client)
+    @user.send_password_reset
+    token = @user.reload.password_reset_token_for_url
+
+    patch password_path(token), params: { password: "newpassword123", password_confirmation: "newpassword123" }
+
+    assert_redirected_to login_path
+    refute Session.exists?(other_browser.id)
+    assert_equal "user_revoked", phone.reload.revocation_reason
+  end
+
+  test "a reset that fails validation ends nothing" do
+    other_browser = @user.sessions.create!
+    @user.send_password_reset
+    token = @user.reload.password_reset_token_for_url
+
+    patch password_path(token), params: { password: "newpassword123", password_confirmation: "different" }
+
+    assert Session.exists?(other_browser.id)
+  end
+
 end
