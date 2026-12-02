@@ -243,11 +243,13 @@ class HouseBridgeViewController: CAPBridgeViewController {
         (function() {
           var btn = document.getElementById('retry-button');
           var disabledBefore = !!(btn && btn.disabled);
+          var hasGen = window.__testOfflineGen === 1;
           \(injectScript)
           var disabledAfter = !!(btn && btn.disabled);
           return {
             disabledBefore: disabledBefore,
             disabledAfter: disabledAfter,
+            hasGen: hasGen,
             retryUrl: window.__SOULS_RETRY_URL__ || null
           };
         })();
@@ -264,6 +266,7 @@ class HouseBridgeViewController: CAPBridgeViewController {
                 "expectedRetryUrl": retryURL,
                 "disabledBefore": dict["disabledBefore"] as? Bool ?? false,
                 "disabledAfter": dict["disabledAfter"] as? Bool ?? true,
+                "hasGen": dict["hasGen"] as? Bool ?? false,
                 "appState": self.currentDebugAppState(),
             ]
             guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
@@ -280,7 +283,10 @@ class HouseBridgeViewController: CAPBridgeViewController {
                     return
                 }
                 DispatchQueue.main.async {
-                    webView.evaluateJavaScript("document.getElementById('retry-button')?.click();", completionHandler: nil)
+                    webView.evaluateJavaScript(
+                        "window.__testOfflineGen = 1; document.getElementById('retry-button')?.click();",
+                        completionHandler: nil
+                    )
                 }
             }.resume()
         }

@@ -108,6 +108,17 @@ def main() -> int:
             action = "noop"
             try:
                 if kind == "offline_loaded":
+                    if payload.get("hasGen") is True:
+                        # Transient isLoading=false on the previous offline.html when provisional
+                        # navigation fails right before Capacitor loads the fresh error page.
+                        assert payload.get("appState") == "active", f"App left active state during failed retry: {payload}"
+                        resp = json.dumps({"action": "noop"}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(resp)))
+                        self.end_headers()
+                        self.wfile.write(resp)
+                        return
                     offline_events.append(payload)
                     step = len(offline_events)
                     assert payload.get("url") == "capacitor://localhost/offline.html", f"Unexpected error page URL: {payload}"
