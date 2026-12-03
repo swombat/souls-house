@@ -6,15 +6,10 @@ class AccountMembersController < ApplicationController
 
   def destroy
     @member = @account.memberships.find(params[:id])
-    if (refusal = @member.removal_refusal_for(Current.user))
-      redirect_to account_users_path(@account), alert: refusal
-      return
-    end
-
     member_email = @member.user.email_address
     member_role = @member.role
 
-    if @member.destroy
+    if @member.remove_by!(Current.user)
       audit(:remove_member, nil,
             removed_email: member_email,
             removed_role: member_role)

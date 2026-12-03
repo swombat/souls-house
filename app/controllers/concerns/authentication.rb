@@ -40,7 +40,15 @@ module Authentication
     end
 
     def after_authentication_url(landing_url: nil)
-      session.delete(:return_to_after_authenticating) || landing_url || first_resident_url || root_url
+      session.delete(:return_to_after_authenticating) || landing_url || no_account_landing_url || first_resident_url || root_url
+    end
+
+    def no_account_landing_url
+      user = Current.session&.user
+      return unless user
+      return unless user.confirmed_accounts.none?
+
+      no_account_url
     end
 
     # Someone whose only account is their own and who has no resident yet has

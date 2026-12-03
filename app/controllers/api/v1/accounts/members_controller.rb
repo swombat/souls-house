@@ -13,13 +13,9 @@ module Api
 
         def destroy
           member = @member
-          if (refusal = member.removal_refusal_for(current_api_user))
-            return render json: { error: refusal }, status: :unprocessable_entity
-          end
-
           member_email = member.user.email_address
           member_role = member.role
-          return render_invalid(member) unless member.destroy
+          return render_invalid(member) unless member.remove_by!(current_api_user)
 
           audit(:remove_member, nil, removed_email: member_email, removed_role: member_role)
           render json: { removed: { id: member.to_param, email_address: member_email, role: member_role } }

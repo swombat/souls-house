@@ -408,6 +408,7 @@ member. The web's `require_account_manager!` also admits any confirmed member.
 | `POST /account/invitations` `{ email, role }` | manager |
 | `POST /account/invitations/:membership_id/resend` | manager; pending invitations only (else 422) |
 | `DELETE /account/members/:membership_id` | manager; not yourself, not the last owner (422) |
+| `DELETE /account/membership` | confirmed member; leave the selected account; cannot leave if you are the last owner (422) |
 | `GET`, `POST /account/notices` `{ body, expires_in_days }`; `DELETE /account/notices/:id` | member; days are 1, 3, 7, 14 or 30 (otherwise 7); delete ends the notice now |
 | `GET /account/costs`, `/account/agents/:agent_id/costs`, `/account/conversations/:conversation_id/costs` | member; the web's cost reports, verbatim |
 | `GET /account/subscription_usage` | confirmed owner only; cached provider allowance readings for residents hosted by that account, not guests |

@@ -934,6 +934,35 @@ module TestSupport
       }
     end
 
+    def ownership_transfer_fixture
+      run_id = params.fetch(:run_id)
+      sender = User.find_by!(email_address: "e2e-#{run_id}-primary@example.com")
+      recipient_email = params.fetch(:recipient_email)
+      account = if params[:account_name].present?
+        Account.create!(name: "E2E #{run_id} #{params[:account_name]}", account_type: :team, granted_plan: "colleagues").tap do |acc|
+          acc.add_user!(sender, role: "owner", skip_confirmation: true)
+        end
+      else
+        Account.find(params.fetch(:account_id))
+      end
+      raise ActiveRecord::RecordNotFound unless account.name.start_with?("E2E #{run_id}")
+
+      transfer = AccountOwnershipTransfer.issue!(
+        account: account,
+        initiated_by: sender,
+        recipient_email: recipient_email
+      )
+
+      render json: {
+        account_id: account.id,
+        account_param: account.to_param,
+        account_name: account.name,
+        offer_id: transfer.to_param,
+        offer_version: transfer.offer_version,
+        url: ownership_transfer_path(anchor: "token=#{transfer.token_for_url}")
+      }
+    end
+
     def state
       run_id = params.fetch(:run_id)
       account = params[:account_id].present? ? Account.find(params[:account_id]) : Account.find_by!(name: "E2E #{run_id} Team")

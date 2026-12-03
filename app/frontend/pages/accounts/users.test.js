@@ -39,7 +39,15 @@ const props = {
 
 test('Users subscribes to account member props and renders active members and pending invitations', async () => {
   const view = render(Users, props);
-  expect(subscribe).toHaveBeenCalledWith('Account', 'first', ['account', 'members', 'can_manage', 'can_invite_owner']);
+  expect(subscribe).toHaveBeenCalledWith('Account', 'first', [
+    'account',
+    'members',
+    'can_manage',
+    'can_invite_owner',
+    'is_owner',
+    'pending_ownership_transfer',
+    'personal_connections_count',
+  ]);
   expect(screen.getByText('Team Members (1)')).toBeInTheDocument();
   expect(screen.getByText('Pending Invitations (1)')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Invite Member' })).toBeInTheDocument();

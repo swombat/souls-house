@@ -97,7 +97,8 @@ module Api
         @user.memberships.find_by!(account: @account).update_columns(confirmed_at: nil)
         delete api_v1_conversation_participant_url(@group_chat),
           params: { agent_id: @agent1.to_param }, headers: { "Authorization" => "Bearer #{@token}" }
-        assert_response :forbidden
+        assert_response :not_found
+        assert @group_chat.agents.exists?(@agent1.id)
       end
 
       test "adds agent to group chat" do

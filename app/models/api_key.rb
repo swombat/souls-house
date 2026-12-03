@@ -44,6 +44,10 @@ class ApiKey < ApplicationRecord
     key if !agent || (agent.active? && agent.hosted?)
   end
 
+  def account_access_revoked?
+    account_access_revoked_at.present?
+  end
+
   def touch_usage!(ip_address)
     update_columns(last_used_at: Time.current, last_used_ip: ip_address)
   end

@@ -6,15 +6,33 @@
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
   import PendingInvitationsCard from '$lib/components/accounts/PendingInvitationsCard.svelte';
   import TeamMembersCard from '$lib/components/accounts/TeamMembersCard.svelte';
+  import OwnershipTransferCard from '$lib/components/accounts/OwnershipTransferCard.svelte';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import { createDynamicSync } from '$lib/use-sync';
 
-  let { account, members = [], can_manage = false, can_invite_owner = false, current_user_id } = $props();
+  let {
+    account,
+    members = [],
+    can_manage = false,
+    can_invite_owner = false,
+    is_owner = false,
+    current_user_id,
+    pending_ownership_transfer = null,
+    personal_connections_count = 0,
+  } = $props();
 
   const updateSync = createDynamicSync();
   $effect(() => {
     updateSync({
-      [`Account:${account.id}`]: ['account', 'members', 'can_manage', 'can_invite_owner'],
+      [`Account:${account.id}`]: [
+        'account',
+        'members',
+        'can_manage',
+        'can_invite_owner',
+        'is_owner',
+        'pending_ownership_transfer',
+        'personal_connections_count',
+      ],
     });
   });
 
@@ -55,6 +73,34 @@
     showInviteForm = false;
   }
 
+  function leaveAccount() {
+    const connectionsNote =
+      personal_connections_count > 0
+        ? ` Your ${personal_connections_count} personal service ${personal_connections_count === 1 ? 'connection' : 'connections'} and human API keys in this account will also be revoked.`
+        : ' Any human API keys you created for this account will also be revoked.';
+    if (confirm(`Leave ${account.name}? You will lose access immediately.${connectionsNote}`)) {
+      router.delete(`/accounts/${account.id}/membership`);
+    }
+  }
+
+  function sendOwnershipTransfer(email, onFinish) {
+    router.post(
+      `/accounts/${account.id}/ownership_transfer`,
+      { recipient_email: email },
+      { onFinish }
+    );
+  }
+
+  function resendOwnershipTransfer() {
+    router.post(`/accounts/${account.id}/ownership_transfer/resend`);
+  }
+
+  function cancelOwnershipTransfer() {
+    if (confirm('Cancel this pending ownership transfer? The previous link will stop working.')) {
+      router.delete(`/accounts/${account.id}/ownership_transfer`);
+    }
+  }
+
   const pendingInvitations = $derived(members.filter((m) => m.invitation_pending));
   const activeMembers = $derived(members.filter((m) => !m.invitation_pending));
 </script>
@@ -92,7 +138,8 @@
       bind:showInviteForm
       {formatDate}
       onInvite={handleInvite}
-      onRemoveMember={removeMember} />
+      onRemoveMember={removeMember}
+      onLeaveAccount={leaveAccount} />
 
     {#if pendingInvitations.length > 0}
       <PendingInvitationsCard
@@ -102,5 +149,16 @@
         onResendInvitation={resendInvitation}
         onRemoveMember={removeMember} />
     {/if}
+  {/if}
+
+  {#if is_owner}
+    <OwnershipTransferCard
+      {account}
+      pendingTransfer={pending_ownership_transfer}
+      personalConnectionsCount={personal_connections_count}
+      {formatDate}
+      onSendTransfer={sendOwnershipTransfer}
+      onResendTransfer={resendOwnershipTransfer}
+      onCancelTransfer={cancelOwnershipTransfer} />
   {/if}
 </AccountSettingsLayout>

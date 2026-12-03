@@ -49,6 +49,11 @@
                 <House class="text-white dark:text-black" />
                 <span>Your residents</span>
               </a>
+            {:else}
+              <a href="/no-account" class={buttonVariants({ variant: 'default', size: 'lg' })}>
+                <House class="text-white dark:text-black" />
+                <span>Your accounts</span>
+              </a>
             {/if}
           {:else}
             {#if allowSignups}

@@ -59,6 +59,9 @@ class Membership < ApplicationRecord
 
   # Track if we're being destroyed by parent
   attr_accessor :skip_owner_check
+  # Scoped internal replacement pointer used only inside AccountOwnershipTransfer#accept!
+  # under account.with_lock so 1-seat accounts can atomically swap owners.
+  attr_accessor :replacing_membership_id
 
   # Validations (Rails-only!)
   validates :role, inclusion: { in: ROLES }
@@ -77,8 +80,13 @@ class Membership < ApplicationRecord
   after_create_commit :send_invitation_email, if: :invitation?
   after_create_commit :send_confirmation_email, unless: -> { skip_confirmation || invitation? }
   after_update_commit :track_invitation_acceptance, if: :became_confirmed?
-  after_commit :disconnect_app_cable, if: :lost_app_authority?
+  after_save :record_user_email_confirmed, if: -> { confirmed_at.present? }
+  after_commit :disconnect_cable_connections, if: :lost_app_authority?
   after_commit -> { ReplyExpectation.refresh_for(user_id) }
+  after_destroy :cleanup_departing_member_access, unless: -> {
+    destroyed_by_association&.active_record == Account ||
+      destroyed_by_association&.active_record == User
+  }
   after_save :refresh_integration_permissions, if: -> {
     (saved_changes.keys & %w[id account_id user_id role confirmed_at]).any?
   }
@@ -140,7 +148,12 @@ class Membership < ApplicationRecord
                     user: { only: [ :id, :email_address ], methods: [ :full_name ] },
                     invited_by: { only: [ :id ], methods: [ :full_name ] }
                   } do |json, options|
-    json[:can_remove] = removable_by?(options[:current_user]) if options && options[:current_user]
+    if options && options[:current_user]
+      viewer = options[:current_user]
+      json[:can_remove] = removable_by?(viewer)
+      json[:can_leave] = leavable_by?(viewer)
+      json[:leave_refusal] = leave_refusal_for(viewer) if user_id == viewer.id
+    end
   end
 
   def self.confirm_by_token!(token)
@@ -189,9 +202,46 @@ class Membership < ApplicationRecord
   # Why a manager may not remove this membership, or nil when they may. The
   # web and API both show these words.
   def removal_refusal_for(user)
+    return "You don't have permission to remove members from this account" unless account.manageable_by?(user)
     return "Cannot remove the last owner" if owner? && account.last_owner?
 
     "You can't remove yourself from this account" if user_id == user&.id
+  end
+
+  def leavable_by?(user)
+    leave_refusal_for(user).nil?
+  end
+
+  def leave_refusal_for(user)
+    return "You can only leave your own membership" unless user_id == user&.id
+    return "Only confirmed members can leave an account" unless confirmed?
+    return "You are the last owner of this account. Transfer ownership or add another owner before leaving." if owner? && account.last_owner?
+
+    nil
+  end
+
+  def leave!(by: user)
+    account.with_lock do
+      reload
+      if (refusal = leave_refusal_for(by))
+        errors.add(:base, refusal)
+        return false
+      end
+
+      destroy
+    end
+  end
+
+  def remove_by!(actor)
+    account.with_lock do
+      reload
+      if (refusal = removal_refusal_for(actor))
+        errors.add(:base, refusal)
+        return false
+      end
+
+      destroy
+    end
   end
 
   def resend_invitation!
@@ -242,8 +292,33 @@ class Membership < ApplicationRecord
     destroyed? || (saved_change_to_confirmed_at? && confirmed_at.nil?)
   end
 
-  def disconnect_app_cable
+  def disconnect_cable_connections
     AppSession.disconnect_cable_for(user)
+    ActionCable.server.remote_connections.where(
+      current_user: user,
+      current_app_session: nil,
+      current_companion_device: nil
+    ).disconnect(reconnect: true)
+  rescue StandardError => error
+    Rails.logger.warn("web cable disconnect failed for user #{user_id}: #{error.class}")
+  end
+
+  def record_user_email_confirmed
+    User.where(id: user_id, email_confirmed_at: nil).update_all(email_confirmed_at: confirmed_at)
+  end
+
+  def cleanup_departing_member_access
+    if confirmed_at.present?
+      User.where(id: user_id, email_confirmed_at: nil).update_all(email_confirmed_at: confirmed_at)
+    end
+    now = Time.current
+    ApiKey.where(account_id: account_id, user_id: user_id, agent_id: nil, account_access_revoked_at: nil)
+      .update_all(account_access_revoked_at: now, updated_at: now)
+    User.where(id: user_id, default_account_id: account_id).update_all(default_account_id: nil)
+    account.service_connections.personal.where(connected_by_user_id: user_id).where.not(status: "revoked")
+      .find_each(&:disable_for_member_departure!)
+    account.account_ownership_transfers.active.where(initiated_by_user_id: user_id)
+      .update_all(cancelled_at: now, updated_at: now)
   end
 
   def auto_confirm_if_skip_confirmation
@@ -257,7 +332,8 @@ class Membership < ApplicationRecord
   def enforce_personal_account_rules
     if account&.personal?
       errors.add(:role, "must be owner for personal accounts") if role != "owner"
-      errors.add(:base, "Personal accounts can only have one user") if account.memberships.where.not(id: id).exists?
+      excluded_ids = [ id, replacing_membership_id ].compact
+      errors.add(:base, "Personal accounts can only have one user") if account.memberships.where.not(id: excluded_ids).exists?
     end
   end
 

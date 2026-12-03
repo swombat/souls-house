@@ -19,8 +19,14 @@ module ApiHumanActor
   # The account, if the acting person currently belongs to it and it is
   # enabled; otherwise 404 (a departed member's key or a disabled account must
   # not confirm the account exists). Defaults to the request's account.
+  def human_account_accessible?(account = current_api_account)
+    return false if @current_api_key&.account_access_revoked?
+
+    account.present? && current_api_user.confirmed_accounts.exists?(account.id)
+  end
+
   def human_account!(account = current_api_account)
-    raise ActiveRecord::RecordNotFound unless account && current_api_user.confirmed_accounts.exists?(account.id)
+    raise ActiveRecord::RecordNotFound unless human_account_accessible?(account)
 
     account
   end

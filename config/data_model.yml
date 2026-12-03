@@ -31,6 +31,7 @@ areas:
       - account_exports
       - account_imports
       - memberships
+      - account_ownership_transfers
       - guest_memberships
       - visitor_invitations
       - visitor_admissions

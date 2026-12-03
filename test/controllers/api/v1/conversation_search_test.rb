@@ -5,7 +5,7 @@ module Api
     class ConversationSearchTest < ActionDispatch::IntegrationTest
 
       setup do
-        @user = users(:confirmed_user)
+        @user = users(:user_1)
         @agent = agents(:research_assistant)
         @account = @agent.account
         @key = ApiKey.generate_for(@user, name: "Search", agent: @agent)

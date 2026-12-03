@@ -31,7 +31,13 @@ module AccountScoping
   end
 
   def require_account
-    redirect_to root_path, alert: "You don't have access to an account" unless current_account
+    return if current_account
+
+    if Current.user
+      redirect_to no_account_path
+    else
+      redirect_to root_path, alert: "You don't have access to an account"
+    end
   end
 
   def require_account_manager!

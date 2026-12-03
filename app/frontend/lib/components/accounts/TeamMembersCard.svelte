@@ -16,6 +16,7 @@
     formatDate,
     onInvite,
     onRemoveMember,
+    onLeaveAccount = () => {},
   } = $props();
 </script>
 
@@ -53,9 +54,7 @@
             <TableHead class="hidden 2xl:table-cell">Email</TableHead>
             <TableHead>Role</TableHead>
             <TableHead class="hidden md:table-cell">Joined</TableHead>
-            {#if canManage}
-              <TableHead>Actions</TableHead>
-            {/if}
+            <TableHead>Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -87,9 +86,23 @@
               <TableCell class="hidden md:table-cell text-muted-foreground">
                 {member.confirmed_at ? formatDate(member.confirmed_at) : 'Not confirmed'}
               </TableCell>
-              {#if canManage}
-                <TableCell>
-                  {#if member.can_remove}
+              <TableCell>
+                <div class="flex flex-wrap items-center gap-2">
+                  {#if member.user_id === currentUserId}
+                    {#if member.can_leave}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onclick={() => onLeaveAccount(member)}
+                        class="text-destructive hover:text-destructive">
+                        Leave account
+                      </Button>
+                    {:else if member.leave_refusal}
+                      <span class="text-xs text-muted-foreground" title={member.leave_refusal}>
+                        Last owner
+                      </span>
+                    {/if}
+                  {:else if canManage && member.can_remove}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -99,8 +112,8 @@
                       Remove
                     </Button>
                   {/if}
-                </TableCell>
-              {/if}
+                </div>
+              </TableCell>
             </TableRow>
           {/each}
         </TableBody>

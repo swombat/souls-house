@@ -26,4 +26,20 @@ class AccountMailer < ApplicationMailer
     )
   end
 
+  def ownership_transfer(transfer)
+    return unless transfer.pending?
+
+    @transfer = transfer
+    @account = transfer.account
+    @sender = transfer.initiated_by_user
+    # Carry the single-use token in the URL fragment so browsers never send it
+    # in the HTTP request URL or query string (keeping it out of proxy access logs).
+    @transfer_url = ownership_transfer_url(anchor: "token=#{transfer.token_for_url}")
+
+    mail(
+      to: transfer.recipient_email,
+      subject: "#{@sender.display_name} wants to transfer ownership of #{@account.name} to you"
+    ).tap { |message| redact_delivery_log!(message) }
+  end
+
 end

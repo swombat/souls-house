@@ -25,6 +25,7 @@ module Api
     # Managing is authorised against the stream's own account.
     class DeviceStreamsController < BaseController
 
+      allow_revoked_account_api_key only: %i[index show revoke erase_session destroy]
       before_action :require_human_actor!
       before_action -> { response.headers["Cache-Control"] = "no-store" }
       before_action :find_owned_stream, except: %i[index create]
@@ -130,7 +131,7 @@ module Api
       # the newest 100 sessions. Reader choices are offered only to a current
       # member, as on the page.
       def detail_json(stream)
-        manageable = current_api_user.confirmed_accounts.exists?(id: stream.account_id)
+        manageable = human_account_accessible?(stream.account)
         summary_json(stream).merge(
           manageable: manageable,
           reader_user_ids: stream.reader_user_ids.map { |id| User.encode_id(id) },

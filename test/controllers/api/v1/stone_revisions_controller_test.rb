@@ -7,7 +7,7 @@ module Api
       HTML = "<!doctype html><html><body><p>Original revision</p></body></html>"
 
       setup do
-        @user = users(:confirmed_user)
+        @user = users(:user_1)
         @agent = agents(:research_assistant)
         @chat = @agent.account.chats.create!(title: "Revision room", model_id: "openrouter/auto", agents: [ @agent ])
         @key = ApiKey.generate_for(@user, name: "Revisions", account: @chat.account)

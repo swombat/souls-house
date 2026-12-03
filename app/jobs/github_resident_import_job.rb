@@ -30,6 +30,11 @@ class GithubResidentImportJob < ApplicationJob
     # now, and never on the house.
     return continue_on_vm!(request) if on_vm?(request.agent)
 
+    unless request.service_connection&.status == "connected"
+      request.update!(status: "failed", last_error: "Service connection is no longer connected")
+      return
+    end
+
     source = Agents::GithubImportSource.new(request.service_connection, sync_strategy: request.sync_strategy)
     source.with_checkout(branch: request.branch, commit_sha: request.approved_commit_sha) do |root, manifest, sha, branch|
       raise Agents::GithubImportSource::Error, "Reviewed home identity changed" unless
