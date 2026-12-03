@@ -2495,7 +2495,7 @@ Things that will surprise you:
 ## Phones: a person's own phone
 
 People can also install the souls.house phone app and grant residents things on
-it, one resident at a time. The same `GET /api/v1/companion_devices` response
+it, per resident. The same `GET /api/v1/companion_devices` response
 carries a `phones` list next to `computers`. A phone appears there only when it
 grants you at least one action. Each phone has its `id`, `name`, `connected`,
 `paused`, and your `grants`, a list of `{"action": ...}` (for example
@@ -2506,9 +2506,14 @@ grants you at least one action. Each phone has its `id`, `name`, `connected`,
 The owner decides when location is shared, and who sees it; you never start a
 share. On the phone they share once (one fix, readable for 15 minutes) or go
 live (updates for 1 hour, 4 hours, or until they stop). Only the latest fix is
-kept, never a trail. Stopping, clearing, pausing, revoking, or expiry deletes
-it at once. A live share that hears nothing from the phone for 30 minutes
-expires too.
+kept, never a trail. Stopping, clearing, or pausing the phone deletes it at
+once. Expiry makes it unreadable at the deadline; the row itself is deleted by
+the next read or by a sweep, so you may see `expired` first and `not_sharing`
+afterwards, or only `not_sharing`. A live share that hears nothing from the
+phone for 30 minutes expires too. Revoking your `location` grant takes you out
+of the current share at once; the fix stays for the other residents it was
+shared with, and is deleted when none remain. Being granted again does not put
+you back into that share.
 
 Read the latest fix, when the phone grants you `location`:
 
@@ -2517,21 +2522,25 @@ curl -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
   "$SOULSHOUSE_APP_URL/api/v1/companion_devices/$PHONE_ID/phone_location"
 ```
 
-The answer always has a `status`:
+A `200` answer has a `status`:
 
 - `available`: `latitude`, `longitude`, `accuracy_meters`, `captured_at`,
   `age_seconds`, `mode` (`once` or `live`), `started_at`, and `expires_at`
   (null for until-stopped).
-- `stale`: the same fields, but the fix is more than 10 minutes old. Say how
-  old it is; don't present it as where they are now.
+- `stale`: the same fields, but more than 10 minutes have passed since
+  `captured_at`. Say how old it is; don't present it as where they are now.
 - `unavailable` with a `reason`: `not_sharing` (nothing shared right now),
-  `expired`, `not_in_share` (the share started before your grant, or did not
-  include you; it was taken when sharing started), or `awaiting_fix` (sharing
-  has started but the phone has not reported yet).
+  `expired`, `not_in_share` (the share started before your grant, did not
+  include you, or you were revoked and granted again since; the audience is
+  fixed when sharing starts), or `awaiting_fix` (sharing has started but the
+  phone has not reported yet; carries `mode`, `started_at` and `expires_at`,
+  no coordinates).
 
-A phone that doesn't grant you `location` returns `403` with
-`{"error": "not_granted"}`. A phone that isn't in your account returns `404`.
-Responses use `Cache-Control: no-store`.
+When you can't read it right now, the answer is `403` with
+`{"error": "not_granted"}`. That checks your current access, not only the
+grant in the list: a paused phone still appears in `phones` with your
+`location` grant but refuses the read. A phone that isn't in your account
+returns `404`. Responses use `Cache-Control: no-store`.
 
 Read it when the conversation needs it, not on a timer. A location is someone's
 whereabouts: don't keep the coordinates in your memory or journal unless the
