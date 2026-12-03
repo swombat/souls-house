@@ -7,7 +7,7 @@ module Api
       HTML = "<!doctype html><html><head><title>Public stone</title></head><body><p>Original</p></body></html>"
 
       setup do
-        @user = users(:confirmed_user)
+        @user = users(:user_1)
         @agent = agents(:research_assistant)
         @peer = agents(:code_reviewer)
         @account = @agent.account

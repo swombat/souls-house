@@ -37,7 +37,7 @@ class AccountMembershipsControllerTest < ActionDispatch::IntegrationTest
   test "leaving last remaining account lands on zero-account screen and fresh sign-in lands there too" do
     solo_user = User.create!(
       email_address: "solo-leaver@example.com",
-      password: "Password123!",
+      password: "password123",
       skip_initial_personal_account: true
     )
     @team.add_user!(solo_user, role: "member", skip_confirmation: true)
@@ -55,7 +55,7 @@ class AccountMembershipsControllerTest < ActionDispatch::IntegrationTest
 
     # Fresh sign-in with zero accounts lands on no_account_path.
     delete logout_path
-    post login_path, params: { email_address: solo_user.email_address, password: "Password123!" }
+    post login_path, params: { email_address: solo_user.email_address, password: "password123" }
     assert_redirected_to no_account_url
   end
 

@@ -33,12 +33,12 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
       credential_payload_hash: { "token" => "github_pat_personal_test" }
     )
     account_conn = @personal.service_connections.create!(
-      provider: "github",
+      provider: "dropbox",
       management_scope: "account_managed",
       credential_kind: "token",
       status: "connected",
       connected_by_user: @sender,
-      credential_payload_hash: { "token" => "github_pat_shared_test" }
+      credential_payload_hash: { "token" => "dropbox_shared_test" }
     )
 
     transfer = AccountOwnershipTransfer.issue!(
