@@ -60,7 +60,8 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     assert @personal.reload.owned_by?(@recipient)
     assert_not @personal.accessible_by?(@sender)
     assert_equal 1, @personal.memberships.count
-    assert_equal "#{@recipient.email_address}'s Account", @personal.name
+    assert_equal "#{@recipient.email_address}'s Account", @personal.read_attribute(:name)
+    assert_equal "#{@recipient.full_name}'s Account", @personal.name
     assert_nil @sender.reload.default_account_id
 
     # Sender's human key has its account access revoked permanently.
