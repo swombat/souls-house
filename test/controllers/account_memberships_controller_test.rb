@@ -59,31 +59,4 @@ class AccountMembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to no_account_url
   end
 
-  test "owner can change confirmed member role, non-owner cannot, and last owner cannot be demoted" do
-    member_record = memberships(:team_member)
-    owner_record = memberships(:team_account_owner)
-
-    # Non-owner refused.
-    sign_in @member
-    patch account_member_path(@team, member_record), params: { role: "owner" }
-    assert_redirected_to account_path(@team)
-    assert_equal "member", member_record.reload.role
-
-    # Owner promotes member to owner.
-    sign_in @owner
-    patch account_member_path(@team, member_record), params: { role: "owner" }
-    assert_redirected_to account_users_path(@team)
-    assert_equal "owner", member_record.reload.role
-
-    # Demote back to member succeeds while @owner is still owner.
-    patch account_member_path(@team, member_record), params: { role: "member" }
-    assert_equal "member", member_record.reload.role
-
-    # Last owner cannot demote themselves.
-    patch account_member_path(@team, owner_record), params: { role: "admin" }
-    assert_redirected_to account_users_path(@team)
-    assert_match(/Cannot demote the last owner/, flash[:alert])
-    assert_equal "owner", owner_record.reload.role
-  end
-
 end

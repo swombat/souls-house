@@ -166,7 +166,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     )
 
     # Sender is demoted to member before recipient accepts.
-    memberships(:team_account_owner).change_role!("member", by: other_owner)
+    memberships(:team_account_owner).update!(role: "member")
 
     assert_raises(AccountOwnershipTransfer::Error) do
       transfer.accept!(recipient: @recipient, token: transfer.raw_token)
@@ -187,7 +187,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     transfer.resend!(by: second_owner)
     assert_equal @sender.id, transfer.reload.initiated_by_user_id
 
-    memberships(:team_account_owner).change_role!("member", by: second_owner)
+    memberships(:team_account_owner).update!(role: "member")
     assert_raises(AccountOwnershipTransfer::Error) do
       transfer.resend!(by: second_owner)
     end
@@ -241,7 +241,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
       recipient_email: new_email
     )
     token2 = transfer2.token_for_url
-    memberships(:team_account_owner).change_role!("member", by: second_owner)
+    memberships(:team_account_owner).update!(role: "member")
 
     assert_no_difference -> { User.count } do
       assert_raises(AccountOwnershipTransfer::Error) do

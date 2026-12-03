@@ -48,13 +48,6 @@ module ApiAccountAdministration
     render_forbidden("You don't have permission to manage this account")
   end
 
-  # The web's require_account_owner!.
-  def require_account_owner!
-    return if @account.owned_by?(current_api_user)
-
-    render_forbidden("You don't have permission to change this account")
-  end
-
   # The web's require_feature_enabled.
   def require_feature_enabled!(feature)
     return if Setting.feature_enabled?(feature)

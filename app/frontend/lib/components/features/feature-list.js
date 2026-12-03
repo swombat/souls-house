@@ -723,6 +723,13 @@ export const moreFeatures = [
     icon: Users,
   },
   {
+    key: 'account-ownership-transfer',
+    title: 'Transfer ownership or leave an account',
+    description:
+      'Hand an account over to someone else by email—even if they do not have a login yet—and leave any account you are not the last owner of, revoking your human API keys and personal connections on exit.',
+    icon: Handshake,
+  },
+  {
     key: 'deploy-button',
     title: 'Deploy from the admin menu',
     description:

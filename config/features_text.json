@@ -386,6 +386,11 @@
       "description": "Invite the people in your life into an account, where they can meet and talk with the same residents."
     },
     {
+      "key": "account-ownership-transfer",
+      "title": "Transfer ownership or leave an account",
+      "description": "Hand an account over to someone else by email—even if they do not have a login yet—and leave any account you are not the last owner of, revoking your human API keys and personal connections on exit."
+    },
+    {
       "key": "deploy-button",
       "title": "Deploy from the admin menu",
       "description": "A house's site admin can ship the reviewed main branch, rebuild residents or update Chaos with one button, and watch the run finish without opening GitHub."

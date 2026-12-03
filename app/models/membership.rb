@@ -153,7 +153,6 @@ class Membership < ApplicationRecord
       json[:can_remove] = removable_by?(viewer)
       json[:can_leave] = leavable_by?(viewer)
       json[:leave_refusal] = leave_refusal_for(viewer) if user_id == viewer.id
-      json[:can_change_role] = role_changeable_by?(viewer)
     end
   end
 
@@ -216,45 +215,9 @@ class Membership < ApplicationRecord
   def leave_refusal_for(user)
     return "You can only leave your own membership" unless user_id == user&.id
     return "Only confirmed members can leave an account" unless confirmed?
-    return "You are the last owner of this account. Transfer ownership or make another member an owner before leaving." if owner? && account.last_owner?
+    return "You are the last owner of this account. Transfer ownership or add another owner before leaving." if owner? && account.last_owner?
 
     nil
-  end
-
-  def role_changeable_by?(user)
-    return false unless confirmed? && account.team? && account.owned_by?(user)
-    return false if owner? && account.last_owner?
-
-    true
-  end
-
-  def change_role!(new_role, by:)
-    target_role = new_role.to_s
-    account.with_lock do
-      reload
-      unless account.owned_by?(by)
-        errors.add(:base, "Only an account owner can change member roles")
-        return false
-      end
-      unless account.team?
-        errors.add(:base, "Roles can only be changed on team accounts")
-        return false
-      end
-      unless confirmed?
-        errors.add(:base, "Cannot change role for an unconfirmed invitation")
-        return false
-      end
-      unless ROLES.include?(target_role)
-        errors.add(:role, "is not included in the list")
-        return false
-      end
-      if owner? && target_role != "owner" && account.last_owner?
-        errors.add(:base, "Cannot demote the last owner")
-        return false
-      end
-
-      update(role: target_role)
-    end
   end
 
   def leave!(by: user)

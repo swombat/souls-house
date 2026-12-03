@@ -73,11 +73,6 @@
     showInviteForm = false;
   }
 
-  function changeMemberRole(member, newRole) {
-    if (member.role === newRole) return;
-    router.patch(`/accounts/${account.id}/members/${member.id}`, { role: newRole });
-  }
-
   function leaveAccount() {
     const connectionsNote =
       personal_connections_count > 0
@@ -144,7 +139,6 @@
       {formatDate}
       onInvite={handleInvite}
       onRemoveMember={removeMember}
-      onChangeRole={changeMemberRole}
       onLeaveAccount={leaveAccount} />
 
     {#if pendingInvitations.length > 0}
