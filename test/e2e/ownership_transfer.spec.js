@@ -55,7 +55,7 @@ test('ownership transfer fragment link strips token, fails closed on stale tab, 
     await tabA.getByLabel('Password', { exact: true }).fill('password123');
     await tabA.getByLabel('Confirm password').fill('password123');
     await tabA.getByRole('button', { name: 'Create login & continue' }).click();
-    await expect(tabA.getByText(/out of date/i)).toBeVisible();
+    await expect(tabA.getByText(/out of date/i).first()).toBeVisible();
     await expect(tabA.getByText(offerB.account_name).first()).toBeVisible();
 
     // Completing setup and explicit acceptance on the reviewed current offer (Offer B) succeeds.
