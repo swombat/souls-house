@@ -955,6 +955,7 @@ module TestSupport
 
       render json: {
         account_id: account.id,
+        account_param: account.to_param,
         account_name: account.name,
         offer_id: transfer.to_param,
         offer_version: transfer.offer_version,

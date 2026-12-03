@@ -66,7 +66,7 @@ test('ownership transfer fragment link strips token, fails closed on stale tab, 
     await tabB.getByRole('button', { name: 'Create login & continue' }).click();
     await expect(tabB.getByRole('button', { name: `Accept ownership of ${offerB.account_name}` })).toBeVisible();
     await tabB.getByRole('button', { name: `Accept ownership of ${offerB.account_name}` }).click();
-    await expect(tabB).toHaveURL(/\/accounts\/[^/]+\/chats/);
+    await expect(tabB).toHaveURL(new RegExp(`/accounts/${offerB.account_param}/(chats|residents/new)`));
 
     // Account A was never transferred.
     const stateResponse = await request.post('/test/e2e/state', {
