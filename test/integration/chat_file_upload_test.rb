@@ -207,4 +207,58 @@ class ChatFileUploadTest < ActionDispatch::IntegrationTest
     assert_equal 5, message.attachments_for_api.length
   end
 
+  test "multipart uploads unfold folded Content-ID headers and parse RFC 9110 boundary parameters" do
+    boundary = "----SoulsHouseBoundary7MA4YWxkTrZu0gW"
+    folded_body = [
+      "--#{boundary}",
+      "Content-ID: <part-one\r\n folded@souls.house>",
+      "",
+      "clean-value",
+      "--#{boundary}--",
+      ""
+    ].join("\r\n")
+
+    parsed = Rack::Multipart::Parser.parse(
+      StringIO.new(folded_body),
+      folded_body.bytesize,
+      "multipart/mixed; boundary=\"#{boundary}\"",
+      ->(_filename, _content_type) { Tempfile.new("rack-multipart") },
+      Rack::Multipart::Parser::BUFSIZE,
+      Rack::Utils.default_query_parser
+    )
+
+    assert parsed.params.keys.none? { |key| key.include?("\r") || key.include?("\n") }
+    assert_equal "clean-value", parsed.params["<part-one folded@souls.house>"]
+
+    # A substring `boundary=` inside another quoted parameter is ignored rather than treated as the boundary.
+    png_bytes = file_fixture("test_image.png").binread
+    upload_body = [
+      "--#{boundary}",
+      "Content-Disposition: form-data; name=\"message[content]\"",
+      "",
+      "RFC 9110 multipart boundary check",
+      "--#{boundary}",
+      "Content-Disposition: form-data; name=\"files[]\"; filename=\"test_image.png\"",
+      "Content-Type: image/png",
+      "",
+      png_bytes,
+      "--#{boundary}--",
+      ""
+    ].map(&:b).join("\r\n".b)
+
+    assert_difference "Message.count", 1 do
+      post account_chat_messages_path(@account, @chat),
+        params: upload_body,
+        headers: {
+          "CONTENT_TYPE" => "multipart/form-data; note=\"boundary=spoofed\"; boundary=#{boundary}",
+          "CONTENT_LENGTH" => upload_body.bytesize.to_s
+        }
+    end
+
+    message = Message.last
+    assert_equal "RFC 9110 multipart boundary check", message.content
+    assert_equal 1, message.attachments.count
+    assert_equal "test_image.png", message.attachments.first.filename.to_s
+  end
+
 end
