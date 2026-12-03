@@ -15,8 +15,18 @@ module ApiAuthentication
 
   class NoAccount < StandardError; end
 
+  class_methods do
+    # Opt-in for subject-only recovery routes (such as Api::V1::DeviceStreamsController)
+    # that stay reachable by a person's old account key after they leave or lose
+    # membership in that account.
+    def allow_revoked_account_api_key(**options)
+      skip_before_action :require_active_account_api_key!, **options
+    end
+  end
+
   included do
     before_action :authenticate_api_key!
+    before_action :require_active_account_api_key!
     rescue_from NoAccount do
       render json: { error: "Not found" }, status: :not_found
     end
@@ -49,6 +59,17 @@ module ApiAuthentication
 
     Current.api_user = @current_app_session.user
     Current.api_agent = nil
+  end
+
+  # Deny account-scoped API access by default for revoked or no-longer-member
+  # human account keys, returning 404 so departed keys cannot confirm account
+  # or resource existence. Subject-only recovery endpoints opt out explicitly.
+  def require_active_account_api_key!
+    return unless @current_api_key && current_api_agent.nil?
+    return unless @current_api_key.account_access_revoked? ||
+      !current_api_user.confirmed_accounts.exists?(@current_api_key.account_id)
+
+    render json: { error: "Not found" }, status: :not_found
   end
 
   def account_id_param_scalar?

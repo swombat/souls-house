@@ -203,6 +203,7 @@ class Membership < ApplicationRecord
   # Why a manager may not remove this membership, or nil when they may. The
   # web and API both show these words.
   def removal_refusal_for(user)
+    return "You don't have permission to remove members from this account" unless account.manageable_by?(user)
     return "Cannot remove the last owner" if owner? && account.last_owner?
 
     "You can't remove yourself from this account" if user_id == user&.id

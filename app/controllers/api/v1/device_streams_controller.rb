@@ -25,6 +25,7 @@ module Api
     # Managing is authorised against the stream's own account.
     class DeviceStreamsController < BaseController
 
+      allow_revoked_account_api_key only: %i[index show revoke erase_session destroy]
       before_action :require_human_actor!
       before_action -> { response.headers["Cache-Control"] = "no-store" }
       before_action :find_owned_stream, except: %i[index create]

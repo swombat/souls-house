@@ -2,6 +2,8 @@
   import { page, router } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import * as Card from '$lib/components/shadcn/card';
+  import { Input } from '$lib/components/shadcn/input/index.js';
+  import { Label } from '$lib/components/shadcn/label/index.js';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import { loginPath, logoutPath } from '@/routes';
 
@@ -13,10 +15,19 @@
     signed_in_email = null,
     signed_in_confirmed = false,
     email_matches = false,
+    recipient_has_login = false,
+    allow_signups = true,
+    password_min_length = 8,
+    password_max_length = 72,
     can_accept = false,
   } = $props();
 
   let accepting = $state(false);
+  let settingUp = $state(false);
+  let firstName = $state('');
+  let lastName = $state('');
+  let password = $state('');
+  let passwordConfirmation = $state('');
 
   function acceptTransfer() {
     accepting = true;
@@ -26,6 +37,38 @@
       {
         onFinish: () => {
           accepting = false;
+        },
+      }
+    );
+  }
+
+  function setupRecipient(event) {
+    event.preventDefault();
+    settingUp = true;
+    router.post(
+      `/ownership-transfers/${token}/setup`,
+      {
+        first_name: firstName,
+        last_name: lastName,
+        password,
+        password_confirmation: passwordConfirmation,
+      },
+      {
+        onFinish: () => {
+          settingUp = false;
+        },
+      }
+    );
+  }
+
+  function confirmEmailFromLink() {
+    settingUp = true;
+    router.post(
+      `/ownership-transfers/${token}/setup`,
+      {},
+      {
+        onFinish: () => {
+          settingUp = false;
         },
       }
     );
@@ -90,13 +133,74 @@
         </div>
 
         {#if !signed_in}
-          <p class="text-sm text-muted-foreground">
-            Sign in with your verified email address (<strong class="text-foreground">{transfer.recipient_email}</strong>)
-            to accept this transfer.
-          </p>
-          <a href={loginPath()}>
-            <Button>Sign in to continue</Button>
-          </a>
+          {#if recipient_has_login}
+            <p class="text-sm text-muted-foreground">
+              Sign in with your verified email address (<strong class="text-foreground">{transfer.recipient_email}</strong>)
+              to accept this transfer.
+            </p>
+            <a href={loginPath()}>
+              <Button>Sign in to continue</Button>
+            </a>
+          {:else if allow_signups}
+            <div class="space-y-4">
+              <p class="text-sm text-muted-foreground">
+                Create your login for <strong class="text-foreground">{transfer.recipient_email}</strong> to review and
+                accept this transfer. Opening or completing this step will not create an extra account.
+              </p>
+              <form onsubmit={setupRecipient} class="space-y-3">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div class="space-y-1">
+                    <Label for="transfer-first-name">First name (optional)</Label>
+                    <Input id="transfer-first-name" type="text" bind:value={firstName} autocomplete="given-name" />
+                  </div>
+                  <div class="space-y-1">
+                    <Label for="transfer-last-name">Last name (optional)</Label>
+                    <Input id="transfer-last-name" type="text" bind:value={lastName} autocomplete="family-name" />
+                  </div>
+                </div>
+                <div class="space-y-1">
+                  <Label for="transfer-password">Password</Label>
+                  <Input
+                    id="transfer-password"
+                    type="password"
+                    bind:value={password}
+                    minlength={password_min_length}
+                    maxlength={password_max_length}
+                    autocomplete="new-password"
+                    required
+                  />
+                </div>
+                <div class="space-y-1">
+                  <Label for="transfer-password-confirmation">Confirm password</Label>
+                  <Input
+                    id="transfer-password-confirmation"
+                    type="password"
+                    bind:value={passwordConfirmation}
+                    minlength={password_min_length}
+                    maxlength={password_max_length}
+                    autocomplete="new-password"
+                    required
+                  />
+                </div>
+                <div class="flex flex-wrap items-center gap-3 pt-1">
+                  <Button type="submit" disabled={settingUp}>
+                    {settingUp ? 'Setting up login…' : 'Create login & continue'}
+                  </Button>
+                  <a href={loginPath()} class="text-sm text-muted-foreground underline underline-offset-4">
+                    Already have a login? Sign in
+                  </a>
+                </div>
+              </form>
+            </div>
+          {:else}
+            <p class="text-sm text-muted-foreground">
+              New signups are currently closed on this house, so only an existing verified login for
+              <strong class="text-foreground">{transfer.recipient_email}</strong> can accept this transfer.
+            </p>
+            <a href={loginPath()}>
+              <Button variant="outline">Sign in</Button>
+            </a>
+          {/if}
         {:else if !email_matches}
           <p class="text-sm text-muted-foreground">
             You are signed in as <strong class="text-foreground">{signed_in_email}</strong>, but this transfer was sent
@@ -106,8 +210,12 @@
           <Button variant="outline" onclick={signOut}>Sign out</Button>
         {:else if !signed_in_confirmed}
           <p class="text-sm text-muted-foreground">
-            Please confirm your email address ({signed_in_email}) before accepting ownership.
+            Confirm your email address (<strong class="text-foreground">{signed_in_email}</strong>) using this transfer
+            link before accepting ownership.
           </p>
+          <Button onclick={confirmEmailFromLink} disabled={settingUp}>
+            {settingUp ? 'Confirming…' : 'Confirm email & continue'}
+          </Button>
         {:else if can_accept}
           <Button onclick={acceptTransfer} disabled={accepting}>
             {accepting ? 'Transferring ownership…' : `Accept ownership of ${transfer.account_name}`}

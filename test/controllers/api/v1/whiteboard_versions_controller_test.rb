@@ -5,7 +5,7 @@ module Api
     class WhiteboardVersionsControllerTest < ActionDispatch::IntegrationTest
 
       setup do
-        @user = users(:confirmed_user)
+        @user = users(:user_1)
         @agent = agents(:research_assistant)
         @account = @agent.account
         @resident_token = ApiKey.generate_for(@user, name: "Resident", agent: @agent).raw_token
@@ -87,7 +87,7 @@ module Api
       test "a key from another account cannot read the history" do
         elsewhere = accounts(:confirmed_user_account)
         assert_not_equal @account, elsewhere
-        token = ApiKey.generate_for(@user, name: "Elsewhere", account: elsewhere).raw_token
+        token = ApiKey.generate_for(users(:confirmed_user), name: "Elsewhere", account: elsewhere).raw_token
 
         get api_v1_whiteboard_versions_url(@whiteboard), headers: auth(token)
         assert_response :not_found

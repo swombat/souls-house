@@ -92,18 +92,28 @@ class AccountOwnershipTransfer < ApplicationRecord
 
   def resend!(by:)
     raw_token = nil
+    sender_no_longer_owner = false
 
     account.with_lock do
       reload
       raise Error, "Only an account owner can resend an ownership transfer" unless account.owned_by?(by)
       raise Error, "This ownership transfer is no longer active" unless active?
 
+      unless account.owned_by?(initiated_by_user)
+        update!(cancelled_at: Time.current)
+        sender_no_longer_owner = true
+        next
+      end
+
       raw_token = SecureRandom.urlsafe_base64(32)
       update!(
-        initiated_by_user: by,
         token_digest: self.class.digest_token(raw_token),
         expires_at: EXPIRES_IN.from_now
       )
+    end
+
+    if sender_no_longer_owner
+      raise Error, "The owner who started this transfer is no longer an owner; start a new transfer instead"
     end
 
     AccountMailer.ownership_transfer(self, raw_token).deliver_later
@@ -123,20 +133,23 @@ class AccountOwnershipTransfer < ApplicationRecord
     self
   end
 
-  def accept!(recipient:)
-    raise Error, "Sign in with #{recipient_email} to accept this ownership transfer" unless recipient.present?
-    raise Error, "Confirm your email address before accepting ownership" unless recipient.confirmed?
-    unless recipient.email_address.to_s.strip.downcase == recipient_email
-      raise Error, "This ownership transfer was sent to #{recipient_email}"
-    end
-
+  def accept!(recipient:, token:)
     sender_no_longer_owner = false
 
     account.with_lock do
       reload
+      presented_digest = self.class.digest_token(token)
+      unless token.present? && ActiveSupport::SecurityUtils.secure_compare(token_digest, presented_digest)
+        raise Error, "This ownership transfer link is no longer valid"
+      end
       raise Error, "This ownership transfer has already been accepted" if accepted_at.present?
       raise Error, "This ownership transfer has been cancelled" if cancelled_at.present?
       raise Error, "This ownership transfer has expired" if expired?
+      raise Error, "Sign in with #{recipient_email} to accept this ownership transfer" unless recipient.present?
+      raise Error, "Confirm your email address before accepting ownership" unless recipient.confirmed?
+      unless recipient.email_address.to_s.strip.downcase == recipient_email
+        raise Error, "This ownership transfer was sent to #{recipient_email}"
+      end
       raise Error, "You cannot transfer ownership to yourself" if recipient.id == initiated_by_user_id
 
       sender_membership = account.memberships.confirmed.owners.find_by(user_id: initiated_by_user_id)

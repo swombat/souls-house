@@ -53,7 +53,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     assert_equal 1, @personal.memberships.count
 
     assert_enqueued_with(job: Services::RevokeConnectionJob, args: [ personal_conn.id ]) do
-      transfer.accept!(recipient: @recipient)
+      transfer.accept!(recipient: @recipient, token: transfer.raw_token)
     end
 
     assert_equal "accepted", transfer.reload.status
@@ -82,7 +82,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
       recipient_email: @recipient.email_address
     )
 
-    transfer.accept!(recipient: @recipient)
+    transfer.accept!(recipient: @recipient, token: transfer.raw_token)
     assert_equal "Custom Grove Name", @personal.reload.name
   end
 
@@ -96,7 +96,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
       recipient_email: @recipient.email_address
     )
 
-    transfer.accept!(recipient: @recipient)
+    transfer.accept!(recipient: @recipient, token: transfer.raw_token)
     assert companions_account.reload.owned_by?(@recipient)
     assert_not companions_account.accessible_by?(@sender)
     assert_equal 1, companions_account.memberships.count
@@ -110,7 +110,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     )
 
     assert_difference -> { @team.memberships.count }, -1 do
-      transfer.accept!(recipient: @recipient)
+      transfer.accept!(recipient: @recipient, token: transfer.raw_token)
     end
 
     assert @team.reload.owned_by?(@recipient)
@@ -130,26 +130,29 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     first.resend!(by: @sender)
     assert_nil AccountOwnershipTransfer.find_by_token(first_token)
     assert_equal first, AccountOwnershipTransfer.find_by_token(first.raw_token)
+    assert_raises(AccountOwnershipTransfer::Error) do
+      first.accept!(recipient: @recipient, token: first_token)
+    end
 
     # Wrong email rejected.
     other_user = users(:regular_user)
-    assert_raises(AccountOwnershipTransfer::Error) { first.accept!(recipient: other_user) }
+    assert_raises(AccountOwnershipTransfer::Error) { first.accept!(recipient: other_user, token: first.raw_token) }
 
     # Unconfirmed recipient rejected.
     unconfirmed = users(:unconfirmed_user)
     second = AccountOwnershipTransfer.issue!(account: @personal, initiated_by: @sender, recipient_email: unconfirmed.email_address)
     assert_equal "cancelled", first.reload.status
-    assert_raises(AccountOwnershipTransfer::Error) { second.accept!(recipient: unconfirmed) }
+    assert_raises(AccountOwnershipTransfer::Error) { second.accept!(recipient: unconfirmed, token: second.raw_token) }
 
     # Expired transfer rejected.
     third = AccountOwnershipTransfer.issue!(account: @personal, initiated_by: @sender, recipient_email: @recipient.email_address)
     third.update_column(:expires_at, 1.minute.ago)
-    assert_raises(AccountOwnershipTransfer::Error) { third.accept!(recipient: @recipient) }
+    assert_raises(AccountOwnershipTransfer::Error) { third.accept!(recipient: @recipient, token: third.raw_token) }
 
     # Cancelled transfer rejected.
     fourth = AccountOwnershipTransfer.issue!(account: @personal, initiated_by: @sender, recipient_email: @recipient.email_address)
     fourth.cancel!(by: @sender)
-    assert_raises(AccountOwnershipTransfer::Error) { fourth.accept!(recipient: @recipient) }
+    assert_raises(AccountOwnershipTransfer::Error) { fourth.accept!(recipient: @recipient, token: fourth.raw_token) }
   end
 
   test "transfer is refused if sender is no longer a confirmed owner at acceptance time" do
@@ -166,9 +169,38 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     memberships(:team_account_owner).change_role!("member", by: other_owner)
 
     assert_raises(AccountOwnershipTransfer::Error) do
-      transfer.accept!(recipient: @recipient)
+      transfer.accept!(recipient: @recipient, token: transfer.raw_token)
     end
     assert_equal "cancelled", transfer.reload.status
+  end
+
+  test "resending preserves original sender and refuses if original sender is no longer an owner" do
+    second_owner = users(:regular_user)
+    @team.add_user!(second_owner, role: "owner", skip_confirmation: true)
+
+    transfer = AccountOwnershipTransfer.issue!(
+      account: @team,
+      initiated_by: @sender,
+      recipient_email: @recipient.email_address
+    )
+
+    transfer.resend!(by: second_owner)
+    assert_equal @sender.id, transfer.reload.initiated_by_user_id
+
+    memberships(:team_account_owner).change_role!("member", by: second_owner)
+    assert_raises(AccountOwnershipTransfer::Error) do
+      transfer.resend!(by: second_owner)
+    end
+    assert_equal "cancelled", transfer.reload.status
+  end
+
+  test "Membership#remove_by! rechecks actor management authority under the lock" do
+    outsider = users(:regular_user)
+    member = memberships(:team_member)
+
+    assert_not member.remove_by!(outsider)
+    assert_includes member.errors.full_messages.to_sentence, "permission"
+    assert Membership.exists?(member.id)
   end
 
   test "revoked human API key stays revoked for account access when user rejoins account" do
