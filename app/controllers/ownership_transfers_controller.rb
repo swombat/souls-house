@@ -1,6 +1,7 @@
 class OwnershipTransfersController < ApplicationController
 
   allow_unauthenticated_access only: %i[show setup]
+  before_action :set_transfer_security_headers
 
   def show
     @transfer = AccountOwnershipTransfer.find_by_token(params[:token])
@@ -13,52 +14,36 @@ class OwnershipTransfersController < ApplicationController
   # without creating an extra personal account or bypassing house signup rules.
   def setup
     @transfer = AccountOwnershipTransfer.find_by_token(params[:token])
-    unless @transfer&.pending?
+    unless @transfer
       redirect_to ownership_transfer_path(token: params[:token]), alert: "This ownership transfer link is invalid or has expired."
       return
     end
 
-    user = User.find_by(email_address: @transfer.recipient_email)
-
-    if user&.password_digest?
-      if authenticated? && Current.user.id == user.id && !user.confirmed?
-        user.update!(email_confirmed_at: Time.current)
-        redirect_to ownership_transfer_path(token: params[:token]),
-          notice: "Email confirmed. Confirm below to accept ownership of #{@transfer.account.name}."
-      else
-        session[:return_to_after_authenticating] = ownership_transfer_url(token: params[:token])
-        redirect_to login_path, notice: "An account for #{@transfer.recipient_email} already exists. Please sign in to continue."
-      end
-      return
-    end
-
-    if user.nil? && !Setting.feature_enabled?(:signups)
-      redirect_to ownership_transfer_path(token: params[:token]),
-        alert: "New signups are currently closed on this house."
-      return
-    end
-
     setup_params = params.permit(:password, :password_confirmation, :first_name, :last_name)
-    if setup_params[:password].blank?
-      redirect_to ownership_transfer_path(token: params[:token]), alert: "Password can't be blank."
-      return
+    result = @transfer.setup_recipient!(
+      token: params[:token],
+      current_user: authenticated? ? Current.user : nil,
+      password: setup_params[:password],
+      password_confirmation: setup_params[:password_confirmation],
+      first_name: setup_params[:first_name],
+      last_name: setup_params[:last_name]
+    )
+
+    case result[:status]
+    when :confirmed
+      redirect_to ownership_transfer_path(token: params[:token]),
+        notice: "Email confirmed. Confirm below to accept ownership of #{@transfer.account.name}."
+    when :existing_login
+      session[:return_to_after_authenticating] = ownership_transfer_url(token: params[:token])
+      redirect_to login_path, notice: "An account for #{@transfer.recipient_email} already exists. Please sign in to continue."
+    when :created
+      start_new_session_for(result[:user])
+      audit(:complete_registration, result[:user])
+      redirect_to ownership_transfer_path(token: params[:token]),
+        notice: "Account ready. Confirm below to accept ownership of #{@transfer.account.name}."
     end
-
-    user ||= User.new(email_address: @transfer.recipient_email, skip_initial_personal_account: true)
-    user.skip_initial_personal_account = true
-    user.password = setup_params[:password]
-    user.password_confirmation = setup_params[:password_confirmation]
-
-    User.transaction do
-      user.save!
-      user.update!(email_confirmed_at: Time.current) unless user.confirmed?
-      user.profile.update!(setup_params.slice(:first_name, :last_name).to_h)
-    end
-
-    start_new_session_for(user)
-    audit(:complete_registration, user)
-    redirect_to ownership_transfer_path(token: params[:token]),
-      notice: "Account ready. Confirm below to accept ownership of #{@transfer.account.name}."
+  rescue AccountOwnershipTransfer::Error => e
+    redirect_to ownership_transfer_path(token: params[:token]), alert: e.message
   rescue ActiveRecord::RecordInvalid => e
     redirect_to ownership_transfer_path(token: params[:token]),
       alert: e.record.errors.full_messages.to_sentence
@@ -83,6 +68,11 @@ class OwnershipTransfersController < ApplicationController
   end
 
   private
+
+  def set_transfer_security_headers
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+  end
 
   def show_props
     unless @transfer

@@ -26,11 +26,13 @@ class AccountMailer < ApplicationMailer
     )
   end
 
-  def ownership_transfer(transfer, raw_token)
+  def ownership_transfer(transfer)
+    return unless transfer.pending?
+
     @transfer = transfer
     @account = transfer.account
     @sender = transfer.initiated_by_user
-    @transfer_url = ownership_transfer_url(token: raw_token)
+    @transfer_url = ownership_transfer_url(token: transfer.token_for_url)
 
     mail(
       to: transfer.recipient_email,

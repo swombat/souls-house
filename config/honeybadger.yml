@@ -37,6 +37,7 @@ request:
   - code
   - poll_secret
   - enrollment_token
+  - token
 
 insights:
   enabled: true

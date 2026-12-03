@@ -194,6 +194,85 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     assert_equal "cancelled", transfer.reload.status
   end
 
+  test "setup_recipient! enforces locked offer validity, sender ownership, and existing-login guard without accepting" do
+    new_email = "locked-setup-recipient@example.com"
+    transfer = AccountOwnershipTransfer.issue!(
+      account: @team,
+      initiated_by: @sender,
+      recipient_email: new_email
+    )
+    stale_token = transfer.token_for_url
+
+    # Superseded token after resend is rejected under lock.
+    transfer.resend!(by: @sender)
+    assert_no_difference -> { User.count } do
+      assert_raises(AccountOwnershipTransfer::Error) do
+        transfer.setup_recipient!(
+          token: stale_token,
+          first_name: "New",
+          last_name: "Owner",
+          password: "password123",
+          password_confirmation: "password123"
+        )
+      end
+    end
+
+    # Cancelled offer is rejected under lock.
+    current_token = transfer.token_for_url
+    transfer.cancel!(by: @sender)
+    assert_no_difference -> { User.count } do
+      assert_raises(AccountOwnershipTransfer::Error) do
+        transfer.setup_recipient!(
+          token: current_token,
+          first_name: "New",
+          last_name: "Owner",
+          password: "password123",
+          password_confirmation: "password123"
+        )
+      end
+    end
+
+    # Sender losing ownership before setup cancels the offer and refuses setup.
+    second_owner = users(:regular_user)
+    @team.add_user!(second_owner, role: "owner", skip_confirmation: true)
+    transfer2 = AccountOwnershipTransfer.issue!(
+      account: @team,
+      initiated_by: @sender,
+      recipient_email: new_email
+    )
+    token2 = transfer2.token_for_url
+    memberships(:team_account_owner).change_role!("member", by: second_owner)
+
+    assert_no_difference -> { User.count } do
+      assert_raises(AccountOwnershipTransfer::Error) do
+        transfer2.setup_recipient!(
+          token: token2,
+          first_name: "New",
+          last_name: "Owner",
+          password: "password123",
+          password_confirmation: "password123"
+        )
+      end
+    end
+    assert_equal "cancelled", transfer2.reload.status
+
+    # Existing user with a password is never overwritten.
+    existing_transfer = AccountOwnershipTransfer.issue!(
+      account: @personal,
+      initiated_by: @sender,
+      recipient_email: @recipient.email_address
+    )
+    old_digest = @recipient.password_digest
+    result = existing_transfer.setup_recipient!(
+      token: existing_transfer.token_for_url,
+      password: "differentpassword123",
+      password_confirmation: "differentpassword123"
+    )
+    assert_equal :existing_login, result[:status]
+    assert_equal old_digest, @recipient.reload.password_digest
+    assert_equal "pending", existing_transfer.reload.status
+  end
+
   test "Membership#remove_by! rechecks actor management authority under the lock" do
     outsider = users(:regular_user)
     member = memberships(:team_member)

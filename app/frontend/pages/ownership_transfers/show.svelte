@@ -32,8 +32,8 @@
   function acceptTransfer() {
     accepting = true;
     router.post(
-      `/ownership-transfers/${token}/accept`,
-      {},
+      '/ownership-transfers/accept',
+      { token },
       {
         onFinish: () => {
           accepting = false;
@@ -46,8 +46,9 @@
     event.preventDefault();
     settingUp = true;
     router.post(
-      `/ownership-transfers/${token}/setup`,
+      '/ownership-transfers/setup',
       {
+        token,
         first_name: firstName,
         last_name: lastName,
         password,
@@ -64,8 +65,8 @@
   function confirmEmailFromLink() {
     settingUp = true;
     router.post(
-      `/ownership-transfers/${token}/setup`,
-      {},
+      '/ownership-transfers/setup',
+      { token },
       {
         onFinish: () => {
           settingUp = false;
