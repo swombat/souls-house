@@ -139,7 +139,7 @@ class AgentsController < ApplicationController
       visits_url: -> { current_account.owned_by?(Current.user) && @agent.external? ? account_agent_visits_path(current_account, @agent) : nil },
       interactions: -> { interactions_props(load_interactions.call.last) },
       interactions_pagination: -> { pagy_to_hash(load_interactions.call.first) },
-      cost_report: -> { AgentInteractionCostReport.new(agent: @agent).call },
+      cost_report: -> { AgentInteractionCostReport.new(agent: @agent).call.merge(wake_sources: AgentWakeSourceReport.new(agent: @agent).call) },
       account: current_account.as_json
     }
   end

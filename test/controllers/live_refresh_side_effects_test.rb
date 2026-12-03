@@ -26,6 +26,15 @@ class LiveRefreshSideEffectsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the cost report partial carries what woke the resident" do
+    get edit_account_agent_path(@account, @agent), headers: partial("agents/edit", "cost_report")
+
+    assert_response :success
+    wake_sources = response.parsed_body.dig("props", "cost_report", "wake_sources")
+    assert_equal 7, wake_sources.fetch("window_days")
+    assert_includes wake_sources.fetch("rows").pluck("key"), "unknown"
+  end
+
   test "explicit portability partial still evaluates its authorized presentation" do
     Agents::Portability::Export.stub :unavailable_reason, nil do
       transport = Object.new

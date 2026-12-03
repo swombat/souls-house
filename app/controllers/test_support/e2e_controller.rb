@@ -636,6 +636,28 @@ module TestSupport
         end
       end
 
+      # What woke a resident (AgentWakeSourceReport): priced runs of each kind,
+      # one on a subscription and one with no price.
+      if params[:wake_sources]
+        resident = agents.first
+        room = account.chats.create!(model_id: "openrouter/auto", title: "Wake sources")
+        usage = { telemetry_schema_version: 1, usage_scope: "trigger", usage_complete: true, provider: "anthropic",
+                  model: "claude-sonnet-5", uncached_input_tokens: 40_000, cache_creation_input_tokens: 0,
+                  cache_read_input_tokens: 0, output_tokens: 2_000 }
+        [
+          [ "conversation", [ "human" ] ], [ "conversation", [ "human" ] ], [ "telegram", [] ],
+          [ "conversation", [ "peer" ] ], [ "wake", [] ], [ "wake", [] ], [ "conversation", [ "scheduled" ] ],
+          [ "memory_aggregation_daily", [] ], [ "conversation", [ "peer", "human" ] ], [ "conversation", [] ]
+        ].each_with_index do |(trigger_kind, kinds), index|
+          AgentRuntimeInteraction.create!(agent: resident, chat: (room if trigger_kind == "conversation"),
+            trigger_kind: trigger_kind, wake_source_kinds: kinds, started_at: (index + 1).hours.ago, **usage)
+        end
+        AgentRuntimeInteraction.create!(agent: resident, chat: room, trigger_kind: "conversation", wake_source_kinds: [ "scheduled" ],
+          started_at: 30.minutes.ago, provider_auth_mode: "oauth_account", **usage)
+        AgentRuntimeInteraction.create!(agent: resident, trigger_kind: "wake", started_at: 20.minutes.ago,
+          **usage.merge(model: "future-model"))
+      end
+
       if params[:integrations]
         account.service_connections.create!(provider: "dropbox", connected_by_user: primary_user,
           external_subject_id: "synthetic-shared-#{run_id}", external_identity: "team@example.com",

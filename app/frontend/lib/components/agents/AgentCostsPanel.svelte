@@ -1,5 +1,6 @@
 <script>
   import UnestimatedCosts from './UnestimatedCosts.svelte';
+  import WakeSources from './WakeSources.svelte';
 
   let { report = {} } = $props();
 
@@ -36,6 +37,8 @@
   </div>
 
   <UnestimatedCosts rows={report.unestimated} />
+
+  <WakeSources report={report.wake_sources} />
 
   {#if !report.total_amount_usd && !report.subscription_estimate_usd}
     <div class="rounded border p-8 text-center text-sm text-muted-foreground">
