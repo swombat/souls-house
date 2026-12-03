@@ -48,12 +48,11 @@ class OwnershipTransfersController < ApplicationController
     user.skip_initial_personal_account = true
     user.password = setup_params[:password]
     user.password_confirmation = setup_params[:password_confirmation]
-    user.email_confirmed_at ||= Time.current
 
     User.transaction do
       user.save!
-      profile_data = setup_params.slice(:first_name, :last_name).to_h.compact_blank
-      user.profile.update!(profile_data) if profile_data.present?
+      user.update!(email_confirmed_at: Time.current) unless user.confirmed?
+      user.profile.update!(setup_params.slice(:first_name, :last_name).to_h)
     end
 
     start_new_session_for(user)

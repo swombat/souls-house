@@ -150,12 +150,12 @@
               <form onsubmit={setupRecipient} class="space-y-3">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div class="space-y-1">
-                    <Label for="transfer-first-name">First name (optional)</Label>
-                    <Input id="transfer-first-name" type="text" bind:value={firstName} autocomplete="given-name" />
+                    <Label for="transfer-first-name">First name</Label>
+                    <Input id="transfer-first-name" type="text" bind:value={firstName} autocomplete="given-name" required />
                   </div>
                   <div class="space-y-1">
-                    <Label for="transfer-last-name">Last name (optional)</Label>
-                    <Input id="transfer-last-name" type="text" bind:value={lastName} autocomplete="family-name" />
+                    <Label for="transfer-last-name">Last name</Label>
+                    <Input id="transfer-last-name" type="text" bind:value={lastName} autocomplete="family-name" required />
                   </div>
                 </div>
                 <div class="space-y-1">

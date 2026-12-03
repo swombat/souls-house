@@ -77,7 +77,7 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
 
     # Even if the departed user later rejoins a team account, their revoked human key stays denied.
     team = accounts(:team_account)
-    team_board = team.whiteboards.create!(name: "Team Board", content: "Team Secret", summary: "Board")
+    team_board = team.whiteboards.create!(name: "Departure Boundary Board", content: "Team Secret", summary: "Board")
     member_key = ApiKey.generate_for(@recipient, name: "Team Member Key", account: team)
     assert memberships(:team_member).leave!(by: @recipient)
     team.add_user!(@recipient, role: "member", skip_confirmation: true)
