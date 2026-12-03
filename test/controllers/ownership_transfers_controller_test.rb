@@ -145,15 +145,16 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
       initiated_by: @sender,
       recipient_email: new_email
     )
+    raw_token = transfer.raw_token
 
     assert_no_difference -> { User.count } do
       post setup_ownership_transfer_path, params: {
-        token: transfer.raw_token,
+        token: raw_token,
         password: "password123",
         password_confirmation: "password123"
       }
     end
-    assert_redirected_to ownership_transfer_path(token: transfer.raw_token)
+    assert_redirected_to ownership_transfer_path(token: raw_token)
     assert_match(/signups are currently closed/i, flash[:alert])
   end
 
@@ -241,7 +242,7 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
       end
 
       # 3. Honeybadger request filtering must scrub the token from notices (params, url, cgi_data).
-      hb_config = Honeybadger::Config.new(root: Rails.root)
+      hb_config = Honeybadger.config
       assert_includes hb_config[:"request.filter_keys"], "token"
       env = Rack::MockRequest.env_for(
         "https://example.com/ownership-transfers?token=#{dummy_token}",
