@@ -22,6 +22,10 @@ class AgentRuntimeInteractionCost
   NOVEMBER_16_MODELS = %w[qwen/qwen4-max].freeze
   NOVEMBER_19_PRICING_AS_OF = Date.new(2026, 11, 19)
   NOVEMBER_19_MODELS = %w[google/gemini-4-neon].freeze
+  DECEMBER_2_PRICING_AS_OF = Date.new(2026, 12, 2)
+  DECEMBER_2_MODELS = %w[amazon/ergo-1.0].freeze
+  DECEMBER_3_PRICING_AS_OF = Date.new(2026, 12, 3)
+  DECEMBER_3_MODELS = %w[z-ai/glm-5.4].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -114,6 +118,7 @@ class AgentRuntimeInteractionCost
     [ /\A(?:qwen\/)?qwen3\.8-max(?:-\d{4})?\z/, "qwen/qwen3.8-max", 2, 6 ],
     [ /qwen\/qwen3\.7-max\z/, "qwen/qwen3.7-max", 1.475, 4.425 ],
     [ /qwen\/qwen3\.8-omni-flash\z/, "qwen/qwen3.8-omni-flash", 0.15, 0.47 ],
+    [ /\A(?:z-ai\/)?glm-5\.4\z/, "z-ai/glm-5.4", 1.4, 4.4 ],
     [ /\A(?:z-ai\/)?glm-5\.3-prime\z/, "z-ai/glm-5.3-prime", 2.8, 8.8 ],
     [ /\A(?:z-ai\/)?glm-5\.3-flashx-legal\z/, "z-ai/glm-5.3-flashx-legal", 0.37, 1.25 ],
     [ /\A(?:z-ai\/)?glm-5\.3\z/, "z-ai/glm-5.3", 0.0699, 1.4 ],
@@ -169,6 +174,7 @@ class AgentRuntimeInteractionCost
     "qwen/qwen4-max" => 0.075,
     "qwen/qwen3.8-max-prime" => 0.5,
     "qwen/qwen3.8-max" => 0.25,
+    "z-ai/glm-5.4" => 0.26,
     "z-ai/glm-5.3-prime" => 0.56,
     "z-ai/glm-5.3-flashx-legal" => 0.075,
     "z-ai/glm-5.3" => 0.0689,
@@ -260,7 +266,9 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if NOVEMBER_19_MODELS.include?(model) then NOVEMBER_19_PRICING_AS_OF
+    date = if DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF
+    elsif DECEMBER_2_MODELS.include?(model) then DECEMBER_2_PRICING_AS_OF
+    elsif NOVEMBER_19_MODELS.include?(model) then NOVEMBER_19_PRICING_AS_OF
     elsif NOVEMBER_16_MODELS.include?(model) then NOVEMBER_16_PRICING_AS_OF
     elsif NOVEMBER_13_MODELS.include?(model) then NOVEMBER_13_PRICING_AS_OF
     elsif NOVEMBER_11_MODELS.include?(model) then NOVEMBER_11_PRICING_AS_OF

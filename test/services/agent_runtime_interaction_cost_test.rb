@@ -495,6 +495,27 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.03", cost.dig(:components_usd, :cache_read_input)
   end
 
+  test "GLM 5.4 uses its December list price from the Z.AI endpoint" do
+    cost = build_interaction(
+      provider: "openrouter", model: "z-ai/glm-5.4",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "z-ai/glm-5.4", cost[:pricing_model]
+    assert_equal "2026-12-03", cost[:pricing_as_of]
+    assert_equal "6.06", cost[:amount_usd]
+    assert_equal "0.26", cost.dig(:components_usd, :cache_read_input)
+    %w[z-ai/glm-5.4-prime z-ai/glm-5.4-flash].each do |model|
+      assert_nil build_interaction(provider: "openrouter", model: model).estimated_cost[:amount_usd], model
+    end
+  end
+
+  test "Amazon Ergo 1.0 reports the day its price was read" do
+    cost = build_interaction(provider: "openrouter", model: "amazon/ergo-1.0", output_tokens: 1_000).estimated_cost
+    assert_equal "2026-12-02", cost[:pricing_as_of]
+  end
+
   test "Mercury 3 is priced at Inception's launch rate" do
     cost = build_interaction(
       provider: "openrouter", model: "inception/mercury-3",

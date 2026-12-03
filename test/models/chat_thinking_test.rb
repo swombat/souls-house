@@ -58,6 +58,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "minimax/minimax-m3.1-flash" => [ "MiniMax", %w[none high] ],
       "inception/mercury-3" => [ "Inception", %w[none high] ],
       "amazon/ergo-1.0" => [ "Amazon", %w[none high] ],
+      "z-ai/glm-5.4" => [ "Z.ai", %w[none high] ],
       "moonshotai/kimi-k3.1-pro" => [ "Moonshot / Kimi", %w[none high] ],
       "google/gemini-4-argon" => [ "Google", %w[low medium high] ],
       "google/gemini-4-carbon" => [ "Google", %w[low medium high] ]
@@ -361,7 +362,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "moonshotai/kimi-k3.1-pro",
       "qwen/qwen4-max",
       "xiaomi/mimo-v2.6-pro",
-      "z-ai/glm-5.3"
+      "z-ai/glm-5.4"
     ], top_model_ids
 
     assert_equal "OpenAI", Chat.model_config("openai/gpt-5.5")[:group]
@@ -389,7 +390,8 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "x-ai/grok-4.6",
       "z-ai/glm-5.3",
       "z-ai/glm-5.3-prime",
-      "z-ai/glm-5.3-flashx-legal"
+      "z-ai/glm-5.3-flashx-legal",
+      "z-ai/glm-5.4"
     ].each do |model_id|
       assert_includes model_ids, model_id
     end

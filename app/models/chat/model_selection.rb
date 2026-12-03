@@ -63,7 +63,7 @@ module Chat::ModelSelection
     { model_id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro", group: "Top Models", thinking: { supported: true } },
     { model_id: "qwen/qwen4-max", label: "Qwen4 Max", group: "Top Models", thinking: { supported: true } },
     { model_id: "xiaomi/mimo-v2.6-pro", label: "MiMo V2.6 Pro", group: "Top Models", thinking: { supported: true } },
-    { model_id: "z-ai/glm-5.3", label: "GLM 5.3", group: "Top Models", thinking: { supported: true } },
+    { model_id: "z-ai/glm-5.4", label: "GLM 5.4", group: "Top Models", thinking: { supported: true } },
 
     # OpenAI
     { model_id: "openai/gpt-6.2-astra", label: "GPT-6.2 Astra", group: "OpenAI", provider_model_id: "gpt-6.2-astra", thinking: { supported: true } },
@@ -574,6 +574,7 @@ module Chat::ModelSelection
     { model_id: "xiaomi/mimo-v2.6-flash", label: "MiMo V2.6 Flash", group: "Xiaomi", thinking: { supported: true } },
 
     # Z.ai
+    { model_id: "z-ai/glm-5.4", label: "GLM 5.4", group: "Z.ai", thinking: { supported: true } },
     { model_id: "z-ai/glm-5.3-prime", label: "GLM 5.3 Prime", group: "Z.ai", thinking: { supported: true } },
     { model_id: "z-ai/glm-5.3", label: "GLM 5.3", group: "Z.ai", thinking: { supported: true } },
     { model_id: "z-ai/glm-5.3-flashx-legal", label: "GLM 5.3 FlashX Legal", group: "Z.ai", thinking: { supported: true } },

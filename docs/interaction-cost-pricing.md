@@ -290,3 +290,13 @@ model's endpoint list (`/api/v1/models/<id>/endpoints`, single Z.AI route),
 checked on 2026-11-03 (USD per million tokens, input / output / cache read):
 GLM 5.3 FlashX Legal (`z-ai/glm-5.3-flashx-legal`) 0.37 / 1.25 / 0.075.
 GLM 5.3 FlashX itself stays unpriced.
+
+## December 2026 additions
+
+GLM 5.4 (`z-ai/glm-5.4`, Z.ai's new flagship, released 2026-12-02) takes its
+list price from the OpenRouter endpoint list (Z.AI provider, fp8), checked on
+2026-12-03 (USD per million tokens, input / output / cache read):
+1.40 / 4.40 / 0.26. No cache-write price is listed, so cache writes fall back
+to the input rate. It replaces GLM 5.3 in Top Models. DECEMBER_2_MODELS also
+dates Amazon Ergo 1.0's price to the day it was read (2026-12-02); it had
+been reporting the August default.
