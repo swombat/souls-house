@@ -116,17 +116,18 @@ class MessageDispatchTest < ActiveSupport::TestCase
     end
   end
 
+  # A run whose outcome is unknown may have answered: its chain is not handed
+  # on as if the turn were taken, at the finish or by the sweep.
   test "an unknown runtime outcome is never re-invoked" do
-    MessageDispatchJob.perform_now(@dispatch)
-    run = @dispatch.reload.runtime_interaction
-    run.claim_dispatch!
-    run.finish_execution!("outcome_unknown")
+    run = reserve_legacy_chain!
+    assert run.claim_dispatch!
     clear_enqueued_jobs
 
-    travel 31.seconds do
-      MessageDispatchSweepJob.perform_now
+    assert_no_enqueued_jobs only: [ ManualAgentResponseJob, AllAgentsResponseJob ] do
+      run.finish_execution!("outcome_unknown")
+      travel(31.seconds) { MessageDispatchSweepJob.perform_now }
     end
-    assert_no_enqueued_jobs only: [ ManualAgentResponseJob, AllAgentsResponseJob ]
+    assert_not run.reload.response_chain_ready?
   end
 
   test "an edit while pending cancels the request; after reservation it neither retracts nor retargets" do

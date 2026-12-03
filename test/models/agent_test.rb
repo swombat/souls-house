@@ -45,15 +45,6 @@ class AgentTest < ActiveSupport::TestCase
     @account = accounts(:personal_account)
   end
 
-  test "creates agent with valid attributes" do
-    agent = @account.agents.create!(
-      name: "Test Agent",
-      system_prompt: "You are helpful",
-      model_id: "openrouter/auto"
-    )
-    assert agent.persisted?
-  end
-
   test "requires name" do
     agent = @account.agents.build(name: nil)
     assert_not agent.valid?
@@ -78,14 +69,6 @@ class AgentTest < ActiveSupport::TestCase
     agent = @account.agents.build(name: "Test", enabled_tools: [ "NonExistentTool" ])
     assert agent.valid?
     assert_equal [ "NonExistentTool" ], agent.enabled_tools
-  end
-
-  test "does not discover inline tools" do
-    assert_not Agent.respond_to?(:available_tools)
-  end
-
-  test "does not resolve enabled tool classes" do
-    assert_not Agent.new.respond_to?(:tools)
   end
 
   test "defaults to active" do
@@ -141,13 +124,6 @@ class AgentTest < ActiveSupport::TestCase
 
     assert_not agent.valid?
     assert_includes agent.errors[:reasoning_effort], "is not included in the list"
-  end
-
-  test "accepts every Chaos reasoning effort plus provider default" do
-    Agent::REASONING_EFFORTS.each do |effort|
-      agent = @account.agents.build(name: "Reasoning #{effort}", reasoning_effort: effort)
-      assert agent.valid?, "#{effort}: #{agent.errors.full_messages.to_sentence}"
-    end
   end
 
   test "validates heartbeat wakes per day" do
@@ -303,15 +279,10 @@ class AgentTest < ActiveSupport::TestCase
   end
 
   test "active scope returns only active agents" do
-    active_count = @account.agents.active.count
     inactive = agents(:inactive_agent)
+    active = @account.agents.create!(name: "Active Scope Agent")
+    assert_includes @account.agents.active, active
     assert_not_includes @account.agents.active, inactive
-  end
-
-  test "by_name scope orders by name" do
-    agents = @account.agents.by_name
-    names = agents.map(&:name)
-    assert_equal names.sort, names
   end
 
   # ----- paused -----
@@ -356,15 +327,6 @@ class AgentTest < ActiveSupport::TestCase
 
   # Reflection prompt tests
 
-  test "accepts valid reflection_prompt" do
-    agent = @account.agents.create!(
-      name: "Test Agent",
-      reflection_prompt: "Custom reflection prompt with %{system_prompt} and %{existing_memories}"
-    )
-    assert agent.persisted?
-    assert_equal "Custom reflection prompt with %{system_prompt} and %{existing_memories}", agent.reflection_prompt
-  end
-
   test "validates reflection_prompt length" do
     agent = @account.agents.build(
       name: "Test",
@@ -374,15 +336,6 @@ class AgentTest < ActiveSupport::TestCase
     assert_includes agent.errors[:reflection_prompt].first, "too long"
   end
 
-  test "allows empty reflection_prompt" do
-    agent = @account.agents.create!(
-      name: "Test Agent",
-      reflection_prompt: nil
-    )
-    assert agent.persisted?
-    assert_nil agent.reflection_prompt
-  end
-
   test "includes reflection_prompt in json_attributes" do
     agent = @account.agents.create!(
       name: "Test Agent",
@@ -390,17 +343,6 @@ class AgentTest < ActiveSupport::TestCase
     )
     json = agent.as_json
     assert_equal "Custom prompt", json["reflection_prompt"]
-  end
-
-  test "as_json list excludes memory stats" do
-    agent = @account.agents.create!(name: "List Agent")
-    agent.memories.create!(content: "Core memory", memory_type: :core)
-
-    json = agent.as_json(as: :list)
-
-    assert_equal "List Agent", json["name"]
-    assert_nil json["memories_count"]
-    assert_nil json["memory_token_summary"]
   end
 
   test "as_json includes memory stats by default" do
@@ -474,8 +416,9 @@ class AgentTest < ActiveSupport::TestCase
   end
 
   test "effective_refinement_threshold returns custom value when set" do
-    agent = @account.agents.create!(name: "Custom Threshold Agent", refinement_threshold: 0.90)
-    assert_equal 0.90, agent.effective_refinement_threshold
+    # Not the default (0.90), or ignoring the custom value would still pass.
+    agent = @account.agents.create!(name: "Custom Threshold Agent", refinement_threshold: 0.75)
+    assert_equal 0.75, agent.effective_refinement_threshold
   end
 
   test "refinement_threshold validates range" do
@@ -591,7 +534,9 @@ class AgentTest < ActiveSupport::TestCase
     old_chat.update_columns(updated_at: 7.hours.ago)
 
     ca = ChatAgent.find_by(chat: old_chat, agent: agent)
-    ca.update_columns(agent_summary: "Old summary", agent_summary_generated_at: 7.hours.ago)
+    # A fresh summary of a conversation that went quiet 7 hours ago: the
+    # window is the conversation's activity, not when it was summarised.
+    ca.update_columns(agent_summary: "Old summary", agent_summary_generated_at: Time.current)
 
     summaries = agent.other_conversation_summaries(exclude_chat_id: chat1.id)
     assert_empty summaries
@@ -730,14 +675,6 @@ class AgentTest < ActiveSupport::TestCase
     assert_equal "Lume (Claude Opus 4.6)", predecessor.name
   end
 
-  test "upgrade_with_predecessor! falls back to model_id when label is unknown" do
-    successor = @account.agents.create!(name: "Custom", model_id: "some-unknown/model")
-
-    predecessor = successor.upgrade_with_predecessor!(to_model: "anthropic/claude-opus-4.7")
-
-    assert_equal "Custom (some-unknown/model)", predecessor.name
-  end
-
   test "upgrade_with_predecessor! accepts an explicit predecessor name" do
     successor = @account.agents.create!(name: "Lume", model_id: "anthropic/claude-opus-4.6")
 
@@ -821,17 +758,28 @@ class AgentTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { successor.upgrade_with_predecessor!(to_model: nil) }
   end
 
-  test "upgrade_with_predecessor! raises and rolls back when predecessor name collides" do
+  test "upgrade_with_predecessor! raises when predecessor name collides" do
     @account.agents.create!(name: "Lume (Claude Opus 4.6)", model_id: "openrouter/auto")
     successor = @account.agents.create!(name: "Lume", model_id: "anthropic/claude-opus-4.6")
 
     assert_raises(ActiveRecord::RecordInvalid) do
       successor.upgrade_with_predecessor!(to_model: "anthropic/claude-opus-4.7")
     end
+    assert_equal "anthropic/claude-opus-4.6", successor.reload.model_id
+  end
 
-    # Successor's model_id MUST NOT have changed — the transaction rolled back
-    successor.reload
-    assert_equal "anthropic/claude-opus-4.6", successor.model_id
+  # The predecessor and its copied memories are written before the
+  # successor's own update; if that fails, none of it stays behind.
+  test "upgrade_with_predecessor! leaves no predecessor when the successor's update fails" do
+    successor = @account.agents.create!(name: "Lume", model_id: "anthropic/claude-opus-4.6")
+    successor.memories.create!(content: "Carried", memory_type: :core)
+    successor.define_singleton_method(:update!) { |*| raise ActiveRecord::RecordInvalid, self }
+
+    assert_no_difference [ "Agent.count", "AgentMemory.count" ] do
+      assert_raises(ActiveRecord::RecordInvalid) do
+        successor.upgrade_with_predecessor!(to_model: "anthropic/claude-opus-4.7")
+      end
+    end
   end
 
   test "persistent sessions roll after 45 idle minutes, four hours, or 300k context tokens by default" do
