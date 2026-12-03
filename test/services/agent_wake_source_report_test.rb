@@ -92,6 +92,15 @@ class AgentWakeSourceReportTest < ActiveSupport::TestCase
     assert_equal 0, report.dig(:total, :runs)
   end
 
+  test "leaves out reservations cancelled before any runtime claimed them" do
+    run!(trigger_kind: "telegram", execution_state: "cancelled", finished_at: 1.hour.ago)
+    run!(trigger_kind: "telegram", execution_state: "cancelled", finished_at: 1.hour.ago, dispatch_claimed_at: 1.hour.ago)
+
+    report = AgentWakeSourceReport.new(agent: @agent).call
+
+    assert_equal 1, report.dig(:total, :runs)
+  end
+
   test "shows Visiting another house once a visit has run" do
     run!(trigger_kind: "visit")
 

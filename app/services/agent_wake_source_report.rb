@@ -28,7 +28,7 @@ class AgentWakeSourceReport
       .includes(released_pending_wake: :sources)
 
     interactions.find_each do |interaction|
-      next if interaction.session_busy?
+      next if interaction.session_busy? || never_ran?(interaction)
 
       add(totals[source_for(interaction)], interaction)
     end
@@ -61,6 +61,12 @@ class AgentWakeSourceReport
   end
 
   private
+
+  # A reservation cancelled before any runtime claimed it (resident paused,
+  # claim refused, deadline passed unclaimed) never tried to wake anyone.
+  def never_ran?(interaction)
+    interaction.execution_state == "cancelled" && interaction.dispatch_claimed_at.nil?
+  end
 
   attr_reader :agent, :now
 
