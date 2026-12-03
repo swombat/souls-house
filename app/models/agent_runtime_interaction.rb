@@ -33,6 +33,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     inverse_of: :provider_retry_of, dependent: :nullify
   # The person whose button press reserved this run (BusyRunRetryJob).
   belongs_to :requested_by_user, class_name: "User", optional: true
+  belongs_to :requested_by_agent, class_name: "Agent", optional: true
   has_one :follow_through_nudge, class_name: "AgentRuntimeInteraction", foreign_key: :follow_through_of_id,
     inverse_of: :follow_through_of, dependent: :nullify
   after_commit :broadcast_agent_runtime_interactions_refresh, on: [ :create, :update, :destroy ]

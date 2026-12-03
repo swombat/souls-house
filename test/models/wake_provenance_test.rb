@@ -20,6 +20,25 @@ class WakeProvenanceTest < ActiveSupport::TestCase
     assert_equal [ "peer" ], run_for(@second).wake_source_kinds
   end
 
+  test "a resident's knock records which resident asked, itself included" do
+    AgentRuntimeInteraction.stub :live_activity_enabled?, true do
+      @chat.request_agent_response!(@first, requested_by: "souls.house", requester_agent: @first)
+      @chat.request_agent_response!(@second, requested_by: "souls.house", requester_agent: @first)
+    end
+    assert_equal @first, run_for(@first).requested_by_agent
+    assert_equal @first, run_for(@second).requested_by_agent
+    assert_equal [ "peer" ], run_for(@first).wake_source_kinds
+    assert_equal "own_schedule", AgentWakeSourceReport.new(agent: @first).source_for(run_for(@first))
+    assert_equal "resident", AgentWakeSourceReport.new(agent: @second).source_for(run_for(@second))
+  end
+
+  test "a person's knock records no requesting resident" do
+    AgentRuntimeInteraction.stub :live_activity_enabled?, true do
+      @chat.request_agent_response!(@first, requested_by: "Daniel", user: @user)
+    end
+    assert_nil run_for(@first).requested_by_agent_id
+  end
+
   test "a display label without a principal remains unknown" do
     AgentRuntimeInteraction.stub :live_activity_enabled?, true do
       @chat.request_agent_response!(@first, requested_by: @user.email_address)
@@ -38,11 +57,12 @@ class WakeProvenanceTest < ActiveSupport::TestCase
 
   test "ask all gives every free recipient the authenticated source" do
     assert_enqueued_with(job: AllAgentsResponseJob,
-      args: [ @chat, [ @first.id, @second.id ], { wake_source_kinds: [ "peer" ] } ]) do
+      args: [ @chat, [ @first.id, @second.id ], { wake_source_kinds: [ "peer" ], requested_by_agent: @first } ]) do
       @chat.request_all_agents_response!(requested_by: "resident", requester_agent: @first)
     end
-    AllAgentsResponseJob.perform_now(@chat, [ @first.id, @second.id ], wake_source_kinds: [ "peer" ])
+    AllAgentsResponseJob.perform_now(@chat, [ @first.id, @second.id ], wake_source_kinds: [ "peer" ], requested_by_agent: @first)
     assert_equal [ [ "peer" ], [ "peer" ] ], @chat.agent_runtime_interactions.order(:id).pluck(:wake_source_kinds)
+    assert_equal [ @first.id, @first.id ], @chat.agent_runtime_interactions.order(:id).pluck(:requested_by_agent_id)
   end
 
   test "held human and peer sources stay mixed and withdrawn sources stop describing the wake" do

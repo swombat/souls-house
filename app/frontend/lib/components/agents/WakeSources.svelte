@@ -103,7 +103,7 @@
       </table>
     </div>
     <p class="text-xs text-muted-foreground">
-      A resident knocking itself while it is idle is recorded as another resident's knock, so some of its own wakes can
+      Runs from before this table existed don't record which resident knocked, so a resident's own knocks from then can
       appear under Another resident. Runs refused because it was already responding are not counted.
     </p>
   </section>

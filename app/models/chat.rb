@@ -548,7 +548,7 @@ class Chat < ApplicationRecord
   class AlreadyResponding < ArgumentError; end
   class ParticipantChanged < ArgumentError; end
 
-  def trigger_agent_response!(agent, wake_source_kinds: [], requested_by_user: nil)
+  def trigger_agent_response!(agent, wake_source_kinds: [], requested_by_user: nil, requested_by_agent: nil)
     raise ArgumentError, "Resident not in this conversation" unless agents.include?(agent)
     agent.require_conversation_runtime!
     raise ArgumentError, "This chat does not support manual responses" unless manual_responses?
@@ -557,7 +557,7 @@ class Chat < ApplicationRecord
 
     if AgentRuntimeInteraction.live_activity_enabled?
       AgentRuntimeInteraction.reserve!(agent: agent, chat: self, enqueue: true, wake_source_kinds: wake_source_kinds,
-        requested_by_user: requested_by_user)
+        requested_by_user: requested_by_user, requested_by_agent: requested_by_agent)
     else
       ManualAgentResponseJob.perform_later(self, agent, wake_source_kinds: wake_source_kinds)
     end
@@ -590,7 +590,8 @@ class Chat < ApplicationRecord
   def request_agent_response!(agent, requested_by:, user: nil, requester_agent: nil, wake_source_kinds: nil)
     wake_source_kinds ||= WakeProvenance.for(user: user, requester_agent: requester_agent)
     with_lock do
-      trigger_agent_response!(agent, wake_source_kinds: wake_source_kinds, requested_by_user: requester_agent ? nil : user)
+      trigger_agent_response!(agent, wake_source_kinds: wake_source_kinds, requested_by_user: requester_agent ? nil : user,
+        requested_by_agent: requester_agent)
       :triggered
     rescue AlreadyResponding
       PendingWake.queue!(chat: self, agent: agent, requested_by: requested_by, user: user, requester_agent: requester_agent,
@@ -620,6 +621,7 @@ class Chat < ApplicationRecord
       if free.any?
         options = { wake_source_kinds: WakeProvenance.for(user: user, requester_agent: requester_agent) }
         options[:requested_by_user] = user if user && !requester_agent
+        options[:requested_by_agent] = requester_agent if requester_agent
         AllAgentsResponseJob.perform_later(self, free.map(&:id), **options)
       end
       { triggered: free, queued: busy }

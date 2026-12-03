@@ -88,15 +88,17 @@ class AgentWakeSourceReport
     "mixed"
   end
 
-  # A resident knocking itself is stamped "peer" (WakeProvenance.for). When
-  # the knock was held behind its own busy run, the wake's sources still say
-  # who asked: the resident itself (its own schedule), another resident, or
-  # both (then the run is mixed). An immediate self-knock keeps no requester
-  # and stays "resident".
+  # A resident knocking itself is stamped "peer" (WakeProvenance.for). Who
+  # asked is kept beside it: on the run itself (requested_by_agent, for a
+  # knock, ask-all or tagged post that woke it directly) and on a released
+  # wake's sources (for one held behind a busy run). The resident itself is
+  # its own schedule, anyone else another resident, and both make it mixed.
+  # A peer run with no requester recorded (older runs) stays "resident".
   def peer_sources(interaction)
     requesters = interaction.released_pending_wake&.sources.to_a
       .select { |source| Array(source.wake_source_kinds).include?("peer") }
       .map(&:requester_agent_id)
+    requesters << interaction.requested_by_agent_id if interaction.requested_by_agent_id
     return [ "resident" ] if requesters.empty?
 
     requesters.map { |id| id == agent.id ? "own_schedule" : "resident" }

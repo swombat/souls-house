@@ -53,6 +53,20 @@ class AgentWakeSourceReportTest < ActiveSupport::TestCase
     assert_equal "mixed", report.source_for(both_run)
   end
 
+  test "a run woken directly by a resident is the resident's own when it asked itself" do
+    self_run = conversation!([ "peer" ], requested_by_agent: @agent)
+    sibling_run = conversation!([ "peer" ], requested_by_agent: @sibling)
+    unrecorded_run = conversation!([ "peer" ])
+    held_and_direct = released!(requesters: [ @sibling ])
+    held_and_direct.update!(requested_by_agent: @agent)
+    report = AgentWakeSourceReport.new(agent: @agent)
+
+    assert_equal "own_schedule", report.source_for(self_run)
+    assert_equal "resident", report.source_for(sibling_run)
+    assert_equal "resident", report.source_for(unrecorded_run)
+    assert_equal "mixed", report.source_for(held_and_direct)
+  end
+
   test "a queued self-knock coalesced with a person's message is mixed" do
     run = released!(requesters: [ @agent ], wake_source_kinds: [ "peer", "human" ])
     wake = run.released_pending_wake
