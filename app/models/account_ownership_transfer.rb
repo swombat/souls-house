@@ -71,6 +71,20 @@ class AccountOwnershipTransfer < ApplicationRecord
   end
   alias_method :raw_token, :token_for_url
 
+  # Non-secret identifier for the exact offer and token generation rendered on
+  # the confirmation page, so setup and accept fail closed if another offer or
+  # a newer link was opened in the same browser session.
+  def offer_version
+    Digest::SHA256.hexdigest("ownership-transfer-version:#{id}:#{token_digest}")[0, 24]
+  end
+
+  def matches_offer_binding?(offer_id:, offer_version:)
+    return false if offer_id.blank? || offer_version.blank?
+    return false unless to_param == offer_id.to_s
+
+    ActiveSupport::SecurityUtils.secure_compare(self.offer_version, offer_version.to_s)
+  end
+
   def active?
     accepted_at.nil? && cancelled_at.nil?
   end
@@ -139,11 +153,11 @@ class AccountOwnershipTransfer < ApplicationRecord
     self
   end
 
-  def accept!(recipient:, token:)
+  def accept!(recipient:, token:, offer_id: nil, offer_version: nil)
     sender_no_longer_owner = false
 
     account.with_lock do
-      sender_membership = validate_locked_offer!(token)
+      sender_membership = validate_locked_offer!(token, offer_id: offer_id, offer_version: offer_version)
       unless sender_membership
         sender_no_longer_owner = true
         next
@@ -195,12 +209,12 @@ class AccountOwnershipTransfer < ApplicationRecord
   # acceptance so cancelled, replaced, or no-longer-authorized offers can never
   # authorize password setup, email confirmation, or session creation. Keeps
   # credential setup separate from ownership acceptance.
-  def setup_recipient!(token:, current_user: nil, password: nil, password_confirmation: nil, first_name: nil, last_name: nil)
+  def setup_recipient!(token:, current_user: nil, password: nil, password_confirmation: nil, first_name: nil, last_name: nil, offer_id: nil, offer_version: nil)
     sender_no_longer_owner = false
     outcome = nil
 
     account.with_lock do
-      sender_membership = validate_locked_offer!(token)
+      sender_membership = validate_locked_offer!(token, offer_id: offer_id, offer_version: offer_version)
       unless sender_membership
         sender_no_longer_owner = true
         next
@@ -268,11 +282,16 @@ class AccountOwnershipTransfer < ApplicationRecord
 
   private
 
-  def validate_locked_offer!(token)
+  def validate_locked_offer!(token, offer_id: nil, offer_version: nil)
     reload
     matched = token.present? ? self.class.find_by_token_for(:ownership_transfer, token) : nil
     unless matched&.id == id
       raise Error, "This ownership transfer link is no longer valid"
+    end
+    if !offer_id.nil? || !offer_version.nil?
+      unless matches_offer_binding?(offer_id: offer_id, offer_version: offer_version)
+        raise Error, "The ownership transfer you were viewing is out of date. Please review the current offer before confirming."
+      end
     end
     raise Error, "This ownership transfer has already been accepted" if accepted_at.present?
     raise Error, "This ownership transfer has been cancelled" if cancelled_at.present?

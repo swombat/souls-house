@@ -44,7 +44,10 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     assert_not @personal.owned_by?(@recipient)
 
     # Explicit POST confirms and completes the transfer using the session token.
-    post accept_ownership_transfer_path
+    post accept_ownership_transfer_path, params: {
+      offer_id: transfer.to_param,
+      offer_version: transfer.offer_version
+    }
     assert_redirected_to account_chats_path(@personal)
     assert @personal.reload.owned_by?(@recipient)
     assert_not @personal.accessible_by?(@sender)
@@ -122,6 +125,8 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
 
     assert_no_difference -> { Account.count } do
       post setup_ownership_transfer_path, params: {
+        offer_id: transfer.to_param,
+        offer_version: transfer.offer_version,
         first_name: "New",
         last_name: "Owner",
         password: "password123",
@@ -135,7 +140,10 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, new_user.accounts.count
     assert_equal "pending", transfer.reload.status
 
-    post accept_ownership_transfer_path
+    post accept_ownership_transfer_path, params: {
+      offer_id: transfer.to_param,
+      offer_version: transfer.offer_version
+    }
     assert_redirected_to account_chats_path(@personal)
     assert @personal.reload.owned_by?(new_user)
     assert_not @personal.accessible_by?(@sender)
@@ -155,6 +163,8 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference -> { User.count } do
       post setup_ownership_transfer_path, params: {
         token: raw_token,
+        offer_id: transfer.to_param,
+        offer_version: transfer.offer_version,
         password: "password123",
         password_confirmation: "password123"
       }
@@ -177,6 +187,8 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
       assert_no_difference -> { Session.count } do
         post setup_ownership_transfer_path, params: {
           token: raw_token,
+          offer_id: transfer.to_param,
+          offer_version: transfer.offer_version,
           first_name: "Blocked",
           last_name: "User",
           password: "password123",
@@ -186,6 +198,99 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     end
     assert_redirected_to ownership_transfer_path
     assert_match(/cancelled/i, flash[:alert])
+  end
+
+  test "stale tab cannot accept or set up a different offer or older version after another offer is opened in the same session" do
+    account_b = Account.create!(name: "Second Transfer Account", account_type: :team)
+    account_b.add_user!(@sender, role: "owner", skip_confirmation: true)
+
+    # 1. Two offers for the same existing recipient: opening B in a second tab
+    #    must cause Tab A's accept (and missing binding) to fail closed.
+    offer_a = AccountOwnershipTransfer.issue!(
+      account: @personal,
+      initiated_by: @sender,
+      recipient_email: @recipient.email_address
+    )
+    offer_b = AccountOwnershipTransfer.issue!(
+      account: account_b,
+      initiated_by: @sender,
+      recipient_email: @recipient.email_address
+    )
+
+    sign_in @recipient
+    post open_ownership_transfer_path, params: { token: offer_a.raw_token }
+    assert_redirected_to ownership_transfer_path
+    post open_ownership_transfer_path, params: { token: offer_b.raw_token }
+    assert_redirected_to ownership_transfer_path
+
+    # Stale Tab A submits offer A's binding while session holds offer B.
+    post accept_ownership_transfer_path, params: {
+      offer_id: offer_a.to_param,
+      offer_version: offer_a.offer_version
+    }
+    assert_redirected_to ownership_transfer_path
+    assert_match(/out of date/i, flash[:alert])
+    assert @personal.reload.owned_by?(@sender)
+    assert account_b.reload.owned_by?(@sender)
+    assert_equal "pending", offer_a.reload.status
+    assert_equal "pending", offer_b.reload.status
+
+    # Missing offer binding also fails closed.
+    post accept_ownership_transfer_path
+    assert_redirected_to ownership_transfer_path
+    assert_match(/out of date/i, flash[:alert])
+    assert account_b.reload.owned_by?(@sender)
+
+    # Resending offer B rotates offer_version; submitting the old version fails closed.
+    stale_b_version = offer_b.offer_version
+    offer_b.resend!(by: @sender)
+    post open_ownership_transfer_path, params: { token: offer_b.raw_token }
+    assert_redirected_to ownership_transfer_path
+    post accept_ownership_transfer_path, params: {
+      offer_id: offer_b.to_param,
+      offer_version: stale_b_version
+    }
+    assert_redirected_to ownership_transfer_path
+    assert_match(/out of date/i, flash[:alert])
+    assert account_b.reload.owned_by?(@sender)
+  end
+
+  test "stale tab cannot create or verify a recipient login against a different offer in the same session" do
+    account_b = Account.create!(name: "Second Setup Account", account_type: :team)
+    account_b.add_user!(@sender, role: "owner", skip_confirmation: true)
+    new_email = "stale-tab-setup-recipient@example.com"
+
+    offer_a = AccountOwnershipTransfer.issue!(
+      account: @personal,
+      initiated_by: @sender,
+      recipient_email: new_email
+    )
+    offer_b = AccountOwnershipTransfer.issue!(
+      account: account_b,
+      initiated_by: @sender,
+      recipient_email: new_email
+    )
+
+    post open_ownership_transfer_path, params: { token: offer_a.raw_token }
+    post open_ownership_transfer_path, params: { token: offer_b.raw_token }
+
+    assert_no_difference -> { User.count } do
+      assert_no_difference -> { Session.count } do
+        post setup_ownership_transfer_path, params: {
+          offer_id: offer_a.to_param,
+          offer_version: offer_a.offer_version,
+          first_name: "Stale",
+          last_name: "Tab",
+          password: "password123",
+          password_confirmation: "password123"
+        }
+      end
+    end
+    assert_redirected_to ownership_transfer_path
+    assert_match(/out of date/i, flash[:alert])
+    assert_nil User.find_by(email_address: new_email)
+    assert @personal.reload.owned_by?(@sender)
+    assert account_b.reload.owned_by?(@sender)
   end
 
   test "raw transfer token stays out of HTTP URLs, request/redirect logs, debug mail delivery logs, mail-job args, and Honeybadger telemetry" do

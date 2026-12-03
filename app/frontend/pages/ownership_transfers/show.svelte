@@ -9,6 +9,8 @@
   import { loginPath, logoutPath } from '@/routes';
 
   let {
+    offer_id = null,
+    offer_version = null,
     status = 'missing',
     transfer = null,
     signed_in = false,
@@ -64,7 +66,7 @@
     accepting = true;
     router.post(
       '/ownership-transfers/accept',
-      {},
+      { offer_id, offer_version },
       {
         onFinish: () => {
           accepting = false;
@@ -79,6 +81,8 @@
     router.post(
       '/ownership-transfers/setup',
       {
+        offer_id,
+        offer_version,
         first_name: firstName,
         last_name: lastName,
         password,
@@ -96,7 +100,7 @@
     settingUp = true;
     router.post(
       '/ownership-transfers/setup',
-      {},
+      { offer_id, offer_version },
       {
         onFinish: () => {
           settingUp = false;

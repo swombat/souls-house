@@ -33,6 +33,11 @@ class OwnershipTransfersController < ApplicationController
       redirect_to ownership_transfer_path, alert: "This ownership transfer link is invalid or has expired."
       return
     end
+    unless offer_binding_matches?(@transfer)
+      redirect_to ownership_transfer_path,
+        alert: "The ownership transfer you were viewing is out of date. Please review the current offer before confirming."
+      return
+    end
 
     session[:ownership_transfer_token] = token
     setup_params = params.permit(:password, :password_confirmation, :first_name, :last_name)
@@ -42,7 +47,9 @@ class OwnershipTransfersController < ApplicationController
       password: setup_params[:password],
       password_confirmation: setup_params[:password_confirmation],
       first_name: setup_params[:first_name],
-      last_name: setup_params[:last_name]
+      last_name: setup_params[:last_name],
+      offer_id: params[:offer_id].to_s,
+      offer_version: params[:offer_version].to_s
     )
 
     case result[:status]
@@ -72,8 +79,18 @@ class OwnershipTransfersController < ApplicationController
       redirect_to ownership_transfer_path, alert: "This ownership transfer link is invalid or has expired."
       return
     end
+    unless offer_binding_matches?(@transfer)
+      redirect_to ownership_transfer_path,
+        alert: "The ownership transfer you were viewing is out of date. Please review the current offer before confirming."
+      return
+    end
 
-    @transfer.accept!(recipient: Current.user, token: token)
+    @transfer.accept!(
+      recipient: Current.user,
+      token: token,
+      offer_id: params[:offer_id].to_s,
+      offer_version: params[:offer_version].to_s
+    )
     session.delete(:ownership_transfer_token)
     Current.account = @transfer.account
     audit(:accept_ownership_transfer, @transfer,
@@ -91,6 +108,13 @@ class OwnershipTransfersController < ApplicationController
     params[:token].to_s.strip.presence || session[:ownership_transfer_token].to_s.strip.presence
   end
 
+  def offer_binding_matches?(transfer)
+    transfer.present? && transfer.matches_offer_binding?(
+      offer_id: params[:offer_id],
+      offer_version: params[:offer_version]
+    )
+  end
+
   def set_transfer_security_headers
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -99,6 +123,8 @@ class OwnershipTransfersController < ApplicationController
   def show_props(has_token:)
     unless @transfer
       return {
+        offer_id: nil,
+        offer_version: nil,
         transfer: nil,
         status: has_token ? "invalid" : "missing"
       }
@@ -109,6 +135,8 @@ class OwnershipTransfersController < ApplicationController
     existing_recipient = User.find_by(email_address: @transfer.recipient_email)
 
     {
+      offer_id: @transfer.to_param,
+      offer_version: @transfer.offer_version,
       status: @transfer.status,
       transfer: {
         account_name: @transfer.account.name,
