@@ -20,6 +20,7 @@ class CreateAccountOwnershipTransfers < ActiveRecord::Migration[8.1]
       name: "index_account_ownership_transfers_one_active_per_account"
 
     add_column :users, :email_confirmed_at, :datetime
+    add_column :api_keys, :account_access_revoked_at, :datetime
 
     reversible do |dir|
       dir.up do

@@ -46,7 +46,13 @@ class Api::V1::Accounts::MembershipAndRolesTest < ActionDispatch::IntegrationTes
 
     get "/api/v1/account",
         headers: { "Authorization" => "Bearer #{@member_key.raw_token}" }
-    assert_response :unauthorized
+    assert_response :not_found
+
+    # Rejoining the account must not revive the departed key's account access.
+    @team.add_user!(@member, role: "member", skip_confirmation: true)
+    get "/api/v1/account",
+        headers: { "Authorization" => "Bearer #{@member_key.raw_token}" }
+    assert_response :not_found
   end
 
   test "last owner cannot leave account via API" do

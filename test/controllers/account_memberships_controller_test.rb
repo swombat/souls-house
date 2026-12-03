@@ -38,7 +38,6 @@ class AccountMembershipsControllerTest < ActionDispatch::IntegrationTest
     solo_user = User.create!(
       email_address: "solo-leaver@example.com",
       password: "Password123!",
-      email_confirmed_at: Time.current,
       skip_initial_personal_account: true
     )
     @team.add_user!(solo_user, role: "member", skip_confirmation: true)

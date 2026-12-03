@@ -49,7 +49,7 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/conversations/#{chat.to_param}/messages",
         headers: { "Authorization" => "Bearer #{sender_key.raw_token}" }
-    assert_response :unauthorized
+    assert_response :not_found
   end
 
   test "non-owner cannot initiate ownership transfer" do

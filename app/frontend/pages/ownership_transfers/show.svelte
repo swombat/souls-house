@@ -37,7 +37,7 @@
 </script>
 
 <svelte:head>
-  <title>Ownership Transfer · souls.house</title>
+  <title>Ownership Transfer</title>
 </svelte:head>
 
 <div class="mx-auto max-w-xl px-4 py-12 space-y-6">

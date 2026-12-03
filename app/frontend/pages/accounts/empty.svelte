@@ -17,7 +17,7 @@
 </script>
 
 <svelte:head>
-  <title>No accounts · souls.house</title>
+  <title>No accounts</title>
 </svelte:head>
 
 <div class="mx-auto max-w-xl px-4 py-12 space-y-6">

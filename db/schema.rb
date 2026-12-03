@@ -744,6 +744,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_090000) do
   end
 
   create_table "api_keys", force: :cascade do |t|
+    t.datetime "account_access_revoked_at"
     t.bigint "account_id", null: false
     t.bigint "agent_id"
     t.datetime "created_at", null: false

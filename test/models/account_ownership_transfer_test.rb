@@ -19,8 +19,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     resident = @personal.agents.create!(
       name: "Handover Resident",
       model_id: "openrouter/auto",
-      active: true,
-      runtime: "hosted"
+      active: true
     )
     resident_key = ApiKey.generate_for(@sender, name: "Resident Outbound", agent: resident, account: @personal)
     resident.update_column(:outbound_api_key_id, resident_key.id)
@@ -64,9 +63,8 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     assert_equal "#{@recipient.email_address}'s Account", @personal.name
     assert_nil @sender.reload.default_account_id
 
-    # Sender's human key is destroyed and will not authenticate.
-    assert_nil ApiKey.find_by(id: human_key.id)
-    assert_nil ApiKey.authenticate(human_key.raw_token)
+    # Sender's human key has its account access revoked permanently.
+    assert human_key.reload.account_access_revoked?
 
     # Resident outbound key and account-managed connection stay intact.
     assert_equal resident_key, ApiKey.authenticate(resident_key.raw_token)
@@ -171,16 +169,16 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     assert_equal "cancelled", transfer.reload.status
   end
 
-  test "deleted human API key does not come back when user rejoins account" do
+  test "revoked human API key stays revoked for account access when user rejoins account" do
     member = memberships(:team_member)
     key = ApiKey.generate_for(@recipient, name: "Member Key", account: @team)
-    assert_equal key, ApiKey.authenticate(key.raw_token)
+    assert_not key.account_access_revoked?
 
     assert member.leave!(by: @recipient)
-    assert_nil ApiKey.authenticate(key.raw_token)
+    assert key.reload.account_access_revoked?
 
     @team.add_user!(@recipient, role: "member", skip_confirmation: true)
-    assert_nil ApiKey.authenticate(key.raw_token)
+    assert key.reload.account_access_revoked?
   end
 
   test "leaving an account disconnects web ActionCable connections for the departing user" do

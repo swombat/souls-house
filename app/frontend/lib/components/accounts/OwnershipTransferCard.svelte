@@ -90,7 +90,7 @@
     {:else}
       <form onsubmit={submitTransfer} class="space-y-3 max-w-md">
         <div class="space-y-1.5">
-          <Label for="ownership-transfer-email">Recipient email address</Label>
+          <Label for="ownership-transfer-email">New owner's email</Label>
           <Input
             id="ownership-transfer-email"
             type="email"

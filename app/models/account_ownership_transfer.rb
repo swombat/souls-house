@@ -130,6 +130,8 @@ class AccountOwnershipTransfer < ApplicationRecord
       raise Error, "This ownership transfer was sent to #{recipient_email}"
     end
 
+    sender_no_longer_owner = false
+
     account.with_lock do
       reload
       raise Error, "This ownership transfer has already been accepted" if accepted_at.present?
@@ -140,7 +142,8 @@ class AccountOwnershipTransfer < ApplicationRecord
       sender_membership = account.memberships.confirmed.owners.find_by(user_id: initiated_by_user_id)
       unless sender_membership
         update!(cancelled_at: Time.current)
-        raise Error, "The person who started this transfer is no longer an owner of this account"
+        sender_no_longer_owner = true
+        next
       end
 
       rename_default_personal_account = account.personal? && account.default_personal_name_for?(initiated_by_user)
@@ -170,6 +173,10 @@ class AccountOwnershipTransfer < ApplicationRecord
       if rename_default_personal_account
         account.update!(name: "#{recipient.email_address}'s Account")
       end
+    end
+
+    if sender_no_longer_owner
+      raise Error, "The person who started this transfer is no longer an owner of this account"
     end
 
     self

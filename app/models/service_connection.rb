@@ -456,6 +456,26 @@ class ServiceConnection < ApplicationRecord
     end
   end
 
+  def revoke_provider_after_departure!
+    return unless status == "revoked"
+
+    remove_watched_repositories!(reason: "Owner left account", delete_hook: true)
+
+    adapter = definition.adapter
+    if adapter.respond_to?(:revoke!)
+      adapter.revoke!(self)
+    else
+      adapter.revoke(self)
+    end
+
+    finalize_departure_revocation!
+  end
+
+  def finalize_departure_revocation!
+    update_columns(credential_payload: nil, updated_at: Time.current)
+    destroy! unless retained_after_disconnect?
+  end
+
   # Disconnected connections are destroyed unless they hold records the house
   # keeps: reviewed GitHub import provenance, comms history, or what
   # residents sent as the owner and who let them. A comms connection whose

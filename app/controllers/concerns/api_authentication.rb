@@ -99,6 +99,9 @@ module ApiAuthentication
   # Private conversations the person isn't in are never among them.
   def human_chats
     scope = if !app_token_request? || params[:account_id].present?
+      if !app_token_request? && (@current_api_key&.account_access_revoked? || !current_api_user.confirmed_accounts.exists?(current_api_account.id))
+        return Chat.none
+      end
       current_api_account.chats
     else
       Chat.where(account_id: current_api_user.confirmed_accounts.select(:id))

@@ -347,11 +347,12 @@ class Membership < ApplicationRecord
     if confirmed_at.present?
       User.where(id: user_id, email_confirmed_at: nil).update_all(email_confirmed_at: confirmed_at)
     end
-    ApiKey.where(account_id: account_id, user_id: user_id, agent_id: nil).destroy_all
+    now = Time.current
+    ApiKey.where(account_id: account_id, user_id: user_id, agent_id: nil, account_access_revoked_at: nil)
+      .update_all(account_access_revoked_at: now, updated_at: now)
     User.where(id: user_id, default_account_id: account_id).update_all(default_account_id: nil)
     account.service_connections.personal.where(connected_by_user_id: user_id).where.not(status: "revoked")
       .find_each(&:disable_for_member_departure!)
-    now = Time.current
     account.account_ownership_transfers.active.where(initiated_by_user_id: user_id)
       .update_all(cancelled_at: now, updated_at: now)
   end
