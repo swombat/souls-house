@@ -33,6 +33,7 @@ module Api
 
         message = @chat.messages.where(agent: @lume).last
         run = @chat.agent_runtime_interactions.where(agent: @mira).sole
+        assert_equal @lume, run.requested_by_agent
         run.update!(last_included_message_id: message.id, transport_status: 200, runtime_status: "ok")
         perform_enqueued_jobs(only: MessageHandoffSyncJob)
 
@@ -133,7 +134,7 @@ module Api
           perform_enqueued_jobs(only: MessageHandoffJob)
 
           assert_enqueued_with(job: AllAgentsResponseJob, args: ->(args) {
-            !args[1].include?(@mira.id) && args[1].include?(third.id) && args.last == { wake_source_kinds: [ "peer" ] }
+            !args[1].include?(@mira.id) && args[1].include?(third.id) && args.last == { wake_source_kinds: [ "peer" ], requested_by_agent: @lume }
           }) do
             knock
           end
