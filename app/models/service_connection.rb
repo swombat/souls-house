@@ -437,6 +437,25 @@ class ServiceConnection < ApplicationRecord
     )
   end
 
+  # Disables a personal connection at commit inside a membership departure
+  # transaction without making external network calls under locks, then queues
+  # provider-side revocation and credential erasure after commit with retry.
+  def disable_for_member_departure!
+    return if status == "revoked"
+
+    update!(
+      **PAIRING_CODES_CLEARED,
+      connector_state: connector_state.to_h.except("phone_pairing"),
+      status: "revoked",
+      credential_revision: credential_revision + 1
+    )
+    agent_service_accesses.where(enabled: true).update_all(enabled: false, can_send: false, updated_at: Time.current)
+    connection_id = id
+    self.class.current_transaction.after_commit do
+      Services::RevokeConnectionJob.perform_later(connection_id)
+    end
+  end
+
   # Disconnected connections are destroyed unless they hold records the house
   # keeps: reviewed GitHub import provenance, comms history, or what
   # residents sent as the owner and who let them. A comms connection whose

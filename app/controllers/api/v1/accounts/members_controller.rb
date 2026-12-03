@@ -9,17 +9,26 @@ module Api
         include ApiAccountAdministration
 
         before_action :set_member
-        before_action :require_account_manager!
+        before_action :require_account_manager!, only: :destroy
+        before_action :require_account_owner!, only: :update
+
+        def update
+          member = @member
+          old_role = member.role
+          return render_invalid(member) unless member.change_role!(params[:role], by: current_api_user)
+
+          audit(:change_member_role, member,
+                member_email: member.user.email_address,
+                from_role: old_role,
+                to_role: member.role)
+          render json: { member: { id: member.to_param, email_address: member.user.email_address, role: member.role } }
+        end
 
         def destroy
           member = @member
-          if (refusal = member.removal_refusal_for(current_api_user))
-            return render json: { error: refusal }, status: :unprocessable_entity
-          end
-
           member_email = member.user.email_address
           member_role = member.role
-          return render_invalid(member) unless member.destroy
+          return render_invalid(member) unless member.remove_by!(current_api_user)
 
           audit(:remove_member, nil, removed_email: member_email, removed_role: member_role)
           render json: { removed: { id: member.to_param, email_address: member_email, role: member_role } }

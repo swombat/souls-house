@@ -26,4 +26,16 @@ class AccountMailer < ApplicationMailer
     )
   end
 
+  def ownership_transfer(transfer, raw_token)
+    @transfer = transfer
+    @account = transfer.account
+    @sender = transfer.initiated_by_user
+    @transfer_url = ownership_transfer_url(token: raw_token)
+
+    mail(
+      to: transfer.recipient_email,
+      subject: "#{@sender.display_name} wants to transfer ownership of #{@account.name} to you"
+    )
+  end
+
 end

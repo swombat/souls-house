@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_070000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -46,6 +46,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_070000) do
     t.index ["account_id"], name: "index_account_imports_on_account_id"
     t.index ["user_id"], name: "index_account_imports_on_user_id"
     t.check_constraint "status::text = ANY (ARRAY['uploaded'::character varying::text, 'validating'::character varying::text, 'previewed'::character varying::text, 'invalid'::character varying::text, 'importing'::character varying::text, 'imported'::character varying::text, 'failed'::character varying::text])", name: "account_imports_status"
+  end
+
+  create_table "account_ownership_transfers", force: :cascade do |t|
+    t.datetime "accepted_at"
+    t.bigint "accepted_by_user_id"
+    t.bigint "account_id", null: false
+    t.datetime "cancelled_at"
+    t.datetime "created_at", null: false
+    t.datetime "expires_at", null: false
+    t.bigint "initiated_by_user_id", null: false
+    t.string "recipient_email", null: false
+    t.string "token_digest", null: false
+    t.datetime "updated_at", null: false
+    t.index ["accepted_by_user_id"], name: "index_account_ownership_transfers_on_accepted_by_user_id"
+    t.index ["account_id"], name: "index_account_ownership_transfers_on_account_id"
+    t.index ["account_id"], name: "index_account_ownership_transfers_one_active_per_account", unique: true, where: "((accepted_at IS NULL) AND (cancelled_at IS NULL))"
+    t.index ["initiated_by_user_id"], name: "index_account_ownership_transfers_on_initiated_by_user_id"
+    t.index ["recipient_email"], name: "index_account_ownership_transfers_on_recipient_email"
+    t.index ["token_digest"], name: "index_account_ownership_transfers_on_token_digest", unique: true
   end
 
   create_table "account_plan_checkout_attempts", force: :cascade do |t|
@@ -3521,6 +3540,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_070000) do
   create_table "users", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "email_address", null: false
+    t.datetime "email_confirmed_at"
     t.boolean "is_site_admin", default: false, null: false
     t.boolean "migrated_to_accounts", default: false
     t.string "password_digest"
@@ -3819,6 +3839,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_070000) do
   add_foreign_key "account_exports", "users"
   add_foreign_key "account_imports", "accounts"
   add_foreign_key "account_imports", "users"
+  add_foreign_key "account_ownership_transfers", "accounts"
+  add_foreign_key "account_ownership_transfers", "users", column: "accepted_by_user_id"
+  add_foreign_key "account_ownership_transfers", "users", column: "initiated_by_user_id"
   add_foreign_key "account_plan_checkout_attempts", "accounts"
   add_foreign_key "account_practices", "accounts"
   add_foreign_key "account_practices", "agents", column: "updated_by_agent_id", on_delete: :nullify

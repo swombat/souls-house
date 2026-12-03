@@ -16,7 +16,11 @@
     formatDate,
     onInvite,
     onRemoveMember,
+    onChangeRole = () => {},
+    onLeaveAccount = () => {},
   } = $props();
+
+  const ROLES = ['owner', 'admin', 'member'];
 </script>
 
 <Card>
@@ -53,9 +57,7 @@
             <TableHead class="hidden 2xl:table-cell">Email</TableHead>
             <TableHead>Role</TableHead>
             <TableHead class="hidden md:table-cell">Joined</TableHead>
-            {#if canManage}
-              <TableHead>Actions</TableHead>
-            {/if}
+            <TableHead>Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -79,17 +81,43 @@
               </TableCell>
               <TableCell class="hidden 2xl:table-cell">{member.user.email_address}</TableCell>
               <TableCell>
-                <Badge
-                  variant={member.role === 'owner' ? 'default' : member.role === 'admin' ? 'secondary' : 'outline'}>
-                  {member.role}
-                </Badge>
+                {#if member.can_change_role}
+                  <select
+                    aria-label={`Role for ${member.display_name}`}
+                    value={member.role}
+                    onchange={(e) => onChangeRole(member, e.currentTarget.value)}
+                    class="h-8 rounded-md border border-input bg-background px-2 text-xs font-medium capitalize">
+                    {#each ROLES as roleOption}
+                      <option value={roleOption}>{roleOption}</option>
+                    {/each}
+                  </select>
+                {:else}
+                  <Badge
+                    variant={member.role === 'owner' ? 'default' : member.role === 'admin' ? 'secondary' : 'outline'}>
+                    {member.role}
+                  </Badge>
+                {/if}
               </TableCell>
               <TableCell class="hidden md:table-cell text-muted-foreground">
                 {member.confirmed_at ? formatDate(member.confirmed_at) : 'Not confirmed'}
               </TableCell>
-              {#if canManage}
-                <TableCell>
-                  {#if member.can_remove}
+              <TableCell>
+                <div class="flex flex-wrap items-center gap-2">
+                  {#if member.user_id === currentUserId}
+                    {#if member.can_leave}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onclick={() => onLeaveAccount(member)}
+                        class="text-destructive hover:text-destructive">
+                        Leave account
+                      </Button>
+                    {:else if member.leave_refusal}
+                      <span class="text-xs text-muted-foreground" title={member.leave_refusal}>
+                        Last owner
+                      </span>
+                    {/if}
+                  {:else if canManage && member.can_remove}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -99,8 +127,8 @@
                       Remove
                     </Button>
                   {/if}
-                </TableCell>
-              {/if}
+                </div>
+              </TableCell>
             </TableRow>
           {/each}
         </TableBody>

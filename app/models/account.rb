@@ -49,6 +49,7 @@ class Account < ApplicationRecord
 
   # Associations
   has_many :memberships, dependent: :destroy
+  has_many :account_ownership_transfers, dependent: :destroy
   has_many :users, through: :memberships
   has_one :owner_membership, -> { where(role: "owner") },
           class_name: "Membership"
@@ -281,6 +282,17 @@ class Account < ApplicationRecord
 
   def last_owner?
     memberships.owners.confirmed.count == 1
+  end
+
+  def pending_ownership_transfer
+    account_ownership_transfers.pending.order(created_at: :desc).first
+  end
+
+  def default_personal_name_for?(user)
+    stored_name = read_attribute(:name).to_s
+    return true if stored_name.blank?
+
+    user&.email_address.present? && stored_name == "#{user.email_address}'s Account"
   end
 
   def members_count
@@ -560,7 +572,9 @@ class Account < ApplicationRecord
   # Guests in conversations are not members and are not counted.
   def member_limit_refusal(adding: nil)
     return nil if plan.several_members?
-    return nil unless memberships.where.not(id: adding&.id).exists?
+
+    excluded_ids = [ adding&.id, adding&.replacing_membership_id ].compact
+    return nil unless memberships.where.not(id: excluded_ids).exists?
 
     MEMBER_LIMIT_MESSAGE
   end

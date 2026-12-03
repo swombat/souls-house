@@ -1,0 +1,23 @@
+<h2>Ownership transfer for <%= @account.name %></h2>
+
+<p>Hi,</p>
+
+<p>
+  <strong><%= @sender.display_name %></strong> (<%= @sender.email_address %>) has offered to transfer ownership of
+  <strong><%= @account.name %></strong> to <strong><%= @transfer.recipient_email %></strong> and leave the account.
+</p>
+
+<p>
+  Nothing changes until you sign in with your verified email address (<%= @transfer.recipient_email %>) and explicitly confirm the transfer.
+  Opening the link below will not transfer ownership by itself.
+</p>
+
+<p>
+  <%= link_to "Review Ownership Transfer", @transfer_url,
+      style: "display: inline-block; padding: 12px 24px; background-color: #10b981; color: white; text-decoration: none; border-radius: 6px; font-weight: bold;" %>
+</p>
+
+<p>Or copy and paste this link into your browser:</p>
+<p><%= @transfer_url %></p>
+
+<p>This link is single-use and expires on <%= @transfer.expires_at.utc.strftime("%B %-d, %Y at %H:%M UTC") %>. If you weren't expecting this transfer, you can ignore this email.</p>

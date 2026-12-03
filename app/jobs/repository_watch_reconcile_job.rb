@@ -13,6 +13,8 @@ class RepositoryWatchReconcileJob < ApplicationJob
     return unless watch&.armed?
 
     repository = watch.watched_repository
+    return unless repository.service_connection&.status == "connected"
+
     client = RepositoryWatches::GithubClient.new(repository.service_connection)
     fulfilment = case watch.event_kind
     when "workflow_run" then workflow_match(client, repository, watch)

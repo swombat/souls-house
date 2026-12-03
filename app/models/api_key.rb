@@ -41,7 +41,11 @@ class ApiKey < ApplicationRecord
     return unless key
 
     agent = key.agent
-    key if !agent || (agent.active? && agent.hosted?)
+    if agent
+      key if agent.active? && agent.hosted?
+    else
+      key if key.user.confirmed_accounts.exists?(key.account_id)
+    end
   end
 
   def touch_usage!(ip_address)

@@ -73,6 +73,13 @@ Rails.application.routes.draw do
   # The envelope in the account menu: accept an invitation while signed in.
   post "invitations/:invitation_id/accept" => "invitation_acceptances#create", as: :accept_invitation
 
+  # Signed-in landing when a person belongs to zero accounts.
+  get "no-account" => "no_account#show", as: :no_account
+
+  # Single-use account ownership transfer review and explicit POST acceptance.
+  get "ownership-transfers/:token" => "ownership_transfers#show", as: :ownership_transfer
+  post "ownership-transfers/:token/accept" => "ownership_transfers#accept", as: :accept_ownership_transfer
+
   resources :passwords, param: :token, only: %i[new create edit update]
 
   resource :user, only: %i[edit update] do
@@ -135,7 +142,11 @@ Rails.application.routes.draw do
         delete :erase_session
       end
     end
-    resources :members, controller: "account_members", only: [ :destroy ]
+    resources :members, controller: "account_members", only: [ :update, :destroy ]
+    resource :membership, controller: "account_memberships", only: [ :destroy ]
+    resource :ownership_transfer, only: [ :create, :destroy ], module: :accounts do
+      post :resend
+    end
     resources :invitations, only: [ :create ] do
       member do
         post :resend
@@ -565,7 +576,8 @@ Rails.application.routes.draw do
           resources :invitations, only: :create do
             post :resend, on: :member
           end
-          resources :members, only: :destroy
+          resources :members, only: %i[update destroy]
+          resource :membership, only: :destroy
           resources :notices, only: %i[index create destroy]
           resource :costs, only: :show
           resource :subscription_usage, only: :show

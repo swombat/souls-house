@@ -83,10 +83,9 @@ class User < ApplicationRecord
 
   json_attributes :first_name, :last_name, :timezone, :full_name, :site_admin, :avatar_url, :initials, :preferences, :chat_colour, :theme_hue, except: [ :password_digest, :password_reset_token, :password_reset_sent_at, :default_account_id ]
 
-  # Confirmation is now handled entirely by Membership
+  # A person's email stays verified even if they later leave their last account.
   def confirmed?
-    # A user is confirmed if they have at least one confirmed account membership
-    memberships.confirmed.any?
+    email_confirmed_at.present? || memberships.confirmed.any?
   end
 
   # Business Logic Methods (not in a service!)

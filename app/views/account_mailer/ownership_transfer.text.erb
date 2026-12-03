@@ -1,0 +1,10 @@
+Ownership transfer for <%= @account.name %>
+
+<%= @sender.display_name %> (<%= @sender.email_address %>) has offered to transfer ownership of <%= @account.name %> to <%= @transfer.recipient_email %> and leave the account.
+
+Nothing changes until you sign in with your verified email address (<%= @transfer.recipient_email %>) and explicitly confirm the transfer. Opening the link below will not transfer ownership by itself.
+
+Review the ownership transfer here:
+<%= @transfer_url %>
+
+This link is single-use and expires on <%= @transfer.expires_at.utc.strftime("%B %-d, %Y at %H:%M UTC") %>. If you weren't expecting this transfer, you can ignore this email.

@@ -6,7 +6,11 @@ class Accounts::UsersController < ApplicationController
       members: -> { account_members_json },
       can_manage: current_account.manageable_by?(Current.user),
       can_invite_owner: current_account.owned_by?(Current.user),
-      current_user_id: Current.user.id
+      is_owner: current_account.owned_by?(Current.user),
+      current_user_id: Current.user.id,
+      current_membership: -> { current_membership&.as_json(current_user: Current.user) },
+      pending_ownership_transfer: -> { current_account.owned_by?(Current.user) ? current_account.pending_ownership_transfer&.summary_json : nil },
+      personal_connections_count: -> { current_account.service_connections.personal.where(connected_by_user_id: Current.user.id).where.not(status: "revoked").count }
     }
   end
 
