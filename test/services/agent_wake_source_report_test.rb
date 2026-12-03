@@ -42,7 +42,7 @@ class AgentWakeSourceReportTest < ActiveSupport::TestCase
     assert_equal "house", report.source_for(retry_run)
   end
 
-  test "a queued self-knock counts as the resident's own, a sibling's knock as another resident's" do
+  test "a queued self-knock counts as the resident's own, a sibling's knock as another resident's, both as mixed" do
     self_run = released!(requesters: [ @agent ])
     sibling_run = released!(requesters: [ @sibling ])
     both_run = released!(requesters: [ @agent, @sibling ])
@@ -50,7 +50,7 @@ class AgentWakeSourceReportTest < ActiveSupport::TestCase
 
     assert_equal "own_schedule", report.source_for(self_run)
     assert_equal "resident", report.source_for(sibling_run)
-    assert_equal "resident", report.source_for(both_run)
+    assert_equal "mixed", report.source_for(both_run)
   end
 
   test "a queued self-knock coalesced with a person's message is mixed" do

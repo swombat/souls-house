@@ -73,10 +73,10 @@ class AgentWakeSourceReport
   def conversation_source(interaction)
     return "house" if interaction.follow_through_of_id || interaction.stalled_thread_sweep_id || interaction.provider_retry_of_id
 
-    sources = Array(interaction.wake_source_kinds).map do |kind|
+    sources = Array(interaction.wake_source_kinds).flat_map do |kind|
       case kind
       when "human" then "person"
-      when "peer" then self_knock?(interaction) ? "own_schedule" : "resident"
+      when "peer" then peer_sources(interaction)
       when "scheduled" then "own_schedule"
       else "unknown"
       end
@@ -90,12 +90,16 @@ class AgentWakeSourceReport
 
   # A resident knocking itself is stamped "peer" (WakeProvenance.for). When
   # the knock was held behind its own busy run, the wake's sources still say
-  # who asked. An immediate self-knock keeps no requester and stays "peer".
-  def self_knock?(interaction)
-    peer_sources = interaction.released_pending_wake&.sources.to_a.select do |source|
-      Array(source.wake_source_kinds).include?("peer")
-    end
-    peer_sources.present? && peer_sources.all? { |source| source.requester_agent_id == agent.id }
+  # who asked: the resident itself (its own schedule), another resident, or
+  # both (then the run is mixed). An immediate self-knock keeps no requester
+  # and stays "resident".
+  def peer_sources(interaction)
+    requesters = interaction.released_pending_wake&.sources.to_a
+      .select { |source| Array(source.wake_source_kinds).include?("peer") }
+      .map(&:requester_agent_id)
+    return [ "resident" ] if requesters.empty?
+
+    requesters.map { |id| id == agent.id ? "own_schedule" : "resident" }
   end
 
   def add(row, interaction)
