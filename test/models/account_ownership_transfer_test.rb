@@ -19,6 +19,7 @@ class AccountOwnershipTransferTest < ActiveSupport::TestCase
     resident = @personal.agents.create!(
       name: "Handover Resident",
       model_id: "openrouter/auto",
+      runtime: "external",
       active: true
     )
     resident_key = ApiKey.generate_for(@sender, name: "Resident Outbound", agent: resident, account: @personal)
