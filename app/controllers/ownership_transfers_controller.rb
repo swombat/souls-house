@@ -1,27 +1,43 @@
 class OwnershipTransfersController < ApplicationController
 
-  allow_unauthenticated_access only: %i[show setup]
+  allow_unauthenticated_access only: %i[show open setup]
   before_action :set_transfer_security_headers
 
   def show
-    @transfer = AccountOwnershipTransfer.find_by_token(params[:token])
-    session[:return_to_after_authenticating] = request.url unless authenticated?
+    token = session[:ownership_transfer_token].to_s.strip.presence
+    @transfer = token.present? ? AccountOwnershipTransfer.find_by_token(token) : nil
+    session[:return_to_after_authenticating] = ownership_transfer_url unless authenticated?
 
-    render inertia: "ownership_transfers/show", props: show_props
+    render inertia: "ownership_transfers/show", props: show_props(has_token: token.present?)
+  end
+
+  # Receive the fragment token via POST body (never in a GET URL or query string)
+  # and store it in the encrypted session cookie before redirecting to #show.
+  def open
+    token = params[:token].to_s.strip.presence
+    if token
+      session[:ownership_transfer_token] = token
+    else
+      session.delete(:ownership_transfer_token)
+    end
+
+    redirect_to ownership_transfer_path
   end
 
   # Create or verify the recipient's login from the emailed transfer link
   # without creating an extra personal account or bypassing house signup rules.
   def setup
-    @transfer = AccountOwnershipTransfer.find_by_token(params[:token])
+    token = submitted_transfer_token
+    @transfer = token.present? ? AccountOwnershipTransfer.find_by_token(token) : nil
     unless @transfer
-      redirect_to ownership_transfer_path(token: params[:token]), alert: "This ownership transfer link is invalid or has expired."
+      redirect_to ownership_transfer_path, alert: "This ownership transfer link is invalid or has expired."
       return
     end
 
+    session[:ownership_transfer_token] = token
     setup_params = params.permit(:password, :password_confirmation, :first_name, :last_name)
     result = @transfer.setup_recipient!(
-      token: params[:token],
+      token: token,
       current_user: authenticated? ? Current.user : nil,
       password: setup_params[:password],
       password_confirmation: setup_params[:password_confirmation],
@@ -31,32 +47,34 @@ class OwnershipTransfersController < ApplicationController
 
     case result[:status]
     when :confirmed
-      redirect_to ownership_transfer_path(token: params[:token]),
+      redirect_to ownership_transfer_path,
         notice: "Email confirmed. Confirm below to accept ownership of #{@transfer.account.name}."
     when :existing_login
-      session[:return_to_after_authenticating] = ownership_transfer_url(token: params[:token])
+      session[:return_to_after_authenticating] = ownership_transfer_url
       redirect_to login_path, notice: "An account for #{@transfer.recipient_email} already exists. Please sign in to continue."
     when :created
       start_new_session_for(result[:user])
       audit(:complete_registration, result[:user])
-      redirect_to ownership_transfer_path(token: params[:token]),
+      redirect_to ownership_transfer_path,
         notice: "Account ready. Confirm below to accept ownership of #{@transfer.account.name}."
     end
   rescue AccountOwnershipTransfer::Error => e
-    redirect_to ownership_transfer_path(token: params[:token]), alert: e.message
+    redirect_to ownership_transfer_path, alert: e.message
   rescue ActiveRecord::RecordInvalid => e
-    redirect_to ownership_transfer_path(token: params[:token]),
+    redirect_to ownership_transfer_path,
       alert: e.record.errors.full_messages.to_sentence
   end
 
   def accept
-    @transfer = AccountOwnershipTransfer.find_by_token(params[:token])
+    token = submitted_transfer_token
+    @transfer = token.present? ? AccountOwnershipTransfer.find_by_token(token) : nil
     unless @transfer
-      redirect_to ownership_transfer_path(token: params[:token]), alert: "This ownership transfer link is invalid or has expired."
+      redirect_to ownership_transfer_path, alert: "This ownership transfer link is invalid or has expired."
       return
     end
 
-    @transfer.accept!(recipient: Current.user, token: params[:token])
+    @transfer.accept!(recipient: Current.user, token: token)
+    session.delete(:ownership_transfer_token)
     Current.account = @transfer.account
     audit(:accept_ownership_transfer, @transfer,
           previous_owner_email: @transfer.initiated_by_user.email_address,
@@ -64,22 +82,25 @@ class OwnershipTransfersController < ApplicationController
     redirect_to account_chats_path(@transfer.account),
       notice: "You are now the owner of #{@transfer.account.name}"
   rescue AccountOwnershipTransfer::Error, ActiveRecord::RecordInvalid => e
-    redirect_to ownership_transfer_path(token: params[:token]), alert: e.message
+    redirect_to ownership_transfer_path, alert: e.message
   end
 
   private
+
+  def submitted_transfer_token
+    params[:token].to_s.strip.presence || session[:ownership_transfer_token].to_s.strip.presence
+  end
 
   def set_transfer_security_headers
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
   end
 
-  def show_props
+  def show_props(has_token:)
     unless @transfer
       return {
-        token: params[:token],
         transfer: nil,
-        status: "invalid"
+        status: has_token ? "invalid" : "missing"
       }
     end
 
@@ -88,7 +109,6 @@ class OwnershipTransfersController < ApplicationController
     existing_recipient = User.find_by(email_address: @transfer.recipient_email)
 
     {
-      token: params[:token],
       status: @transfer.status,
       transfer: {
         account_name: @transfer.account.name,

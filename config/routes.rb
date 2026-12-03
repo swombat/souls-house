@@ -78,6 +78,7 @@ Rails.application.routes.draw do
 
   # Single-use account ownership transfer review and explicit POST acceptance.
   get "ownership-transfers" => "ownership_transfers#show", as: :ownership_transfer
+  post "ownership-transfers/open" => "ownership_transfers#open", as: :open_ownership_transfer
   post "ownership-transfers/setup" => "ownership_transfers#setup", as: :setup_ownership_transfer
   post "ownership-transfers/accept" => "ownership_transfers#accept", as: :accept_ownership_transfer
 

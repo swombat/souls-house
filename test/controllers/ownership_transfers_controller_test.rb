@@ -35,13 +35,16 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
 
     # Signed-in recipient opening GET must NOT mutate ownership.
     sign_in @recipient
-    get ownership_transfer_path(token: raw_token)
+    post open_ownership_transfer_path, params: { token: raw_token }
+    assert_redirected_to ownership_transfer_path
+    get ownership_transfer_path
     assert_response :success
+    assert_not_includes response.body, raw_token
     assert @personal.reload.owned_by?(@sender)
     assert_not @personal.owned_by?(@recipient)
 
-    # Explicit POST confirms and completes the transfer.
-    post accept_ownership_transfer_path, params: { token: raw_token }
+    # Explicit POST confirms and completes the transfer using the session token.
+    post accept_ownership_transfer_path
     assert_redirected_to account_chats_path(@personal)
     assert @personal.reload.owned_by?(@recipient)
     assert_not @personal.accessible_by?(@sender)
@@ -110,27 +113,29 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     )
     raw_token = transfer.raw_token
 
-    get ownership_transfer_path(token: raw_token)
+    post open_ownership_transfer_path, params: { token: raw_token }
+    assert_redirected_to ownership_transfer_path
+    get ownership_transfer_path
     assert_response :success
+    assert_not_includes response.body, raw_token
     assert_nil User.find_by(email_address: new_email)
 
     assert_no_difference -> { Account.count } do
       post setup_ownership_transfer_path, params: {
-        token: raw_token,
         first_name: "New",
         last_name: "Owner",
         password: "password123",
         password_confirmation: "password123"
       }
     end
-    assert_redirected_to ownership_transfer_path(token: raw_token)
+    assert_redirected_to ownership_transfer_path
 
     new_user = User.find_by!(email_address: new_email)
     assert new_user.confirmed?
     assert_equal 0, new_user.accounts.count
     assert_equal "pending", transfer.reload.status
 
-    post accept_ownership_transfer_path, params: { token: raw_token }
+    post accept_ownership_transfer_path
     assert_redirected_to account_chats_path(@personal)
     assert @personal.reload.owned_by?(new_user)
     assert_not @personal.accessible_by?(@sender)
@@ -154,7 +159,7 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
         password_confirmation: "password123"
       }
     end
-    assert_redirected_to ownership_transfer_path(token: raw_token)
+    assert_redirected_to ownership_transfer_path
     assert_match(/signups are currently closed/i, flash[:alert])
   end
 
@@ -179,11 +184,11 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
         }
       end
     end
-    assert_redirected_to ownership_transfer_path(token: raw_token)
+    assert_redirected_to ownership_transfer_path
     assert_match(/cancelled/i, flash[:alert])
   end
 
-  test "raw transfer token never appears in request logs, redirect logs, mail-job args or logs, or Honeybadger telemetry" do
+  test "raw transfer token stays out of HTTP URLs, request/redirect logs, debug mail delivery logs, mail-job args, and Honeybadger telemetry" do
     dummy_token = "DUMMY_OWNERSHIP_TRANSFER_TOKEN_SENTINEL_987654"
     log_io = StringIO.new
     captured_logger = ActiveSupport::Logger.new(log_io)
@@ -192,17 +197,25 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
     old_rails_logger = Rails.logger
     old_ac_logger = ActionController::Base.logger
     old_aj_logger = ActiveJob::Base.logger
+    old_am_logger = ActionMailer::Base.logger
     controller_events = []
-    subscriber = ActiveSupport::Notifications.subscribe("process_action.action_controller") do |*args|
+    deliver_events = []
+    controller_subscriber = ActiveSupport::Notifications.subscribe("process_action.action_controller") do |*args|
       controller_events << ActiveSupport::Notifications::Event.new(*args).payload
+    end
+    deliver_subscriber = ActiveSupport::Notifications.subscribe("deliver.action_mailer") do |*args|
+      deliver_events << ActiveSupport::Notifications::Event.new(*args).payload
     end
 
     begin
       Rails.logger = captured_logger
       ActionController::Base.logger = captured_logger
       ActiveJob::Base.logger = captured_logger
+      ActionMailer::Base.logger = captured_logger
+      ActionMailer::Base.deliveries.clear
 
-      # 1. Issuing a transfer must never place the raw token in mail-job args or ActiveJob logs.
+      # 1. Enqueue + actual mail delivery under DEBUG logging must never log the token,
+      #    and the emailed URL must keep the token strictly in the URL fragment (never in path or query).
       transfer = nil
       assert_enqueued_jobs 1, only: ActionMailer::MailDeliveryJob do
         transfer = AccountOwnershipTransfer.issue!(
@@ -214,13 +227,48 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
       real_token = transfer.token_for_url
       job_args_json = enqueued_jobs.last[:args].to_json
       assert_not_includes job_args_json, real_token
-      assert_not_includes log_io.string, real_token
 
-      # 2. Request, parameter, redirect, and controller-event logs must never contain the raw token.
+      perform_enqueued_jobs only: ActionMailer::MailDeliveryJob
+      delivered = ActionMailer::Base.deliveries.last
+      assert delivered.present?
+      delivered_text = delivered.text_part.body.decoded
+      delivered_url = delivered_text[%r{https?://\S+/ownership-transfers\S*}]
+      assert delivered_url.present?, "Expected ownership transfer URL in delivered email"
+      delivered_uri = URI.parse(delivered_url)
+      assert_equal "/ownership-transfers", delivered_uri.path
+      assert_nil delivered_uri.query
+      assert_match(/\Atoken=.+\z/, delivered_uri.fragment)
+      assert_not_includes delivered_uri.request_uri, delivered_uri.fragment.delete_prefix("token=")
+      assert_not_includes log_io.string, real_token
+      assert_not_includes log_io.string, delivered_uri.fragment.delete_prefix("token=")
+
+      # 2. Verify actual delivery path with a dummy sentinel credential under DEBUG logging.
+      transfer.define_singleton_method(:token_for_url) { dummy_token }
+      AccountMailer.ownership_transfer(transfer).deliver_now
+      dummy_mail = ActionMailer::Base.deliveries.last
+      dummy_url = dummy_mail.text_part.body.decoded[%r{https?://\S+/ownership-transfers\S*}]
+      dummy_uri = URI.parse(dummy_url)
+      assert_equal "/ownership-transfers", dummy_uri.path
+      assert_nil dummy_uri.query
+      assert_equal "token=#{dummy_token}", dummy_uri.fragment
+      assert_not_includes dummy_uri.request_uri, dummy_token
+      assert_not_empty deliver_events
+      deliver_events.each do |payload|
+        assert_equal "[FILTERED]", payload[:mail]
+        assert_not_includes payload.to_json, dummy_token
+      end
+      assert_not_includes log_io.string, dummy_token
+
+      # 3. GET ignores query tokens; POST open/setup/accept keep tokens out of URLs, redirects, and logs.
       get ownership_transfer_path(token: dummy_token)
       assert_response :success
+      assert_nil session[:ownership_transfer_token]
       assert_equal "no-referrer", response.headers["Referrer-Policy"]
       assert_equal "no-store", response.headers["Cache-Control"]
+
+      post open_ownership_transfer_path, params: { token: dummy_token }
+      assert_redirected_to ownership_transfer_path
+      assert_nil URI.parse(response.headers["Location"]).query
 
       post setup_ownership_transfer_path, params: {
         token: dummy_token,
@@ -229,11 +277,13 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
         password: "password123",
         password_confirmation: "password123"
       }
-      assert_redirected_to ownership_transfer_path(token: dummy_token)
+      assert_redirected_to ownership_transfer_path
+      assert_nil URI.parse(response.headers["Location"]).query
 
       sign_in @recipient
       post accept_ownership_transfer_path, params: { token: dummy_token }
-      assert_redirected_to ownership_transfer_path(token: dummy_token)
+      assert_redirected_to ownership_transfer_path
+      assert_nil URI.parse(response.headers["Location"]).query
 
       assert_not_includes log_io.string, dummy_token
       controller_events.each do |payload|
@@ -241,25 +291,27 @@ class OwnershipTransfersControllerTest < ActionDispatch::IntegrationTest
         assert_not_includes payload[:params].to_json, dummy_token
       end
 
-      # 3. Honeybadger request filtering must scrub the token from notices (params, url, cgi_data).
+      # 4. Honeybadger request filtering must scrub the token from notices (params, url, cgi_data).
       hb_config = Honeybadger.config
       assert_includes hb_config[:"request.filter_keys"], "token"
       env = Rack::MockRequest.env_for(
-        "https://example.com/ownership-transfers?token=#{dummy_token}",
-        method: "GET"
+        "https://example.com/ownership-transfers/open",
+        method: "POST"
       )
       env["action_dispatch.request.parameters"] = {
         "controller" => "ownership_transfers",
-        "action" => "show",
+        "action" => "open",
         "token" => dummy_token
       }
       notice = Honeybadger::Notice.new(hb_config, exception: RuntimeError.new("test"), rack_env: env)
       assert_not_includes notice.as_json.to_json, dummy_token
     ensure
-      ActiveSupport::Notifications.unsubscribe(subscriber)
+      ActiveSupport::Notifications.unsubscribe(controller_subscriber)
+      ActiveSupport::Notifications.unsubscribe(deliver_subscriber)
       Rails.logger = old_rails_logger
       ActionController::Base.logger = old_ac_logger
       ActiveJob::Base.logger = old_aj_logger
+      ActionMailer::Base.logger = old_am_logger
     end
   end
 

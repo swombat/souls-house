@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from 'svelte';
   import { page, router } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import * as Card from '$lib/components/shadcn/card';
@@ -8,8 +9,7 @@
   import { loginPath, logoutPath } from '@/routes';
 
   let {
-    token,
-    status = 'invalid',
+    status = 'missing',
     transfer = null,
     signed_in = false,
     signed_in_email = null,
@@ -22,6 +22,14 @@
     can_accept = false,
   } = $props();
 
+  function extractFragmentToken() {
+    if (typeof window === 'undefined') return null;
+    const hash = window.location.hash.replace(/^#/, '');
+    if (!hash) return null;
+    return new URLSearchParams(hash).get('token')?.trim() || null;
+  }
+
+  let opening = $state(Boolean(extractFragmentToken()));
   let accepting = $state(false);
   let settingUp = $state(false);
   let firstName = $state('');
@@ -29,11 +37,34 @@
   let password = $state('');
   let passwordConfirmation = $state('');
 
+  onMount(() => {
+    const fragmentToken = extractFragmentToken();
+    if (!fragmentToken) {
+      opening = false;
+      return;
+    }
+
+    // Strip the fragment before posting so the token leaves the URL bar immediately
+    // and is never transmitted in any HTTP GET request or proxy access log.
+    window.history.replaceState(null, '', window.location.pathname);
+    opening = true;
+    router.post(
+      '/ownership-transfers/open',
+      { token: fragmentToken },
+      {
+        replace: true,
+        onFinish: () => {
+          opening = false;
+        },
+      }
+    );
+  });
+
   function acceptTransfer() {
     accepting = true;
     router.post(
       '/ownership-transfers/accept',
-      { token },
+      {},
       {
         onFinish: () => {
           accepting = false;
@@ -48,7 +79,6 @@
     router.post(
       '/ownership-transfers/setup',
       {
-        token,
         first_name: firstName,
         last_name: lastName,
         password,
@@ -66,7 +96,7 @@
     settingUp = true;
     router.post(
       '/ownership-transfers/setup',
-      { token },
+      {},
       {
         onFinish: () => {
           settingUp = false;
@@ -97,8 +127,14 @@
       {/if}
     </Card.Header>
     <Card.Content class="space-y-4">
-      {#if status === 'invalid'}
-        <p class="text-sm text-muted-foreground">This ownership transfer link is invalid.</p>
+      {#if opening}
+        <p class="text-sm text-muted-foreground">Opening ownership transfer…</p>
+      {:else if status === 'missing'}
+        <p class="text-sm text-muted-foreground">
+          Open the ownership transfer link from your email to review and accept this transfer.
+        </p>
+      {:else if status === 'invalid'}
+        <p class="text-sm text-muted-foreground">This ownership transfer link is invalid or has expired.</p>
       {:else if status === 'cancelled'}
         <p class="text-sm text-muted-foreground">
           This ownership transfer has been cancelled or superseded by a newer link.

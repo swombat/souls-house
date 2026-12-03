@@ -84,8 +84,8 @@ Rails.application.config.filter_parameters += [ /\Aheartbeat_note\z/ ]
 # in request params or SQL bind logs.
 Rails.application.config.filter_parameters += [ /\A(?:latitude|longitude|accuracy_meters|captured_at)\z/ ]
 
-# Ownership transfer links carry a single-use token in the query string; keep
-# redirect log lines from recording the token.
+# Defense-in-depth: ownership transfer links keep the token in the URL fragment
+# and submit it in POST bodies, and redirect log lines also filter that path.
 Rails.application.config.filter_redirect += [ /ownership-transfers/ ]
 
 # Rails copies filter_parameters into ActiveRecord::Base.filter_attributes when
