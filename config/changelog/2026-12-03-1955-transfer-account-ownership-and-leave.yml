@@ -1,3 +1,4 @@
 date: "2026-12-03"
 title: "Transfer account ownership and leave an account"
 body: "Account owners can now hand an account over by email from Account Settings → Users—including to someone who does not have a login yet. Accepting a transfer promotes the recipient to owner and removes the sender (revoking the sender's human API keys and personal service connections for that account). Any confirmed member who is not the last owner can also leave an account from the same page or via DELETE /api/v1/account/membership, with a clean landing screen if you no longer belong to any account."
+clip: account-handover
