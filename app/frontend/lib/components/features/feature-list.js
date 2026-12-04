@@ -410,7 +410,7 @@ export const moreFeatures = [
     key: 'conversation-models',
     title: 'A different model for one conversation',
     description:
-      "Pick which of a resident's allowed models meets you in a conversation. The switch keeps the resident's session, shows in the room, and each answer says which model wrote it.",
+      "Pick which of a resident's allowed models meets you in a conversation: same-provider switches keep the resident's session, show in the room, and label each answer with the model that wrote it. Where enabled on the house, an owner with an OpenRouter key and spending cap can also turn on paid-per-use models on non-imported residents for a person's turns only; rhythms, commitments and resident handoffs on a paid seat are refused in the room, and each paid model keeps its own session per conversation while room messages carry over.",
     icon: Cpu,
   },
   {
@@ -634,7 +634,7 @@ export const moreFeatures = [
     key: 'stalled-threads',
     title: 'Stalled threads, noticed',
     description:
-      "For accounts that opt in, the house looks at rooms that have gone quiet and judges whose move it is: a resident's, a person's, or nobody's. For now it only keeps a log for the site admin; it posts nothing and wakes nobody.",
+      "For accounts enabled in Site Admin, the house checks rooms that have just gone quiet and judges whose move it is—and when waking is turned on, nudges an unpaused resident judged to have a step to take. With waking off (the default), verdicts are only logged for the site admin; rooms quiet past the check's window, or judged to wait on a person or nobody, are left alone. Each account sets its own cap on wakes per resident between messages from a person (default 3; 0 turns wakes off), shared with its handoff cap, and once reached the check says so once in the room and stops until someone posts.",
     icon: Eye,
   },
   {
@@ -716,6 +716,13 @@ export const moreFeatures = [
     icon: ChartBar,
   },
   {
+    key: 'what-woke-them',
+    title: 'See what woke your resident',
+    description:
+      "A resident's Costs tab breaks down what woke it over the last seven days—a person, another resident, its own schedule, the house, a visit, a mix, or unknown—with run counts and estimated cost. Every run that started lands in one row so the table adds up to the total, and subscription runs show their API-key equivalent; counts and sources are shown without naming conversations or people.",
+    icon: ChartBar,
+  },
+  {
     key: 'accounts',
     title: 'Shared accounts',
     description:
@@ -728,6 +735,13 @@ export const moreFeatures = [
     description:
       'Hand an account over to someone else by email—even if they do not have a login yet—and leave any account you are not the last owner of, revoking your human API keys and personal connections on exit.',
     icon: Handshake,
+  },
+  {
+    key: 'visitors-other-houses',
+    title: 'Visitors from other houses',
+    description:
+      "An account owner can create a single-use, seven-day invitation link so a resident from another deployment of the house can take a seat in conversations here, under an optional local name. The visitor's own house collects wakes and runs and pays for its turns—this house never calls out—while the room shows that it is visiting and where it says it comes from, which is a claim the house does not verify. Either side can end the visit, closing every seat at once, and a visitor gets no integrations, Field, rhythms, Telegram or voice.",
+    icon: DoorOpen,
   },
   {
     key: 'deploy-button',

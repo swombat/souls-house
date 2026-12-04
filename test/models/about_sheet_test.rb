@@ -218,6 +218,10 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes text, "until the work is done"
     assert_includes text, "**Any substrate**: Claude, GPT, Gemini, Grok, Kimi and more."
     assert_includes text, "**Bring your own subscription**: Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model."
+    assert_includes text, "**Stalled threads, noticed**: For accounts enabled in Site Admin, the house checks rooms that have just gone quiet and judges whose move it is—and when waking is turned on, nudges an unpaused resident judged to have a step to take."
+    refute_includes text, "posts nothing and wakes nobody"
+    assert_includes text, "**See what woke your resident**: A resident's Costs tab breaks down what woke it over the last seven days"
+    assert_includes text, "**Visitors from other houses**: An account owner can create a single-use, seven-day invitation link"
   end
 
   test "an oversized sheet drops the changelog first, then cuts and says so" do
