@@ -25,8 +25,10 @@ class Admin::SettingsController < ApplicationController
 
     setting.retire_logo! if params[:setting]&.[](:remove_logo)
 
-    if params[:setting]&.[](:field_tweets_resume_house).to_s == "true"
-      setting.assign_attributes(field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil)
+    resuming_tweets = params[:setting]&.[](:field_tweets_resume_house).to_s == "true" && setting.field_tweets_house_halted_at.present?
+    if resuming_tweets
+      setting.assign_attributes(field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil,
+        field_tweets_house_halt_status: nil, field_tweets_house_halt_alerted_user_ids: [])
     end
 
     saved = Setting.transaction do
@@ -39,6 +41,8 @@ class Admin::SettingsController < ApplicationController
     end
 
     if saved
+      # Cards that waited for the halt are fetched now, not at the next sweep.
+      FieldTweets.requeue_parked_cards! if resuming_tweets
       audit_with_changes("update_settings", setting, **@follow_through_changes.to_h, **@site_announcement_changes.to_h,
         **@stalled_sweep_changes.to_h, **@backup_never_removed_changes.to_h)
       redirect_to admin_settings_path, notice: "Settings updated"

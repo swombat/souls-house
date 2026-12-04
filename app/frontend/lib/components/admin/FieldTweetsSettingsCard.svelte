@@ -94,6 +94,10 @@
         <p>
           Collection paid by the house stopped on {new Date(status.house_halted_at).toLocaleString()}: {status.house_halt_reason}
         </p>
+        <p class="mt-1 text-muted-foreground" data-testid="field-tweets-cards-waiting">
+          {status.cards_waiting ?? 0} tweet card(s) are waiting for the key; resuming fetches them. Site admins are emailed
+          when it stops.
+        </p>
         <label class="mt-2 flex items-center gap-2">
           <input type="checkbox" bind:checked={form.field_tweets_resume_house} />
           <span>The key is fixed: resume when saved</span>

@@ -47,7 +47,8 @@ module FieldTweetHelpers
   def enable_field_tweets(site: "10", account: "1", cap: 50)
     Setting.instance.update!(field_tweets_enabled: true, field_tweets_site_monthly_usd_ceiling: site,
       field_tweets_account_monthly_usd_ceiling: account, field_tweets_daily_import_cap: cap, field_tweets_poll_minutes: 15,
-      field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil)
+      field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil, field_tweets_house_halt_status: nil,
+      field_tweets_house_halt_alerted_user_ids: [])
   end
 
   # The account's own TwitterAPI.io integration, made directly (the adapter's

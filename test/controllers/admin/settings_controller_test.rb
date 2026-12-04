@@ -375,4 +375,21 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert_equal amd, setting.companion_linux_amd64_download_url
   end
 
+  test "resuming the tweet halt ends its episode and fetches the cards that waited for it" do
+    Setting.instance.update!(field_tweets_house_halted_at: 1.hour.ago, field_tweets_house_halt_reason: "TwitterAPI.io refused the house key (402)",
+      field_tweets_house_halt_status: 402, field_tweets_house_halt_alerted_user_ids: [ @admin.id ])
+    embed = TweetEmbed.for_status_id!("2116625402898841824")
+    embed.park!("TwitterAPI.io answered 402")
+    sign_in @admin
+    get admin_settings_path
+    assert_equal 1, inertia_shared_props.fetch("field_tweets").fetch("cards_waiting")
+
+    assert_enqueued_with(job: TweetEmbedFetchJob, args: [ embed.id ]) do
+      patch admin_settings_path, params: { setting: { field_tweets_resume_house: "true" } }
+    end
+    setting = Setting.instance.reload
+    assert_equal [ nil, nil, nil, [] ], [ setting.field_tweets_house_halted_at, setting.field_tweets_house_halt_reason,
+      setting.field_tweets_house_halt_status, setting.field_tweets_house_halt_alerted_user_ids ]
+  end
+
 end

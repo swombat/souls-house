@@ -15,11 +15,18 @@ class TweetEmbedFetchJob < ApplicationJob
     # No key to ask with: nothing is spent and nothing is counted. The link
     # stays a link; a later mention tries again.
     return embed.release! if key.blank?
+    # The house key was refused and nobody has resumed it yet: ask nothing,
+    # spend nothing, and wait for the resume to fetch this again.
+    return embed.park!(Setting.instance.field_tweets_house_halt_reason) if FieldTweets.house_halted?
 
     begin
       tweet = client_factory.call(key).tweets([ embed.provider_tweet_id ])
         .find { it["id"].to_s == embed.provider_tweet_id }
     rescue TwitterApiIo::Error => e
+      if e.funding?
+        FieldTweets.house_refused!(e.status)
+        return embed.park!(e.message)
+      end
       retry_at = embed.record_transient_failure!(e)
       self.class.set(wait_until: retry_at).perform_later(embed.id) if retry_at
       return

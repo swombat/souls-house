@@ -267,7 +267,7 @@ module FieldTweets
       active_write do
         if error.funding?
           if funding == "house"
-            FieldTweets.halt_house!("TwitterAPI.io refused the house key (#{error.status})", now: now)
+            FieldTweets.house_refused!(error.status, now: now)
             schedule!(now + FieldTweets.poll_interval, reason: funding_closed_reason)
           else
             # Never the house's key instead: the account chose its own.
