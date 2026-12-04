@@ -318,7 +318,7 @@
     {
       "key": "stalled-threads",
       "title": "Stalled threads, noticed",
-      "description": "For accounts enabled in Site Admin when the check is running, the house inspects rooms that have just gone quiet and judges whose move it is—and when waking is also turned on, nudges a seated, unpaused, available resident judged to have a step to take. With waking off (the default), verdicts are only logged for the site admin; rooms quiet past the check's window, or judged to wait on a person or nobody, are left alone. Each account sets a per-resident wake limit between messages from a person (default 3; 0 turns these wakes off), separate from the room-wide handoff budget that wakes and resident handoffs both count against. When a target resident has already reached its per-resident limit, the check says so once in the room and stops waking anyone there until a person posts again."
+      "description": "When the check is on for accounts enabled in Site Admin, the house judges rooms that have just gone quiet—and with waking on too, nudges a seated, unpaused, available resident judged to have a step to take. With waking off (the default), verdicts are only logged for the site admin; rooms quiet past the check's window, or judged to wait on a person or nobody, are left alone. Each account sets a per-resident wake limit between messages from a person (default 3; 0 turns these wakes off), separate from the room-wide handoff budget that wakes and resident handoffs both count against. When a target resident has already reached its per-resident limit, the check says so once in the room and stops waking anyone there until a person posts again."
     },
     {
       "key": "failed-runs",
