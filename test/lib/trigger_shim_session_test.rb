@@ -254,8 +254,9 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_operator entrypoint.index('"$AGENT_HOME/work"'), :<, work_top, "work is created after it is handed over"
     repair = entrypoint.index("work_ownership_repair.py")
     assert_operator work_top, :<, repair
-    assert_match(/nice -n 19 ionice -c 3 python3 [^\n]*work_ownership_repair\.py \\\n\s+"\$AGENT_HOME\/work" "\$AGENT_HOME\/state" <\/dev\/null >\/dev\/null &\n/, entrypoint)
+    assert_match(/nice -n 19 ionice -c 3 python3 [^\n]*work_ownership_repair\.py \\\n\s+"\$AGENT_HOME\/work" "\$AGENT_HOME\/state" "\$WORK_REPAIR_BOOT" <\/dev\/null >\/dev\/null &\n/, entrypoint)
     assert_operator repair, :<, entrypoint.index('exec gosu agent "$@"')
+    assert_operator entrypoint.index('rm -f "$AGENT_HOME/state/work-ownership-repair.json"'), :<, repair, "an old receipt survives into this boot"
     entrypoint.scan(/^\s*chown -R [^\n]*/).each do |line|
       refute_includes line, "$AGENT_HOME/work", "a recursive chown walks the work volume at boot again"
     end

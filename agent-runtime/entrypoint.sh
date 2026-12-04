@@ -63,11 +63,14 @@ done
 # recursive chown here, Mira's boot over 10.5M files took 92s and the roll's 90s
 # health wait switched her off (#1254). Boot makes only the top directory writable;
 # the rest is repaired in the background, at idle priority, by a walk that
-# never re-resolves a path the resident could swap. Its one summary line goes
-# to the container log and state/work-ownership-repair.json, without paths.
+# never re-resolves a path the resident could swap. Its start and summary lines go
+# to the container log and state/work-ownership-repair.json, without paths,
+# tagged with this boot's id so an earlier boot's "done" is never mistaken for it.
 chown -h 1000:1000 "$AGENT_HOME/work"
+rm -f "$AGENT_HOME/state/work-ownership-repair.json" 2>/dev/null || true
+WORK_REPAIR_BOOT="$(cat /proc/sys/kernel/random/uuid)"
 nice -n 19 ionice -c 3 python3 /usr/local/share/helixkit-agent/work_ownership_repair.py \
-    "$AGENT_HOME/work" "$AGENT_HOME/state" </dev/null >/dev/null &
+    "$AGENT_HOME/work" "$AGENT_HOME/state" "$WORK_REPAIR_BOOT" </dev/null >/dev/null &
 
 # Tailscale integration, for stock and imported homes alike, now that state is
 # agent-owned. Granted: start userspace tailscaled and join (or rejoin) the
