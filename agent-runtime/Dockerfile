@@ -285,7 +285,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 COPY imported_home.py home_sync_loop.py standard_home_sync.py about_sheet.py /home/agent/
 COPY github_import_approval.py github_import_credential.py /home/agent/
 COPY --chmod=0755 github-import-trust-setup /usr/local/bin/github-import-trust-setup
-COPY runtime_settings.py runtime_hooks.py /usr/local/share/helixkit-agent/
+COPY runtime_settings.py runtime_hooks.py work_ownership_repair.py /usr/local/share/helixkit-agent/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/soulshouse-post-message /usr/local/bin/soulshouse-send-telegram /usr/local/bin/soulshouse-append-journal /usr/local/bin/soulshouse-usage /usr/local/bin/soulshouse-youtube /usr/local/bin/soulshouse-x /usr/local/bin/soulshouse-linkedin /usr/local/bin/soulshouse-gws /usr/local/bin/soulshouse-comms /usr/local/bin/soulshouse-tailnet /usr/local/bin/soulshouse-ghost /usr/local/bin/soulshouse-twenty /usr/local/bin/soulshouse-integrations \
     /usr/local/libexec/helixkit-antigravity-login/xdg-open \

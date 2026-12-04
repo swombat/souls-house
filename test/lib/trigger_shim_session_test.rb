@@ -243,9 +243,24 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     # directories it covers exist, or state/antigravity stays root-owned 0700
     # and the Antigravity sign-in fails with PermissionError (Reed, 23 Nov).
     entrypoint = Rails.root.join("agent-runtime/entrypoint.sh").read
-    chown_loop = entrypoint.index('for path in "$AGENT_HOME/identity" "$AGENT_HOME/.chaos" "$AGENT_REPO_PATH" "$AGENT_HOME/work" "$AGENT_HOME/state"; do')
+    chown_loop = entrypoint.index('for path in "$AGENT_HOME/identity" "$AGENT_HOME/.chaos" "$AGENT_REPO_PATH" "$AGENT_HOME/state"; do')
     assert chown_loop, "the boot ownership pass is missing"
     assert_match(/for path in [^\n]*; do\n\s+if \[ -d "\$path" \]; then\n\s+chown -R 1000:1000 "\$path"/, entrypoint[chown_loop..])
+
+    # The work volume is owned at its top before the shim, and repaired in the
+    # background below it: never walked recursively on the boot path (#1254).
+    work_top = entrypoint.index('chown -h 1000:1000 "$AGENT_HOME/work"')
+    assert work_top, "the work volume's top directory is no longer handed over at boot"
+    assert_operator entrypoint.index('"$AGENT_HOME/work"'), :<, work_top, "work is created after it is handed over"
+    repair = entrypoint.index("work_ownership_repair.py")
+    assert_operator work_top, :<, repair
+    assert_match(/nice -n 19 ionice -c 3 python3 [^\n]*work_ownership_repair\.py \\\n\s+"\$AGENT_HOME\/work" "\$AGENT_HOME\/state" "\$WORK_REPAIR_BOOT" <\/dev\/null >\/dev\/null &\n/, entrypoint)
+    assert_operator repair, :<, entrypoint.index('exec gosu agent "$@"')
+    assert_operator entrypoint.index('rm -f "$AGENT_HOME/state/work-ownership-repair.json"'), :<, repair, "an old receipt survives into this boot"
+    entrypoint.scan(/^\s*chown -R [^\n]*/).each do |line|
+      refute_includes line, "$AGENT_HOME/work", "a recursive chown walks the work volume at boot again"
+    end
+    assert_includes Rails.root.join("agent-runtime/Dockerfile").read, "work_ownership_repair.py /usr/local/share/helixkit-agent/"
 
     [
       '"$AGENT_HOME/state/claude"',
