@@ -7,29 +7,31 @@ listen. With that walk, Mira's boot over 10.5M files took 92s and the roll's
 so boot now fixes only the top directory and runs this repair in the
 background.
 
-This runs as root over a tree the resident can change while it runs.
+This runs as root over a tree the resident can change while it runs, so the
+boundary is checked on the objects themselves and fails closed:
 
-- Never re-resolves a pathname. Every look, open and chown is relative to an
-  open directory descriptor, and symlinks are never followed.
-- Mutates only what it inspected. A directory or file is reopened with
-  O_PATH|O_NOFOLLOW and changed through that descriptor only if it is still the
-  same inode. A symlink is changed in place (lchown) by name in its pinned
-  parent.
-- Stays inside the work mount. Entries on another device, and any mount point
-  below the root (mounts are fixed by the container runtime before boot; the
-  resident cannot add them), are neither changed nor entered. Within one mount,
-  rename(2) and link(2) cannot bring in an inode from outside it (EXDEV), so
-  whatever sits at a name in a pinned directory is still part of the work
-  volume, which belongs to the resident by design.
-- Walks depth-first with an explicit stack, holding two descriptors per level
-  of the current path (the directory and its scandir), never one per sibling,
-  and gives up visibly past MAX_DEPTH levels rather than exhausting them.
+- The root must be its own mount (its statx mount id differs from its
+  parent's). Within one mount, rename(2) and link(2) cannot bring in an inode
+  from outside it (EXDEV), so everything reachable below is the resident's.
+  If the root is not a mount, or a mount id cannot be read, nothing is changed
+  and the run fails.
+- Each entry is pinned with O_PATH|O_NOFOLLOW (which opens nothing: a FIFO
+  does not block and no device driver runs), and every check and change acts on
+  that descriptor: statx for owner, type and mount id, fchownat(AT_EMPTY_PATH)
+  for the change, openat(".") to descend. Nothing is re-resolved by name, and
+  symlinks are changed in place, never followed.
+- An entry on any other mount (a nested mount, or a bind mount of the same
+  device) is neither changed nor entered.
+- Depth-first on an explicit stack of (directory, scandir) frames: two
+  descriptors per level of the current path, never one per sibling; past
+  MAX_DEPTH it stops and fails visibly rather than exhausting descriptors.
 
-Files that vanish mid-walk are counted quietly. Anything else, including a
-missing root, is counted by errno name, never with a path, in one summary
-line on stderr (the container log) and in state/work-ownership-repair.json.
+Entries that vanish mid-walk are counted quietly. Anything else is counted by
+errno name, never with a path, in two stderr lines (the container log) and in
+state/work-ownership-repair.json, tagged with the boot id the entrypoint passes.
 """
 
+import ctypes
 import errno
 import json
 import os
@@ -41,33 +43,47 @@ import time
 UID = GID = 1000
 MAX_DEPTH = 256
 RECEIPT = "work-ownership-repair.json"
+REQUIRE_MOUNT_ROOT = True
+
+AT_EMPTY_PATH = 0x1000
+STATX_BASIC_STATS = 0x07FF
+STATX_MNT_ID = 0x1000
+_libc = ctypes.CDLL(None, use_errno=True)
+
+
+class Pinned:
+    __slots__ = ("uid", "gid", "mode", "mnt_id")
+
+
+def statx_fd(fd):
+    """Owner, type and mount id of the object an fd refers to; raises if the mount id is unavailable."""
+    buf = ctypes.create_string_buffer(256)
+    if _libc.statx(fd, b"", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_MNT_ID, buf) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    raw = buf.raw
+    if not int.from_bytes(raw[0:4], "little") & STATX_MNT_ID:
+        raise OSError(errno.ENOTSUP, "no mount id")
+    info = Pinned()
+    info.uid = int.from_bytes(raw[20:24], "little")
+    info.gid = int.from_bytes(raw[24:28], "little")
+    info.mode = int.from_bytes(raw[28:30], "little")
+    info.mnt_id = int.from_bytes(raw[144:152], "little")
+    return info
+
+
+def fchown_pinned(fd, uid, gid):
+    if _libc.fchownat(fd, b"", uid, gid, AT_EMPTY_PATH) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
 
 
 def errno_name(exc):
     return errno.errorcode.get(exc.errno, "unknown") if exc.errno else type(exc).__name__
 
 
-def mount_points_below(root):
-    """(dev, ino) of every mount point strictly below root, from mountinfo."""
-    prefix = os.path.realpath(root).rstrip("/") + "/"
-    found = set()
-    try:
-        with open("/proc/self/mountinfo") as handle:
-            for line in handle:
-                point = line.split()[4].encode().decode("unicode_escape")
-                if point.startswith(prefix):
-                    try:
-                        st = os.stat(point, follow_symlinks=False)
-                        found.add((st.st_dev, st.st_ino))
-                    except OSError:
-                        pass
-    except OSError:
-        pass
-    return found
-
-
 def repair(root):
-    counts = {"checked": 0, "changed": 0, "vanished": 0, "errors": {}}
+    counts = {"checked": 0, "changed": 0, "vanished": 0, "other_mount": 0, "errors": {}}
 
     def error(name):
         counts["errors"][name] = counts["errors"].get(name, 0) + 1
@@ -83,8 +99,21 @@ def repair(root):
     except OSError as exc:
         error("root_" + errno_name(exc))
         return counts
-    device = os.fstat(top).st_dev
-    mounts = mount_points_below(root)
+    try:
+        mount = statx_fd(top).mnt_id
+        parent = os.open("..", os.O_PATH, dir_fd=top)
+        try:
+            parent_mount = statx_fd(parent).mnt_id
+        finally:
+            os.close(parent)
+    except OSError as exc:
+        os.close(top)
+        error("root_mount_" + errno_name(exc))
+        return counts
+    if REQUIRE_MOUNT_ROOT and parent_mount == mount:
+        os.close(top)
+        error("root_not_a_mount")
+        return counts
 
     def frame(fd):
         try:
@@ -100,36 +129,23 @@ def repair(root):
         os.close(fd)
 
     def visit(fd, name, depth):
-        """Check one entry; return a directory fd to descend into, or None."""
-        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        counts["checked"] += 1
-        if st.st_dev != device or (st.st_dev, st.st_ino) in mounts:
-            return None
-        wrong = st.st_uid != UID or st.st_gid != GID
-        if stat.S_ISLNK(st.st_mode):
-            if wrong:
-                os.chown(name, UID, GID, dir_fd=fd, follow_symlinks=False)
-                counts["changed"] += 1
-            return None
-        is_dir = stat.S_ISDIR(st.st_mode)
-        if not wrong and not is_dir:
-            return None
-        # O_PATH opens no file: a FIFO does not block and no device driver runs.
+        """Check one entry through a pinned descriptor; return a directory fd to descend into, or None."""
         pinned = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
         try:
-            now = os.fstat(pinned)
-            if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
-                counts["vanished"] += 1  # swapped since the look; the next boot's walk gets it
+            info = statx_fd(pinned)
+            counts["checked"] += 1
+            if info.mnt_id != mount:
+                counts["other_mount"] += 1
                 return None
-            if wrong:
-                os.chown(f"/proc/self/fd/{pinned}", UID, GID)
+            if info.uid != UID or info.gid != GID:
+                fchown_pinned(pinned, UID, GID)
                 counts["changed"] += 1
-            if not is_dir:
+            if not stat.S_ISDIR(info.mode):
                 return None
             if depth >= MAX_DEPTH:
                 error("too_deep")
                 return None
-            return os.open(f"/proc/self/fd/{pinned}", os.O_RDONLY | os.O_DIRECTORY)
+            return os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=pinned)
         finally:
             os.close(pinned)
 
@@ -137,7 +153,11 @@ def repair(root):
     try:
         while stack:
             fd, entries = stack[-1]
-            entry = next(entries, None) if entries is not None else None
+            try:
+                entry = next(entries, None) if entries is not None else None
+            except OSError as exc:
+                failed(exc)
+                entry = None
             if entry is None:
                 close(stack.pop())
                 continue
