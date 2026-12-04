@@ -24,6 +24,13 @@ import trigger_shim as shim
 
 class MemoryPolicyTest(unittest.TestCase):
     def setUp(self):
+        # These are house-home tests; a resident's own container sets an
+        # imported-home profile, which would switch the shim's prompt path.
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in ('SOULSHOUSE_HOME_PROFILE', 'SOULSHOUSE_HOME_ROOT', 'MIRA_ROOT'):
+            os.environ.pop(key, None)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.identity = Path(self.tmp.name)
@@ -47,6 +54,11 @@ class MemoryPolicyTest(unittest.TestCase):
         self.write()
         self.assertIsNone(policy.load_policy(self.identity))
         self.assertIsNone(policy.aggregation_request(self.payload(), self.identity))
+        # Consent is JSON true, not anything truthy.
+        for loose in ['true', 1, 'yes']:
+            self.config['enabled'] = loose
+            self.write()
+            self.assertIsNone(policy.load_policy(self.identity), loose)
         self.path.unlink()
         self.assertIsNone(policy.load_policy(self.identity))
         for raw in ['{broken', '[]', '{"enabled": true}', 'null']:
