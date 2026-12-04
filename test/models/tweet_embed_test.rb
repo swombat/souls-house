@@ -325,6 +325,22 @@ class TweetEmbedTest < ActiveSupport::TestCase
     clear_house_halt
   end
 
+  test "a card parked while a resume batch drains is slotted after the batch, not on top of it" do
+    clear_house_halt
+    %w[11 12 13].each { TweetEmbed.for_status_id!(it).park!("402", now: 1.hour.ago) }
+    now = Time.current.change(usec: 0)
+    FieldTweets.requeue_parked_cards!(now: now)
+
+    late = TweetEmbed.for_status_id!("14")
+    late.park!("402", now: now)
+    clear_enqueued_jobs
+    FieldTweets.requeue_parked_cards!(now: now + 1.second)
+    assert_enqueued_jobs 1, only: TweetEmbedFetchJob
+    assert_equal now + 6.seconds, late.reload.next_attempt_at
+  ensure
+    clear_house_halt
+  end
+
   # --- when links are read ---
 
   test "a streamed reply is read when it stops streaming, not while its chunks arrive" do

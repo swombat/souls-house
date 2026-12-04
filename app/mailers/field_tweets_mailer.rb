@@ -6,10 +6,12 @@ class FieldTweetsMailer < ApplicationMailer
   # is the key itself; no status is a key missing from the credentials. The
   # email says which, because the fix differs.
   # Who may receive it is decided again when it is sent: someone who is no
-  # longer a site admin gets nothing.
-  def house_key_refused(recipient)
+  # longer a site admin gets nothing. It is about the halt the job checked
+  # (halted_at): if that one has been lifted, or replaced by a newer halt,
+  # nothing is sent for it (Mira, #1257); the newer one has its own alert.
+  def house_key_refused(recipient, halted_at)
     setting = Setting.instance
-    return unless recipient.site_admin && setting.field_tweets_house_halted_at
+    return unless recipient.site_admin && setting.field_tweets_house_halted_at.present? && setting.field_tweets_house_halted_at == halted_at
 
     status = setting.field_tweets_house_halt_status
     zone = ActiveSupport::TimeZone[recipient.timezone.to_s] || ActiveSupport::TimeZone["UTC"]

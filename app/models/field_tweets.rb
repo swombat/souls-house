@@ -158,9 +158,13 @@ module FieldTweets
 
     TweetEmbed.transaction do
       TweetEmbed.connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{TweetEmbed.connection.quote(REQUEUE_LOCK_KEY)}))")
+      # New slots start after the last one still outstanding, so cards
+      # parked mid-batch join the end of it rather than its middle.
+      outstanding = TweetEmbed.parked.where(next_attempt_at: (now - REQUEUE_GRACE)..).maximum(:next_attempt_at)
+      start = [ now, outstanding && (outstanding + CARD_REQUEUE_SPACING) ].compact.max
       TweetEmbed.parked.where("next_attempt_at IS NULL OR next_attempt_at < ?", now - REQUEUE_GRACE)
         .order(:parked_at, :id).limit(500).pluck(:id).each_with_index do |id, index|
-          slot = now + (index * CARD_REQUEUE_SPACING)
+          slot = start + (index * CARD_REQUEUE_SPACING)
           TweetEmbed.where(id: id).update_all(next_attempt_at: slot, updated_at: now)
           TweetEmbedFetchJob.set(wait_until: slot).perform_later(id)
         end

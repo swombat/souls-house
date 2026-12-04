@@ -63,7 +63,7 @@ module FieldTweets
       self.class.recipients.each do |user|
         next if told?(user, halted_at)
 
-        FieldTweetsMailer.house_key_refused(user).deliver_now
+        FieldTweetsMailer.house_key_refused(user, halted_at).deliver_now
         record_told(user, halted_at)
       rescue StandardError => error
         Rails.logger.error("[FieldTweets::HouseHaltAlertJob] emailing user #{user.id} failed: #{error.class}")

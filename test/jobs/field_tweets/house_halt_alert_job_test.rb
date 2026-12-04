@@ -70,7 +70,7 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
   test "a failed send is owed again, and only to the recipient it failed for" do
     FieldTweets.house_refused!(402)
     real = FieldTweetsMailer.method(:house_key_refused)
-    failing = ->(user) { user.id == @second.id ? raise(Net::SMTPServerBusy, "busy") : real.call(user) }
+    failing = ->(user, halted_at) { user.id == @second.id ? raise(Net::SMTPServerBusy, "busy") : real.call(user, halted_at) }
     FieldTweetsMailer.stub(:house_key_refused, failing) do
       assert_emails(1) { FieldTweets::HouseHaltAlertJob.perform_now }
     end
@@ -111,14 +111,24 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
     assert_no_match(/rejected|run out of credit/, mail.body.to_s)
   end
 
+  test "a mail is bound to the halt the job checked: a newer halt between check and send sends nothing for the old one" do
+    first = Time.current.change(usec: 0) - 1.hour
+    FieldTweets.house_refused!(402, now: first)
+    setting.update!(field_tweets_house_halted_at: nil, field_tweets_house_halt_alerted_user_ids: [])
+    FieldTweets.house_refused!(401, now: first + 30.minutes)
+
+    assert_no_emails { FieldTweetsMailer.house_key_refused(@admin, first).deliver_now }
+    assert_emails(1) { FieldTweetsMailer.house_key_refused(@admin, first + 30.minutes).deliver_now }
+    assert_match(/answered 401/, ActionMailer::Base.deliveries.last.body.to_s)
+  end
+
   test "overlapping jobs: one sends, the other does nothing" do
     FieldTweets.house_refused!(402)
     # Another worker's session holds the lock: a raw second connection,
     # since a thread would share the test's connection and a session lock
     # is re-entrant within one session.
-    config = ActiveRecord::Base.connection_db_config.configuration_hash
-    other = PG.connect(dbname: config[:database], host: config[:host].presence || ENV["PGHOST"], port: config[:port],
-      user: config[:username], password: config[:password])
+    params = ActiveRecord::Base.connection.raw_connection.conninfo_hash
+    other = PG.connect(**params.slice(:host, :port, :dbname, :user, :password).compact_blank)
     lock = "hashtext('#{FieldTweets::HouseHaltAlertJob::LOCK_KEY}')"
     assert_equal "t", other.exec("SELECT pg_try_advisory_lock(#{lock})").getvalue(0, 0)
 
