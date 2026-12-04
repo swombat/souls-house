@@ -53,11 +53,21 @@ chmod 0700 "$AGENT_HOME/state" "$AGENT_HOME/state/claude" "$AGENT_HOME/state/ant
 # This runs after the mkdirs above: on a brand-new state volume, a chown before
 # them left state/claude and state/antigravity root-owned 0700 until the next
 # restart, and provider sign-in failed with PermissionError (Reed, 23 Nov).
-for path in "$AGENT_HOME/identity" "$AGENT_HOME/.chaos" "$AGENT_REPO_PATH" "$AGENT_HOME/work" "$AGENT_HOME/state"; do
+for path in "$AGENT_HOME/identity" "$AGENT_HOME/.chaos" "$AGENT_REPO_PATH" "$AGENT_HOME/state"; do
     if [ -d "$path" ]; then
         chown -R 1000:1000 "$path" || true
     fi
 done
+
+# The work volume is the resident's own and can hold millions of files. With a
+# recursive chown here, Mira's boot over 10.5M files took 92s and the roll's 90s
+# health wait switched her off (#1254). Boot makes only the top directory writable;
+# the rest is repaired in the background, at idle priority, by a walk that
+# never re-resolves a path the resident could swap. Its one summary line goes
+# to the container log and state/work-ownership-repair.json, without paths.
+chown -h 1000:1000 "$AGENT_HOME/work"
+nice -n 19 ionice -c 3 python3 /usr/local/share/helixkit-agent/work_ownership_repair.py \
+    "$AGENT_HOME/work" "$AGENT_HOME/state" </dev/null >/dev/null &
 
 # Tailscale integration, for stock and imported homes alike, now that state is
 # agent-owned. Granted: start userspace tailscaled and join (or rejoin) the
@@ -149,7 +159,7 @@ overwrite or truncate existing entries; with shell redirection, use >> rather
 than > for an existing journal.
 README
 fi
-chown -R 1000:1000 "$AGENT_REPO_PATH" "$AGENT_HOME/work" "$AGENT_HOME/state" "$AGENT_HOME/identity/automation" "$AGENT_HOME/identity/memory" "$AGENT_HOME/.chaos/helixkit-hooks.md" 2>/dev/null || true
+chown -R 1000:1000 "$AGENT_REPO_PATH" "$AGENT_HOME/state" "$AGENT_HOME/identity/automation" "$AGENT_HOME/identity/memory" "$AGENT_HOME/.chaos/helixkit-hooks.md" 2>/dev/null || true
 
 fi # stock memory installation
 
