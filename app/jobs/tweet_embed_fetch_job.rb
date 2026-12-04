@@ -4,6 +4,8 @@ class TweetEmbedFetchJob < ApplicationJob
 
   queue_as :default
 
+  KEY_REFUSALS = [ 401, 402 ].freeze
+
   # client: ->(api_key) { an object with #tweets(ids) }; tests pass a fake.
   mattr_accessor :client_factory, default: ->(key) { TwitterApiIo.new(key) }
 
@@ -15,11 +17,20 @@ class TweetEmbedFetchJob < ApplicationJob
     # No key to ask with: nothing is spent and nothing is counted. The link
     # stays a link; a later mention tries again.
     return embed.release! if key.blank?
+    # The house key was refused and nobody has resumed it yet: ask nothing,
+    # spend nothing, and wait for the resume to fetch this again.
+    return embed.park!(Setting.instance.field_tweets_house_halt_reason) if FieldTweets.house_halted?
 
     begin
       tweet = client_factory.call(key).tweets([ embed.provider_tweet_id ])
         .find { it["id"].to_s == embed.provider_tweet_id }
     rescue TwitterApiIo::Error => e
+      # 401 and 402 are the key or its credit. A 403 on a lookup may be about
+      # the post, so it fails this card alone (Mira, #1257).
+      if KEY_REFUSALS.include?(e.status)
+        FieldTweets.house_refused!(e.status)
+        return embed.park!(e.message)
+      end
       retry_at = embed.record_transient_failure!(e)
       self.class.set(wait_until: retry_at).perform_later(embed.id) if retry_at
       return

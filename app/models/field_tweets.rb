@@ -108,13 +108,67 @@ module FieldTweets
     scope.since(month_start(now)).sum(:charge_usd).to_d
   end
 
-  # Halts every house-paid source: the house key itself was refused.
-  def halt_house!(reason, now: Time.current)
-    setting.update!(field_tweets_house_halted_at: now, field_tweets_house_halt_reason: reason.to_s.first(300))
+  # Spacing between the waiting cards fetched again when a halt lifts, so a
+  # backlog doesn't arrive at the provider as one burst.
+  CARD_REQUEUE_SPACING = 2.seconds
+
+  def house_halted? = Setting.instance.field_tweets_house_halted_at.present?
+
+  # TwitterAPI.io refused the house key (401, 402 or 403), from a Field
+  # stream or a tweet card: every house-paid call stops until a site admin
+  # resumes it. On 1–2 Dec 2026 the key ran out of credit and nobody knew
+  # for two days (YZWlde), so the first refusal of an episode also tells
+  # the site admins (HouseHaltAlertJob). Later refusals while the halt
+  # stands change nothing: the episode, its reason and its alert stay the
+  # first one's. => true when this call opened the episode.
+  #
+  # status nil: the house key is missing from the credentials, so nothing
+  # was refused; the alert says so in its own words.
+  def house_refused!(status, now: Time.current)
+    reason = status ? "TwitterAPI.io refused the house key (#{status})" : "The house's TwitterAPI.io key is missing from its credentials"
+    opened = Setting.transaction(requires_new: true) do
+      row = Setting.lock.find(Setting.instance.id)
+      next false if row.field_tweets_house_halted_at
+
+      row.update!(field_tweets_house_halted_at: now, field_tweets_house_halt_status: status,
+        field_tweets_house_halt_reason: reason,
+        field_tweets_house_halt_alerted_user_ids: [])
+      true
+    end
+    ActiveRecord.after_all_transactions_commit { FieldTweets::HouseHaltAlertJob.perform_later } if opened
+    opened
   end
 
-  def resume_house!
-    setting.update!(field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil)
+  # Fetch the cards that waited for a halt, a couple of seconds apart; cards
+  # that failed for other reasons stay as they are. Called when a site admin
+  # lifts the halt (Site Admin → Settings) and by every sweep while the
+  # house is open, which also catches a card parked in the moment the halt
+  # was lifted. Field streams need nothing: each is already scheduled and
+  # finds the house open on its next try.
+  #
+  # Each card queued gets its slot written on it (next_attempt_at), and only
+  # cards without a slot, or whose slot passed REQUEUE_GRACE ago without a
+  # fetch, are queued: a sweep in the middle of a large batch leaves the
+  # batch's spacing alone (Mira, #1257). Calls are serialised by a lock.
+  REQUEUE_GRACE = 10.minutes
+  REQUEUE_LOCK_KEY = "tweet_embed_requeue_parked"
+
+  def requeue_parked_cards!(now: Time.current)
+    return if house_halted?
+
+    TweetEmbed.transaction do
+      TweetEmbed.connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{TweetEmbed.connection.quote(REQUEUE_LOCK_KEY)}))")
+      # New slots start after the last one still outstanding, so cards
+      # parked mid-batch join the end of it rather than its middle.
+      outstanding = TweetEmbed.parked.where(next_attempt_at: (now - REQUEUE_GRACE)..).maximum(:next_attempt_at)
+      start = [ now, outstanding && (outstanding + CARD_REQUEUE_SPACING) ].compact.max
+      TweetEmbed.parked.where("next_attempt_at IS NULL OR next_attempt_at < ?", now - REQUEUE_GRACE)
+        .order(:parked_at, :id).limit(500).pluck(:id).each_with_index do |id, index|
+          slot = start + (index * CARD_REQUEUE_SPACING)
+          TweetEmbed.where(id: id).update_all(next_attempt_at: slot, updated_at: now)
+          TweetEmbedFetchJob.set(wait_until: slot).perform_later(id)
+        end
+    end
   end
 
   # => a reserved FieldTweetCall for one page. Raises LimitReached with the
@@ -165,6 +219,7 @@ module FieldTweets
       house_key_accounts: Account.where(field_tweets_house_key: true).count,
       house_halted_at: setting.field_tweets_house_halted_at&.iso8601,
       house_halt_reason: setting.field_tweets_house_halt_reason,
+      cards_waiting: TweetEmbed.parked.count,
       site_monthly_usd_ceiling: setting.field_tweets_site_monthly_usd_ceiling.to_s,
       account_monthly_usd_ceiling: setting.field_tweets_account_monthly_usd_ceiling.to_s,
       daily_import_cap: daily_import_cap,

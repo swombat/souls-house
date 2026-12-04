@@ -8,6 +8,11 @@
 # transient failures). A transient failure stays pending with a later
 # next_attempt_at. Until a row is fetched the message shows only its link.
 #
+# Parked: a pending row whose fetch was refused for the house key itself
+# (TwitterAPI.io's 401/402) or held back while that refusal's halt
+# stands. It spends no attempt and schedules no retry: a dead key isn't a
+# flaky post. FieldTweets.requeue_parked_cards! fetches them once it lifts.
+#
 # Who pays: the house's TwitterAPI.io key (Daniel, jXkbke: "accept the API
 # cost"), at most one call per post ever, since the id is unique and a fetch
 # is claimed before it is made.
@@ -32,6 +37,7 @@ class TweetEmbed < ApplicationRecord
   scope :due, ->(now = Time.current) {
     where(state: "pending").where("next_attempt_at IS NULL OR next_attempt_at <= ?", now)
   }
+  scope :parked, -> { where(state: "pending").where.not(parked_at: nil) }
 
   # The status id of an x.com / twitter.com post link, or nil. Anything else
   # (other hosts, profile pages, look-alike hosts) is not a post.
@@ -78,7 +84,7 @@ class TweetEmbed < ApplicationRecord
   def record_fetched!(tweet, now: Time.current)
     attrs = FieldTweet.attributes_from(tweet, fetched_at: now)
     update!(
-      state: "fetched", claimed_at: nil, last_error: nil, next_attempt_at: nil,
+      state: "fetched", claimed_at: nil, last_error: nil, next_attempt_at: nil, parked_at: nil,
       attempts: attempts + 1,
       author_handle: attrs[:author_handle], author_name: attrs[:author_name],
       text: attrs[:text].to_s.first(FieldTweet::MAX_TEXT), posted_at: attrs[:posted_at], url: attrs[:url],
@@ -90,7 +96,7 @@ class TweetEmbed < ApplicationRecord
   end
 
   def record_missing!(now: Time.current, reason: "TwitterAPI.io has no such post")
-    update!(state: "missing", claimed_at: nil, attempts: attempts + 1, next_attempt_at: nil,
+    update!(state: "missing", claimed_at: nil, attempts: attempts + 1, next_attempt_at: nil, parked_at: nil,
       last_error: reason.to_s.first(200), fetched_at: now)
   end
 
@@ -99,13 +105,19 @@ class TweetEmbed < ApplicationRecord
   def record_transient_failure!(error, now: Time.current)
     tries = attempts + 1
     if tries >= MAX_ATTEMPTS
-      update!(state: "failed", claimed_at: nil, attempts: tries, next_attempt_at: nil, last_error: error.to_s.first(200))
+      update!(state: "failed", claimed_at: nil, attempts: tries, next_attempt_at: nil, parked_at: nil, last_error: error.to_s.first(200))
       nil
     else
       retry_at = now + (2**tries).minutes
-      update!(claimed_at: nil, attempts: tries, next_attempt_at: retry_at, last_error: error.to_s.first(200))
+      update!(claimed_at: nil, attempts: tries, next_attempt_at: retry_at, parked_at: nil, last_error: error.to_s.first(200))
       retry_at
     end
+  end
+
+  # Wait for the house key without counting an attempt (see Parked above).
+  # The first park time is kept, so a card waits its turn on resume.
+  def park!(reason, now: Time.current)
+    update!(claimed_at: nil, next_attempt_at: nil, parked_at: parked_at || now, last_error: reason.to_s.first(200))
   end
 
   # Let go of a claim without counting an attempt (no key to ask with).
