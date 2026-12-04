@@ -430,6 +430,17 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.003", cost.dig(:components_usd, :cache_read_input)
   end
 
+  test "MiniMax M4 is priced from the MiniMax endpoint" do
+    cost = build_interaction(
+      provider: "openrouter", model: "minimax/minimax-m4",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "3.95", cost[:amount_usd]
+    assert_equal "0.05", cost.dig(:components_usd, :cache_read_input)
+  end
+
   test "MiniMax M3.1 Flash is priced from the MiniMax endpoint" do
     cost = build_interaction(
       provider: "openrouter", model: "minimax/minimax-m3.1-flash",

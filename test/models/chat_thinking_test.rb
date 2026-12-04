@@ -55,6 +55,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "meta/muse-spark-open" => [ "Meta", %w[none high] ],
       "meta/muse-ember" => [ "Meta", %w[none high] ],
       "deepseek/deepseek-v4.1-flash-1017" => [ "DeepSeek", %w[none high] ],
+      "minimax/minimax-m4" => [ "MiniMax", %w[none high] ],
       "minimax/minimax-m3.1-flash" => [ "MiniMax", %w[none high] ],
       "inception/mercury-3" => [ "Inception", %w[none high] ],
       "amazon/ergo-1.0" => [ "Amazon", %w[none high] ],

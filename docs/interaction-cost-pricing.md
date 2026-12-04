@@ -151,6 +151,12 @@ it): input 0.15, cache read 0.015, output 0.6, from the OpenRouter endpoint for
 on 2026-10-22. No cache-write price is listed, so cache writes fall back to the
 input rate. OpenRouter only, like MiniMax M3.
 
+MiniMax M4 (added December 4, 2026, the day MiniMax released it): input 0.80,
+cache read 0.05, output 3.10, from the OpenRouter endpoint for
+`minimax/minimax-m4` (Minimax provider, `minimax/minimax-m4-20261203`) on
+2026-12-04. No cache-write price is listed, so cache writes fall back to the
+input rate. OpenRouter only, like MiniMax M3.
+
 Amazon Ergo 1.0 (added December 2, 2026, the day after Amazon released it):
 input 1.00, cache read 0.03, output 3.00, from the OpenRouter endpoint for
 `amazon/ergo-1.0` (Amazon Bedrock provider, `amazon-bedrock/global` tag,

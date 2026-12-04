@@ -498,6 +498,7 @@ module Chat::ModelSelection
     { model_id: "kimi-code/kimi-for-coding-highspeed", label: "Kimi Code K2.7 Code Highspeed", group: "Kimi Code subscription", provider_model_id: "kimi-for-coding-highspeed", thinking: { supported: true } },
 
     # MiniMax
+    { model_id: "minimax/minimax-m4", label: "MiniMax M4", group: "MiniMax", thinking: { supported: true } },
     { model_id: "minimax/minimax-m3.1-flash", label: "MiniMax M3.1 Flash", group: "MiniMax", thinking: { supported: true } },
     { model_id: "minimax/minimax-m3", label: "MiniMax M3", group: "MiniMax", thinking: { supported: true } },
     { model_id: "minimax/minimax-m2.7", label: "MiniMax M2.7", group: "MiniMax", thinking: { supported: true } },
