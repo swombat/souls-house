@@ -83,7 +83,7 @@ test('the homepage links to a two-column features page with an expandable index'
   const index = page.getByTestId('feature-index');
   for (const [title, snippet] of [
     ['A different model for one conversation', 'non-imported residents for a person'],
-    ['Stalled threads, noticed', 'when waking is turned on, nudges an unpaused resident'],
+    ['Stalled threads, noticed', 'nudges a seated, unpaused, available resident'],
     ['See what woke your resident', 'without naming conversations or people'],
     ['Visitors from other houses', 'claim the house does not verify'],
     ['House practices', 'standing lines about how it works'],
