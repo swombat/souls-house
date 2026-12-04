@@ -3,7 +3,8 @@ class FieldTweetsMailer < ApplicationMailer
 
   # TwitterAPI.io refused the house key, and house-paid tweet work is halted
   # (FieldTweets::HouseHaltAlertJob). A 402 is the key's credit; a 401 or 403
-  # is the key itself, and the email says which, because the fix differs.
+  # is the key itself; no status is a key missing from the credentials. The
+  # email says which, because the fix differs.
   # Who may receive it is decided again when it is sent: someone who is no
   # longer a site admin gets nothing.
   def house_key_refused(recipient)
@@ -15,15 +16,18 @@ class FieldTweetsMailer < ApplicationMailer
     at = setting.field_tweets_house_halted_at.in_time_zone(zone).strftime("%-d %B %Y, %H:%M %Z")
     cause, step =
       if status == 402
-        [ "answered 402: the key has run out of credit",
+        [ "TwitterAPI.io answered 402: the house key has run out of credit",
           "Add credit to the house's account at https://twitterapi.io, then resume." ]
+      elsif status.nil?
+        [ "the house's TwitterAPI.io key was missing from its credentials (twitterapi_io.api_key)",
+          "Put the key back in the house's credentials and deploy, then resume." ]
       else
-        [ "answered #{status || "with a refusal"}: the key itself was rejected, not its balance",
+        [ "TwitterAPI.io answered #{status}: the house key itself was rejected, not its balance",
           "Check the house's TwitterAPI.io key (credentials, twitterapi_io.api_key) against the one on twitterapi.io, then resume." ]
       end
 
-    mail(to: recipient.email_address, subject: "TwitterAPI.io refused the house key: tweet cards and the Field are waiting",
-      body: "At #{at}, TwitterAPI.io #{cause}.\n\n" \
+    mail(to: recipient.email_address, subject: "#{status ? "TwitterAPI.io refused the house key" : "The house has no TwitterAPI.io key"}: tweet cards and the Field are waiting",
+      body: "At #{at}, #{cause}.\n\n" \
         "Until someone resumes it, the house asks TwitterAPI.io nothing on its own key: every Field tweet stream the house " \
         "pays for is halted, and tweet cards in conversations wait (they are not given up on). Streams paid by an " \
         "account's own key are not affected.\n\n" \

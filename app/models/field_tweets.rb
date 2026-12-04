@@ -121,13 +121,17 @@ module FieldTweets
   # the site admins (HouseHaltAlertJob). Later refusals while the halt
   # stands change nothing: the episode, its reason and its alert stay the
   # first one's. => true when this call opened the episode.
+  #
+  # status nil: the house key is missing from the credentials, so nothing
+  # was refused; the alert says so in its own words.
   def house_refused!(status, now: Time.current)
+    reason = status ? "TwitterAPI.io refused the house key (#{status})" : "The house's TwitterAPI.io key is missing from its credentials"
     opened = Setting.transaction(requires_new: true) do
       row = Setting.lock.find(Setting.instance.id)
       next false if row.field_tweets_house_halted_at
 
       row.update!(field_tweets_house_halted_at: now, field_tweets_house_halt_status: status,
-        field_tweets_house_halt_reason: "TwitterAPI.io refused the house key (#{status})",
+        field_tweets_house_halt_reason: reason,
         field_tweets_house_halt_alerted_user_ids: [])
       true
     end
@@ -141,11 +145,25 @@ module FieldTweets
   # house is open, which also catches a card parked in the moment the halt
   # was lifted. Field streams need nothing: each is already scheduled and
   # finds the house open on its next try.
-  def requeue_parked_cards!
+  #
+  # Each card queued gets its slot written on it (next_attempt_at), and only
+  # cards without a slot, or whose slot passed REQUEUE_GRACE ago without a
+  # fetch, are queued: a sweep in the middle of a large batch leaves the
+  # batch's spacing alone (Mira, #1257). Calls are serialised by a lock.
+  REQUEUE_GRACE = 10.minutes
+  REQUEUE_LOCK_KEY = "tweet_embed_requeue_parked"
+
+  def requeue_parked_cards!(now: Time.current)
     return if house_halted?
 
-    TweetEmbed.parked.order(:parked_at, :id).limit(500).pluck(:id).each_with_index do |id, index|
-      TweetEmbedFetchJob.set(wait: index * CARD_REQUEUE_SPACING).perform_later(id)
+    TweetEmbed.transaction do
+      TweetEmbed.connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{TweetEmbed.connection.quote(REQUEUE_LOCK_KEY)}))")
+      TweetEmbed.parked.where("next_attempt_at IS NULL OR next_attempt_at < ?", now - REQUEUE_GRACE)
+        .order(:parked_at, :id).limit(500).pluck(:id).each_with_index do |id, index|
+          slot = now + (index * CARD_REQUEUE_SPACING)
+          TweetEmbed.where(id: id).update_all(next_attempt_at: slot, updated_at: now)
+          TweetEmbedFetchJob.set(wait_until: slot).perform_later(id)
+        end
     end
   end
 

@@ -56,7 +56,7 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
     FieldTweets.house_refused!(401)
     assert_emails(2) { FieldTweets::HouseHaltAlertJob.perform_now }
     body = ActionMailer::Base.deliveries.last.body.to_s
-    assert_match(/the key itself was rejected/, body)
+    assert_match(/the house key itself was rejected/, body)
     assert_no_match(/run out of credit/, body)
   end
 
@@ -100,6 +100,36 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
     assert FieldTweets.house_refused!(402)
     assert FieldTweets::HouseHaltAlertJob.owed?
     assert_emails(2) { FieldTweets::HouseHaltAlertJob.perform_now }
+  end
+
+  test "a missing house key gets its own words, not a refusal" do
+    FieldTweets.house_refused!(nil)
+    assert_emails(2) { FieldTweets::HouseHaltAlertJob.perform_now }
+    mail = ActionMailer::Base.deliveries.last
+    assert_match(/has no TwitterAPI.io key/, mail.subject)
+    assert_match(/missing from its credentials/, mail.body.to_s)
+    assert_no_match(/rejected|run out of credit/, mail.body.to_s)
+  end
+
+  test "overlapping jobs: one sends, the other does nothing" do
+    FieldTweets.house_refused!(402)
+    # Another worker's session holds the lock: a raw second connection,
+    # since a thread would share the test's connection and a session lock
+    # is re-entrant within one session.
+    config = ActiveRecord::Base.connection_db_config.configuration_hash
+    other = PG.connect(dbname: config[:database], host: config[:host].presence || ENV["PGHOST"], port: config[:port],
+      user: config[:username], password: config[:password])
+    lock = "hashtext('#{FieldTweets::HouseHaltAlertJob::LOCK_KEY}')"
+    assert_equal "t", other.exec("SELECT pg_try_advisory_lock(#{lock})").getvalue(0, 0)
+
+    assert_no_emails { FieldTweets::HouseHaltAlertJob.perform_now }
+    assert FieldTweets::HouseHaltAlertJob.owed?, "nothing recorded by the job that stood aside"
+
+    assert_equal "t", other.exec("SELECT pg_advisory_unlock(#{lock})").getvalue(0, 0)
+    assert_emails(2) { FieldTweets::HouseHaltAlertJob.perform_now }
+    assert_no_emails { FieldTweets::HouseHaltAlertJob.perform_now }
+  ensure
+    other&.close
   end
 
 end

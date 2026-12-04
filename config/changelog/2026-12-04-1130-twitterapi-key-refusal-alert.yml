@@ -1,0 +1,3 @@
+date: "2026-12-04"
+title: "When TwitterAPI.io refuses the house key, site admins are told, and tweet cards wait for it"
+body: "On 1 December the house's TwitterAPI.io key ran out of credit, and for two days nobody knew: the Field quietly stopped collecting house-paid streams and tweet cards gave up after five tries. Now the first refusal emails each site admin once, saying whether the key is out of credit, was rejected, or is missing, and what to do. While the halt stands, tweet cards in conversations wait instead of failing and nothing more is asked of the provider. When a site admin ticks resume in Site Admin, the streams restart and the waiting cards are fetched, a couple of seconds apart. Streams paid by an account's own key aren't affected."

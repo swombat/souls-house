@@ -9,7 +9,7 @@
 # next_attempt_at. Until a row is fetched the message shows only its link.
 #
 # Parked: a pending row whose fetch was refused for the house key itself
-# (TwitterAPI.io's 401/402/403) or held back while that refusal's halt
+# (TwitterAPI.io's 401/402) or held back while that refusal's halt
 # stands. It spends no attempt and schedules no retry: a dead key isn't a
 # flaky post. FieldTweets.requeue_parked_cards! fetches them once it lifts.
 #

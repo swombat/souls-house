@@ -291,6 +291,40 @@ class TweetEmbedTest < ActiveSupport::TestCase
     clear_house_halt
   end
 
+  test "a 403 on a lookup fails that card alone and leaves the house open" do
+    clear_house_halt
+    embed = TweetEmbed.for_status_id!(EXAMPLE_ID)
+    lookup = FakeLookup.new(TwitterApiIo::Error.new("TwitterAPI.io answered 403", status: 403))
+    with_lookup(lookup) do
+      assert_no_enqueued_jobs(only: FieldTweets::HouseHaltAlertJob) { TweetEmbedFetchJob.perform_now(embed.id) }
+    end
+    embed.reload
+    assert_equal [ "pending", 1, nil ], [ embed.state, embed.attempts, embed.parked_at ]
+    assert_not FieldTweets.house_halted?
+  ensure
+    clear_house_halt
+  end
+
+  test "a sweep in the middle of a resume batch keeps the batch's spacing, and requeues a slot that never ran" do
+    clear_house_halt
+    ids = %w[11 12 13].map { TweetEmbed.for_status_id!(it).tap { |e| e.park!("402", now: 1.hour.ago) }.id }
+    now = Time.current.change(usec: 0)
+
+    FieldTweets.requeue_parked_cards!(now: now)
+    assert_enqueued_jobs 3, only: TweetEmbedFetchJob
+    assert_equal [ now, now + 2.seconds, now + 4.seconds ], TweetEmbed.where(id: ids).order(:parked_at, :id).pluck(:next_attempt_at)
+
+    clear_enqueued_jobs
+    FieldTweets.requeue_parked_cards!(now: now + 1.second)
+    assert_no_enqueued_jobs only: TweetEmbedFetchJob
+
+    later = now + FieldTweets::REQUEUE_GRACE + 1.minute
+    FieldTweets.requeue_parked_cards!(now: later)
+    assert_enqueued_jobs 3, only: TweetEmbedFetchJob
+  ensure
+    clear_house_halt
+  end
+
   # --- when links are read ---
 
   test "a streamed reply is read when it stops streaming, not while its chunks arrive" do
