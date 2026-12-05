@@ -54,4 +54,24 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/account/conversations/#{seated_chat(side).to_param}/costs" }
   end
 
+  sweep "GET /api/v1/conversations/:conversation_id/stones/:stone_id/revisions/:id" do |side, _kind|
+    chat = seated_chat(side)
+    stone = Stone.publish!(chat:, title: "Sweep", html: "<!doctype html><html><head><title>Sweep</title></head><body><p>Sweep</p></body></html>", author: side.user, public: true)
+    { path: "/api/v1/conversations/#{chat.to_param}/stones/#{stone.to_param}/revisions/#{stone.stone_revisions.first.to_param}" }
+  end
+
+  sweep "GET /api/v1/conversations/:conversation_id/messages/:id/rich_ui" do |side, _kind|
+    chat = seated_chat(side)
+    message = chat.messages.create!(content: "Sweep", role: "user", user: side.user)
+    { path: "/api/v1/conversations/#{chat.to_param}/messages/#{message.to_param}/rich_ui" }
+  end
+
+  # The owner is redirected to storage; the outsider must not learn the URL.
+  sweep "GET /api/v1/conversations/:conversation_id/messages/:message_id/attachments/:id", own: :found do |side, _kind|
+    chat = seated_chat(side)
+    message = chat.messages.create!(content: "Sweep", role: "user", user: side.user)
+    message.attachments.attach(io: StringIO.new("%PDF-1.4 sweep"), filename: "sweep.pdf", content_type: "application/pdf")
+    { path: "/api/v1/conversations/#{chat.to_param}/messages/#{message.to_param}/attachments/#{message.attachments_attachments.first.to_param}" }
+  end
+
 end
