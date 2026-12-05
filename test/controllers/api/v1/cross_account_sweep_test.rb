@@ -29,8 +29,9 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   # routes whose credential is the path or body token itself may answer 404.
   HEADER_DENIALS = [ 401, 403 ].freeze
   TOKEN_DENIALS = [ 401, 403, 404 ].freeze
-  WRITE_SQL = /\A\s*(INSERT|UPDATE|DELETE|TRUNCATE)\b/i
-  USAGE_TOUCH_SQL = /\AUPDATE "api_keys" SET "last_used_at" = \$1, "last_used_ip" = \$2 WHERE "api_keys"."id" = \$3/
+  WRITE_SQL = /\A\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+"?(\w+)"?/i
+  # ApiKey#touch_usage!, exactly; its id bind must be the acting key's.
+  USAGE_TOUCH_SQL = /\AUPDATE "api_keys" SET "last_used_at" = \$1, "last_used_ip" = \$2 WHERE "api_keys"."id" = \$3\z/
 
   test "every cases file on disk is required above" do
     on_disk = Dir[File.join(__dir__, "cross_account_sweep", "cases_*.rb")].map { |f| File.basename(f, ".rb") }
@@ -101,7 +102,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         outsiders_own = c.build.call(outsider, kind)
 
         before = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
-        writes = sql_writes do
+        writes = sql_writes(outsider.key(kind)) do
           assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
         assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]} (body: #{response.body.to_s[0, 300]})"
@@ -133,13 +134,16 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
   private
 
-  # Write statements issued while the block runs, apart from the acting key's
-  # own usage stamp (whose row the fingerprint then checks by id).
-  def sql_writes
+  # Write statements attempted while the block runs, as "OPERATION table"
+  # (never values), apart from the acting key's own usage stamp.
+  def sql_writes(acting_key)
     writes = []
     callback = ->(*, payload) do
       sql = payload[:sql].to_s
-      writes << sql[0, 120] if sql.match?(WRITE_SQL) && !sql.match?(USAGE_TOUCH_SQL)
+      match = sql.match(WRITE_SQL) or next
+      next if usage_touch?(sql, payload, acting_key)
+
+      writes << "#{match[1].split.first.upcase} #{match[2]}"
     end
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
     writes
@@ -150,6 +154,14 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     headers = extra.merge("Authorization" => "Bearer #{side.key(kind).raw_token}")
     params = target.fetch(:params, {})
     send(sweep_case.verb, target[:path], params:, headers:, as: (:json unless sweep_case.verb == :get))
+  end
+
+  def usage_touch?(sql, payload, acting_key)
+    return false unless sql.match?(USAGE_TOUCH_SQL)
+
+    binds = payload[:type_casted_binds]
+    binds = binds.call if binds.respond_to?(:call)
+    binds.to_a.last.to_i == acting_key.id
   end
 
   # Fills a route template with values its constraints accept. A glob gets a

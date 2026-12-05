@@ -31,6 +31,8 @@ module ApiV1CrossAccountSweep
     raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
 
     keys = Array(keys)
+    # A route no key kind may use isn't swept: leave it outside CASES (Mira).
+    raise ArgumentError, "#{route}: sweep at least one key kind" if keys.empty?
     unless (keys + refused.keys).sort == KINDS.sort && (keys & refused.keys).empty?
       raise ArgumentError, "#{route}: each key kind must be swept or refused, exactly once"
     end
