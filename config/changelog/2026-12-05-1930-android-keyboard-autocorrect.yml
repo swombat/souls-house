@@ -1,0 +1,3 @@
+date: "2026-12-05"
+title: "Android app keyboard now uses normal autocorrect and layout"
+body: "The Android app previously forced a simplified keyboard with a permanent numbers row and no autocorrect or suggestions, unlike Chrome on the same phone. It now uses Android's standard WebView keyboard input so autocorrect, suggestions, and your normal keyboard layout work as expected. Requires installing the updated Android APK (a web refresh won't pick this up)."
