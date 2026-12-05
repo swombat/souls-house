@@ -60,6 +60,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "inception/mercury-3" => [ "Inception", %w[none high] ],
       "amazon/ergo-1.0" => [ "Amazon", %w[none high] ],
       "z-ai/glm-5.4" => [ "Z.ai", %w[none high] ],
+      "qwen/qwen4-35b-a3b" => [ "Qwen", %w[none high] ],
       "moonshotai/kimi-k3.1-pro" => [ "Moonshot / Kimi", %w[none high] ],
       "google/gemini-4-argon" => [ "Google", %w[low medium high] ],
       "google/gemini-4-carbon" => [ "Google", %w[low medium high] ]

@@ -250,6 +250,25 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     end
   end
 
+  test "Qwen4 35B A3B is priced from the routed Alibaba endpoint" do
+    %w[qwen/qwen4-35b-a3b qwen/qwen4-35b-a3b-20261203 qwen4-35b-a3b].each do |model|
+      cost = build_interaction(
+        provider: "openrouter", model: model,
+        uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+        cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+      ).estimated_cost
+      assert_equal "estimated", cost[:status], model
+      assert_equal "qwen/qwen4-35b-a3b", cost[:pricing_model], model
+      assert_equal "2026-12-05", cost[:pricing_as_of], model
+      assert_equal "0.06", cost.dig(:components_usd, :uncached_input), model
+      assert_equal "0.36", cost.dig(:components_usd, :output), model
+      assert_equal "0.003", cost.dig(:components_usd, :cache_read_input), model
+      assert_equal "0.075", cost.dig(:components_usd, :cache_creation_input), model
+      assert_equal "0.498", cost[:amount_usd], model
+    end
+    assert_nil build_interaction(provider: "openrouter", model: "qwen/qwen4-35b-a3b-preview").estimated_cost[:amount_usd]
+  end
+
   test "Qwen3.8 Omni Flash is priced from the routed Alibaba endpoint" do
     cost = build_interaction(
       provider: "openrouter", model: "qwen/qwen3.8-omni-flash",

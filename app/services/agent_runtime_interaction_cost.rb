@@ -26,6 +26,8 @@ class AgentRuntimeInteractionCost
   DECEMBER_2_MODELS = %w[amazon/ergo-1.0].freeze
   DECEMBER_3_PRICING_AS_OF = Date.new(2026, 12, 3)
   DECEMBER_3_MODELS = %w[z-ai/glm-5.4].freeze
+  DECEMBER_5_PRICING_AS_OF = Date.new(2026, 12, 5)
+  DECEMBER_5_MODELS = %w[qwen/qwen4-35b-a3b].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -115,6 +117,7 @@ class AgentRuntimeInteractionCost
     [ /\A(?:moonshotai\/)?kimi-k3\.1-pro\z/, "moonshotai/kimi-k3.1-pro", 2, 10 ],
     [ /moonshotai\/kimi-k2\.7-code\z/, "moonshotai/kimi-k2.7-code", 0.82, 3.75 ],
     [ /\A(?:qwen\/)?qwen4-max(?:-\d{8})?\z/, "qwen/qwen4-max", 1.5, 4.5 ],
+    [ /\A(?:qwen\/)?qwen4-35b-a3b(?:-\d{8})?\z/, "qwen/qwen4-35b-a3b", 0.06, 0.36 ],
     [ /\A(?:qwen\/)?qwen3\.8-max-prime\z/, "qwen/qwen3.8-max-prime", 4, 12 ],
     [ /\A(?:qwen\/)?qwen3\.8-max(?:-\d{4})?\z/, "qwen/qwen3.8-max", 2, 6 ],
     [ /qwen\/qwen3\.7-max\z/, "qwen/qwen3.7-max", 1.475, 4.425 ],
@@ -174,6 +177,7 @@ class AgentRuntimeInteractionCost
     "qwen/qwen3.7-max" => 0.295,
     "qwen/qwen3.8-omni-flash" => 0.016,
     "qwen/qwen4-max" => 0.075,
+    "qwen/qwen4-35b-a3b" => 0.003,
     "qwen/qwen3.8-max-prime" => 0.5,
     "qwen/qwen3.8-max" => 0.25,
     "z-ai/glm-5.4" => 0.26,
@@ -201,6 +205,7 @@ class AgentRuntimeInteractionCost
     "google/gemini-2.5-flash-lite" => 0.08333333333333334,
     "qwen/qwen3.7-max" => 1.84375,
     "qwen/qwen4-max" => 1.875,
+    "qwen/qwen4-35b-a3b" => 0.075,
     "meta/muse-ember" => 0.125
   }.transform_values { |rate| BigDecimal(rate.to_s) }.freeze
 
@@ -268,7 +273,8 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF
+    date = if DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
+    elsif DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF
     elsif DECEMBER_2_MODELS.include?(model) then DECEMBER_2_PRICING_AS_OF
     elsif NOVEMBER_19_MODELS.include?(model) then NOVEMBER_19_PRICING_AS_OF
     elsif NOVEMBER_16_MODELS.include?(model) then NOVEMBER_16_PRICING_AS_OF

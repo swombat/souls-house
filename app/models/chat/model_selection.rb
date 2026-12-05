@@ -545,6 +545,7 @@ module Chat::ModelSelection
 
     # Qwen
     { model_id: "qwen/qwen4-max", label: "Qwen4 Max", group: "Qwen", thinking: { supported: true } },
+    { model_id: "qwen/qwen4-35b-a3b", label: "Qwen4 35B A3B", group: "Qwen", thinking: { supported: true } },
     { model_id: "qwen/qwen3.8-max-prime", label: "Qwen3.8 Max Prime", group: "Qwen", thinking: { supported: true } },
     { model_id: "qwen/qwen3.8-max-0902", label: "Qwen3.8 Max", group: "Qwen", thinking: { supported: true } },
     { model_id: "qwen/qwen3.8-2.4t-a95b", label: "Qwen3.8 2.4T A95B", group: "Qwen", thinking: { supported: true } },
