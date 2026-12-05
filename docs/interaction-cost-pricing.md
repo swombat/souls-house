@@ -50,9 +50,10 @@ is not modelled.
 Qwen4 35B A3B (added December 5, 2026, the day after Alibaba released it):
 input 0.06, cache read 0.003, cache write 0.075, output 0.36 per million tokens,
 from the OpenRouter endpoint for `qwen/qwen4-35b-a3b` (Alibaba provider, tag
-`alibaba`, served as `qwen/qwen4-35b-a3b-20261203`) on 2026-12-05; cross-checked
-against Alibaba Cloud Model Studio's newly-released-models list
-(https://www.alibabacloud.com/help/en/model-studio/newly-released-models). Other
+`alibaba`, served as `qwen/qwen4-35b-a3b-20261203`) on 2026-12-05. The release date (2026-12-04) is from Alibaba Cloud Model
+Studio's newly-released-models list
+(https://www.alibabacloud.com/help/en/model-studio/newly-released-models), which
+does not list prices. Other
 providers on OpenRouter are cheaper or dearer; only the Alibaba first-party
 endpoint is modelled. The dated served id matches the same rule. Routed through
 OpenRouter only. Text pricing only; image/video input is not modelled.
