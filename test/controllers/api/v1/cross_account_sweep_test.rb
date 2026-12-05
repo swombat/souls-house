@@ -20,9 +20,13 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   include ApiV1CrossAccountSweep
   include ActiveJob::TestHelper
 
-  HUMAN_ONLY_GATES = %w[require_human_actor! require_human_key].freeze
-  RESIDENT_ONLY_GATES = %w[require_resident! require_resident require_agent! require_resident_action].freeze
-  PROBE_DENIALS = [ 401, 403, 404 ].freeze
+  # A header credential must be what refuses: 401 or 403. A 404 there could be
+  # a bogus id failing its lookup with the credential check gone (Reed). Only
+  # routes whose credential is the path or body token itself may answer 404.
+  HEADER_DENIALS = [ 401, 403 ].freeze
+  TOKEN_DENIALS = [ 401, 403, 404 ].freeze
+  WRITE_SQL = /\A\s*(INSERT|UPDATE|DELETE|TRUNCATE)\b/i
+  USAGE_TOUCH_SQL = /\AUPDATE "api_keys" SET "last_used_at" = \$1, "last_used_ip" = \$2 WHERE "api_keys"."id" = \$3/
 
   test "every /api/v1 route is in exactly one place, and every place names only real routes" do
     routes = ApiV1CrossAccountSweep.router.keys
@@ -54,60 +58,73 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "each swept route is swept with every key kind that can reach it" do
-    router = ApiV1CrossAccountSweep.router
-    CASES.each_value do |c|
-      target = router.fetch(c.route)
-      callbacks = ApiV1CrossAccountSweep.before_callbacks(target[:controller], target[:action])
-      human_only = callbacks.intersect?(HUMAN_ONLY_GATES)
-      resident_only = callbacks.intersect?(RESIDENT_ONLY_GATES)
+  # A smoke probe, not proof that the named credential is what refused: a
+  # bogus id can fail its lookup before any credential check runs. The real
+  # guarantees live in each controller's focused tests.
+  test "OTHER_AUTH routes turn away a bogus credential (smoke probe)" do
+    wrong = OTHER_AUTH.flat_map do |key, mechanism|
+      next [] if mechanism.is_a?(Hash) && mechanism[:public].present?
 
-      assert_not c.keys.include?(:resident) && human_only, "#{c.route} refuses resident keys; sweep :human only"
-      assert_not c.keys.include?(:human) && resident_only, "#{c.route} refuses person keys; sweep :resident only"
-      assert c.keys.include?(:human) || resident_only, "#{c.route} takes a person's key: sweep :human too"
-      next if c.keys.include?(:resident) || human_only
-
-      assert c.resident_skipped.present?, "#{c.route} takes a resident key: sweep :resident too, or say why not"
+      verbs, template = key.split(" ", 2)
+      path = probe_path(template)
+      denials = TOKEN_CREDENTIAL_ROUTES.include?(key) ? TOKEN_DENIALS : HEADER_DENIALS
+      verbs.split("|").filter_map do |verb|
+        # A path the router doesn't match would 404 without reaching the controller.
+        assert_routes_to key, verb.downcase.to_sym, path
+        send(verb.downcase, path, headers: { "Authorization" => "Bearer sweep-bogus" })
+        "#{verb} #{template} (#{mechanism}): #{response.status}" unless denials.include?(response.status)
+      end
     end
-  end
-
-  test "OTHER_AUTH routes refuse a request with no credential" do
-    OTHER_AUTH.each do |key, mechanism|
-      next if mechanism.is_a?(Hash) && mechanism[:public].present?
-
-      verb, template = key.split(" ", 2)
-      verb = verb.split("|").first.downcase
-      # A glob gets "config" so the backup route parses its operation and
-      # reaches authentication instead of refusing the shape first.
-      path = template.gsub(/\(\/\*\w+\)/, "/config").gsub(/:\w+/, "sweep-bogus")
-      send(verb, path, headers: { "Authorization" => "Bearer sweep-bogus" })
-      assert_includes PROBE_DENIALS, response.status, "#{key} (#{mechanism}) answered #{response.status} to a bogus credential"
-    end
+    assert_empty wrong, "OTHER_AUTH routes that did not turn away a bogus credential with #{HEADER_DENIALS} (#{TOKEN_DENIALS} for token routes)"
   end
 
   CASES.each_value do |c|
     c.keys.each do |kind|
-      test "#{c.route} with a #{kind} key: another account's is 404 and writes nothing; its own is #{c.own_status(kind)}" do
-        home = ApiV1CrossAccountSweep.make_side("home")
-        foreign = ApiV1CrossAccountSweep.make_side("foreign")
+      test "#{c.route}, #{kind} key: another account's is 404 with no state change; the owner's is #{c.own_status(kind)}" do
+        outsider = ApiV1CrossAccountSweep.make_side("outsider")
+        owner = ApiV1CrossAccountSweep.make_side("owner")
+        target = c.build.call(owner, kind)
+        assert_routes_to c.route, c.verb, target[:path]
 
-        target = c.build.call(foreign, kind)
-        assert_routes_to c, target[:path]
-        before = ApiV1CrossAccountSweep.fingerprint
-        assert_no_enqueued_jobs do
-          request_as home, kind, c, target
+        before = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
+        writes = sql_writes do
+          assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
-        assert_response :not_found, "#{c.route}: #{kind} key reached another account's #{target[:path]}"
-        assert_equal before, ApiV1CrossAccountSweep.fingerprint, "#{c.route}: a denied #{kind} request wrote"
+        assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]}"
+        assert_empty writes, "#{c.route}: a denied #{kind} request issued writes"
+        after = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
+        assert_empty before.keys.reject { |table| before[table] == after[table] },
+          "#{c.route}: a denied #{kind} request changed these tables"
 
-        own = c.build.call(home, kind)
-        request_as home, kind, c, own
-        assert_response c.own_status(kind), "#{c.route}: #{kind} key did not reach its own account's #{own[:path]}"
+        request_as owner, kind, c, target
+        assert_status c.own_status(kind), "#{c.route}: the owner's #{kind} key, same target"
+      end
+    end
+
+    c.refused.each do |kind, status|
+      test "#{c.route} refuses a #{kind} key with #{status}, on the owner's own target" do
+        owner = ApiV1CrossAccountSweep.make_side("owner")
+        target = c.build.call(owner, kind)
+        assert_routes_to c.route, c.verb, target[:path]
+        request_as owner, kind, c, target
+        assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
       end
     end
   end
 
   private
+
+  # Write statements issued while the block runs, apart from the acting key's
+  # own usage stamp (whose row the fingerprint then checks by id).
+  def sql_writes
+    writes = []
+    callback = ->(*, payload) do
+      sql = payload[:sql].to_s
+      writes << sql[0, 120] if sql.match?(WRITE_SQL) && !sql.match?(USAGE_TOUCH_SQL)
+    end
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
+    writes
+  end
 
   def request_as(side, kind, sweep_case, target)
     headers = { "Authorization" => "Bearer #{side.key(kind).raw_token}" }
@@ -115,12 +132,29 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     send(sweep_case.verb, target[:path], params:, headers:, as: (:json unless sweep_case.verb == :get))
   end
 
-  # The case built a path for the route it claims, not a neighbour.
-  def assert_routes_to(sweep_case, path)
-    expected = ApiV1CrossAccountSweep.router.fetch(sweep_case.route)
-    recognized = Rails.application.routes.recognize_path(path, method: sweep_case.verb)
+  # Fills a route template with values its constraints accept. A glob gets a
+  # restic lock name, an operation every backup verb accepts, so the request
+  # reaches the signature check instead of refusing its shape first.
+  def probe_path(template)
+    digest = "0" * 64
+    template.gsub(/\(\/\*\w+\)/, "/locks/#{digest}")
+      .gsub(%r{(host_runner/images/):id}, "\\1sha256:#{digest}")
+      .gsub(%r{(host_runner/(?:seeds|runner_bundles|birth_bundles)/):id}, "\\1#{digest}")
+      .gsub(/:[a-z_]\w*/, "sweep-bogus")
+  end
+
+  # Exact: :ok is 200 and only 200.
+  def assert_status(expected, message)
+    assert_equal Rack::Utils.status_code(expected), response.status, "#{message} (body: #{response.body.to_s[0, 300]})"
+  end
+
+  # The path routes to the route it is meant to exercise, not a neighbour,
+  # and not nowhere.
+  def assert_routes_to(route_key, verb, path)
+    expected = ApiV1CrossAccountSweep.router.fetch(route_key)
+    recognized = Rails.application.routes.recognize_path(path, method: verb)
     assert_equal expected.values_at(:controller, :action), recognized.values_at(:controller, :action),
-      "#{sweep_case.route}: built path #{path} routes elsewhere"
+      "#{route_key}: built path #{path} routes elsewhere"
   end
 
 end

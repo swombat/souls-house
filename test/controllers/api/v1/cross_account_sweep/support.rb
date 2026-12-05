@@ -2,30 +2,37 @@
 # sweep test requires it, with the inventory and every cases_*.rb beside it.
 module ApiV1CrossAccountSweep
 
-  # One swept route: requested with another account's key it answers 404 and
-  # writes nothing; requested with the key's own account it reaches the action.
+  # One swept route. Every case accounts for both key kinds: each kind is
+  # either swept or refused.
   #
-  # keys:  which key kinds to sweep. Both, unless the route refuses one; the
-  #        test checks that against require_human_actor! in the callback chain.
-  # own:   the status the own-account control must get, per kind or for all.
-  #        Never "not 404": a 403 or 422 would prove nothing was reached.
-  # build: called as build.(side, kind), where side is the account the target
-  #        lives in. Creates the target there and returns { path:, params: }.
-  Case = Struct.new(:route, :keys, :own, :resident_skipped, :build, keyword_init: true) do
+  # keys:    kinds swept. The outsider's key of that kind gets 404 and changes
+  #          no persisted state; then the target account's own key of that kind
+  #          sends the identical path and params and gets `own`, exactly.
+  # own:     that exact status (a symbol such as :ok, :no_content, :created;
+  #          never :success), for all swept kinds or per kind.
+  # refused: { kind => exact status } for kinds the route turns away. Asserted
+  #          on the same target with the target account's key of that kind, so
+  #          a route that lets the kind through after all fails here.
+  # build:   called as build.(side, kind); creates the target in side.account
+  #          and returns { path:, params: }.
+  Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last
     def own_status(kind) = own.is_a?(Hash) ? own.fetch(kind) : own
   end
 
+  KINDS = %i[human resident].freeze
   CASES = {}
 
-  # resident_skipped: why a route reachable by both kinds is swept for a
-  # person's key only. Required whenever keys omits :resident on a route that
-  # does not refuse residents.
-  def self.sweep(route, keys: %i[human resident], own: :success, resident_skipped: nil, &build)
+  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, &build)
     raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
 
-    CASES[route] = Case.new(route:, keys: Array(keys), own:, resident_skipped:, build:)
+    keys = Array(keys)
+    unless (keys + refused.keys).sort == KINDS.sort && (keys & refused.keys).empty?
+      raise ArgumentError, "#{route}: each key kind must be swept or refused, exactly once"
+    end
+
+    CASES[route] = Case.new(route:, keys:, own:, refused:, build:)
   end
 
   # An account with one owner and one resident, and a key of each kind.
@@ -45,18 +52,19 @@ module ApiV1CrossAccountSweep
     )
   end
 
-  # Tables whose rows a denied request may legitimately touch: the acting
-  # key's own usage stamp.
-  UNWATCHED_TABLES = %w[schema_migrations ar_internal_metadata api_keys].freeze
-
-  # Row count and newest updated_at for every table: a denied request that
-  # inserts, deletes or updates a timestamped row anywhere shows up here.
-  def self.fingerprint
+  # A digest of every row of every table: a denied request that inserts,
+  # updates or deletes anything persisted shows up as a changed table name.
+  # The one thing ignored is the acting key's own usage stamp
+  # (ApiKey#touch_usage!). "No persisted state change", not "no SQL ran".
+  def self.fingerprint(acting_key:)
     connection = ActiveRecord::Base.connection
-    (connection.tables - UNWATCHED_TABLES).sort.to_h do |table|
-      quoted = connection.quote_table_name(table)
-      newest = connection.column_exists?(table, :updated_at) ? ", max(updated_at)" : ""
-      [ table, connection.select_rows("SELECT count(*)#{newest} FROM #{quoted}").first ]
+    (connection.tables - %w[schema_migrations ar_internal_metadata]).sort.to_h do |table|
+      row = "to_jsonb(t)"
+      if table == "api_keys"
+        row = "(#{row} - (CASE WHEN t.id = #{Integer(acting_key.id)} THEN ARRAY['last_used_at','last_used_ip'] ELSE ARRAY[]::text[] END))"
+      end
+      sql = "SELECT md5(coalesce(string_agg(j, ',' ORDER BY j), '')) FROM (SELECT #{row}::text AS j FROM #{connection.quote_table_name(table)} t) s"
+      [ table, connection.select_value(sql) ]
     end
   end
 

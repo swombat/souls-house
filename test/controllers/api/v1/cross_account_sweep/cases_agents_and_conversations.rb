@@ -17,7 +17,7 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/conversations/#{chat.to_param}" }
   end
 
-  sweep "GET /api/v1/commitments/:id", keys: :resident do |side, _kind|
+  sweep "GET /api/v1/commitments/:id", keys: :resident, refused: { human: :forbidden } do |side, _kind|
     chat = side.account.chats.create!(model_id: "openrouter/auto", title: "Sweep #{side.name}")
     chat.agents << side.resident
     commitment = Commitment.create!(agent: side.resident, source_chat: chat, text: "Come back", due_at: 1.hour.from_now)
