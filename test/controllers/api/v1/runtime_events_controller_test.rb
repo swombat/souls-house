@@ -31,6 +31,16 @@ class Api::V1::RuntimeEventsControllerTest < ActionDispatch::IntegrationTest
     assert_empty @run.agent_runtime_attempts
   end
 
+  # Found by the /api/v1 cross-account sweep's credential probe: an empty body
+  # read as nil and raised before the token was checked.
+  test "an empty body is refused, not a crash" do
+    post @path, headers: { Authorization: "Bearer wrong" }
+    assert_response :unauthorized
+    post @path, headers: { Authorization: "Bearer #{@token}" }
+    assert_response :unprocessable_entity
+    assert_empty @run.agent_runtime_attempts
+  end
+
   test "foreign run binding malformed body and oversized body are rejected" do
     post @path, params: @payload.merge(run_id: SecureRandom.uuid), as: :json, headers: { Authorization: "Bearer #{@token}" }
     assert_response :unprocessable_entity

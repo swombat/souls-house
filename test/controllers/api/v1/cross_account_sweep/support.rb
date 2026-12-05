@@ -1,0 +1,107 @@
+# Shared machinery for Api::V1::CrossAccountSweepTest. Not a test file: the
+# sweep test requires it, with the inventory and every cases_*.rb beside it.
+module ApiV1CrossAccountSweep
+
+  # One swept route. Every case accounts for both key kinds: each kind is
+  # either swept or refused.
+  #
+  # keys:    kinds swept. The outsider's key of that kind gets 404 and changes
+  #          no persisted state; then the target account's own key of that kind
+  #          sends the identical path and params and gets `own`, exactly.
+  # own:     that exact status (a symbol such as :ok, :no_content, :created;
+  #          never :success), for all swept kinds or per kind.
+  # refused: { kind => exact status } for kinds the route turns away. Asserted
+  #          on the same target with the target account's key of that kind, so
+  #          a route that lets the kind through after all fails here.
+  # build:   called as build.(side, kind); creates the target in side.account
+  #          and returns { path:, params:, headers:, effect: }. headers may be
+  #          a lambda, called per request (a fresh Idempotency-Key each time).
+  #          A write case's effect is a lambda that is true once the owner's
+  #          request has made its change.
+  Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
+    def verb = route.split(" ", 2).first.downcase.to_sym
+    def template = route.split(" ", 2).last
+    def own_status(kind) = own.is_a?(Hash) ? own.fetch(kind) : own
+  end
+
+  KINDS = %i[human resident].freeze
+  CASES = {}
+
+  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, &build)
+    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
+
+    keys = Array(keys)
+    # A route no key kind may use isn't swept: leave it outside CASES (Mira).
+    raise ArgumentError, "#{route}: sweep at least one key kind" if keys.empty?
+    unless (keys + refused.keys).sort == KINDS.sort && (keys & refused.keys).empty?
+      raise ArgumentError, "#{route}: each key kind must be swept or refused, exactly once"
+    end
+
+    CASES[route] = Case.new(route:, keys:, own:, refused:, build:)
+  end
+
+  # An account with one owner and one resident, and a key of each kind.
+  Side = Struct.new(:name, :account, :user, :resident, :human_key, :resident_key, keyword_init: true) do
+    def key(kind) = kind == :resident ? resident_key : human_key
+  end
+
+  def self.make_side(name)
+    user = User.create!(email_address: "#{name}-#{SecureRandom.hex(4)}@sweep.test", password: "sweep-password-123")
+    account = Account.create!(name: "Sweep #{name}", account_type: :team)
+    Membership.create!(account:, user:, role: :owner, confirmed_at: 1.day.ago)
+    resident = Agent.create!(account:, name: "#{name.capitalize} Resident", system_prompt: "sweep", active: true, runtime: "external")
+    Side.new(
+      name:, account:, user:, resident:,
+      human_key: ApiKey.generate_for(user, name: "sweep #{name}", account:),
+      resident_key: ApiKey.generate_for(user, name: "sweep #{name} resident", agent: resident)
+    )
+  end
+
+  # A digest of every row of every table: a denied request that inserts,
+  # updates or deletes anything persisted shows up as a changed table name.
+  # The one thing ignored is the acting key's own usage stamp
+  # (ApiKey#touch_usage!). "No persisted state change", not "no SQL ran".
+  def self.fingerprint(acting_key:)
+    connection = ActiveRecord::Base.connection
+    (connection.tables - %w[schema_migrations ar_internal_metadata]).sort.to_h do |table|
+      row = "to_jsonb(t)"
+      if table == "api_keys"
+        row = "(#{row} - (CASE WHEN t.id = #{Integer(acting_key.id)} THEN ARRAY['last_used_at','last_used_ip'] ELSE ARRAY[]::text[] END))"
+      end
+      sql = "SELECT md5(coalesce(string_agg(j, ',' ORDER BY j), '')) FROM (SELECT #{row}::text AS j FROM #{connection.quote_table_name(table)} t) s"
+      [ table, connection.select_value(sql) ]
+    end
+  end
+
+  # The callbacks that actually run before an action, by name. Conditional
+  # ones (if:/unless: with a method or proc) carry a trailing "?".
+  def self.before_callbacks(controller_path, action)
+    klass = "#{controller_path}_controller".camelize.constantize
+    controller = klass.new
+    controller.action_name = action
+    filter = AbstractController::Callbacks::ActionFilter
+    klass._process_action_callbacks.select { |cb| cb.kind == :before }.filter_map do |cb|
+      ifs = cb.instance_variable_get(:@if) || []
+      unlesses = cb.instance_variable_get(:@unless) || []
+      next unless ifs.grep(filter).all? { |f| f.match?(controller) }
+      next if unlesses.grep(filter).any? { |f| f.match?(controller) }
+
+      conditional = (ifs + unlesses).any? { |f| !f.is_a?(filter) }
+      "#{cb.filter}#{'?' if conditional}"
+    end
+  end
+
+  # "VERB /api/v1/..." => { controller:, action: } for every /api/v1 route.
+  def self.router
+    Rails.application.routes.routes.each_with_object({}) do |route, all|
+      path = route.path.spec.to_s.delete_suffix("(.:format)")
+      next unless path.start_with?("/api/v1/")
+
+      key = "#{route.verb} #{path}"
+      raise "#{key} is routed twice" if all.key?(key)
+
+      all[key] = { controller: route.defaults[:controller], action: route.defaults[:action] }
+    end
+  end
+
+end
