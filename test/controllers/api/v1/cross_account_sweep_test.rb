@@ -1,7 +1,11 @@
 require "test_helper"
 require_relative "cross_account_sweep/support"
 require_relative "cross_account_sweep/inventory"
-Dir[File.join(__dir__, "cross_account_sweep", "cases_*.rb")].sort.each { |file| require file }
+# Static requires: the CI shard planner refuses dynamic ones.
+require_relative "cross_account_sweep/cases_agents_and_conversations"
+require_relative "cross_account_sweep/cases_conversation_parts"
+require_relative "cross_account_sweep/cases_account_things"
+require_relative "cross_account_sweep/cases_writes"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -27,6 +31,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   TOKEN_DENIALS = [ 401, 403, 404 ].freeze
   WRITE_SQL = /\A\s*(INSERT|UPDATE|DELETE|TRUNCATE)\b/i
   USAGE_TOUCH_SQL = /\AUPDATE "api_keys" SET "last_used_at" = \$1, "last_used_ip" = \$2 WHERE "api_keys"."id" = \$3/
+
+  test "every cases file on disk is required above" do
+    on_disk = Dir[File.join(__dir__, "cross_account_sweep", "cases_*.rb")].map { |f| File.basename(f, ".rb") }
+    required = File.read(__FILE__).scan(%r{require_relative "cross_account_sweep/(cases_\w+)"}).flatten
+    assert_equal on_disk.sort, required.sort
+  end
 
   test "every /api/v1 route is in exactly one place, and every place names only real routes" do
     routes = ApiV1CrossAccountSweep.router.keys

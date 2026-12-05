@@ -21,14 +21,17 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/whiteboards/#{whiteboard.to_param}", effect: -> { !Whiteboard.active.exists?(whiteboard.id) } }
   end
 
-  def self.sweep_rhythm(side)
+  # A resident may manage a rhythm it created (Rhythm#manageable_by_agent?),
+  # so a resident's case is the resident's own rhythm (Reed).
+  def self.sweep_rhythm(side, kind = :human)
     residents_on!
-    Rhythm.create!(account: side.account, creator: side.user, agents: [ side.resident ], title: "Sweep",
-      opening: "Sweep", cadence: "daily", time_of_day: "09:00", timezone: "UTC")
+    creator = kind == :resident ? { creator_agent: side.resident } : { creator: side.user }
+    Rhythm.create!(account: side.account, agents: [ side.resident ], title: "Sweep",
+      opening: "Sweep", cadence: "daily", time_of_day: "09:00", timezone: "UTC", **creator)
   end
 
-  sweep "DELETE /api/v1/rhythms/:id", keys: :human, refused: { resident: :forbidden }, own: :no_content do |side, _kind|
-    rhythm = sweep_rhythm(side)
+  sweep "DELETE /api/v1/rhythms/:id", own: :no_content do |side, kind|
+    rhythm = sweep_rhythm(side, kind)
     { path: "/api/v1/rhythms/#{rhythm.to_param}", effect: -> { !Rhythm.exists?(rhythm.id) } }
   end
 
