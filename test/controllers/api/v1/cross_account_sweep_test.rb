@@ -85,6 +85,9 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner, kind)
         assert_routes_to c.route, c.verb, target[:path]
+        # The outsider gets the same setup in its own account (a vault, a seat,
+        # a feature switched on), so its 404 can't come from lacking one (Reed).
+        outsiders_own = c.build.call(outsider, kind)
 
         before = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
         writes = sql_writes do
@@ -98,6 +101,8 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
         request_as owner, kind, c, target
         assert_status c.own_status(kind), "#{c.route}: the owner's #{kind} key, same target"
+        request_as outsider, kind, c, outsiders_own
+        assert_status c.own_status(kind), "#{c.route}: the outsider's #{kind} key on its own equivalent target"
       end
     end
 
