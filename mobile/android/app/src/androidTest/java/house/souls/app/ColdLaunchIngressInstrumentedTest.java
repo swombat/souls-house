@@ -75,6 +75,11 @@ public class ColdLaunchIngressInstrumentedTest {
         serverPool.submit(() -> acceptLoop(reportBody, reportLatch));
 
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        CapConfig defaultConfig = CapConfig.loadDefault(context);
+        assertFalse(
+            "Bundled Android Capacitor config must keep captureInput disabled for normal IME/autocorrect",
+            defaultConfig.isInputCaptured()
+        );
         CapConfig testConfig = new CapConfig.Builder(context)
             .setServerUrl("http://127.0.0.1:" + port)
             .create();

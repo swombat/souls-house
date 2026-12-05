@@ -21,7 +21,10 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
-    captureInput: true,
+    // Keep the standard Chromium WebView InputConnection so Android keyboards
+    // (e.g. Gboard) provide autocorrect, suggestions, and normal text layouts
+    // instead of Capacitor's raw BaseInputConnection(this, false) fallback.
+    captureInput: false,
     webContentsDebuggingEnabled: false,
   },
 };
