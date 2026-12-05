@@ -8,7 +8,7 @@ module Api
 
       def create
         return head :payload_too_large if request.content_length.to_i > 64.kilobytes
-        raw = request.body.read(64.kilobytes + 1)
+        raw = request.body.read(64.kilobytes + 1).to_s
         return head :payload_too_large if raw.bytesize > 64.kilobytes
         run = AgentRuntimeInteraction.find_by(run_id: request.path_parameters[:run_id])
         token = request.authorization.to_s.delete_prefix("Bearer ")
