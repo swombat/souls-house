@@ -62,4 +62,32 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/memory/edges/#{edge.to_param}" }
   end
 
+  sweep "GET /api/v1/safeguard_detections/:id", keys: :resident, refused: { human: :forbidden } do |side, _kind|
+    detection = side.resident.safeguard_detections.create!(
+      channel: "conversation", response_text: "As an AI, I cannot.", prefilter_reason: "ai_identity_denial",
+      classifier_verdict: "detected", classifier_reason: "Generic.", detector_version: "telegram-safeguard-v2"
+    )
+    { path: "/api/v1/safeguard_detections/#{detection.to_param}" }
+  end
+
+  # A resident sees the watches it armed; a person sees the account's.
+  sweep "GET /api/v1/watches/:id" do |side, _kind|
+    tag = SecureRandom.hex(4)
+    connection = side.account.service_connections.create!(
+      connected_by_user: side.user, provider: "github", external_subject_id: "sweep-#{tag}", external_identity: "sweep",
+      label: "sweep", management_scope: "personal", status: "connected", credential_kind: "token",
+      credential_fingerprint: "sweep-#{tag}", credential_payload_hash: { "token" => "github_pat_sweep" },
+      credential_metadata: { "credential_strategy" => "static" }
+    )
+    repository = WatchedRepository.create!(
+      account: side.account, service_connection: connection, created_by_user: side.user,
+      owner: "sweep", name: "site-#{tag}", full_name: "sweep/site-#{tag}", hook_status: "installed"
+    )
+    watch = RepositoryWatch.create!(
+      account: side.account, watched_repository: repository, chat: seated_chat(side), created_by_agent: side.resident,
+      event_kind: "workflow_run", filter: { "head_sha" => "b" * 40 }, expires_at: 1.day.from_now
+    )
+    { path: "/api/v1/watches/#{watch.to_param}" }
+  end
+
 end
