@@ -62,4 +62,36 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/account/members/#{membership.to_param}", effect: -> { !Membership.exists?(membership.id) } }
   end
 
+  %w[PATCH PUT].each do |verb|
+    sweep "#{verb} /api/v1/conversations/:id" do |side, _kind|
+      chat = seated_chat(side)
+      { path: "/api/v1/conversations/#{chat.to_param}", params: { title: "Renamed" }, effect: -> { chat.reload.title == "Renamed" } }
+    end
+
+    sweep "#{verb} /api/v1/conversations/:conversation_id/messages/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+      chat = seated_chat(side)
+      message = chat.messages.create!(content: "Before", role: "user", user: side.user)
+      { path: "/api/v1/conversations/#{chat.to_param}/messages/#{message.to_param}", params: { content: "After" },
+        effect: -> { message.reload.content == "After" } }
+    end
+  end
+
+  sweep "DELETE /api/v1/conversations/:conversation_id/messages/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+    chat = seated_chat(side)
+    message = chat.messages.create!(content: "Sweep", role: "user", user: side.user)
+    { path: "/api/v1/conversations/#{chat.to_param}/messages/#{message.to_param}", effect: -> { message.reload.discarded? } }
+  end
+
+  sweep "DELETE /api/v1/conversations/:conversation_id/stones/:id", own: :no_content do |side, _kind|
+    chat = seated_chat(side)
+    stone = Stone.publish!(chat:, title: "Sweep", html: "<!doctype html><html><head><title>Sweep</title></head><body><p>Sweep</p></body></html>",
+      author: side.user, public: true)
+    { path: "/api/v1/conversations/#{chat.to_param}/stones/#{stone.to_param}", effect: -> { stone.reload.withdrawn? } }
+  end
+
+  sweep "DELETE /api/v1/watches/:id" do |side, _kind|
+    watch = sweep_watch(side)
+    { path: "/api/v1/watches/#{watch.to_param}", effect: -> { watch.reload.cancelled_at.present? } }
+  end
+
 end

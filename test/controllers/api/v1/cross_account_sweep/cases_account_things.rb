@@ -70,8 +70,7 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/safeguard_detections/#{detection.to_param}" }
   end
 
-  # A resident sees the watches it armed; a person sees the account's.
-  sweep "GET /api/v1/watches/:id" do |side, _kind|
+  def self.sweep_watch(side)
     tag = SecureRandom.hex(4)
     connection = side.account.service_connections.create!(
       connected_by_user: side.user, provider: "github", external_subject_id: "sweep-#{tag}", external_identity: "sweep",
@@ -83,11 +82,15 @@ module ApiV1CrossAccountSweep
       account: side.account, service_connection: connection, created_by_user: side.user,
       owner: "sweep", name: "site-#{tag}", full_name: "sweep/site-#{tag}", hook_status: "installed"
     )
-    watch = RepositoryWatch.create!(
+    RepositoryWatch.create!(
       account: side.account, watched_repository: repository, chat: seated_chat(side), created_by_agent: side.resident,
       event_kind: "workflow_run", filter: { "head_sha" => "b" * 40 }, expires_at: 1.day.from_now
     )
-    { path: "/api/v1/watches/#{watch.to_param}" }
+  end
+
+  # A resident sees the watches it armed; a person sees the account's.
+  sweep "GET /api/v1/watches/:id" do |side, _kind|
+    { path: "/api/v1/watches/#{sweep_watch(side).to_param}" }
   end
 
 end
