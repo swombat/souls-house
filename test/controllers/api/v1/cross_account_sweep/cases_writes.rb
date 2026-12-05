@@ -49,4 +49,17 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/commitments/#{commitment.to_param}", effect: -> { commitment.reload.status != "scheduled" } }
   end
 
+  # Revoking a key: the owner's second key, never the one acting.
+  sweep "DELETE /api/v1/account/api_keys/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+    spare = ApiKey.generate_for(side.user, name: "sweep spare", account: side.account)
+    { path: "/api/v1/account/api_keys/#{spare.to_param}", effect: -> { !ApiKey.exists?(spare.id) } }
+  end
+
+  sweep "DELETE /api/v1/account/members/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+    side.account.update!(granted_plan: "partners")
+    member = User.create!(email_address: "member-#{SecureRandom.hex(4)}@sweep.test", password: "sweep-password-123")
+    membership = Membership.create!(account: side.account, user: member, role: :member, confirmed_at: 1.day.ago)
+    { path: "/api/v1/account/members/#{membership.to_param}", effect: -> { !Membership.exists?(membership.id) } }
+  end
+
 end
