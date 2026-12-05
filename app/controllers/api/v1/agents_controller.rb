@@ -3,7 +3,7 @@ module Api
     class AgentsController < BaseController
 
       skip_before_action :authenticate_api_key!, only: [ :announce ]
-      before_action :find_agent_by_uuid, only: [ :announce, :health ]
+      before_action :find_agent_by_uuid, only: [ :announce ]
       before_action :authenticate_with_trigger_token, only: [ :announce ]
 
       # Residents of one account: the room's (conversation_id), a named account
@@ -47,7 +47,10 @@ module Api
         render json: { status: "ok", endpoint_url: @agent.endpoint_url }
       end
 
+      # Only a resident the key's account can see: the uuid alone used to
+      # answer any key in any account.
       def health
+        @agent = current_api_account.conversation_agents.find_by!(uuid: params[:uuid])
         render json: {
           runtime: @agent.runtime,
           health_state: @agent.health_state,

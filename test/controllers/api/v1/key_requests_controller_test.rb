@@ -13,14 +13,7 @@ module Api
         assert json["approval_url"].present?
         assert json["poll_url"].present?
         assert json["expires_at"].present?
-      end
-
-      test "creates key request with client name" do
-        post api_v1_key_requests_url, params: { client_name: "My CLI Tool" }
-        assert_response :created
-
-        request = ApiKeyRequest.last
-        assert_equal "My CLI Tool", request.client_name
+        assert_equal "Claude Code", ApiKeyRequest.find_by!(request_token: json["request_token"]).client_name
       end
 
       test "shows pending request status" do

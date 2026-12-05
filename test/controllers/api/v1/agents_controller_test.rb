@@ -58,6 +58,18 @@ module Api
         assert_response :not_found
       end
 
+      test "health answers for the key's own resident and not for another account's" do
+        own = agents(:research_assistant)
+        foreign = agents(:other_account_agent)
+        [ own, foreign ].each { |agent| agent.update_columns(uuid: SecureRandom.uuid) }
+        get api_v1_agent_health_url(own.uuid), headers: { "Authorization" => "Bearer #{@token}" }
+        assert_response :success
+        assert_equal own.runtime, response.parsed_body["runtime"]
+
+        get api_v1_agent_health_url(foreign.uuid), headers: { "Authorization" => "Bearer #{@token}" }
+        assert_response :not_found
+      end
+
     end
   end
 end
