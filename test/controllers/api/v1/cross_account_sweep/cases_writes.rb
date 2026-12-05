@@ -94,4 +94,32 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/watches/#{watch.to_param}", effect: -> { watch.reload.cancelled_at.present? } }
   end
 
+  %w[PATCH PUT].each do |verb|
+    sweep "#{verb} /api/v1/residents/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+      residents_on!
+      { path: "/api/v1/residents/#{side.resident.to_param}", params: { agent: { name: "Renamed" } },
+        effect: -> { side.resident.reload.name == "Renamed" } }
+    end
+  end
+
+  # Disables, as the web does.
+  sweep "DELETE /api/v1/residents/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+    residents_on!
+    { path: "/api/v1/residents/#{side.resident.to_param}", effect: -> { !side.resident.reload.active? } }
+  end
+
+  # Streams are keyed by stream_key and belong to their subject.
+  def self.sweep_stream(side)
+    DeviceStream.create!(account: side.account, subject_user: side.user, name: "Sweep")
+  end
+
+  sweep "GET /api/v1/device_streams/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+    { path: "/api/v1/device_streams/#{sweep_stream(side).stream_key}" }
+  end
+
+  sweep "DELETE /api/v1/device_streams/:id", keys: :human, refused: { resident: :forbidden }, own: :no_content do |side, _kind|
+    stream = sweep_stream(side)
+    { path: "/api/v1/device_streams/#{stream.stream_key}", effect: -> { stream.reload.erased_at.present? } }
+  end
+
 end
