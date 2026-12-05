@@ -85,6 +85,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner, kind)
         assert_routes_to c.route, c.verb, target[:path]
+        assert target[:effect] || c.verb == :get, "#{c.route} is a write: name its effect"
         # The outsider gets the same setup in its own account (a vault, a seat,
         # a feature switched on), so its 404 can't come from lacking one (Reed).
         outsiders_own = c.build.call(outsider, kind)
@@ -93,7 +94,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         writes = sql_writes do
           assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
-        assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]}"
+        assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]} (body: #{response.body.to_s[0, 300]})"
         assert_empty writes, "#{c.route}: a denied #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
         assert_empty before.keys.reject { |table| before[table] == after[table] },
@@ -101,6 +102,9 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
         request_as owner, kind, c, target
         assert_status c.own_status(kind), "#{c.route}: the owner's #{kind} key, same target"
+        # A write case names the change the owner's request makes, so a status
+        # alone can't pass for the operation having happened.
+        assert target[:effect].call, "#{c.route}: the owner's #{kind} request did not make its change" if target[:effect]
         request_as outsider, kind, c, outsiders_own
         assert_status c.own_status(kind), "#{c.route}: the outsider's #{kind} key on its own equivalent target"
       end
@@ -132,7 +136,8 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   end
 
   def request_as(side, kind, sweep_case, target)
-    headers = { "Authorization" => "Bearer #{side.key(kind).raw_token}" }
+    extra = target[:headers].respond_to?(:call) ? target[:headers].call : target.fetch(:headers, {})
+    headers = extra.merge("Authorization" => "Bearer #{side.key(kind).raw_token}")
     params = target.fetch(:params, {})
     send(sweep_case.verb, target[:path], params:, headers:, as: (:json unless sweep_case.verb == :get))
   end

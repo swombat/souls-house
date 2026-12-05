@@ -14,7 +14,10 @@ module ApiV1CrossAccountSweep
   #          on the same target with the target account's key of that kind, so
   #          a route that lets the kind through after all fails here.
   # build:   called as build.(side, kind); creates the target in side.account
-  #          and returns { path:, params: }.
+  #          and returns { path:, params:, headers:, effect: }. headers may be
+  #          a lambda, called per request (a fresh Idempotency-Key each time).
+  #          A write case's effect is a lambda that is true once the owner's
+  #          request has made its change.
   Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last

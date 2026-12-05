@@ -1,0 +1,52 @@
+# Writes that take an id from the URL. Each names its effect, checked after
+# the owner's identical request; the outsider's attempt must change nothing.
+module ApiV1CrossAccountSweep
+
+  def self.sweep_whiteboard(side)
+    side.account.whiteboards.create!(name: "Sweep", content: "Before")
+  end
+
+  %w[PATCH PUT].each do |verb|
+    sweep "#{verb} /api/v1/whiteboards/:id" do |side, _kind|
+      whiteboard = sweep_whiteboard(side)
+      { path: "/api/v1/whiteboards/#{whiteboard.to_param}",
+        params: { content: "After", lock_version: whiteboard.lock_version },
+        effect: -> { whiteboard.reload.content == "After" } }
+    end
+  end
+
+  sweep "DELETE /api/v1/whiteboards/:id", keys: :human, refused: { resident: :forbidden }, own: :no_content do |side, _kind|
+    residents_on!
+    whiteboard = sweep_whiteboard(side)
+    { path: "/api/v1/whiteboards/#{whiteboard.to_param}", effect: -> { !Whiteboard.active.exists?(whiteboard.id) } }
+  end
+
+  def self.sweep_rhythm(side)
+    residents_on!
+    Rhythm.create!(account: side.account, creator: side.user, agents: [ side.resident ], title: "Sweep",
+      opening: "Sweep", cadence: "daily", time_of_day: "09:00", timezone: "UTC")
+  end
+
+  sweep "DELETE /api/v1/rhythms/:id", keys: :human, refused: { resident: :forbidden }, own: :no_content do |side, _kind|
+    rhythm = sweep_rhythm(side)
+    { path: "/api/v1/rhythms/#{rhythm.to_param}", effect: -> { !Rhythm.exists?(rhythm.id) } }
+  end
+
+  sweep "POST /api/v1/rhythms/:id/pause" do |side, _kind|
+    rhythm = sweep_rhythm(side)
+    { path: "/api/v1/rhythms/#{rhythm.to_param}/pause", params: { reason: "Sweep" }, effect: -> { rhythm.open_holds.exists? } }
+  end
+
+  sweep "DELETE /api/v1/memory/nodes/:id", keys: :resident, refused: { human: :forbidden } do |side, _kind|
+    node = side.resident.create_memory_vault!.nodes.create!(node_type: "need", content: "Private")
+    { path: "/api/v1/memory/nodes/#{node.to_param}", headers: -> { { "Idempotency-Key" => SecureRandom.uuid } },
+      effect: -> { !node.class.exists?(node.id) } }
+  end
+
+  sweep "DELETE /api/v1/commitments/:id", keys: :resident, refused: { human: :forbidden } do |side, _kind|
+    chat = seated_chat(side)
+    commitment = Commitment.create!(agent: side.resident, source_chat: chat, text: "Come back", due_at: 1.hour.from_now)
+    { path: "/api/v1/commitments/#{commitment.to_param}", effect: -> { commitment.reload.status != "scheduled" } }
+  end
+
+end
