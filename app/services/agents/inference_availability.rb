@@ -39,11 +39,23 @@ module Agents
 
       return if available?(agent)
 
-      if agent.model_id.to_s.start_with?("kimi-code/")
+      if oauth_sign_in_expired?(agent)
+        ProviderAuthExpiredNotice.text(agent: agent)
+      elsif agent.model_id.to_s.start_with?("kimi-code/")
         "Add a Kimi Code Console subscription key in Account settings → Agent API keys. A standard Moonshot platform key or an OpenRouter key cannot fund a Kimi Code selection."
       else
         MISSING_CREDENTIALS_MESSAGE
       end
+    end
+
+    def self.oauth_sign_in_expired?(agent)
+      return false if HouseInference::Offering.find(agent.model_id)
+      return false unless agent.provider_auth_modes.to_h.value?("oauth_account")
+
+      selection = Sandbox.chaos_selection_for(agent)
+      provider = selection.fetch(:provider)
+      agent.provider_auth_mode(provider) == "oauth_account" &&
+        agent.provider_connection(provider)["status"] == "expired"
     end
 
     def self.dispatchable?(agent)

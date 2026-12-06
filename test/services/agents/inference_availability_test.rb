@@ -82,11 +82,15 @@ module Agents
     test "only connected selected OAuth works and stale OAuth does not pretend to fall through" do
       @agent.provider_auth_modes = { openai: "oauth_account" }.stringify_keys
       assert_not InferenceAvailability.available?(@agent)
+      assert_not InferenceAvailability.oauth_sign_in_expired?(@agent)
       @agent.provider_connections = { "openai" => { "status" => "connected" } }
       assert InferenceAvailability.available?(@agent)
+      assert_not InferenceAvailability.oauth_sign_in_expired?(@agent)
       @agent.provider_connections = { "openai" => { "status" => "expired" } }
       @agent.account.openai_api_key = "test-openai"
       assert_not InferenceAvailability.available?(@agent)
+      assert InferenceAvailability.oauth_sign_in_expired?(@agent)
+      assert_includes InferenceAvailability.setup_message(@agent), "provider sign-in has expired"
     end
 
     test "OAuth for another model is not a credential for this model" do

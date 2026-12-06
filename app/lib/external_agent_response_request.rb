@@ -336,16 +336,8 @@ class ExternalAgentResponseRequest
 
   def surface_subscription_auth_failure!
     agent.mark_provider_connection_status!(provider, "expired")
-    settings_path = Rails.application.routes.url_helpers.edit_account_agent_path(
-      agent.account,
-      agent,
-      tab: "settings"
-    )
-    chat.messages.create!(
-      role: "assistant",
-      agent: agent,
-      content: "_Provider connection expired — [reconnect in resident settings](#{settings_path})._"
-    )
+    notice = ProviderAuthExpiredNotice.post!(chat: chat, agent: agent)
+    @interaction&.update_columns(failure_notice_message_id: notice.id) if notice
   end
 
   def surface_subscription_limit!(snapshot)

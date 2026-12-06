@@ -133,7 +133,10 @@ class Message < ApplicationRecord
     resident = chat.sole_resident
     return unless resident && chat.respondable?
     return unless resident.eligible_for_conversation?
-    return unless Agents::InferenceAvailability.dispatchable?(resident)
+    unless Agents::InferenceAvailability.dispatchable?(resident)
+      @expired_oauth_resident = resident if Agents::InferenceAvailability.oauth_sign_in_expired?(resident)
+      return
+    end
     # Busy with an earlier message: hold this one as a PendingWake rather
     # than dropping it, so the resident is woken once when that run ends.
     return chat.queue_wakes_for_busy!([ resident ], requested_by: "a message from #{wake_requester_name}", message: self) if chat.agent_response_active?(resident)
@@ -154,6 +157,9 @@ class Message < ApplicationRecord
     if @single_resident_dispatch
       @single_resident_dispatch.reserve!
       @single_resident_response_triggered = @single_resident_dispatch.reserved?
+    elsif @expired_oauth_resident
+      ProviderAuthExpiredNotice.post!(chat: chat, agent: @expired_oauth_resident)
+      @single_resident_response_triggered = false
     elsif !AgentRuntimeInteraction.live_activity_enabled?
       trigger_single_resident_directly
     end
@@ -169,7 +175,10 @@ class Message < ApplicationRecord
 
       resident = chat.sole_resident
       return unless resident&.eligible_for_conversation?
-      return unless Agents::InferenceAvailability.dispatchable?(resident)
+      unless Agents::InferenceAvailability.dispatchable?(resident)
+        ProviderAuthExpiredNotice.post!(chat: chat, agent: resident) if Agents::InferenceAvailability.oauth_sign_in_expired?(resident)
+        return
+      end
       return if chat.agent_response_active?(resident)
 
       @single_resident_response_triggered = chat.trigger_agent_response!(resident,

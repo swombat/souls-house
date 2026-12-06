@@ -11,9 +11,11 @@ class RunFailureNoticeJob < ApplicationJob
 
     run.with_lock do
       next if run.failure_notice_message_id || run.streak_outcome != :failure
-      # A subscription run refused its model has already said so in the room
-      # (ModelUnavailableNotice); a second line would only repeat it.
-      next if run.failure_category == "model_unavailable" && run.provider_auth_mode == "oauth_account"
+      # A subscription run whose model was refused (ModelUnavailableNotice) or
+      # whose sign-in expired (ProviderAuthExpiredNotice) already has its own
+      # room notice; a second line would only repeat it.
+      next if run.provider_auth_mode == "oauth_account" &&
+        run.failure_category.in?(%w[model_unavailable authentication_error])
 
       streak = Agents::RunFailureStreak.call(run.agent, through: run)
       next if streak.count < 2

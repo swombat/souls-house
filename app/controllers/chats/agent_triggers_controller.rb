@@ -52,7 +52,11 @@ class Chats::AgentTriggersController < ApplicationController
     end
     return false if missing.empty?
 
-    message = Agents::InferenceAvailability::MISSING_CREDENTIALS_MESSAGE
+    message = if missing.one? && Agents::InferenceAvailability.oauth_sign_in_expired?(missing.first)
+      ProviderAuthExpiredNotice.text(agent: missing.first)
+    else
+      Agents::InferenceAvailability::MISSING_CREDENTIALS_MESSAGE
+    end
     respond_to do |format|
       format.html { redirect_to chat_view_path(@chat), alert: message }
       format.json do
