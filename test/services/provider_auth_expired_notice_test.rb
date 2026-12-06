@@ -70,6 +70,7 @@ class ProviderAuthExpiredNoticeTest < ActiveSupport::TestCase
     @agent.observe_provider_connected!("openai", email: "owner@example.com", plan: "Plus")
     travel 1.minute do
       @agent.mark_provider_connection_status!("openai", "expired")
+      @chat.messages.create!(role: "user", user: @user, content: "Checking in after reconnect")
       second = ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
       assert second.persisted?
       assert_not_equal first.id, second.id

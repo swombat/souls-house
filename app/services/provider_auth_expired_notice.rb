@@ -20,7 +20,14 @@ class ProviderAuthExpiredNotice
     chat.with_lock do
       next if already_posted?(chat: chat, agent: agent, content: content)
 
-      chat.messages.create!(role: "system", content: content)
+      notice = chat.messages.create(role: "system", content: content)
+      unless notice.persisted?
+        raise ActiveRecord::RecordInvalid, notice unless notice.errors.details[:base].map { |e| e[:error] } == [ :duplicate_message ] &&
+          notice.errors.attribute_names == [ :base ]
+
+        next nil
+      end
+      notice
     end
   end
 
