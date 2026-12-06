@@ -3221,12 +3221,28 @@ _CLAUDE_SIGN_IN_FAILURE = re.compile(
     re.IGNORECASE,
 )
 
-_AUTH_EXPIRED_CODES = frozenset({"clamp_auth_unavailable", "antigravity_auth_unavailable"})
+_PROVIDER_AUTH_EXPIRED_CODES = {
+    "anthropic": frozenset({"clamp_auth_unavailable"}),
+    "gemini": frozenset({"antigravity_auth_unavailable"}),
+}
+_OPENAI_REFRESH_FAILURE = re.compile(
+    r"Your access token could not be refreshed\b",
+    re.IGNORECASE,
+)
+_XAI_REFRESH_FAILURE = re.compile(
+    r"Your xAI connection could not be refreshed:[^\n]*Please sign in again\.?",
+    re.IGNORECASE,
+)
 _AUTH_EXPIRED_PATTERN = re.compile(
-    r"unauthori[sz]ed|authentication|auth(?:entication)?[^a-z]+expired|token[^a-z]+expired|"
-    r"missing provider credentials|provider auth missing|no (?:usable )?credentials|\b401\b|"
-    r"(?:access token|connection) could not be refreshed\b|"
-    r"refresh token (?:has expired|was already used|was revoked|is no longer valid)",
+    r"unauthori[sz]ed|authentication\s+(?:failed|error|required|unavailable|expired|invalid)|"
+    r"failed to authenticate|auth(?:entication)?[^a-z]+expired|token[^a-z]+expired|"
+    r"missing provider credentials|provider auth missing|no (?:usable )?credentials|\b401\b",
+    re.IGNORECASE,
+)
+
+_MODEL_UNAVAILABLE_PATTERN = re.compile(
+    r"invalid model selection|is not recognized as a known model|"
+    r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)",
     re.IGNORECASE,
 )
 
@@ -3245,23 +3261,57 @@ def _strip_gemini_model_refresh_warning(text, provider):
     )
 
 
+def _matches_provider_specific_auth_failure(text, provider):
+    if not text:
+        return False
+    if provider == "anthropic":
+        return bool(
+            re.search(r"\bclamp_auth_unavailable\b", text, re.IGNORECASE)
+            or any(_CLAUDE_SIGN_IN_FAILURE.match(line.strip()) for line in text.splitlines())
+        )
+    if provider == "gemini":
+        return bool(re.search(r"\bantigravity_auth_unavailable\b", text, re.IGNORECASE))
+    if provider == "openai":
+        return bool(_OPENAI_REFRESH_FAILURE.search(text))
+    if provider == "xai":
+        return bool(_XAI_REFRESH_FAILURE.search(text))
+    return False
+
+
 def classify_auth_expired(response, provider):
     """auth_expired when the runtime's own failure event or stderr reports an
     authentication / sign-in failure; never from raw stdout, which can quote
-    conversation text or tool output (#844)."""
+    conversation text or tool output (#844).
+
+    When runtime_failure is present, the broad auth pattern runs only on
+    runtime_failure['message'] and response['error']—not on the 4 KB raw stderr
+    tail, which can carry unrelated MCP/hook noise (e.g. 'requires
+    authentication' or '401'). Over raw stderr, only specific provider sign-in
+    codes/phrases match unless runtime_failure is absent (fallback)."""
     failure = response.get("runtime_failure")
     code = failure.get("code") if isinstance(failure, dict) else None
     said = failure.get("message") if isinstance(failure, dict) else None
-    if code in _AUTH_EXPIRED_CODES:
+    if code in _PROVIDER_AUTH_EXPIRED_CODES.get(provider, ()):
         return "auth_expired"
-    if provider == "anthropic" and said and _CLAUDE_SIGN_IN_FAILURE.match(said):
+    if _matches_provider_specific_auth_failure(said, provider):
         return "auth_expired"
-    diagnostic = _strip_gemini_model_refresh_warning(
-        "\n".join(str(text or "") for text in (said, response.get("error"), response.get("stderr"))),
-        provider,
-    )
-    if _AUTH_EXPIRED_PATTERN.search(diagnostic):
-        return "auth_expired"
+    stderr = _strip_gemini_model_refresh_warning(str(response.get("stderr") or ""), provider)
+    if isinstance(failure, dict):
+        typed = _strip_gemini_model_refresh_warning(
+            "\n".join(str(text or "") for text in (said, response.get("error"))),
+            provider,
+        )
+        if _AUTH_EXPIRED_PATTERN.search(typed):
+            return "auth_expired"
+        if _matches_provider_specific_auth_failure(stderr, provider):
+            return "auth_expired"
+    else:
+        fallback = _strip_gemini_model_refresh_warning(
+            "\n".join(str(text or "") for text in (response.get("error"), stderr)),
+            provider,
+        )
+        if _matches_provider_specific_auth_failure(fallback, provider) or _AUTH_EXPIRED_PATTERN.search(fallback):
+            return "auth_expired"
     return None
 
 
@@ -3273,16 +3323,24 @@ def classify_provider_error(response, provider, auth_mode="api_key"):
         for key in ("error", "stderr", "stdout")
     )
     diagnostic = _strip_gemini_model_refresh_warning(diagnostic, provider)
+    failure = response.get("runtime_failure")
+    typed_diagnostic = _strip_gemini_model_refresh_warning(
+        "\n".join(
+            str(text or "")
+            for text in (
+                failure.get("message") if isinstance(failure, dict) else None,
+                response.get("error"),
+                response.get("stderr"),
+            )
+        ),
+        provider,
+    )
     # The provider's CLI refused the model name before any request went out:
     # the model isn't offered to this subscription (Antigravity withdrew
-    # Gemini 4 Argon from the Pro plan on 2026-10-23). Checked first, so the
-    # CLI's list of available models can't be misread as an auth or quota line.
-    if re.search(
-        r"invalid model selection|is not recognized as a known model|"
-        r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)",
-        diagnostic,
-        re.IGNORECASE,
-    ):
+    # Gemini 4 Argon from the Pro plan on 2026-10-23). Checked first on typed
+    # runtime/stderr channels so incidental agent text about model selection
+    # cannot veto a genuine auth_expired or provider_edge event (#844).
+    if _MODEL_UNAVAILABLE_PATTERN.search(typed_diagnostic):
         return "model_unavailable"
     # The model provider's edge or servers failing the request, positively
     # identified in the runtime's own failure (Chaos's error event, #843) or
@@ -3301,13 +3359,22 @@ def classify_provider_error(response, provider, auth_mode="api_key"):
     # OAuth subscription runs keep subscription_limit + cached usage.
     if auth_mode == "api_key" and provider not in ("house", "kimi") and classify_provider_credit(response):
         return "provider_credit_exhausted"
+    # Genuine sign-in / auth expiry from typed runtime failure channels (#844),
+    # checked ahead of raw-stdout model/quota heuristics so agent text quoting
+    # "429", "rate limit" or "invalid model selection" cannot mask a real
+    # auth_expired runtime event.
+    auth_kind = classify_auth_expired(response, provider)
+    if auth_kind:
+        return auth_kind
+    if _MODEL_UNAVAILABLE_PATTERN.search(diagnostic):
+        return "model_unavailable"
     if re.search(
         r"rate.?limit|quota (?:is )?(?:exhausted|reached)|usage limit|too many requests|\b429\b",
         diagnostic,
         re.IGNORECASE,
     ):
         return "subscription_limit"
-    return classify_auth_expired(response, provider)
+    return None
 
 
 _PROVIDER_CHALLENGE_STATUS = re.compile(r"\b403\b")
