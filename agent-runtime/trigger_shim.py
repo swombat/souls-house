@@ -1595,7 +1595,9 @@ def instrumented_response(
         response["telegram_delivery_run_id"] = telegram_run[0]
     if roll:
         response["session_roll_reason"] = roll
+    failure_from_event = False
     if result.returncode != 0:
+        failure_from_event = bool(_runtime_error_event_text(events["errors"]))
         failure = runtime_failure(events["errors"], result.stderr)
         if failure:
             response["runtime_failure"] = failure
@@ -1603,7 +1605,12 @@ def instrumented_response(
                 f"trigger failed session_id={session_id} rc={result.returncode} "
                 f"runtime_failure={failure['code']}: {failure['message']}"
             )
-    error_kind = classify_provider_error(response, runtime.get("provider"), auth_mode=auth_mode)
+    error_kind = classify_provider_error(
+        response,
+        runtime.get("provider"),
+        auth_mode=auth_mode,
+        failure_from_event=failure_from_event,
+    )
     if error_kind:
         response["error_kind"] = error_kind
         if error_kind == "subscription_limit":
@@ -3161,6 +3168,19 @@ def _stderr_billing_evidence(stderr):
     return _redact_runtime_text(matching[-1])
 
 
+def _runtime_error_event_text(errors):
+    for raw in reversed(errors or []):
+        try:
+            event = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        error = event.get("error")
+        text = event.get("message") or (error.get("message") if isinstance(error, dict) else error) or ""
+        if text:
+            return str(text).strip()
+    return ""
+
+
 def runtime_failure(errors, stderr):
     """Why a failed run failed, as a bounded, redacted field (#843).
 
@@ -3170,16 +3190,7 @@ def runtime_failure(errors, stderr):
     fallback. The text is the runtime's diagnosis, not the conversation, but it
     can quote paths and provider responses, so known secret shapes are
     redacted before it leaves the container."""
-    text = ""
-    for raw in reversed(errors or []):
-        try:
-            event = json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            continue
-        error = event.get("error")
-        text = event.get("message") or (error.get("message") if isinstance(error, dict) else error) or ""
-        if text:
-            break
+    text = _runtime_error_event_text(errors)
     if not text:
         lines = [line for line in (stderr or "").splitlines() if line.strip()]
         text = "\n".join(lines[-5:])
@@ -3278,44 +3289,46 @@ def _matches_provider_specific_auth_failure(text, provider):
     return False
 
 
-def classify_auth_expired(response, provider):
+def classify_auth_expired(response, provider, failure_from_event=None):
     """auth_expired when the runtime's own failure event or stderr reports an
     authentication / sign-in failure; never from raw stdout, which can quote
     conversation text or tool output (#844).
 
-    When runtime_failure is present, the broad auth pattern runs only on
-    runtime_failure['message'] and response['error']—not on the 4 KB raw stderr
-    tail, which can carry unrelated MCP/hook noise (e.g. 'requires
-    authentication' or '401'). Over raw stderr, only specific provider sign-in
-    codes/phrases match unless runtime_failure is absent (fallback)."""
+    Only a real runtime error event (failure_from_event=True) or response['error']
+    runs the broad auth pattern. Raw stderr—and its last-5-lines fallback copy in
+    runtime_failure when no error event arrived (failure_from_event=False)—only
+    matches provider-scoped codes/rejection signatures, so incidental MCP/hook
+    '401' lines never mark a working subscription expired."""
     failure = response.get("runtime_failure")
     code = failure.get("code") if isinstance(failure, dict) else None
     said = failure.get("message") if isinstance(failure, dict) else None
+    stderr = _strip_gemini_model_refresh_warning(str(response.get("stderr") or ""), provider)
+    error_text = _strip_gemini_model_refresh_warning(str(response.get("error") or ""), provider)
     if code in _PROVIDER_AUTH_EXPIRED_CODES.get(provider, ()):
         return "auth_expired"
-    if _matches_provider_specific_auth_failure(said, provider):
+    if any(_matches_provider_specific_auth_failure(text, provider) for text in (said, stderr, error_text)):
         return "auth_expired"
-    stderr = _strip_gemini_model_refresh_warning(str(response.get("stderr") or ""), provider)
-    if isinstance(failure, dict):
+    if failure_from_event is True or (failure_from_event is None and isinstance(failure, dict)):
         typed = _strip_gemini_model_refresh_warning(
-            "\n".join(str(text or "") for text in (said, response.get("error"))),
+            "\n".join(str(text or "") for text in (said, error_text)),
             provider,
         )
         if _AUTH_EXPIRED_PATTERN.search(typed):
             return "auth_expired"
-        if _matches_provider_specific_auth_failure(stderr, provider):
+    elif failure_from_event is False:
+        if _AUTH_EXPIRED_PATTERN.search(error_text):
             return "auth_expired"
     else:
         fallback = _strip_gemini_model_refresh_warning(
-            "\n".join(str(text or "") for text in (response.get("error"), stderr)),
+            "\n".join(str(text or "") for text in (error_text, stderr)),
             provider,
         )
-        if _matches_provider_specific_auth_failure(fallback, provider) or _AUTH_EXPIRED_PATTERN.search(fallback):
+        if _AUTH_EXPIRED_PATTERN.search(fallback):
             return "auth_expired"
     return None
 
 
-def classify_provider_error(response, provider, auth_mode="api_key"):
+def classify_provider_error(response, provider, auth_mode="api_key", failure_from_event=None):
     if response.get("status") != "error":
         return None
     diagnostic = "\n".join(
@@ -3363,7 +3376,7 @@ def classify_provider_error(response, provider, auth_mode="api_key"):
     # checked ahead of raw-stdout model/quota heuristics so agent text quoting
     # "429", "rate limit" or "invalid model selection" cannot mask a real
     # auth_expired runtime event.
-    auth_kind = classify_auth_expired(response, provider)
+    auth_kind = classify_auth_expired(response, provider, failure_from_event=failure_from_event)
     if auth_kind:
         return auth_kind
     if _MODEL_UNAVAILABLE_PATTERN.search(diagnostic):

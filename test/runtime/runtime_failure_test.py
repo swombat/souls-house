@@ -145,6 +145,32 @@ class RuntimeFailureTest(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertNotIn("error_kind", response)
 
+    def test_no_event_stderr_fallback_does_not_classify_generic_401_noise(self):
+        noisy_stderr = "hook pre_turn: POST https://example/api returned HTTP 401\nsome crash\n"
+        for provider in ("anthropic", "openai", "gemini", "xai"):
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [], stderr=noisy_stderr, provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response["runtime_failure"]["code"], "runtime_error")
+                self.assertNotIn("error_kind", response)
+
+    def test_no_event_stderr_fallback_still_classifies_provider_specific_auth_failures(self):
+        cases = (
+            ("anthropic", "clamp_auth_unavailable: sign in required\n"),
+            ("gemini", "antigravity_auth_unavailable: sign in required\n"),
+            ("openai", "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.\n"),
+            ("xai", 'Your xAI connection could not be refreshed: {"error":"token_revoked"}. Please sign in again.\n'),
+        )
+        for provider, stderr in cases:
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [], stderr=stderr, provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response.get("error_kind"), "auth_expired")
+
     def test_gemini_model_refresh_warning_in_stderr_is_not_auth_expiry(self):
         response, status, _logs = self.respond(
             1,
