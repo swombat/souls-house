@@ -50,6 +50,7 @@ module Agents
 
     def self.oauth_sign_in_expired?(agent)
       return false if HouseInference::Offering.find(agent.model_id)
+      return false unless agent.provider_auth_modes.to_h.value?("oauth_account")
 
       selection = Sandbox.chaos_selection_for(agent)
       provider = selection.fetch(:provider)

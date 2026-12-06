@@ -25,8 +25,14 @@ class ProviderAuthExpiredNotice
   end
 
   def self.already_posted?(chat:, agent:, content:)
-    last_notice = chat.messages.kept.where(role: "system", content: content).order(id: :desc).first
+    last_notice = chat.messages.kept.where(role: "system", content: content).reorder(id: :desc).first
     return false unless last_notice
+
+    latest_expiry = AuditLog
+      .where(action: Agent::PROVIDER_EXPIRED, auditable: agent)
+      .reorder(created_at: :desc, id: :desc)
+      .first
+    return false if latest_expiry && latest_expiry.created_at > last_notice.created_at
 
     replied_since = chat.messages.kept
       .where(role: "assistant", agent_id: agent.id)

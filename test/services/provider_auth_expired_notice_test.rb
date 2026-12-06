@@ -42,7 +42,7 @@ class ProviderAuthExpiredNoticeTest < ActiveSupport::TestCase
     assert_includes second.content, "Reed couldn't respond"
   end
 
-  test "posts again after the resident replies and expires later" do
+  test "posts again after the resident replies and stays quiet on the next unanswered send" do
     first = ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
     assert first.persisted?
 
@@ -50,6 +50,35 @@ class ProviderAuthExpiredNoticeTest < ActiveSupport::TestCase
     second = ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
     assert second.persisted?
     assert_not_equal first.id, second.id
+
+    @chat.messages.create!(role: "user", user: @user, content: "Still expired?")
+    assert_no_difference -> { @chat.messages.where(role: "system").count } do
+      assert_nil ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
+    end
+  end
+
+  test "re-arms in room A when the sign-in is reconnected and expires again without any run in room A" do
+    @agent.update!(
+      provider_auth_modes: { "openai" => "oauth_account" },
+      provider_connections: { "openai" => { "status" => "connected", "email" => "owner@example.com" } }
+    )
+    @agent.mark_provider_connection_status!("openai", "expired")
+    first = ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
+    assert first.persisted?
+
+    # Reconnect and expire again later, with zero runs or replies in @chat.
+    @agent.observe_provider_connected!("openai", email: "owner@example.com", plan: "Plus")
+    travel 1.minute do
+      @agent.mark_provider_connection_status!("openai", "expired")
+      second = ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
+      assert second.persisted?
+      assert_not_equal first.id, second.id
+
+      @chat.messages.create!(role: "user", user: @user, content: "Second try in room A")
+      assert_no_difference -> { @chat.messages.where(role: "system").count } do
+        assert_nil ProviderAuthExpiredNotice.post!(chat: @chat, agent: @agent)
+      end
+    end
   end
 
   test "queued ResidentTurnCompletion auth_expired posts a system notice, links the run, and marks expired" do
