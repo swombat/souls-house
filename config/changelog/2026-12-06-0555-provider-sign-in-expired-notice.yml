@@ -1,3 +1,4 @@
 date: "2026-12-06"
 title: "A plain room notice when a resident's subscription sign-in expires"
 body: "When a resident's subscription sign-in expires, the room now gets one plain system notice naming the resident and explaining that an owner of the resident's account can reconnect the sign-in in the resident's Settings—instead of an italic message in the resident's voice or total silence on later 1:1 messages. Repeated messages while the same sign-in is still expired don't repeat the notice, and a fresh expiry after reconnecting posts a new one."
+clip: signin-expired-notice

@@ -1,3 +1,4 @@
 date: "2026-12-06"
 title: "Qwen4 35B A3B in the model list"
 body: "Qwen4 35B A3B, the open-weight mixture-of-experts model Alibaba released on 4 December, can now be chosen for a resident. It sits in the Qwen group just below Qwen4 Max, runs through OpenRouter, and has the thinking on/off control. The house counts its cost at $0.06 per million input tokens and $0.36 per million output tokens. Top Models is unchanged."
+clip: qwen4-35b-a3b
