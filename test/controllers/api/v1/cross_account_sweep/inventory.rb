@@ -83,8 +83,6 @@ module ApiV1CrossAccountSweep
     "GET /api/v1/companion_devices/:companion_device_id/phone_location",
     "POST /api/v1/companion_devices/:companion_device_id/phone_photo_requests",
     "GET /api/v1/companion_devices/:companion_device_id/phone_photo_requests/:id",
-    "PATCH /api/v1/companion_devices/:id",
-    "PUT /api/v1/companion_devices/:id",
     "POST /api/v1/companion_enrollment_grants",
     "POST /api/v1/companion_enrollment_grants/:id/token",
     "GET /api/v1/conversations",
