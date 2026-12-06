@@ -7,6 +7,7 @@ require_relative "cross_account_sweep/cases_conversation_parts"
 require_relative "cross_account_sweep/cases_account_things"
 require_relative "cross_account_sweep/cases_writes"
 require_relative "cross_account_sweep/cases_rhythms_and_memory"
+require_relative "cross_account_sweep/cases_guests_and_stones"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -24,6 +25,16 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
   include ApiV1CrossAccountSweep
   include ActiveJob::TestHelper
+
+  # Interactive stones (the write-link cases) need their separate domain set.
+  setup do
+    @stones_domain = ENV["SOULSHOUSE_STONES_DOMAIN"]
+    ENV["SOULSHOUSE_STONES_DOMAIN"] = "soulstones.test"
+  end
+
+  teardown do
+    ENV["SOULSHOUSE_STONES_DOMAIN"] = @stones_domain
+  end
 
   # A header credential must be what refuses: 401 or 403. A 404 there could be
   # a bogus id failing its lookup with the credential check gone (Reed). Only
