@@ -3221,6 +3221,49 @@ _CLAUDE_SIGN_IN_FAILURE = re.compile(
     re.IGNORECASE,
 )
 
+_AUTH_EXPIRED_CODES = frozenset({"clamp_auth_unavailable", "antigravity_auth_unavailable"})
+_AUTH_EXPIRED_PATTERN = re.compile(
+    r"unauthori[sz]ed|authentication|auth(?:entication)?[^a-z]+expired|token[^a-z]+expired|"
+    r"missing provider credentials|provider auth missing|no (?:usable )?credentials|\b401\b|"
+    r"(?:access token|connection) could not be refreshed\b|"
+    r"refresh token (?:has expired|was already used|was revoked|is no longer valid)",
+    re.IGNORECASE,
+)
+
+_GEMINI_MODEL_REFRESH_WARNING = re.compile(
+    r"failed to refresh available models: No credentials found for provider [`']?Gemini[`']?\.",
+    re.IGNORECASE,
+)
+
+
+def _strip_gemini_model_refresh_warning(text, provider):
+    if provider != "gemini":
+        return text
+    return "\n".join(
+        line for line in text.splitlines()
+        if not _GEMINI_MODEL_REFRESH_WARNING.search(line)
+    )
+
+
+def classify_auth_expired(response, provider):
+    """auth_expired when the runtime's own failure event or stderr reports an
+    authentication / sign-in failure; never from raw stdout, which can quote
+    conversation text or tool output (#844)."""
+    failure = response.get("runtime_failure")
+    code = failure.get("code") if isinstance(failure, dict) else None
+    said = failure.get("message") if isinstance(failure, dict) else None
+    if code in _AUTH_EXPIRED_CODES:
+        return "auth_expired"
+    if provider == "anthropic" and said and _CLAUDE_SIGN_IN_FAILURE.match(said):
+        return "auth_expired"
+    diagnostic = _strip_gemini_model_refresh_warning(
+        "\n".join(str(text or "") for text in (said, response.get("error"), response.get("stderr"))),
+        provider,
+    )
+    if _AUTH_EXPIRED_PATTERN.search(diagnostic):
+        return "auth_expired"
+    return None
+
 
 def classify_provider_error(response, provider, auth_mode="api_key"):
     if response.get("status") != "error":
@@ -3229,15 +3272,7 @@ def classify_provider_error(response, provider, auth_mode="api_key"):
         str(response.get(key) or "")
         for key in ("error", "stderr", "stdout")
     )
-    if provider == "gemini":
-        diagnostic = "\n".join(
-            line for line in diagnostic.splitlines()
-            if not re.search(
-                r"failed to refresh available models: No credentials found for provider [`']?Gemini[`']?\.",
-                line,
-                re.IGNORECASE,
-            )
-        )
+    diagnostic = _strip_gemini_model_refresh_warning(diagnostic, provider)
     # The provider's CLI refused the model name before any request went out:
     # the model isn't offered to this subscription (Antigravity withdrew
     # Gemini 4 Argon from the Pro plan on 2026-10-23). Checked first, so the
@@ -3272,21 +3307,7 @@ def classify_provider_error(response, provider, auth_mode="api_key"):
         re.IGNORECASE,
     ):
         return "subscription_limit"
-    # Look for Claude's sign-in failures in the runtime's own diagnosis, not
-    # stdout: a failed turn can include an agent message quoting these words.
-    failure = response.get("runtime_failure")
-    if provider == "anthropic" and isinstance(failure, dict) and _CLAUDE_SIGN_IN_FAILURE.match(
-        failure.get("message") or ""
-    ):
-        return "auth_expired"
-    if re.search(
-        r"unauthori[sz]ed|authentication|auth(?:entication)?[^a-z]+expired|token[^a-z]+expired|"
-        r"missing provider credentials|provider auth missing|no (?:usable )?credentials|\b401\b",
-        diagnostic,
-        re.IGNORECASE,
-    ):
-        return "auth_expired"
-    return None
+    return classify_auth_expired(response, provider)
 
 
 _PROVIDER_CHALLENGE_STATUS = re.compile(r"\b403\b")

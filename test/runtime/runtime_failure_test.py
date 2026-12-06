@@ -94,6 +94,46 @@ class RuntimeFailureTest(unittest.TestCase):
                 self.assertIn(message, response["stdout"])
                 self.assertNotIn("error_kind", response)
 
+    def test_quoting_generic_auth_words_in_stdout_is_not_auth_expiry(self):
+        quoted = (
+            "The API returned HTTP 401 Unauthorized: authentication failed, token expired. "
+            "Your xAI connection could not be refreshed. Please sign in again."
+        )
+        for provider in ("anthropic", "openai", "gemini", "xai"):
+            with self.subTest(provider=provider):
+                response, _status, _logs = self.respond(1, [
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": quoted}},
+                    {"type": "error", "message": "unrelated runtime failure"},
+                ], provider=provider)
+                self.assertIn(quoted, response["stdout"])
+                self.assertNotIn("error_kind", response)
+
+    def test_runtime_error_events_for_auth_expiry_classify_across_providers(self):
+        cases = (
+            ("anthropic", "clamp_auth_unavailable: sign in required"),
+            ("gemini", "antigravity_auth_unavailable: sign in required"),
+            # Messages from Chaos's native OAuth refresh paths (sys/kern/kern/src/auth/tokens.rs).
+            ("openai", "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again."),
+            ("xai", "Your xAI connection could not be refreshed: invalid_grant. Please sign in again."),
+        )
+        for provider, message in cases:
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [{"type": "error", "message": message}], provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response.get("error_kind"), "auth_expired")
+
+    def test_gemini_model_refresh_warning_in_stderr_is_not_auth_expiry(self):
+        response, status, _logs = self.respond(
+            1,
+            [{"type": "error", "message": "unrelated runtime failure"}],
+            stderr="failed to refresh available models: No credentials found for provider Gemini.\n",
+            provider="gemini",
+        )
+        self.assertEqual(status, 500)
+        self.assertNotIn("error_kind", response)
+
     def test_cloudflare_challenge_takes_precedence_over_claude_sign_in_failure(self):
         response, _status, _logs = self.respond(
             1, [{"type": "error", "message": CLAUDE_SIGN_IN_FAILURES[0]}],
