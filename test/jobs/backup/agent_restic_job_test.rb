@@ -153,4 +153,42 @@ class Backup::AgentResticJobTest < ActiveSupport::TestCase
     assert_empty @agent.agent_backup_snapshots
   end
 
+  # The graph checkpoint is taken while the resident is idle; a run that
+  # starts during the restic backup means the graph and the files it was
+  # saved with may not match, so the snapshot isn't counted as one.
+  test "a run that starts during a graph backup makes the snapshot a failure, not a backup" do
+    chat = @agent.account.chats.create!(title: "Overlap", manual_responses: true, agents: [ @agent ], model_id: "openrouter/auto")
+    summary = { message_type: "summary", snapshot_id: "abc123", total_bytes_processed: 7 }.to_json
+    restic = ->(*command) { [ command.include?("backup") ? summary : "", "", @ok ] }
+    graph = lambda do |_agent, &block|
+      chat.agent_runtime_interactions.create!(agent: @agent, trigger_kind: "conversation", started_at: Time.current)
+      block.call([], { "sha256" => "d" * 64 })
+    end
+
+    snapshot = nil
+    Agents::Config.stub(:backups_enabled?, true) do
+      Backup::AgentRestic.stub(:docker_environment, []) do
+        Backup::AgentRestic.stub(:backup_mounts, []) do
+          Backup::AgentRestic.stub(:with_quiesced, ->(_agent, &block) { block.call }) do
+            Backup::AgentRestic.stub(:transcript_mounts, []) do
+              Backup::ChaosJournalDump.stub(:with_volume, ->(_agent, &block) { block.call([], nil) }) do
+                Backup::GraphCheckpoint.stub(:with_volume, graph) do
+                  Backup::Fit.stub(:new, ->(*, **) { flunk "an overlapped backup is not fitted" }) do
+                    Open3.stub(:capture3, restic) do
+                      snapshot = Backup::AgentResticJob.perform_now(@agent.id)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    assert_not snapshot.ok
+    assert_equal "abc123", snapshot.restic_snapshot_id
+    assert_match "overlapped graph/identity backup", snapshot.stderr_tail
+  end
+
 end

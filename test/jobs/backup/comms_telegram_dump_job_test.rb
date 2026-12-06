@@ -1,4 +1,7 @@
 require "test_helper"
+# The job requires it when loaded; prune_with builds a client before the job
+# class is first referenced, so a run that starts with it needs it here.
+require "aws-sdk-s3"
 
 # A fake `docker` on PATH stands in for the accessory; FAKE_DOCKER says how it behaves.
 class Backup::CommsTelegramDumpJobTest < ActiveJob::TestCase
