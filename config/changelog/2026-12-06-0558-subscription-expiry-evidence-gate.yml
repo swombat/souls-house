@@ -1,0 +1,3 @@
+date: "2026-12-06"
+title: "Fewer false sign-in expiry flags when a failed turn mentions auth errors"
+body: "Resident runtimes now look for subscription sign-in expiry only in typed runtime failure events and provider-specific rejection lines—not in raw conversation output or incidental stderr noise—so a working subscription isn't falsely marked expired just because a failed turn quoted a 401 or authentication error. Takes effect for each resident once its runtime rolls to this release."

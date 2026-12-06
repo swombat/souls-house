@@ -94,6 +94,109 @@ class RuntimeFailureTest(unittest.TestCase):
                 self.assertIn(message, response["stdout"])
                 self.assertNotIn("error_kind", response)
 
+    def test_quoting_generic_auth_words_in_stdout_is_not_auth_expiry(self):
+        quoted = (
+            "The API returned HTTP 401 Unauthorized: authentication failed, token expired. "
+            "Your xAI connection could not be refreshed. Please sign in again."
+        )
+        for provider in ("anthropic", "openai", "gemini", "xai"):
+            with self.subTest(provider=provider):
+                response, _status, _logs = self.respond(1, [
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": quoted}},
+                    {"type": "error", "message": "unrelated runtime failure"},
+                ], provider=provider)
+                self.assertIn(quoted, response["stdout"])
+                self.assertNotIn("error_kind", response)
+
+    def test_runtime_error_events_for_auth_expiry_classify_across_providers(self):
+        cases = (
+            ("anthropic", "clamp_auth_unavailable: sign in required"),
+            ("gemini", "antigravity_auth_unavailable: sign in required"),
+            # Messages preserved through RefreshTokenFailed in Chaos 853a2621 (auth/tokens.rs).
+            ("openai", "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again."),
+            ("xai", 'Your xAI connection could not be refreshed: {"error":"token_revoked"}. Please sign in again.'),
+        )
+        for provider, message in cases:
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [{"type": "error", "message": message}], provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response.get("error_kind"), "auth_expired")
+                # Same wording inside an agent message plus an unrelated failure must not classify.
+                quoted_response, _qstatus, _qlogs = self.respond(1, [
+                    {"type": "item.completed", "item": {"type": "agent_message", "text": message}},
+                    {"type": "error", "message": "unrelated runtime failure"},
+                ], provider=provider)
+                self.assertIn(message, quoted_response["stdout"])
+                self.assertNotIn("error_kind", quoted_response)
+
+    def test_unrelated_auth_noise_in_raw_stderr_does_not_classify_when_runtime_failure_is_unrelated(self):
+        noisy_stderr = (
+            "MCP server claude.ai connector requires authentication before its tools can be used\n"
+            "hook script failed with HTTP 401\n"
+        )
+        response, status, _logs = self.respond(
+            1,
+            [{"type": "error", "message": "unrelated runtime failure"}],
+            stderr=noisy_stderr,
+            provider="anthropic",
+        )
+        self.assertEqual(status, 500)
+        self.assertNotIn("error_kind", response)
+
+    def test_no_event_stderr_fallback_does_not_classify_generic_401_noise(self):
+        noisy_stderr = "hook pre_turn: POST https://example/api returned HTTP 401\nsome crash\n"
+        for provider in ("anthropic", "openai", "gemini", "xai"):
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [], stderr=noisy_stderr, provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response["runtime_failure"]["code"], "runtime_error")
+                self.assertNotIn("error_kind", response)
+
+    def test_no_event_stderr_fallback_still_classifies_provider_specific_auth_failures(self):
+        cases = (
+            ("anthropic", "clamp_auth_unavailable: sign in required\n"),
+            ("gemini", "antigravity_auth_unavailable: sign in required\n"),
+            ("openai", "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.\n"),
+            ("xai", 'Your xAI connection could not be refreshed: {"error":"token_revoked"}. Please sign in again.\n'),
+        )
+        for provider, stderr in cases:
+            with self.subTest(provider=provider):
+                response, status, _logs = self.respond(
+                    1, [], stderr=stderr, provider=provider
+                )
+                self.assertEqual(status, 500)
+                self.assertEqual(response.get("error_kind"), "auth_expired")
+
+    def test_gemini_model_refresh_warning_in_stderr_is_not_auth_expiry(self):
+        response, status, _logs = self.respond(
+            1,
+            [{"type": "error", "message": "unrelated runtime failure"}],
+            stderr="failed to refresh available models: No credentials found for provider Gemini.\n",
+            provider="gemini",
+        )
+        self.assertEqual(status, 500)
+        self.assertNotIn("error_kind", response)
+
+    def test_genuine_auth_event_is_not_masked_by_quota_or_model_words_in_agent_text(self):
+        agent_text = (
+            "Earlier we hit HTTP 429 rate limit exceeded and saw invalid model selection "
+            "for another model."
+        )
+        response, status, _logs = self.respond(
+            1,
+            [
+                {"type": "item.completed", "item": {"type": "agent_message", "text": agent_text}},
+                {"type": "error", "message": "clamp_auth_unavailable: sign in required"},
+            ],
+            provider="anthropic",
+        )
+        self.assertEqual(status, 500)
+        self.assertEqual(response.get("error_kind"), "auth_expired")
+
     def test_cloudflare_challenge_takes_precedence_over_claude_sign_in_failure(self):
         response, _status, _logs = self.respond(
             1, [{"type": "error", "message": CLAUDE_SIGN_IN_FAILURES[0]}],
