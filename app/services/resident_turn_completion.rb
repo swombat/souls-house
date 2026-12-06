@@ -47,7 +47,12 @@ class ResidentTurnCompletion
       when "auth_expired"
         provider = JSON.parse(@turn.payload)["provider"]
         @turn.agent.mark_provider_connection_status!(provider, "expired")
-        text = "Provider connection expired. Reconnect it in the resident's settings."
+        if interaction.chat
+          notice = ProviderAuthExpiredNotice.post!(chat: interaction.chat, agent: @turn.agent)
+          interaction.update_columns(failure_notice_message_id: notice.id) if notice
+          return
+        end
+        text = ProviderAuthExpiredNotice.text(agent: @turn.agent)
       when "subscription_limit"
         text = AgentSubscriptionUsage.new(body["subscription_usage"]).user_message
       when "model_unavailable"

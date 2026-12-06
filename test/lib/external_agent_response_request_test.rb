@@ -611,7 +611,7 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
     assert_not_includes message.content, "private provider detail"
   end
 
-  test "subscription authentication failures surface a reconnect link instead of raw provider errors" do
+  test "subscription authentication failures surface one system notice with no Settings link and no generic duplicate" do
     agent = agents(:research_assistant)
     chat = agent.account.chats.create!(model_id: "openai/gpt-5", title: "Expired subscription")
     agent.update!(
@@ -629,6 +629,15 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
         }
       }
     )
+    chat.agents << agent
+    chat.update!(manual_responses: true)
+    # Prior failure so this run is the 2nd in a streak (where RunFailureNoticeJob would otherwise post).
+    AgentRuntimeInteraction.create!(
+      agent: agent, chat: chat, trigger_kind: "conversation", requested_by: "souls.house",
+      session_id: "prior", started_at: 10.minutes.ago, finished_at: 9.minutes.ago,
+      run_id: SecureRandom.uuid, execution_state: "failed",
+      provider: "openai", provider_auth_mode: "oauth_account"
+    )
     stub_request(:post, "https://agent.example.com/trigger")
       .to_return(
         status: 500,
@@ -639,23 +648,25 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
         }.to_json
       )
 
-    assert_difference "chat.messages.count", 1 do
-      chat.agents << agent
-      chat.update!(manual_responses: true)
-      ExternalAgentResponseRequest.new(agent: agent, chat: chat).call
+    assert_difference -> { chat.messages.where(role: "system").count }, 1 do
+      assert_no_difference -> { chat.messages.where(role: "assistant").count } do
+        perform_enqueued_jobs only: RunFailureNoticeJob do
+          ExternalAgentResponseRequest.new(agent: agent, chat: chat).call
+        end
+      end
     end
 
-    message = chat.messages.order(:created_at).last
-    assert_equal agent, message.agent
-    assert_includes message.content, "Provider connection expired"
-    assert_includes message.content, Rails.application.routes.url_helpers.edit_account_agent_path(
-      agent.account,
-      agent,
-      tab: "settings"
-    )
+    message = chat.messages.where(role: "system").order(:id).last
+    assert_nil message.agent_id
+    assert_nil message.notice_link
+    assert_includes message.content, "#{agent.name} couldn't respond: its provider sign-in has expired."
+    assert_includes message.content, "An owner of #{agent.name}'s account can reconnect the sign-in in the resident's Settings."
+    assert_not_includes message.content, "/agents/"
     assert_not_includes message.content, "401 Unauthorized"
     assert_equal "expired", agent.reload.provider_connection("openai").fetch("status")
-    assert_equal "oauth_account", AgentRuntimeInteraction.order(:created_at).last.provider_auth_mode
+    interaction = AgentRuntimeInteraction.order(:id).last
+    assert_equal "oauth_account", interaction.provider_auth_mode
+    assert_equal message.id, interaction.failure_notice_message_id
   end
 
   test "subscription limit creates a reset message and keeps the connection active" do

@@ -140,6 +140,44 @@ class SingleResidentResponseTest < ActiveSupport::TestCase
     assert_enqueued_jobs(1, only: ManualAgentResponseJob) { post_human }
   end
 
+  test "an expired OAuth resident posts one system notice across repeated sends instead of staying silent" do
+    @account.update!(use_system_ai_credentials: false, openrouter_api_key: nil)
+    @resident.update!(model_id: "openai/gpt-6-sol", provider_auth_modes: { openai: "oauth_account" },
+      provider_connections: { openai: { status: "expired" } })
+
+    assert_no_difference [ "MessageDispatch.count", "AgentRuntimeInteraction.count" ] do
+      assert_difference -> { @chat.messages.where(role: "system").count }, 1 do
+        message = @chat.messages.create!(role: "user", user: @user, content: "First hello")
+        assert_not message.single_resident_response_triggered
+      end
+      assert_no_difference -> { @chat.messages.where(role: "system").count } do
+        @chat.messages.create!(role: "user", user: @user, content: "Are you there?")
+      end
+    end
+
+    notice = @chat.messages.where(role: "system").sole
+    assert_nil notice.agent_id
+    assert_nil notice.notice_link
+    assert_includes notice.content, "Solo couldn't respond: its provider sign-in has expired."
+    assert_includes notice.content, "An owner of Solo's account can reconnect the sign-in in the resident's Settings."
+    assert_not_includes notice.content, "/agents/"
+  end
+
+  test "an expired OAuth resident also posts one system notice on the direct fallback" do
+    @account.update!(use_system_ai_credentials: false, openrouter_api_key: nil)
+    @resident.update!(model_id: "openai/gpt-6-sol", provider_auth_modes: { openai: "oauth_account" },
+      provider_connections: { openai: { status: "expired" } })
+
+    AgentRuntimeInteraction.stub :live_activity_enabled?, false do
+      assert_difference -> { @chat.messages.where(role: "system").count }, 1 do
+        @chat.messages.create!(role: "user", user: @user, content: "First direct hello")
+      end
+      assert_no_difference -> { @chat.messages.where(role: "system").count } do
+        @chat.messages.create!(role: "user", user: @user, content: "Second direct hello")
+      end
+    end
+  end
+
   test "a pending house call is not a setup failure and another conversation can queue" do
     @account.update!(use_system_ai_credentials: false, openrouter_api_key: nil)
     @resident.update!(model_id: HouseInference::Offering::DEEPSEEK_MODEL_ID)

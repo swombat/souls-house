@@ -208,6 +208,22 @@ class RunFailureNoticeJobTest < ActiveSupport::TestCase
     assert_nil notice.notice_link
   end
 
+  test "an oauth_account auth_expired run is skipped by RunFailureNoticeJob even before failure_notice_message_id is set" do
+    failed_run(at: 30.minutes.ago, provider: "openai", provider_auth_mode: "oauth_account")
+    oauth_run = failed_run(at: 20.minutes.ago, provider: "openai", provider_auth_mode: "oauth_account",
+      response_body: { "status" => "error", "error_kind" => "auth_expired" })
+
+    assert_no_difference -> { @chat.messages.where(role: "system").count } do
+      RunFailureNoticeJob.perform_now(oauth_run.id)
+    end
+
+    api_key_run = failed_run(at: 10.minutes.ago, provider: "openai", provider_auth_mode: "api_key",
+      response_body: { "status" => "error", "error_kind" => "auth_expired" })
+    assert_difference -> { @chat.messages.where(role: "system").count }, 1 do
+      RunFailureNoticeJob.perform_now(api_key_run.id)
+    end
+  end
+
   private
 
   def notice_for(run)
