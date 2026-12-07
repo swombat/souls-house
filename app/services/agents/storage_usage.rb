@@ -41,6 +41,13 @@ module Agents
     # out here instead.
     CACHE_SECONDS = 600
     CACHE_RUN_SECONDS = CACHE_SECONDS + 30
+    # Memory for both helpers. At 64m Mira's 248 GB home kept timing out
+    # from 28 Nov: the helper sat at its cap (62.9 of 64 MiB) on under
+    # half its CPU, most likely reclaiming the dentry/inode cache du fills,
+    # which the cgroup is charged for. By hand on 7 Dec, same volumes, same
+    # --cpus 1 and nice: 446 s at 256m from cold; past 900 s at 64m with a
+    # warm cache (#1200). A ceiling, not a reservation.
+    HELPER_MEMORY = "256m"
     # The longest one call can take: both walks to their outer limits, plus
     # the short docker calls around them. AgentStorageUsageJob's concurrency
     # lock must outlast it.
@@ -125,7 +132,7 @@ module Agents
       # into the outer kill instead. nice keeps the walk behind residents.
       result = capture(
         "run", "--rm", "--init", "--name", @helper_name, "--network", "none", "--read-only",
-        "--memory", "64m", "--cpus", "1", "--pids-limit", "32", *mounts,
+        "--memory", HELPER_MEMORY, "--cpus", "1", "--pids-limit", "32", *mounts,
         "busybox:1.37", "nice", "-n", "19", "timeout", DU_SECONDS.to_s,
         "du", "-sk", *existing.keys.map { |key| "/measure/#{key}" },
         seconds: RUN_SECONDS
@@ -174,7 +181,7 @@ module Agents
       @cache_helper_name = "admin-cache-#{SecureRandom.hex(10)}"
       result = capture(
         "run", "--rm", "--init", "--name", @cache_helper_name, "--network", "none", "--read-only",
-        "--memory", "64m", "--cpus", "1", "--pids-limit", "32", *mounts,
+        "--memory", HELPER_MEMORY, "--cpus", "1", "--pids-limit", "32", *mounts,
         "busybox:1.37", "nice", "-n", "19", "timeout", CACHE_SECONDS.to_s,
         "sh", "-c", CACHE_SCRIPT, "cache-dirs", *keys.map { |key| "/measure/#{key}" },
         seconds: CACHE_RUN_SECONDS
