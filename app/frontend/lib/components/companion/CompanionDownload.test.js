@@ -165,9 +165,12 @@ test('shows Windows installers with plain SmartScreen warning, read-only limits,
   expect(card).toHaveTextContent('Per-user installer');
   expect(card).toHaveTextContent('Read-only files only');
   expect(card).toHaveTextContent('no writes, no running commands, and no desktop control');
+  expect(card).toHaveTextContent('ARM64 installer is built but untested');
+  expect(card).toHaveTextContent('Settings → System → About → System type');
   expect(card).toHaveTextContent('Windows Defender SmartScreen');
   expect(card).toHaveTextContent('Windows protected your PC');
   expect(card).toHaveTextContent('not a reason to dismiss SmartScreen');
+  expect(card).not.toHaveTextContent('Run anyway');
   expect(screen.getByTestId('companion-download-windows-amd64')).toHaveAttribute('href', amdUrl);
   expect(screen.getByTestId('companion-windows-amd64-sha256')).toHaveTextContent(amdSha);
   expect(screen.getByTestId('companion-download-windows-arm64')).toHaveAttribute('href', armUrl);

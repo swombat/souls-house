@@ -106,6 +106,9 @@ test('Windows downloads show beside the Mac one with SmartScreen notice and chec
       await expect(page.getByTestId('companion-windows-link')).toHaveAttribute('href', '/companion#download');
       await expect(page.getByText('or a Windows computer (x64 or ARM64)')).toBeVisible();
       await expect(page.getByText('On Windows the companion installs per-user and is read-only')).toBeVisible();
+      await expect(page.getByText('Choose Folder…')).toBeVisible();
+      await expect(page.getByText('Pair with house')).toBeVisible();
+      await expect(page.getByText('ARM64 installer is built but untested').first()).toBeVisible();
       await expect(page.getByText('macOS on Apple Silicon')).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (process.env.FEATURES_SCREENSHOTS) {

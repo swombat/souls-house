@@ -6,6 +6,8 @@
   // named plainly; the checksum verifies download integrity only and is never
   // framed as a reason to dismiss SmartScreen.
   let { items = [] } = $props();
+
+  const hasArm64 = $derived(items.some((item) => item.key === 'arm64'));
 </script>
 
 <div
@@ -16,8 +18,13 @@
   </p>
   <p class="mt-1 text-muted-foreground">
     Per-user installer (no administrator rights needed). Read-only files only: residents can read, list, and search the
-    folders you grant — no writes, no running commands, and no desktop control. Pairs through the setup wizard and runs
-    in your system tray to pause, resume, or disconnect.
+    folders you grant — no writes, no running commands, and no desktop control. After install, the companion window
+    opens so you can pick a folder and pair; the system tray icon reopens that window to pause, resume, or disconnect.
+  </p>
+  <p class="mt-1 text-muted-foreground">
+    The Windows build is early: it has run on one Windows 11 computer (x64) so far{hasArm64
+      ? '; the ARM64 installer is built but untested'
+      : ''}.
   </p>
   <ul class="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
     <li>
@@ -33,6 +40,12 @@
       publisher, and is not a reason to dismiss SmartScreen.
     </li>
   </ul>
+  {#if items.length > 1}
+    <p class="mt-2 text-xs text-muted-foreground">
+      Not sure which one? Open <strong>Settings → System → About → System type</strong> on your PC (x64-based processor
+      or ARM-based processor).
+    </p>
+  {/if}
   <div class="mt-3 space-y-3">
     {#each items as item (item.key)}
       <div>
