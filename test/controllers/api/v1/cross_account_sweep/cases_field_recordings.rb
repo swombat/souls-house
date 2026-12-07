@@ -80,4 +80,35 @@ module ApiV1CrossAccountSweep
     end
   end
 
+  # A voice is who someone is across recordings: naming, deleting, forgetting
+  # and remembering one are a person's acts (VoicesController,
+  # require_human_actor! except index and resolve).
+  def self.sweep_voice(side, remember: true)
+    residents_on!
+    side.account.field_voices.create!(name: "Sweep Voice", remember:)
+  end
+
+  %w[PATCH PUT].each do |verb|
+    sweep "#{verb} /api/v1/field/voices/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+      voice = sweep_voice(side)
+      { path: "/api/v1/field/voices/#{voice.to_param}", params: { name: "Swept Voice" },
+        effect: -> { voice.reload.name == "Swept Voice" } }
+    end
+  end
+
+  sweep "DELETE /api/v1/field/voices/:id", keys: :human, own: :no_content, refused: { resident: :forbidden } do |side, _kind|
+    voice = sweep_voice(side)
+    { path: "/api/v1/field/voices/#{voice.to_param}", effect: -> { !FieldVoice.kept.exists?(voice.id) } }
+  end
+
+  sweep "DELETE /api/v1/field/voices/:id/print", keys: :human, own: :no_content, refused: { resident: :forbidden } do |side, _kind|
+    voice = sweep_voice(side)
+    { path: "/api/v1/field/voices/#{voice.to_param}/print", effect: -> { !voice.reload.remember } }
+  end
+
+  sweep "POST /api/v1/field/voices/:id/remember", keys: :human, own: :no_content, refused: { resident: :forbidden } do |side, _kind|
+    voice = sweep_voice(side, remember: false)
+    { path: "/api/v1/field/voices/#{voice.to_param}/remember", effect: -> { voice.reload.remember } }
+  end
+
 end
