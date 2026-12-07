@@ -7,7 +7,7 @@
 class RepositoryWebhooksController < ActionController::API
 
   def receive
-    repository = WatchedRepository.live.find_by(receiver_token: params[:receiver_token].to_s)
+    repository = WatchedRepository.live.find_by(receiver_token: request.path_parameters[:receiver_token].to_s)
     return head(:not_found) unless repository
 
     raw = request.raw_post.to_s

@@ -106,4 +106,13 @@ class RepositoryWebhooksControllerTest < ActionDispatch::IntegrationTest
     assert_equal "ignored", @repository.reload.last_delivery_result
   end
 
+  test "a signed payload with duplicate JSON keys is rejected as 400" do
+    body = '{"action":"completed","action":"requested"}'
+    assert_no_enqueued_jobs(only: RepositoryDeliveryJob) do
+      deliver(body, event: "workflow_run", guid: "dup-key-guid")
+    end
+    assert_response :bad_request
+    assert_equal 0, RepositoryDelivery.count
+  end
+
 end
