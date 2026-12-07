@@ -16,16 +16,17 @@ file.
 
 Chaos holds one host notice per session, not a queue: a newer id replaces an
 undelivered one, and the shim is never told what was delivered. So the file
-holds one composed notice with two parts, the room's new messages and the
-silence nudge. The id changes only when there is something new to say (a new
-message, a new nudge), and then the notice carries every message the ack still
-lists, in full, so nothing is lost to replacement; a message already written
-under an earlier id is marked as possibly seen, but its text is never shortened,
-because the shim can't tell whether that earlier notice was delivered. Any other
-change (a visible post ends the nudge, a part's own expiry, a message the ack no
-longer lists or whose text changed) rewrites the text under the same id, so
-chaos updates an undelivered notice and never re-delivers a delivered one. The
-end of the run deletes the file. Chaos checks expiry again at delivery.
+holds one composed notice with up to three parts: the room's new messages, the
+silence nudge, and turn-timeout warnings (at 80% and 90% of the turn's timeout
+budget). The id changes only when there is something new to say (a new message,
+a new nudge, a new timeout threshold), and then the notice carries every live
+part so nothing is lost to replacement; a message already written under an
+earlier id is marked as possibly seen, but its text is never shortened, because
+the shim can't tell whether that earlier notice was delivered. Any other change
+(a visible post ends the nudge, a part's own expiry, a message the ack no longer
+lists or whose text changed) rewrites the text under the same id, so chaos
+updates an undelivered notice and never re-delivers a delivered one. The end of
+the run deletes the file. Chaos checks expiry again at delivery.
 
 Reading the messages never moves souls.house's transcript cursor; they are in
 the next run's transcript as well.
@@ -42,6 +43,7 @@ FIRST_AFTER_SECS = 120
 REPEAT_SECS = 180
 NOTICE_TTL_SECS = 90
 MESSAGE_TTL_SECS = 900
+TIMEOUT_WARN_FRACTIONS = (0.80, 0.90)
 # A spoken turn: the person may be listening on a phone, where eighty seconds
 # of quiet reads as nothing happening. Souls.house says so in the trigger
 # payload (`voice_mode`); the clock then asks for a spoken-size line about
@@ -103,22 +105,57 @@ def describe(seconds):
     return f"{minutes}m {rest:02d}s" if minutes else f"{rest}s"
 
 
-def notice_text(silence_secs, conversation_id, voice=False):
+def format_clock_time(timestamp):
+    dt_utc = datetime.datetime.fromtimestamp(timestamp, tz=datetime.timezone.utc)
+    dt_local = dt_utc.astimezone()
+    utc_str = dt_utc.strftime("%H:%M:%S UTC")
+    if dt_local.utcoffset() == datetime.timedelta(0):
+        return utc_str
+    tz_label = dt_local.tzname() or "local"
+    return f"{dt_local.strftime('%H:%M:%S')} {tz_label} ({utc_str})"
+
+
+def notice_text(silence_secs, conversation_id, voice=False, wrapping_up=False):
     where = f"conversation {conversation_id}" if conversation_id else "this conversation"
+    tail = "" if wrapping_up else " Then carry on."
     if voice:
         return (
             "[souls.house runtime notice, not a message from a person] "
             f"Voice mode: the latest message in {where} was spoken, and the person may be "
             f"listening for you. No visible post from you there for {describe(silence_secs)}. "
             "Say what you are doing in one spoken sentence, about twenty seconds aloud at most: "
-            "post it there now, no lists or links. Then carry on."
+            f"post it there now, no lists or links.{tail}"
         )
     return (
         "[souls.house runtime notice, not a message from a person] "
         f"No visible post from you in {where} for {describe(silence_secs)}. "
         "The people there can't see your tool calls or stdout. "
         "Post one or two sentences there now: what you're on, what you've found or what "
-        "blocks you, and what comes next. Then carry on."
+        f"blocks you, and what comes next.{tail}"
+    )
+
+
+def timeout_warning_text(fraction, deadline_ts, timeout_secs, conversation_id):
+    where = f"conversation {conversation_id}" if conversation_id else "this conversation"
+    pct = round(fraction * 100)
+    deadline_str = format_clock_time(deadline_ts)
+    if fraction >= 0.90:
+        action = (
+            f"Wrap up now: save any state you need, post your update or handoff in {where} "
+            "(or schedule a commitment to continue in a fresh turn), and finish this turn "
+            "before it is killed."
+        )
+    else:
+        action = (
+            "Start wrapping up your current step, save any state you need, and post a clear "
+            f"update in {where} (or schedule a commitment to continue in a fresh turn) rather "
+            "than running into the hard timeout."
+        )
+    return (
+        "[souls.house runtime notice, not a message from a person] "
+        f"Turn timeout warning ({pct}% of {describe(timeout_secs)} passed): "
+        f"this turn will be stopped at {deadline_str}. "
+        f"{action}"
     )
 
 
@@ -166,7 +203,8 @@ def _rendered_fields(messages):
 class SilenceClock:
     def __init__(self, run_id, conversation_id, started_at, directory=None,
                  first_after=FIRST_AFTER_SECS, repeat=REPEAT_SECS, ttl=NOTICE_TTL_SECS,
-                 voice=False, plan_offer=False):
+                 voice=False, plan_offer=False, timeout_secs=None,
+                 timeout_warn_fractions=None):
         base = Path(directory or os.environ.get("SOULSHOUSE_STEER_DIR")
                     or Path(tempfile.gettempdir()) / "soulshouse-steer")
         self.path = base / f"{run_id}.json"
@@ -191,7 +229,13 @@ class SilenceClock:
         self.room = []            # the ack's current messages, oldest first
         self.room_ids = set()     # every message id this run has been offered
         self.written = set()      # message ids written under an earlier notice id
-        self.nudge = None         # {"text", "expires_at"} while a nudge is live
+        self.nudge = None         # {"silence_secs", "expires_at"} while a nudge is live
+        self.timeout_secs = float(timeout_secs) if (timeout_secs is not None and timeout_secs > 0) else None
+        fractions = TIMEOUT_WARN_FRACTIONS if timeout_warn_fractions is None else timeout_warn_fractions
+        self.timeout_warn_fractions = tuple(sorted(f for f in fractions if 0 < f < 1))
+        self.last_timeout_warn_fraction = None
+        self.timeout_warning = None  # {"fraction", "text", "expires_at"} while a warning is live
+        self.timeout_warnings = 0
         self.notice_id = None
         self.messages_expire_at = None
         self.revision = 0
@@ -251,26 +295,61 @@ class SilenceClock:
     def _close_gap(self, until):
         self.longest_silence = max(self.longest_silence, until - self.anchor())
 
+    def _due_timeout_fraction(self, now):
+        if self.timeout_secs is None or not self.timeout_warn_fractions:
+            return None
+        elapsed = now - self.started_at
+        if elapsed >= self.timeout_secs:
+            return None
+        crossed = [f for f in self.timeout_warn_fractions if elapsed >= f * self.timeout_secs]
+        if not crossed:
+            return None
+        highest = crossed[-1]
+        if self.last_timeout_warn_fraction is not None and highest <= self.last_timeout_warn_fraction:
+            return None
+        return highest
+
     def tick(self, now):
         """Write a notice if one is due. Returns the notice text, or None."""
         self.expire(now)
         with self.lock:
             anchor = self.anchor()
             silence = now - anchor
-            if silence < self.first_after:
+            nudge_due = (
+                silence >= self.first_after
+                and (self.last_notice_at is None or self.last_notice_at < anchor
+                     or now - self.last_notice_at >= self.repeat)
+            )
+            timeout_fraction = self._due_timeout_fraction(now)
+            if not nudge_due and timeout_fraction is None:
                 return None
-            if self.last_notice_at is not None and self.last_notice_at >= anchor \
-                    and now - self.last_notice_at < self.repeat:
-                return None
-            text = notice_text(silence, self.conversation_id, self.voice)
-            self.notices += 1
-            self.nudge = {"text": text, "expires_at": now + self.ttl}
-            offering = self.plan_offer and not self.plan_offered
-            if offering:
-                self.plan_offered = True
+            fired = []
+            offering = False
+            if nudge_due:
+                wrapping_up = timeout_fraction is not None or self.timeout_warning is not None
+                text = notice_text(silence, self.conversation_id, self.voice, wrapping_up=wrapping_up)
+                self.notices += 1
+                self.nudge = {"silence_secs": silence, "expires_at": now + self.ttl}
+                offering = self.plan_offer and not self.plan_offered
+                if offering:
+                    self.plan_offered = True
+                self.last_notice_at = now
+                fired.append(f"{text}\n\n{plan_offer_text()}" if offering else text)
+            if timeout_fraction is not None:
+                deadline = self.started_at + self.timeout_secs
+                warn = timeout_warning_text(
+                    timeout_fraction, deadline, self.timeout_secs, self.conversation_id
+                )
+                self.timeout_warnings += 1
+                self.last_timeout_warn_fraction = timeout_fraction
+                self.timeout_warning = {
+                    "fraction": timeout_fraction,
+                    "text": warn,
+                    "expires_at": deadline,
+                }
+                fired.append(warn)
             self._new_notice(offer=offering)
-            self.last_notice_at = now
-            return f"{text}\n\n{plan_offer_text()}" if offering else text
+            return "\n\n".join(fired)
 
     def expire(self, now):
         """Drop parts past their own expiry, keeping the notice id."""
@@ -280,6 +359,8 @@ class SilenceClock:
                 self.nudge, changed = None, True
             if self.room and self.messages_expire_at is not None and self.messages_expire_at <= now:
                 self.room, changed = [], True
+            if self.timeout_warning is not None and self.timeout_warning["expires_at"] <= now:
+                self.timeout_warning, changed = None, True
             if changed:
                 self._render()
 
@@ -302,10 +383,16 @@ class SilenceClock:
             parts.append(messages_text(self.room, self.written, self.conversation_id))
             expiries.append(self.messages_expire_at)
         if self.nudge is not None:
-            parts.append(self.nudge["text"])
+            parts.append(notice_text(
+                self.nudge["silence_secs"], self.conversation_id, self.voice,
+                wrapping_up=self.timeout_warning is not None,
+            ))
             if self.plan_offer_notice_id is not None and self.plan_offer_notice_id == self.notice_id:
                 parts.append(plan_offer_text())
             expiries.append(self.nudge["expires_at"])
+        if self.timeout_warning is not None:
+            parts.append(self.timeout_warning["text"])
+            expiries.append(self.timeout_warning["expires_at"])
         if not parts:
             self.withdraw()
             return
@@ -317,7 +404,8 @@ class SilenceClock:
         self.withdraw()
         return {"silence_notices": self.notices,
                 "longest_silence_secs": int(self.longest_silence),
-                "plan_offered": self.plan_offered}
+                "plan_offered": self.plan_offered,
+                "timeout_warnings": self.timeout_warnings}
 
     def withdraw(self):
         try:

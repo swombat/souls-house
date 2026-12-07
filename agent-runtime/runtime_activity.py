@@ -512,7 +512,7 @@ class Reporter:
             if "ACTIVITY_TOKEN" in key:
                 env.pop(key)
         timeout = max(0.1, min(timeout, self.deadline - time.time()))
-        args = self._arm_silence_clock(args, env)
+        args = self._arm_silence_clock(args, env, timeout)
         self.plan_env = {key: value for key, value in env.items()
                          if key not in ("SOULSHOUSE_STEER_FILE",)}
         self.plan_bin = env.get("SOULSHOUSE_CHAOS_BIN") or (args[0] if args else "chaos")
@@ -670,7 +670,23 @@ class Reporter:
         self.thread.join(timeout=2)
         self.disabled = True
 
-    def _arm_silence_clock(self, args, env):
+    @staticmethod
+    def _effective_timeout_secs(timeout_secs, env):
+        """Use the tighter subprocess timeout (e.g. Antigravity's agy limit) when set."""
+        if timeout_secs is None or not isinstance(env, dict):
+            return timeout_secs
+        raw = env.get("CHAOS_AGY_PRINT_TIMEOUT_SECONDS")
+        if raw is None:
+            return timeout_secs
+        try:
+            agy_timeout = float(raw)
+        except (TypeError, ValueError):
+            return timeout_secs
+        if 0 < agy_timeout < timeout_secs:
+            return agy_timeout
+        return timeout_secs
+
+    def _arm_silence_clock(self, args, env, timeout_secs=None):
         """Start the silence clock on the first attempt and hand chaos its steer file.
 
         Only conversation wakes have someone waiting to hear from the resident.
@@ -680,17 +696,19 @@ class Reporter:
         if not conversation_id:
             return args
         if self.silence is None:
+            effective_timeout = self._effective_timeout_secs(timeout_secs, env)
             if self.voice_mode:
                 self.silence = silence_nudge.SilenceClock(
                     self.run_id, conversation_id, time.time(),
                     first_after=silence_nudge.VOICE_FIRST_AFTER_SECS,
                     repeat=silence_nudge.VOICE_REPEAT_SECS,
-                    ttl=silence_nudge.VOICE_NOTICE_TTL_SECS, voice=True)
+                    ttl=silence_nudge.VOICE_NOTICE_TTL_SECS, voice=True,
+                    timeout_secs=effective_timeout)
             else:
                 self.silence = silence_nudge.SilenceClock(
                     self.run_id, conversation_id, time.time(),
                     first_after=silence_nudge.FIRST_AFTER_SECS, repeat=silence_nudge.REPEAT_SECS,
-                    plan_offer=self.plan_offer)
+                    plan_offer=self.plan_offer, timeout_secs=effective_timeout)
         if not silence_nudge.supports_steer_file(args[0]):
             return args
         env["SOULSHOUSE_STEER_FILE"] = str(self.silence.path)

@@ -161,7 +161,8 @@ class SilenceClockTest(unittest.TestCase):
         self.clock.observe_post(1030)
         self.clock.tick(1500)
         summary = self.clock.finish(1600)
-        self.assertEqual({"silence_notices": 1, "longest_silence_secs": 570, "plan_offered": False}, summary)
+        self.assertEqual({"silence_notices": 1, "longest_silence_secs": 570,
+                          "plan_offered": False, "timeout_warnings": 0}, summary)
         self.assertFalse(self.clock.path.exists())
 
     def test_finish_counts_a_run_that_never_posted(self):
@@ -371,6 +372,141 @@ class RoomMessagesTest(unittest.TestCase):
         self.assertFalse(self.clock.path.exists())
 
 
+class TimeoutWarningTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.clock = silence_nudge.SilenceClock(
+            "run-t", "wYGwgY", 1000.0, directory=self.dir.name,
+            first_after=120, repeat=180, ttl=90, timeout_secs=1800)
+        self.slot = SlotModel(self.clock.path)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_warns_once_at_eighty_and_ninety_percent(self):
+        # Keep silence under first_after so only timeout warnings fire.
+        self.clock.observe_post(2400)
+        self.assertIsNone(self.clock.tick(2439))
+        self.assertFalse(self.clock.path.exists())
+
+        warn80 = self.clock.tick(2440)
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", warn80)
+        self.assertIn("this turn will be stopped at", warn80)
+        self.assertIn("00:46:40 UTC", warn80)
+        self.assertNotIn("remaining", warn80)
+        self.assertIn("wYGwgY", warn80)
+        self.assertIn("not a message from a person", warn80)
+        notice80 = json.loads(self.clock.path.read_text())
+        self.assertEqual(2800.0, notice80["expires_at"])
+        self.assertEqual(warn80, self.slot.deliver())
+
+        self.clock.observe_post(2500)
+        self.assertIsNone(self.clock.tick(2550))
+        self.clock.observe_post(2600)
+        self.assertIsNone(self.clock.tick(2619))
+        self.assertIsNone(self.slot.deliver())
+
+        warn90 = self.clock.tick(2620)
+        self.assertIn("Turn timeout warning (90% of 30m 00s passed)", warn90)
+        self.assertIn("00:46:40 UTC", warn90)
+        self.assertIn("Wrap up now", warn90)
+        notice90 = json.loads(self.clock.path.read_text())
+        self.assertNotEqual(notice80["id"], notice90["id"])
+        self.assertEqual(2800.0, notice90["expires_at"])
+        self.assertEqual(warn90, self.slot.deliver())
+
+        self.clock.observe_post(2700)
+        self.assertIsNone(self.clock.tick(2750))
+        summary = self.clock.finish(2760)
+        self.assertEqual(2, summary["timeout_warnings"])
+        self.assertFalse(self.clock.path.exists())
+
+    def test_jumping_past_eighty_to_ninety_emits_only_ninety(self):
+        self.clock.observe_post(2600)
+        warn = self.clock.tick(2650)
+        self.assertIn("Turn timeout warning (90% of 30m 00s passed)", warn)
+        self.assertNotIn("(80%", warn)
+        self.assertEqual(1, self.clock.timeout_warnings)
+        self.assertIsNone(self.clock.tick(2700))
+
+    def test_past_deadline_expires_and_does_not_fire(self):
+        self.clock.observe_post(2400)
+        self.clock.tick(2440)
+        self.assertTrue(self.clock.path.exists())
+        self.clock.observe_post(2750)
+        self.assertIsNone(self.clock.tick(2800))
+        self.assertFalse(self.clock.path.exists())
+
+    def test_visible_post_keeps_timeout_warning_and_never_redelivers(self):
+        # Both nudge and 80% warning fire together on a silent run.
+        combined = self.clock.tick(2440)
+        self.assertIn("No visible post", combined)
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", combined)
+        self.assertNotIn("Then carry on", combined)
+        before = json.loads(self.clock.path.read_text())
+        # Posting withdraws the silence nudge under the same id; warning stays.
+        self.clock.observe_post(2450)
+        after = json.loads(self.clock.path.read_text())
+        self.assertEqual(before["id"], after["id"])
+        self.assertNotIn("No visible post", after["text"])
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", after["text"])
+        # Delivering once works; another post doesn't re-deliver.
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", self.slot.deliver())
+        self.clock.observe_post(2460)
+        self.assertIsNone(self.slot.deliver())
+
+    def test_room_message_preserves_undelivered_timeout_warning(self):
+        self.clock.observe_post(2400)
+        self.clock.tick(2440)
+        self.clock.observe_messages([room_message("m1", "Any update?")], 2450)
+        delivered = self.slot.deliver()
+        self.assertIn("Any update?", delivered)
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", delivered)
+
+    def test_recarried_warning_after_delivery_keeps_valid_deadline(self):
+        self.clock.observe_post(2400)
+        first = self.clock.tick(2440)
+        self.assertEqual(first, self.slot.deliver())
+        # Two minutes later a room message mints a new notice id and re-carries
+        # the live 80% warning; stating the fixed clock deadline keeps it accurate.
+        self.clock.observe_messages([room_message("m1", "Checking in")], 2560)
+        redelivered = self.slot.deliver()
+        self.assertIn("Checking in", redelivered)
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", redelivered)
+        self.assertIn("00:46:40 UTC", redelivered)
+        self.assertNotIn("remaining", redelivered)
+
+    def test_voice_nudge_redelivery_keeps_valid_deadline_and_wrap_up_wins(self):
+        voice_clock = silence_nudge.SilenceClock(
+            "run-voice", "wYGwgY", 1000.0, directory=self.dir.name,
+            first_after=20, repeat=20, ttl=20, voice=True, timeout_secs=1800)
+        voice_slot = SlotModel(voice_clock.path)
+        # Keep voice silence under 20s so only the 90% warning fires first.
+        voice_clock.observe_post(2610)
+        first = voice_clock.tick(2620)
+        self.assertEqual(first, voice_slot.deliver())
+        # Twenty seconds later a voice nudge mints a new notice id and re-carries
+        # the 90% warning; keep the short spoken update but drop "Then carry on."
+        voice_clock.tick(2640)
+        redelivered = voice_slot.deliver()
+        self.assertIn("Voice mode", redelivered)
+        self.assertIn("one spoken sentence", redelivered)
+        self.assertIn("Turn timeout warning (90% of 30m 00s passed)", redelivered)
+        self.assertIn("00:46:40 UTC", redelivered)
+        self.assertIn("Wrap up now", redelivered)
+        self.assertNotIn("Then carry on", redelivered)
+        self.assertNotIn("remaining", redelivered)
+
+    def test_expired_nudge_leaves_live_timeout_warning_intact(self):
+        self.clock.tick(2440)
+        before = json.loads(self.clock.path.read_text())
+        self.clock.expire(2440 + 90)
+        after = json.loads(self.clock.path.read_text())
+        self.assertEqual(before["id"], after["id"])
+        self.assertNotIn("No visible post", after["text"])
+        self.assertIn("Turn timeout warning (80% of 30m 00s passed)", after["text"])
+
+
 FAKE_CHAOS = textwrap.dedent("""\
     #!{python}
     import json, os, sys, time
@@ -513,6 +649,33 @@ class ReporterSilenceTest(unittest.TestCase):
         self.last_post_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self.run_fake(self.fake_chaos("no such flag here"))
         self.assertIsNotNone(self.reporter.silence.last_post_at)
+
+    def test_timeout_warnings_reach_the_running_process(self):
+        self.reporter.conversation_id = "wYGwgY"
+        saved_fractions = self.module.TIMEOUT_WARN_FRACTIONS
+        self.module.FIRST_AFTER_SECS = 60
+        self.module.TIMEOUT_WARN_FRACTIONS = (0.20, 0.45)
+        try:
+            out = Path(self.tmp.name) / "seen-timeout.json"
+            self.reporter.run(
+                [self.fake_chaos("--steer-file <FILE>"), "exec", "--json", "-"],
+                "", {"FAKE_CHAOS_OUT": str(out)}, 2.0,
+            )
+            self.reporter.finish(({"status": "ok"}, 200))
+            seen = json.loads(out.read_text())
+        finally:
+            self.module.TIMEOUT_WARN_FRACTIONS = saved_fractions
+        self.assertTrue(any("Turn timeout warning (20% of" in text for text in seen["notices"]), seen["notices"])
+        self.assertTrue(any("Turn timeout warning (45% of" in text for text in seen["notices"]), seen["notices"])
+        self.assertFalse(Path(seen["env"]).exists())
+
+    def test_agy_print_timeout_tightens_silence_clock_timeout(self):
+        self.reporter.conversation_id = "wYGwgY"
+        fake = self.fake_chaos("--steer-file <FILE>")
+        env = {"CHAOS_AGY_PRINT_TIMEOUT_SECONDS": "1765"}
+        self.reporter._arm_silence_clock([fake, "exec", "--json", "-"], env, timeout_secs=1800)
+        self.assertEqual(1765.0, self.reporter.silence.timeout_secs)
+        self.reporter.silence.withdraw()
 
 
 if __name__ == "__main__":
