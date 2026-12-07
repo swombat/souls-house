@@ -33,7 +33,7 @@ gem "puma", ">= 6.6.0"
 # Build JSON APIs with ease [https://github.com/rails/jbuilder]
 gem "jbuilder"
 # Validate the registrable-domain boundary of optional untrusted stone hosting.
-gem "public_suffix", "~> 7.0"
+gem "public_suffix", "~> 7.1"
 
 # Use Active Model has_secure_password [https://guides.rubyonrails.org/active_model_basics.html#securepassword]
 # gem "bcrypt", "~> 3.1.7"
