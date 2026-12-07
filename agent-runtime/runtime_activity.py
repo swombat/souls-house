@@ -512,7 +512,7 @@ class Reporter:
             if "ACTIVITY_TOKEN" in key:
                 env.pop(key)
         timeout = max(0.1, min(timeout, self.deadline - time.time()))
-        args = self._arm_silence_clock(args, env)
+        args = self._arm_silence_clock(args, env, timeout)
         self.plan_env = {key: value for key, value in env.items()
                          if key not in ("SOULSHOUSE_STEER_FILE",)}
         self.plan_bin = env.get("SOULSHOUSE_CHAOS_BIN") or (args[0] if args else "chaos")
@@ -670,7 +670,7 @@ class Reporter:
         self.thread.join(timeout=2)
         self.disabled = True
 
-    def _arm_silence_clock(self, args, env):
+    def _arm_silence_clock(self, args, env, timeout_secs=None):
         """Start the silence clock on the first attempt and hand chaos its steer file.
 
         Only conversation wakes have someone waiting to hear from the resident.
@@ -685,12 +685,13 @@ class Reporter:
                     self.run_id, conversation_id, time.time(),
                     first_after=silence_nudge.VOICE_FIRST_AFTER_SECS,
                     repeat=silence_nudge.VOICE_REPEAT_SECS,
-                    ttl=silence_nudge.VOICE_NOTICE_TTL_SECS, voice=True)
+                    ttl=silence_nudge.VOICE_NOTICE_TTL_SECS, voice=True,
+                    timeout_secs=timeout_secs)
             else:
                 self.silence = silence_nudge.SilenceClock(
                     self.run_id, conversation_id, time.time(),
                     first_after=silence_nudge.FIRST_AFTER_SECS, repeat=silence_nudge.REPEAT_SECS,
-                    plan_offer=self.plan_offer)
+                    plan_offer=self.plan_offer, timeout_secs=timeout_secs)
         if not silence_nudge.supports_steer_file(args[0]):
             return args
         env["SOULSHOUSE_STEER_FILE"] = str(self.silence.path)
