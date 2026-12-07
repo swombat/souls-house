@@ -160,7 +160,9 @@ class AboutSheetTest < ActiveSupport::TestCase
   COMPANION_KEYS = %i[companion_mac_download_url companion_linux_installer_download_url
     companion_linux_installer_download_sha256 companion_linux_amd64_download_url
     companion_linux_amd64_download_sha256 companion_linux_arm64_download_url
-    companion_linux_arm64_download_sha256].freeze
+    companion_linux_arm64_download_sha256 companion_windows_amd64_download_url
+    companion_windows_amd64_download_sha256 companion_windows_arm64_download_url
+    companion_windows_arm64_download_sha256].freeze
 
   def where_it_runs_with(**values)
     # update_columns: Site Admin refuses a link without its sha256, but the
@@ -191,6 +193,19 @@ class AboutSheetTest < ActiveSupport::TestCase
       companion_linux_arm64_download_url: "https://example.test/companion-arm64.tar.gz",
       companion_linux_arm64_download_sha256: "a" * 64)
     assert_includes both, "install on your Mac or Linux computer;"
+  end
+
+  test "Windows is named only when an arch has both its link and its sha256" do
+    half = where_it_runs_with(companion_mac_download_url: "https://example.test/companion.dmg",
+      companion_windows_amd64_download_url: "https://example.test/companion-windows-amd64-setup.exe")
+    refute_includes half, "Windows"
+
+    all_three = where_it_runs_with(companion_mac_download_url: "https://example.test/companion.dmg",
+      companion_linux_amd64_download_url: "https://example.test/companion-amd64.tar.gz",
+      companion_linux_amd64_download_sha256: "a" * 64,
+      companion_windows_amd64_download_url: "https://example.test/companion-windows-amd64-setup.exe",
+      companion_windows_amd64_download_sha256: "b" * 64)
+    assert_includes all_three, "install on your Mac, Linux computer or Windows computer;"
   end
 
   test "every planned item cites a record that exists" do

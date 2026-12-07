@@ -26,7 +26,9 @@ test('the companion page explains the app and offers no file until a signed buil
     await expect(page.getByTestId('companion-early')).toHaveCount(0);
     await expect(page.getByTestId('companion-linux')).toHaveCount(0);
     await expect(page.getByTestId('companion-linux-link')).toHaveCount(0);
-    await expect(page.getByText("Intel Macs and Linux aren't offered yet.")).toBeVisible();
+    await expect(page.getByTestId('companion-windows')).toHaveCount(0);
+    await expect(page.getByTestId('companion-windows-link')).toHaveCount(0);
+    await expect(page.getByText("Intel Macs, Linux, and Windows aren't offered yet.")).toBeVisible();
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.FEATURES_SCREENSHOTS) {
@@ -66,6 +68,49 @@ test('an early unsigned build is offered under coming soon, with its notice and 
       if (process.env.FEATURES_SCREENSHOTS) {
         await page.screenshot({
           path: `${process.env.FEATURES_SCREENSHOTS}/companion-early-${width}.png`,
+          fullPage: true,
+        });
+      }
+    }
+  } finally {
+    await request.post('/test/e2e/companion_download_fixture', { data: {} });
+  }
+});
+
+test('Windows downloads show beside the Mac one with SmartScreen notice and checksum', async ({ page, request }) => {
+  const base = 'https://github.com/swombat/souls-house-companion/releases/download/v0.6.1';
+  const amd = `${base}/souls-house-companion-v0.6.1-windows-amd64-setup.exe`;
+  const arm = `${base}/souls-house-companion-v0.6.1-windows-arm64-setup.exe`;
+  const amdSha = 'ab'.repeat(32);
+  const armSha = 'cd'.repeat(32);
+  const fixture = {
+    windows_amd64_url: amd,
+    windows_amd64_sha256: amdSha,
+    windows_arm64_url: arm,
+    windows_arm64_sha256: armSha,
+  };
+  expect((await request.post('/test/e2e/companion_download_fixture', { data: fixture })).ok()).toBe(true);
+  try {
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/companion');
+      await expect(page.getByTestId('companion-download-soon').first()).toBeVisible();
+      const win = page.getByTestId('companion-windows');
+      await expect(win).toHaveCount(1);
+      await expect(win).toContainText('Windows protected your PC');
+      await expect(win).toContainText('not a reason to dismiss SmartScreen');
+      await expect(page.getByTestId('companion-download-windows-amd64')).toHaveAttribute('href', amd);
+      await expect(page.getByTestId('companion-download-windows-arm64')).toHaveAttribute('href', arm);
+      await expect(page.getByTestId('companion-windows-amd64-sha256')).toHaveText(amdSha);
+      await expect(page.getByTestId('companion-windows-arm64-sha256')).toHaveText(armSha);
+      await expect(page.getByTestId('companion-windows-link')).toHaveAttribute('href', '/companion#download');
+      await expect(page.getByText('or a Windows computer (x64 or ARM64)')).toBeVisible();
+      await expect(page.getByText('On Windows the companion installs per-user and is read-only')).toBeVisible();
+      await expect(page.getByText('macOS on Apple Silicon')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (process.env.FEATURES_SCREENSHOTS) {
+        await page.screenshot({
+          path: `${process.env.FEATURES_SCREENSHOTS}/companion-windows-${width}.png`,
           fullPage: true,
         });
       }

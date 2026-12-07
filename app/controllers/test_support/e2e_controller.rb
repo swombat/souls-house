@@ -12,7 +12,7 @@ module TestSupport
     PASSWORD = "password123"
 
     # Synthetic persisted names only; no inference or resident wake.
-    # Sets (or clears, with no params) the companion's checksummed downloads: Mac early, Linux x86-64 and ARM64.
+    # Sets (or clears, with no params) the companion's checksummed downloads: Mac early, Linux, and Windows.
     def companion_download_fixture
       Setting.instance.update!(companion_mac_early_download_url: params[:early_url].presence,
         companion_mac_early_download_sha256: params[:early_sha256].presence,
@@ -21,7 +21,11 @@ module TestSupport
         companion_linux_amd64_download_url: params[:linux_amd64_url].presence,
         companion_linux_amd64_download_sha256: params[:linux_amd64_sha256].presence,
         companion_linux_arm64_download_url: params[:linux_arm64_url].presence,
-        companion_linux_arm64_download_sha256: params[:linux_arm64_sha256].presence)
+        companion_linux_arm64_download_sha256: params[:linux_arm64_sha256].presence,
+        companion_windows_amd64_download_url: params[:windows_amd64_url].presence,
+        companion_windows_amd64_download_sha256: params[:windows_amd64_sha256].presence,
+        companion_windows_arm64_download_url: params[:windows_arm64_url].presence,
+        companion_windows_arm64_download_sha256: params[:windows_arm64_sha256].presence)
       head :ok
     end
 

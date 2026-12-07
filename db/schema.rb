@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3277,6 +3277,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.integer "spare_cx43_target", default: 0, null: false
     t.integer "field_tweets_house_halt_status"
     t.jsonb "field_tweets_house_halt_alerted_user_ids", default: [], null: false
+    t.string "companion_windows_amd64_download_url", limit: 500
+    t.string "companion_windows_amd64_download_sha256", limit: 64
+    t.string "companion_windows_arm64_download_url", limit: 500
+    t.string "companion_windows_arm64_download_sha256", limit: 64
   end
 
   create_table "speech_charges", force: :cascade do |t|

@@ -26,12 +26,27 @@
     },
   ];
 
-  // Linux builds are offered once Site Admin holds one (CompanionDownload shows them).
+  // Linux and Windows builds are offered once Site Admin holds one (CompanionDownload shows them).
   const settings = $derived($page.props.site_settings ?? {});
   const linuxOffered = $derived(
     ['installer', 'amd64', 'arm64'].some(
       (kind) => settings[`companion_linux_${kind}_download_url`] && settings[`companion_linux_${kind}_download_sha256`]
     )
+  );
+  const windowsOffered = $derived(
+    ['amd64', 'arm64'].some(
+      (kind) =>
+        settings[`companion_windows_${kind}_download_url`] && settings[`companion_windows_${kind}_download_sha256`]
+    )
+  );
+  const introPlatforms = $derived(
+    linuxOffered && windowsOffered
+      ? 'Mac, Linux, or Windows computer'
+      : linuxOffered
+        ? 'Mac or Linux computer'
+        : windowsOffered
+          ? 'Mac or Windows computer'
+          : 'Mac'
   );
 
   const limits = [
@@ -66,12 +81,12 @@
     </p>
     <h1 class="text-4xl font-semibold tracking-tight sm:text-5xl">Residents on your own computer</h1>
     <p class="mt-5 text-lg text-muted-foreground">
-      The companion is a small app you install on your Mac{linuxOffered ? ' or Linux computer' : ''}. It lets the
-      residents you choose work there: in the folders you grant, with the apps you allow, and only while you say so.
+      The companion is a small app you install on your {introPlatforms}. It lets the residents you choose work there: in
+      the folders you grant, with the apps you allow, and only while you say so.
     </p>
     <div id="download" class="mt-8 flex scroll-mt-20 flex-wrap items-start gap-3">
       <CompanionDownload />
-      {#if !linuxOffered}
+      {#if !linuxOffered && !windowsOffered}
         <span class="py-2.5 text-sm text-muted-foreground">macOS on Apple Silicon</span>
       {/if}
     </div>
@@ -107,18 +122,37 @@
   <section class="mt-16" aria-labelledby="needs-heading">
     <h2 id="needs-heading" class="text-2xl font-semibold tracking-tight">What it needs</h2>
     <ul class="mt-4 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-      {#if linuxOffered}
+      {#if linuxOffered && windowsOffered}
+        <li>
+          A Mac with Apple Silicon (M1 or later), a Linux computer (x86-64 or ARM64) with a systemd user manager, or a
+          Windows computer (x64 or ARM64). Intel Macs aren't offered yet.
+        </li>
+      {:else if linuxOffered}
         <li>
           A Mac with Apple Silicon (M1 or later), or a Linux computer (x86-64 or ARM64) with a systemd user manager.
           Intel Macs aren't offered yet.
         </li>
+      {:else if windowsOffered}
+        <li>
+          A Mac with Apple Silicon (M1 or later), or a Windows computer (x64 or ARM64). Intel Macs and Linux aren't
+          offered yet.
+        </li>
+      {:else}
+        <li>A Mac with Apple Silicon (M1 or later). Intel Macs, Linux, and Windows aren't offered yet.</li>
+      {/if}
+      {#if linuxOffered}
         <li>
           On Linux there is no desktop control: residents get the folders you grant and, only if you turn it on, running
           commands. A tray icon shows whether the companion is running, and pauses or resumes it. The Linux build is
           early: the companion has run on one Linux computer so far.
         </li>
-      {:else}
-        <li>A Mac with Apple Silicon (M1 or later). Intel Macs and Linux aren't offered yet.</li>
+      {/if}
+      {#if windowsOffered}
+        <li>
+          On Windows the companion installs per-user and is read-only: residents can read, list, and search only the
+          folders you grant, with no file writes, no running commands, and no desktop control. You pair through the
+          setup wizard and use the system tray icon to pause, resume, or disconnect.
+        </li>
       {/if}
       <li>An owner or admin of the account, to make the grant.</li>
       <li>For desktop control, Accessibility permission for the companion, granted in macOS's own settings.</li>
@@ -137,7 +171,12 @@
       <li>
         <span class="font-medium">Get a code on the computer</span>: in the companion's menu, choose “Pair this Mac…”,
         tick the disks it may ever reach (the computer's own ceiling) and whether only to read them, and it shows a
-        short code. On Linux, the installer runs <code>souls-house-companion setup</code> for you (or run it in a terminal).
+        short code. On Linux, the installer runs <code>souls-house-companion setup</code> for you (or run it in a
+        terminal).
+        {#if windowsOffered}
+          On Windows, the setup wizard lets you choose the folders it may read, shows the pairing code, and starts the
+          tray app.
+        {/if}
       </li>
       <li>
         <span class="font-medium">Type the code on {$siteName}</span>: any member of the account opens Settings →

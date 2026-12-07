@@ -1,8 +1,9 @@
 <script>
   import { page } from '@inertiajs/svelte';
-  import { AppleLogo, Check, Copy, LinuxLogo, Warning } from 'phosphor-svelte';
+  import { AppleLogo, Check, Copy, LinuxLogo, Warning, WindowsLogo } from 'phosphor-svelte';
   import { buttonVariants } from '$lib/components/shadcn/button/index.js';
   import { copyText } from '$lib/clipboard';
+  import CompanionWindowsDownload from './CompanionWindowsDownload.svelte';
 
   // The one Mac download control. The main button links a file only when Site
   // Admin holds the address of a signed, notarised build; until then it says
@@ -46,6 +47,19 @@
       .filter((item) => item.url && item.sha)
   );
   const linuxOffered = $derived(Boolean(linuxInstaller) || linux.length > 0);
+  const windows = $derived(
+    [
+      { key: 'amd64', label: 'Windows 64-bit (x64)' },
+      { key: 'arm64', label: 'Windows ARM64' },
+    ]
+      .map((item) => ({
+        ...item,
+        url: settings[`companion_windows_${item.key}_download_url`] || null,
+        sha: settings[`companion_windows_${item.key}_download_sha256`] || null,
+      }))
+      .filter((item) => item.url && item.sha)
+  );
+  const windowsOffered = $derived(windows.length > 0);
 
   let copied = $state(false);
   let copyTimer = null;
@@ -108,7 +122,9 @@
         <p class="flex items-center gap-2 font-medium"><LinuxLogo size={16} weight="fill" /> Linux, early build</p>
         <p class="mt-1 text-muted-foreground">
           Runs as your own systemd user service, never as root, with the house mark in your tray to pause or resume it.
-          {linuxInstaller ? 'Downloads the release installer to a temporary file, verifies checksums, and walks through setup.' : 'Pick your processor.'}
+          {linuxInstaller
+            ? 'Downloads the release installer to a temporary file, verifies checksums, and walks through setup.'
+            : 'Pick your processor.'}
         </p>
         {#if linuxInstaller && linuxInstallCommand}
           <div class="mt-3 space-y-2" data-testid="companion-linux-installer">
@@ -135,7 +151,9 @@
                 rel="noopener noreferrer"
                 class="underline underline-offset-4"
                 data-testid="companion-linux-inspect">Inspect the installer first</a>
-              · sha256 <code class="font-mono break-all" data-testid="companion-linux-installer-sha256">{linuxInstaller.sha}</code>
+              · sha256
+              <code class="font-mono break-all" data-testid="companion-linux-installer-sha256"
+                >{linuxInstaller.sha}</code>
             </p>
           </div>
         {/if}
@@ -186,6 +204,18 @@
         class="inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:underline"
         data-testid="companion-linux-link">
         <LinuxLogo size={14} weight="fill" /> Linux download
+      </a>
+    {/if}
+  {/if}
+  {#if windowsOffered}
+    {#if early}
+      <CompanionWindowsDownload items={windows} />
+    {:else}
+      <a
+        href="/companion#download"
+        class="inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:underline"
+        data-testid="companion-windows-link">
+        <WindowsLogo size={14} weight="fill" /> Windows download
       </a>
     {/if}
   {/if}

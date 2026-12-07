@@ -142,3 +142,63 @@ test('renders manual tarballs directly when only tarballs are configured', () =>
   expect(screen.queryByTestId('companion-linux-manual')).not.toBeInTheDocument();
   expect(screen.getByTestId('companion-download-linux-amd64')).toHaveAttribute('href', amdUrl);
 });
+
+test('shows Windows installers with plain SmartScreen warning, read-only limits, and integrity-only checksum framing', () => {
+  const base = 'https://github.com/swombat/souls-house-companion/releases/download/v0.6.1';
+  const amdUrl = `${base}/souls-house-companion-v0.6.1-windows-amd64-setup.exe`;
+  const amdSha = '33'.repeat(32);
+  const armUrl = `${base}/souls-house-companion-v0.6.1-windows-arm64-setup.exe`;
+  const armSha = '44'.repeat(32);
+  pageStore.current.set({
+    props: {
+      site_settings: {
+        companion_windows_amd64_download_url: amdUrl,
+        companion_windows_amd64_download_sha256: amdSha,
+        companion_windows_arm64_download_url: armUrl,
+        companion_windows_arm64_download_sha256: armSha,
+      },
+    },
+  });
+
+  render(CompanionDownload);
+  const card = screen.getByTestId('companion-windows');
+  expect(card).toHaveTextContent('Per-user installer');
+  expect(card).toHaveTextContent('Read-only files only');
+  expect(card).toHaveTextContent('no writes, no running commands, and no desktop control');
+  expect(card).toHaveTextContent('Windows Defender SmartScreen');
+  expect(card).toHaveTextContent('Windows protected your PC');
+  expect(card).toHaveTextContent('not a reason to dismiss SmartScreen');
+  expect(screen.getByTestId('companion-download-windows-amd64')).toHaveAttribute('href', amdUrl);
+  expect(screen.getByTestId('companion-windows-amd64-sha256')).toHaveTextContent(amdSha);
+  expect(screen.getByTestId('companion-download-windows-arm64')).toHaveAttribute('href', armUrl);
+  expect(screen.getByTestId('companion-windows-arm64-sha256')).toHaveTextContent(armSha);
+});
+
+test('compact mode renders a Windows download link to /companion#download and hides unchecksummed entries', () => {
+  const amdUrl = 'https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/setup.exe';
+  pageStore.current.set({
+    props: {
+      site_settings: {
+        companion_windows_amd64_download_url: amdUrl,
+      },
+    },
+  });
+
+  const { unmount } = render(CompanionDownload, { props: { early: false } });
+  expect(screen.queryByTestId('companion-windows-link')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('companion-windows')).not.toBeInTheDocument();
+  unmount();
+
+  pageStore.current.set({
+    props: {
+      site_settings: {
+        companion_windows_amd64_download_url: amdUrl,
+        companion_windows_amd64_download_sha256: '55'.repeat(32),
+      },
+    },
+  });
+
+  render(CompanionDownload, { props: { early: false } });
+  expect(screen.queryByTestId('companion-windows')).not.toBeInTheDocument();
+  expect(screen.getByTestId('companion-windows-link')).toHaveAttribute('href', '/companion#download');
+});
