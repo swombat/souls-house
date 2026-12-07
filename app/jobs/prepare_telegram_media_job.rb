@@ -46,7 +46,10 @@ class PrepareTelegramMediaJob < ApplicationJob
     tempfile.rewind
     telegram_message.media.attach(io: tempfile, filename: filename, content_type: content_type)
     telegram_message.update!(
-      media_metadata: telegram_message.media_metadata.merge(telegram_metadata).merge(
+      # The job's metadata arrives with symbol keys; the stored copy has string
+      # keys. Merged unconverted, "duration" and :duration sit side by side and
+      # json 3 refuses to write the hash (NeKAEJ, 7 Dec).
+      media_metadata: telegram_message.media_metadata.merge(telegram_metadata.to_h.stringify_keys).merge(
         "content_type" => content_type,
         "byte_size" => tempfile.size
       )

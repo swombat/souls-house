@@ -113,6 +113,20 @@ class PrepareTelegramMediaJobTest < ActiveSupport::TestCase
     assert_equal "over_allowance", message.media_metadata["transcription_status"]
   end
 
+  test "voice metadata from the update and the stored row keep one key each" do
+    message = create_media_message("voice")
+    message.update!(media_metadata: { "duration" => 274 })
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+
+    ElevenLabsStt.stub :transcribe, "Words" do
+      PrepareTelegramMediaJob.perform_now(message, "voice-file", { duration: 274 })
+    end
+
+    assert_equal "ready", message.media_status
+    assert_equal [ "duration" ], message.media_metadata.keys.map(&:to_s).grep("duration")
+    assert message.media_metadata.keys.all?(String)
+  end
+
   test "voice transcription receives detected filename and content type" do
     message = create_media_message("voice", caption: "Listen")
     stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
