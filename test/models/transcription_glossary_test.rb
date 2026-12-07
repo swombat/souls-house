@@ -63,6 +63,14 @@ class TranscriptionGlossaryTest < ActiveSupport::TestCase
     assert_includes @glossary.keyterms, "Lumet"
   end
 
+  test "re-adding a pinned term keeps its pin, but a removed term comes back unpinned" do
+    @glossary.add!("Pinned once", by: @user, pinned: true)
+    assert @glossary.add!("pinned once", by: @user).pinned, "a plain add doesn't unpin"
+
+    @glossary.remove!("Pinned once", by: @user)
+    refute @glossary.add!("Pinned once", by: @user).pinned, "a tombstone's old pin doesn't come back"
+  end
+
   test "terms are unique per account regardless of case and spacing" do
     @glossary.add!("GrantTree", by: @user)
     @glossary.add!("  granttree ", by: @user)
