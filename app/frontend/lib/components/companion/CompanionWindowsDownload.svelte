@@ -24,9 +24,8 @@
       <span class="inline-flex items-center gap-1 font-medium text-foreground">
         <Warning size={14} class="shrink-0" /> SmartScreen warning:
       </span>
-      this installer is not code-signed yet, so Windows Defender SmartScreen will show “Windows protected your PC” when you
-      open it. Only choose More info → Run anyway if you fetched the installer from this page and are comfortable running
-      an unsigned build.
+      this installer is not code-signed yet, so Windows Defender SmartScreen may warn (“Windows protected your PC”) or block
+      it when you open it.
     </li>
     <li>
       The SHA-256 checksum below lets you check that your download arrived intact (for example with
