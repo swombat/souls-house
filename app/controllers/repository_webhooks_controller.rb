@@ -22,7 +22,7 @@ class RepositoryWebhooksController < ActionController::API
     event = request.headers["X-GitHub-Event"].to_s
     return head(:bad_request) if guid.blank? || guid.length > 100 || event.blank? || event.length > 100
 
-    payload = JSON.parse(raw)
+    payload = JSON.parse(raw, allow_duplicate_key: false)
     return head(:bad_request) unless payload.is_a?(Hash)
 
     interesting = event.in?(%w[workflow_run deployment_status])
