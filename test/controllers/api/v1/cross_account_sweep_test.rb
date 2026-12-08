@@ -12,6 +12,8 @@ require_relative "cross_account_sweep/cases_field_tables"
 require_relative "cross_account_sweep/cases_companion_devices"
 require_relative "cross_account_sweep/cases_field_items"
 require_relative "cross_account_sweep/cases_field_recordings"
+require_relative "cross_account_sweep/cases_field_voice_samples"
+require_relative "cross_account_sweep/cases_field_collections"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -138,12 +140,21 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     end
 
     c.refused.each do |kind, status|
-      test "#{c.route} refuses a #{kind} key with #{status}, on the owner's own target" do
+      test "#{c.route} refuses a #{kind} key with #{status}, on the owner's own target, with no state change" do
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner, kind)
         assert_routes_to c.route, c.verb, target[:path]
-        request_as owner, kind, c, target
+        # A refusal is held to what the cross-account 404 is held to: nothing
+        # written, nothing enqueued, every table as it was (Mira, #1267).
+        before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        writes = sql_writes(owner.key(kind)) do
+          assert_no_enqueued_jobs { request_as owner, kind, c, target }
+        end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
+        assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
+        after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        assert_empty before.keys.reject { |table| before[table] == after[table] },
+          "#{c.route}: a refused #{kind} request changed these tables"
       end
     end
   end
@@ -169,7 +180,9 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     extra = target[:headers].respond_to?(:call) ? target[:headers].call : target.fetch(:headers, {})
     headers = extra.merge("Authorization" => "Bearer #{side.key(kind).raw_token}")
     params = target.fetch(:params, {})
-    send(sweep_case.verb, target[:path], params:, headers:, as: (:json unless sweep_case.verb == :get))
+    # JSON unless the case says otherwise (as: nil sends a file as multipart).
+    as = target.key?(:as) ? target[:as] : (:json unless sweep_case.verb == :get)
+    send(sweep_case.verb, target[:path], params:, headers:, as:)
   end
 
   def usage_touch?(sql, payload, acting_key)

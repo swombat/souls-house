@@ -16,6 +16,8 @@ module ApiV1CrossAccountSweep
   # build:   called as build.(side, kind); creates the target in side.account
   #          and returns { path:, params:, headers:, effect: }. headers may be
   #          a lambda, called per request (a fresh Idempotency-Key each time).
+  #          as: overrides the request encoding (JSON for writes by default;
+  #          as: nil sends params, a file among them, as multipart).
   #          A write case's effect is a lambda that is true once the owner's
   #          request has made its change.
   Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
