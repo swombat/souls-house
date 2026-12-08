@@ -1,6 +1,22 @@
 class ResidentTurn < ApplicationRecord
 
   class SessionBusy < StandardError; end
+
+  # The session is held by a turn the runtime cannot confirm stopped
+  # (state unknown). Only an operator can clear it
+  # (resolve_after_containment!), so this is not "busy": retrying gets the
+  # same answer until someone acts, and a neutral answer hid Chris for 44
+  # hours (#1263). ChaosTriggerClient answers it as a failure, not a 409.
+  class SessionStuck < SessionBusy
+
+    attr_reader :turn
+
+    def initialize(turn)
+      @turn = turn
+      super("A previous turn's outcome is unknown; an operator must confirm it stopped")
+    end
+
+  end
   ACTIVE_STATES = %w[starting running unknown].freeze
   belongs_to :agent
   belongs_to :agent_runtime_interaction
@@ -20,7 +36,10 @@ class ResidentTurn < ApplicationRecord
     transaction do
       connection.execute("SELECT pg_advisory_xact_lock(1936680308, 1)")
       raise SessionBusy, "Resident backup is pending" if Backup::VmResident.held?(interaction.agent)
-      raise SessionBusy if pending.where(session_id: body.fetch(:session_id)).exists?
+      holders = pending.where(session_id: body.fetch(:session_id)).order(:id).to_a
+      stuck = holders.find { |turn| turn.state == "unknown" }
+      raise SessionStuck, stuck if stuck
+      raise SessionBusy if holders.any?
       raise SessionBusy, "Resident is restarting with new credentials" if Agents::RemoteRuntime.refresh_pending?(interaction.agent)
       raise SessionBusy, "Resident is asleep: the payment for their plan has lapsed" if interaction.agent.billing_held?
       turn = create!(
@@ -80,6 +99,23 @@ class ResidentTurn < ApplicationRecord
       end
       selected
     end
+  end
+
+  # Site Admin's banner (#1263): every turn whose outcome is unknown, on
+  # every Admin page, until an operator resolves it. Nil when there are none.
+  def self.stuck_payload(limit: 10)
+    stuck = pending.where(state: "unknown")
+    count = stuck.count
+    return if count.zero?
+
+    {
+      count: count,
+      turns: stuck.includes(:agent).order(:admitted_at, :id).limit(limit).map { |turn|
+        { id: turn.id, resident: turn.agent.name, since: (turn.unknown_since || turn.checked_at)&.iso8601,
+          admitted_at: turn.admitted_at&.iso8601, diagnostic: turn.completion_context["dispatch_diagnostic"] }
+      },
+      path: "/admin/resident_turns"
+    }
   end
 
   def cancel!
@@ -166,16 +202,48 @@ class ResidentTurn < ApplicationRecord
     end
   end
 
+  # How long a queued stuck-turn alert may go unfinished before the poll
+  # queues it again, and how many times it will (#1263, Mira's review).
+  UNKNOWN_ALERT_RETRY_AFTER = 30.minutes
+  UNKNOWN_ALERT_MAX_ATTEMPTS = 6
+
   def record_check!(state: nil, diagnostic: nil)
+    queue_alert = false
     with_lock do
       return if finished_at?
-      fields = {
-        checked_at: Time.current,
-        completion_context: completion_context.merge("dispatch_diagnostic" => diagnostic)
-      }
+      context = completion_context.merge("dispatch_diagnostic" => diagnostic)
+      fields = { checked_at: Time.current }
       fields[:state] = state if state
-      update!(fields)
+      # The alert is owed from the first time the turn is recorded unknown
+      # (unknown_since, the once-per-lock latch: the poll records "unknown"
+      # again every pass). Owed is durable: unknown_alert_pending stays set
+      # until the job has told every site admin, so a job that was never
+      # created (a worker exit after this commit, a failed queue write) or
+      # that failed a send is queued again by a later poll, at most every
+      # UNKNOWN_ALERT_RETRY_AFTER and UNKNOWN_ALERT_MAX_ATTEMPTS times.
+      if (state || self.state) == "unknown"
+        if context["unknown_since"].blank?
+          context = context.merge("unknown_since" => Time.current.iso8601(6), "unknown_alert_pending" => true)
+        end
+        queue_alert = unknown_alert_due?(context)
+      end
+      update!(fields.merge(completion_context: context))
     end
+    return unless queue_alert
+
+    StuckResidentTurnAlertJob.perform_later(id)
+    # Counted only once the job exists, so an enqueue that failed is tried
+    # again on the next poll, not 30 minutes later (Reed).
+    with_lock do
+      update!(completion_context: completion_context.merge("unknown_alert_queued_at" => Time.current.iso8601(6),
+        "unknown_alert_attempts" => completion_context["unknown_alert_attempts"].to_i + 1))
+    end
+  end
+
+  def unknown_since
+    Time.iso8601(completion_context["unknown_since"]) if completion_context["unknown_since"].present?
+  rescue ArgumentError
+    nil
   end
 
   # Console-only recovery until the operator has proved the previous process
@@ -250,6 +318,19 @@ class ResidentTurn < ApplicationRecord
     ResidentFallbackHopJob.perform_later(hop.id) if hop
     ResidentTurnDispatchJob.perform_later
     ResidentTurnCleanupJob.perform_later(agent_id) if Agents::Config.cold_start? && !hop
+  end
+
+
+  private
+
+  def unknown_alert_due?(context)
+    return false unless context["unknown_alert_pending"]
+    return false if context["unknown_alert_attempts"].to_i >= UNKNOWN_ALERT_MAX_ATTEMPTS
+
+    queued_at = Time.iso8601(context["unknown_alert_queued_at"]) if context["unknown_alert_queued_at"].present?
+    queued_at.nil? || queued_at <= UNKNOWN_ALERT_RETRY_AFTER.ago
+  rescue ArgumentError
+    true
   end
 
 end

@@ -40,7 +40,9 @@ class ApplicationController < ActionController::Base
         # Which repositories chat commit badges are measured against (CommitBadges).
         commit_badges: -> { CommitBadges.config_for(current_account, Current.user) },
         # Site Admin pages only: whether production still follows master.
-        deploy_alarm: -> { site_admin_page? ? DeployAlarm.payload : nil }
+        deploy_alarm: -> { site_admin_page? ? DeployAlarm.payload : nil },
+        # Site Admin pages only: resident turns stuck in state unknown (#1263).
+        stuck_turns: -> { site_admin_page? ? ResidentTurn.stuck_payload : nil }
       }
     else
       {

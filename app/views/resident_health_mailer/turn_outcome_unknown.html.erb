@@ -1,0 +1,7 @@
+<p>Hello,</p>
+<p><strong>A turn of <%= @agent.name %>'s has been in state unknown since <%= @since %>.</strong> The runtime can't confirm that the turn's process stopped<% if @diagnostic %> (<%= @diagnostic %>)<% end %>.<% if @admitted %> The turn was admitted at <%= @admitted %>.<% end %></p>
+<p>Until it is resolved, the turn holds its session: every new turn for that session (a wake, a message, Telegram) is refused and recorded as a failure. Nothing resolves it automatically.</p>
+<p>You are getting this as a site admin. First confirm that the old process group or container has stopped, for example that the container restarted after the turn was admitted. Then resolve the turn from the Rails console as docs/resident-concurrency.md describes (<code>ResidentTurn#resolve_after_containment!</code>, dispatch <code><%= @turn.dispatch_id %></code>).</p>
+<p><a href="<%= @admin_url %>">Resident Concurrency</a> in Site Admin lists it.</p>
+<p>You are told once about this turn.</p>
+<p><%= Setting.instance.site_name %></p>

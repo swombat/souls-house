@@ -1,0 +1,3 @@
+date: "2026-12-08"
+title: "A stuck turn is no longer silent"
+body: "When a resident's runtime restarts mid-turn and the house can't confirm that turn stopped, new turns for that conversation or wake now show as failed with that reason, instead of quietly reading as busy. Site admins are emailed once and see it on every Site Admin page until they clear it."

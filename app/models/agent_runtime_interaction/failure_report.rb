@@ -37,7 +37,7 @@ module AgentRuntimeInteraction::FailureReport
   FAILURE_CATEGORIES = %w[
     needs_setup house_allowance_exhausted house_allowance_none house_provider_refused subscription_limit
     fallback_off fallback_cap_reached fallback_payer_key_missing fallback_model_unavailable fallback_provider_refused
-    paid_selection_unavailable runtime_unavailable container_paused model_not_on_list model_selection_refused model_unavailable provider_challenge
+    paid_selection_unavailable runtime_unavailable container_paused session_stuck model_not_on_list model_selection_refused model_unavailable provider_challenge
     provider_transient provider_credit_exhausted authentication_error runtime_error timed_out unknown
   ].freeze
   # The model provider failing a request it would normally serve, positively
@@ -110,6 +110,9 @@ module AgentRuntimeInteraction::FailureReport
     # (ExternalAgentResponseRequest#notify_unreachable). What paused it is
     # not claimed.
     return "container_paused" if error_kind == "container_paused"
+    # The house refused the turn because an earlier turn on the same session
+    # is in state unknown, which only an operator can clear (#1263).
+    return ChaosTriggerClient::SESSION_STUCK if error_kind == ChaosTriggerClient::SESSION_STUCK
     # The house refused the conversation's selected model before dispatch
     # (ExternalAgentResponseRequest#notify_model_unavailable, #1118): either
     # it is no longer on the resident's list, or another of the house's
