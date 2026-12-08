@@ -109,9 +109,10 @@ When a turn first enters unknown (`ResidentTurn#record_check!`, latched by
 each site admin once, and every Site Admin page shows a banner listing the
 unknown turns until they are resolved. The turn carries
 `unknown_alert_pending` until every site admin has been told; while it is set,
-a later poll (the dispatch job re-polls unknown turns) queues the alert again
-every 30 minutes, at most six times, so a lost enqueue or failed send is not
-the end of it.
+a later poll (the dispatch job re-polls unknown turns) queues the alert again:
+on the next poll if the enqueue itself failed, otherwise every 30 minutes, at
+most six times, so a lost enqueue or failed send is not the end of it. The job
+runs one at a time per turn, so a re-queue can't email anyone twice.
 
 Telegram refuses a second pending request for the same session with the existing
 busy response. Its job retries and rebuilds the message window after completion,

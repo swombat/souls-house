@@ -118,13 +118,13 @@ class ResidentTurnStuckSessionTest < ActiveSupport::TestCase
     assert turn.reload.unknown_since, "the latch committed before the enqueue failed"
     assert turn.completion_context["unknown_alert_pending"]
 
-    assert_no_enqueued_jobs(only: StuckResidentTurnAlertJob) { turn.record_check!(diagnostic: "still unknown") }
+    assert_nil turn.completion_context["unknown_alert_queued_at"], "a failed enqueue isn't counted"
 
-    travel ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER + 1.minute do
-      assert_enqueued_jobs(1, only: StuckResidentTurnAlertJob) { turn.record_check!(state: "unknown") }
-      assert_emails(StuckResidentTurnAlertJob.recipients.size) { StuckResidentTurnAlertJob.perform_now(turn.id) }
-      refute turn.reload.completion_context["unknown_alert_pending"]
-    end
+    # The very next poll, not 30 minutes later.
+    assert_enqueued_jobs(1, only: StuckResidentTurnAlertJob) { turn.record_check!(diagnostic: "still unknown") }
+    assert_no_enqueued_jobs(only: StuckResidentTurnAlertJob) { turn.record_check!(state: "unknown") }
+    assert_emails(StuckResidentTurnAlertJob.recipients.size) { StuckResidentTurnAlertJob.perform_now(turn.id) }
+    refute turn.reload.completion_context["unknown_alert_pending"]
 
     travel 2 * ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER do
       assert_no_enqueued_jobs(only: StuckResidentTurnAlertJob) { turn.record_check!(state: "unknown") }

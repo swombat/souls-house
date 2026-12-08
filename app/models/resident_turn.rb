@@ -225,15 +225,19 @@ class ResidentTurn < ApplicationRecord
         if context["unknown_since"].blank?
           context = context.merge("unknown_since" => Time.current.iso8601(6), "unknown_alert_pending" => true)
         end
-        if unknown_alert_due?(context)
-          context = context.merge("unknown_alert_queued_at" => Time.current.iso8601(6),
-            "unknown_alert_attempts" => context["unknown_alert_attempts"].to_i + 1)
-          queue_alert = true
-        end
+        queue_alert = unknown_alert_due?(context)
       end
       update!(fields.merge(completion_context: context))
     end
-    StuckResidentTurnAlertJob.perform_later(id) if queue_alert
+    return unless queue_alert
+
+    StuckResidentTurnAlertJob.perform_later(id)
+    # Counted only once the job exists, so an enqueue that failed is tried
+    # again on the next poll, not 30 minutes later (Reed).
+    with_lock do
+      update!(completion_context: completion_context.merge("unknown_alert_queued_at" => Time.current.iso8601(6),
+        "unknown_alert_attempts" => completion_context["unknown_alert_attempts"].to_i + 1))
+    end
   end
 
   def unknown_since

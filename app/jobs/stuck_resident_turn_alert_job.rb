@@ -20,6 +20,10 @@
 class StuckResidentTurnAlertJob < ApplicationJob
 
   queue_as :default
+  # One run per turn at a time: the poll can queue this again while an
+  # earlier run is sending, and two runs reading the same told list would
+  # email every site admin twice (Reed).
+  limits_concurrency to: 1, key: ->(turn_id) { "stuck-resident-turn-alert-#{turn_id}" }
   discard_on ActiveRecord::RecordNotFound
 
   TOLD_KEY = "unknown_alerted_user_ids".freeze
