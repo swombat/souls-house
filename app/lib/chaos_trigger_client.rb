@@ -2,6 +2,9 @@ class ChaosTriggerClient
 
   DEFAULT_RUNTIME_TIMEOUT_SECS = 30.minutes.to_i
   DEFAULT_READ_TIMEOUT_SECS = DEFAULT_RUNTIME_TIMEOUT_SECS + 30
+  # error_kind of a turn refused because its session is held by a turn in
+  # state unknown (ResidentTurn::SessionStuck, #1263).
+  SESSION_STUCK = "session_stuck"
 
   def initialize(endpoint_url, trigger_bearer_token)
     require "net/http"
@@ -64,6 +67,10 @@ class ChaosTriggerClient
       status: response.code.to_i,
       body: parse_body(response.body)
     }
+  rescue ResidentTurn::SessionStuck
+    # Not 409 and not already_running: every busy retry keys on those, and
+    # this lock clears only when an operator resolves the turn (#1263).
+    { status: 423, body: { "status" => "error", "returncode" => 1, "error_kind" => SESSION_STUCK } }
   rescue ResidentTurn::SessionBusy
     { status: 409, body: { "status" => "already_running" } }
   end

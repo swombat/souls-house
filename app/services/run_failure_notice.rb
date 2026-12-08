@@ -19,6 +19,7 @@ class RunFailureNotice
     "paid_selection_unavailable" => "the paid model selected for that conversation couldn't be used for this turn",
     "runtime_unavailable" => "its runtime couldn't be reached",
     "container_paused" => "its container is paused, and what paused it isn't confirmed",
+    "session_stuck" => "an earlier turn was cut off and the house can't confirm it stopped; it can't take new turns until a site admin clears that",
     "model_not_on_list" => "the model selected for that conversation is no longer on its list of models for conversations",
     "model_selection_refused" => "the house couldn't use the model selected for that conversation",
     "model_unavailable" => "its model isn't available on its subscription",

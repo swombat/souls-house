@@ -92,9 +92,22 @@ and no new link starts after six hours from acceptance; admission rechecks the
 dispatch before a queued turn's first runtime submission. None of these
 bounds when a turn actually runs once submitted. A turn whose outcome is
 unknown keeps occupying capacity and blocks another turn for the same runtime
-session (enqueue refuses it as busy; admission skips that session). That is a
-per-session guard, not a guarantee that no other request for the resident
-exists elsewhere.
+session (admission skips that session). That is a per-session guard, not a
+guarantee that no other request for the resident exists elsewhere.
+
+Enqueue refuses a turn for a session held by an unknown turn as stuck
+(`ResidentTurn::SessionStuck`), not busy (#1263). The client answers it 423
+with `error_kind: session_stuck`, not `409 already_running`, so the run is a
+failure (category `session_stuck`): the room gets its failure line, scheduled
+runs open the owner's streak, and none of the busy retries (Telegram, visits,
+`BusyRunRetryJob`, handoffs, commitments) keep knocking on a lock only an
+operator can clear. A session held by a turn that is starting or running is
+still refused as busy, which stays neutral and is retried.
+
+When a turn first enters unknown (`ResidentTurn#record_check!`, latched by
+`completion_context["unknown_since"]`), `StuckResidentTurnAlertJob` emails
+each site admin once, and every Site Admin page shows a banner listing the
+unknown turns until they are resolved.
 
 Telegram refuses a second pending request for the same session with the existing
 busy response. Its job retries and rebuilds the message window after completion,

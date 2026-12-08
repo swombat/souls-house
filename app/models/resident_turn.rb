@@ -1,6 +1,22 @@
 class ResidentTurn < ApplicationRecord
 
   class SessionBusy < StandardError; end
+
+  # The session is held by a turn the runtime cannot confirm stopped
+  # (state unknown). Only an operator can clear it
+  # (resolve_after_containment!), so this is not "busy": retrying gets the
+  # same answer until someone acts, and a neutral answer hid Chris for 44
+  # hours (#1263). ChaosTriggerClient answers it as a failure, not a 409.
+  class SessionStuck < SessionBusy
+
+    attr_reader :turn
+
+    def initialize(turn)
+      @turn = turn
+      super("A previous turn's outcome is unknown; an operator must confirm it stopped")
+    end
+
+  end
   ACTIVE_STATES = %w[starting running unknown].freeze
   belongs_to :agent
   belongs_to :agent_runtime_interaction
@@ -20,7 +36,10 @@ class ResidentTurn < ApplicationRecord
     transaction do
       connection.execute("SELECT pg_advisory_xact_lock(1936680308, 1)")
       raise SessionBusy, "Resident backup is pending" if Backup::VmResident.held?(interaction.agent)
-      raise SessionBusy if pending.where(session_id: body.fetch(:session_id)).exists?
+      holders = pending.where(session_id: body.fetch(:session_id)).order(:id).to_a
+      stuck = holders.find { |turn| turn.state == "unknown" }
+      raise SessionStuck, stuck if stuck
+      raise SessionBusy if holders.any?
       raise SessionBusy, "Resident is restarting with new credentials" if Agents::RemoteRuntime.refresh_pending?(interaction.agent)
       raise SessionBusy, "Resident is asleep: the payment for their plan has lapsed" if interaction.agent.billing_held?
       turn = create!(
@@ -80,6 +99,23 @@ class ResidentTurn < ApplicationRecord
       end
       selected
     end
+  end
+
+  # Site Admin's banner (#1263): every turn whose outcome is unknown, on
+  # every Admin page, until an operator resolves it. Nil when there are none.
+  def self.stuck_payload(limit: 10)
+    stuck = pending.where(state: "unknown")
+    count = stuck.count
+    return if count.zero?
+
+    {
+      count: count,
+      turns: stuck.includes(:agent).order(:admitted_at, :id).limit(limit).map { |turn|
+        { id: turn.id, resident: turn.agent.name, since: (turn.unknown_since || turn.checked_at)&.iso8601,
+          admitted_at: turn.admitted_at&.iso8601, diagnostic: turn.completion_context["dispatch_diagnostic"] }
+      },
+      path: "/admin/resident_turns"
+    }
   end
 
   def cancel!
@@ -167,15 +203,31 @@ class ResidentTurn < ApplicationRecord
   end
 
   def record_check!(state: nil, diagnostic: nil)
+    entered_unknown = false
     with_lock do
       return if finished_at?
       fields = {
         checked_at: Time.current,
         completion_context: completion_context.merge("dispatch_diagnostic" => diagnostic)
       }
-      fields[:state] = state if state
+      if state
+        fields[:state] = state
+        # Latched once per turn: the poll comes back and records "unknown"
+        # again on every pass (#1263, Mira: once per lock, not per knock).
+        if state == "unknown" && completion_context["unknown_since"].blank?
+          fields[:completion_context] = fields[:completion_context].merge("unknown_since" => Time.current.iso8601(6))
+          entered_unknown = true
+        end
+      end
       update!(fields)
     end
+    StuckResidentTurnAlertJob.perform_later(id) if entered_unknown
+  end
+
+  def unknown_since
+    Time.iso8601(completion_context["unknown_since"]) if completion_context["unknown_since"].present?
+  rescue ArgumentError
+    nil
   end
 
   # Console-only recovery until the operator has proved the previous process

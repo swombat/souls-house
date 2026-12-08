@@ -134,6 +134,23 @@ class ResidentHealthMailer < ApplicationMailer
     mail(to: recipient.email_address, subject: "#{agent.name} is frozen")
   end
 
+  # A resident turn entered state unknown (StuckResidentTurnAlertJob,
+  # #1263). Operators only: resolving it needs proof that the old process
+  # stopped, which only a site admin can establish. Who may receive it is
+  # decided again here, at send time.
+  def turn_outcome_unknown(turn, recipient)
+    return unless recipient.site_admin
+
+    @owner = recipient
+    @turn = turn
+    @agent = turn.agent
+    @since = format_time((turn.unknown_since || turn.checked_at || Time.current).iso8601)
+    @admitted = turn.admitted_at && format_time(turn.admitted_at.iso8601)
+    @diagnostic = turn.completion_context["dispatch_diagnostic"].presence
+    @admin_url = admin_resident_turns_url
+    mail(to: recipient.email_address, subject: "#{@agent.name}'s turn is stuck: its outcome is unknown")
+  end
+
   private
 
   def load(streak)
