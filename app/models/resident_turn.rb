@@ -202,26 +202,38 @@ class ResidentTurn < ApplicationRecord
     end
   end
 
+  # How long a queued stuck-turn alert may go unfinished before the poll
+  # queues it again, and how many times it will (#1263, Mira's review).
+  UNKNOWN_ALERT_RETRY_AFTER = 30.minutes
+  UNKNOWN_ALERT_MAX_ATTEMPTS = 6
+
   def record_check!(state: nil, diagnostic: nil)
-    entered_unknown = false
+    queue_alert = false
     with_lock do
       return if finished_at?
-      fields = {
-        checked_at: Time.current,
-        completion_context: completion_context.merge("dispatch_diagnostic" => diagnostic)
-      }
-      if state
-        fields[:state] = state
-        # Latched once per turn: the poll comes back and records "unknown"
-        # again on every pass (#1263, Mira: once per lock, not per knock).
-        if state == "unknown" && completion_context["unknown_since"].blank?
-          fields[:completion_context] = fields[:completion_context].merge("unknown_since" => Time.current.iso8601(6))
-          entered_unknown = true
+      context = completion_context.merge("dispatch_diagnostic" => diagnostic)
+      fields = { checked_at: Time.current }
+      fields[:state] = state if state
+      # The alert is owed from the first time the turn is recorded unknown
+      # (unknown_since, the once-per-lock latch: the poll records "unknown"
+      # again every pass). Owed is durable: unknown_alert_pending stays set
+      # until the job has told every site admin, so a job that was never
+      # created (a worker exit after this commit, a failed queue write) or
+      # that failed a send is queued again by a later poll, at most every
+      # UNKNOWN_ALERT_RETRY_AFTER and UNKNOWN_ALERT_MAX_ATTEMPTS times.
+      if (state || self.state) == "unknown"
+        if context["unknown_since"].blank?
+          context = context.merge("unknown_since" => Time.current.iso8601(6), "unknown_alert_pending" => true)
+        end
+        if unknown_alert_due?(context)
+          context = context.merge("unknown_alert_queued_at" => Time.current.iso8601(6),
+            "unknown_alert_attempts" => context["unknown_alert_attempts"].to_i + 1)
+          queue_alert = true
         end
       end
-      update!(fields)
+      update!(fields.merge(completion_context: context))
     end
-    StuckResidentTurnAlertJob.perform_later(id) if entered_unknown
+    StuckResidentTurnAlertJob.perform_later(id) if queue_alert
   end
 
   def unknown_since
@@ -302,6 +314,19 @@ class ResidentTurn < ApplicationRecord
     ResidentFallbackHopJob.perform_later(hop.id) if hop
     ResidentTurnDispatchJob.perform_later
     ResidentTurnCleanupJob.perform_later(agent_id) if Agents::Config.cold_start? && !hop
+  end
+
+
+  private
+
+  def unknown_alert_due?(context)
+    return false unless context["unknown_alert_pending"]
+    return false if context["unknown_alert_attempts"].to_i >= UNKNOWN_ALERT_MAX_ATTEMPTS
+
+    queued_at = Time.iso8601(context["unknown_alert_queued_at"]) if context["unknown_alert_queued_at"].present?
+    queued_at.nil? || queued_at <= UNKNOWN_ALERT_RETRY_AFTER.ago
+  rescue ArgumentError
+    true
   end
 
 end

@@ -107,7 +107,11 @@ still refused as busy, which stays neutral and is retried.
 When a turn first enters unknown (`ResidentTurn#record_check!`, latched by
 `completion_context["unknown_since"]`), `StuckResidentTurnAlertJob` emails
 each site admin once, and every Site Admin page shows a banner listing the
-unknown turns until they are resolved.
+unknown turns until they are resolved. The turn carries
+`unknown_alert_pending` until every site admin has been told; while it is set,
+a later poll (the dispatch job re-polls unknown turns) queues the alert again
+every 30 minutes, at most six times, so a lost enqueue or failed send is not
+the end of it.
 
 Telegram refuses a second pending request for the same session with the existing
 busy response. Its job retries and rebuilds the message window after completion,

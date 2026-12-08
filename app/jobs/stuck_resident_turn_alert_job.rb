@@ -8,16 +8,18 @@
 # told anyone (#1263). The lock is meant to need an operator; the operator
 # has to know it exists.
 #
-# Queued once per turn, when ResidentTurn#record_check! first records
-# unknown (the turn's unknown_since is the latch). Each site admin is told
-# once: who has been told is kept on the turn
-# (completion_context["unknown_alerted_user_ids"]), recorded only after
-# that recipient's send succeeds. A failed send is retried by the job, not
-# by the next poll.
+# Queued by ResidentTurn#record_check! when a turn is first recorded
+# unknown. The turn carries unknown_alert_pending until this job has told
+# every site admin; while it is set, a later poll queues this job again
+# (ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER, at most
+# UNKNOWN_ALERT_MAX_ATTEMPTS times), so a job that was never created or a
+# send that failed is not the end of it. Each site admin is told once: who
+# has been told is kept on the turn (completion_context
+# ["unknown_alerted_user_ids"]), recorded only after that recipient's send
+# succeeds.
 class StuckResidentTurnAlertJob < ApplicationJob
 
   queue_as :default
-  retry_on StandardError, wait: 5.minutes, attempts: 5
   discard_on ActiveRecord::RecordNotFound
 
   TOLD_KEY = "unknown_alerted_user_ids".freeze
@@ -44,10 +46,17 @@ class StuckResidentTurnAlertJob < ApplicationJob
       failed = true
       Rails.logger.error("[StuckResidentTurnAlertJob] emailing user #{user.id} about turn #{turn.id} failed: #{error.class}")
     end
-    raise "Some site admins were not told about resident turn #{turn.id}" if failed
+    # Owed until every recipient is told; the next due poll queues it again.
+    settle(turn) unless failed
   end
 
   private
+
+  def settle(turn)
+    turn.with_lock do
+      turn.update!(completion_context: turn.completion_context.merge("unknown_alert_pending" => false))
+    end
+  end
 
   def record_told(turn, user)
     turn.with_lock do

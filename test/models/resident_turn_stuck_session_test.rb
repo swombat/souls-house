@@ -110,6 +110,45 @@ class ResidentTurnStuckSessionTest < ActiveSupport::TestCase
     end
   end
 
+  test "an alert whose job was never queued is queued again by a later poll, and stops once sent" do
+    turn = holder("lost-enqueue", "running")
+    StuckResidentTurnAlertJob.stub(:perform_later, ->(*) { raise "queue database unavailable" }) do
+      assert_raises(RuntimeError) { turn.record_check!(state: "unknown", diagnostic: "Runtime cannot confirm process exit") }
+    end
+    assert turn.reload.unknown_since, "the latch committed before the enqueue failed"
+    assert turn.completion_context["unknown_alert_pending"]
+
+    assert_no_enqueued_jobs(only: StuckResidentTurnAlertJob) { turn.record_check!(diagnostic: "still unknown") }
+
+    travel ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER + 1.minute do
+      assert_enqueued_jobs(1, only: StuckResidentTurnAlertJob) { turn.record_check!(state: "unknown") }
+      assert_emails(StuckResidentTurnAlertJob.recipients.size) { StuckResidentTurnAlertJob.perform_now(turn.id) }
+      refute turn.reload.completion_context["unknown_alert_pending"]
+    end
+
+    travel 2 * ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER do
+      assert_no_enqueued_jobs(only: StuckResidentTurnAlertJob) { turn.record_check!(state: "unknown") }
+      assert_no_emails { StuckResidentTurnAlertJob.perform_now(turn.id) }
+    end
+  end
+
+  test "a send that keeps failing is retried a bounded number of times" do
+    turn = holder("failing-send", "running")
+    queued = 0
+    ResidentHealthMailer.stub(:turn_outcome_unknown, ->(*) { raise Net::SMTPServerBusy, "busy" }) do
+      StuckResidentTurnAlertJob.stub(:perform_later, ->(*) { queued += 1 }) do
+        12.times do |pass|
+          travel(pass * (ResidentTurn::UNKNOWN_ALERT_RETRY_AFTER + 1.minute)) do
+            turn.record_check!(state: "unknown")
+            StuckResidentTurnAlertJob.perform_now(turn.id)
+          end
+        end
+      end
+    end
+    assert_equal ResidentTurn::UNKNOWN_ALERT_MAX_ATTEMPTS, queued
+    assert turn.reload.completion_context["unknown_alert_pending"], "still owed; the banner keeps showing it"
+  end
+
   test "the alert emails each site admin once and stops once the turn is no longer unknown" do
     turn = holder("alert-session", "running")
     turn.record_check!(state: "unknown", diagnostic: "Runtime cannot confirm process exit")
