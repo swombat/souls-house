@@ -99,13 +99,13 @@ jobs:
             echo "::error::Expected signed AAB at $AAB_PATH"
             exit 1
           fi
-          EXPECTED_FP="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')"
+          EXPECTED_FP="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" | awk '/SHA256:/ && !found {gsub(/:/, "", $2); print tolower($2); found=1}')"
           VERIFY_OUT="$(jarsigner -verify -verbose -certs "$AAB_PATH")"
-          if ! printf '%s\n' "$VERIFY_OUT" | grep -q "jar verified."; then
+          if ! grep -Fq "jar verified." <<<"$VERIFY_OUT"; then
             echo "::error::jarsigner verification failed for $AAB_PATH"
             exit 1
           fi
-          ACTUAL_FP="$(keytool -printcert -jarfile "$AAB_PATH" | awk '/SHA256:/ {gsub(/:/, "", $2); print tolower($2); exit}')"
+          ACTUAL_FP="$(keytool -printcert -jarfile "$AAB_PATH" | awk '/SHA256:/ && !found {gsub(/:/, "", $2); print tolower($2); found=1}')"
           if [ -z "$EXPECTED_FP" ] || [ "$ACTUAL_FP" != "$EXPECTED_FP" ]; then
             echo "::error::AAB signing certificate mismatch (expected $EXPECTED_FP, got $ACTUAL_FP)"
             exit 1
