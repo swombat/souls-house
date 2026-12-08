@@ -310,9 +310,8 @@ class PrepareTelegramMediaJobTest < ActiveSupport::TestCase
     message = create_media_message("photo")
     stub_telegram_download("photo/file.png", file_fixture("test_image.png").binread)
     send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
-    failed_enqueue = Struct.new(:successfully_enqueued?).new(false)
 
-    TelegramAgentTriggerJob.stub :perform_later, failed_enqueue do
+    TelegramAgentTriggerJob.stub :perform_later, false do
       assert_enqueued_with(job: PrepareTelegramMediaJob) do
         PrepareTelegramMediaJob.perform_now(message, "photo-file")
       end
@@ -466,9 +465,8 @@ class PrepareTelegramMediaJobTest < ActiveSupport::TestCase
     stub_telegram_download("photo/file.txt", "not an image")
     send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
       .to_return(status: 200, body: { ok: true, result: {} }.to_json)
-    failed_enqueue = Struct.new(:successfully_enqueued?).new(false)
 
-    TelegramAgentTriggerJob.stub :perform_later, failed_enqueue do
+    TelegramAgentTriggerJob.stub :perform_later, false do
       assert_enqueued_with(job: PrepareTelegramMediaJob) do
         PrepareTelegramMediaJob.perform_now(message, "photo-file")
       end
@@ -500,10 +498,9 @@ class PrepareTelegramMediaJobTest < ActiveSupport::TestCase
     stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
     send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
       .to_return(status: 200, body: { ok: true, result: {} }.to_json)
-    failed_enqueue = Struct.new(:successfully_enqueued?).new(false)
 
     ElevenLabsStt.stub :transcribe, ->(*) { raise RuntimeError, "unexpected crash" } do
-      TelegramAgentTriggerJob.stub :perform_later, failed_enqueue do
+      TelegramAgentTriggerJob.stub :perform_later, false do
         error = assert_raises(RuntimeError) do
           PrepareTelegramMediaJob.perform_now(message, "voice-file")
         end

@@ -116,9 +116,8 @@ class TelegramMediaSweepJobTest < ActiveSupport::TestCase
     )
     send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
       .to_return(status: 200, body: { ok: true, result: {} }.to_json)
-    failed_enqueue = Struct.new(:successfully_enqueued?).new(false)
 
-    TelegramAgentTriggerJob.stub :perform_later, failed_enqueue do
+    TelegramAgentTriggerJob.stub :perform_later, false do
       TelegramMediaSweepJob.perform_now
     end
 

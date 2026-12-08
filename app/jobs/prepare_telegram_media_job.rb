@@ -47,12 +47,16 @@ class PrepareTelegramMediaJob < ApplicationJob
     return false unless addressed_message_after?(fresh)
 
     job = TelegramAgentTriggerJob.perform_later(fresh.telegram_subscription, fresh)
-    raise WakeEnqueueError, "Could not enqueue the Resident wake" unless job.successfully_enqueued?
+    raise WakeEnqueueError, "Could not enqueue the Resident wake" unless enqueued_successfully?(job)
 
     fresh.update!(wake_enqueued_at: Time.current)
     true
   rescue ActiveRecord::RecordNotFound
     false
+  end
+
+  def self.enqueued_successfully?(job)
+    job.respond_to?(:successfully_enqueued?) && job.successfully_enqueued?
   end
 
   def self.addressed_message_after?(telegram_message)
@@ -291,7 +295,7 @@ class PrepareTelegramMediaJob < ApplicationJob
     return unless telegram_message.addressed? || addressed_message_after?(telegram_message)
 
     job = TelegramAgentTriggerJob.perform_later(telegram_message.telegram_subscription, telegram_message)
-    raise WakeEnqueueError, "Could not enqueue the Resident wake" unless job.successfully_enqueued?
+    raise WakeEnqueueError, "Could not enqueue the Resident wake" unless self.class.enqueued_successfully?(job)
 
     telegram_message.update!(wake_enqueued_at: Time.current)
   end
