@@ -155,10 +155,14 @@ class ResidentTurnStuckSessionTest < ActiveSupport::TestCase
     admins = StuckResidentTurnAlertJob.recipients
     assert_includes admins, @admin
 
+    # Deliveries aren't cleared between tests here (ActionMailer::TestHelper
+    # alone doesn't), so read only the ones this job made: an earlier test's
+    # alert to the same admin names another dispatch (CI, #1282).
+    sent_before = ActionMailer::Base.deliveries.size
     assert_emails admins.size do
       StuckResidentTurnAlertJob.perform_now(turn.id)
     end
-    mail = ActionMailer::Base.deliveries.find { |delivery| delivery.to == [ @admin.email_address ] }
+    mail = ActionMailer::Base.deliveries.drop(sent_before).find { |delivery| delivery.to == [ @admin.email_address ] }
     assert_match "stuck", mail.subject
     assert_match turn.dispatch_id, mail.text_part.body.to_s
 
