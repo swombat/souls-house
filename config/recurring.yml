@@ -132,6 +132,13 @@ production:
     queue: default
     schedule: every minute
 
+  # Fails Telegram media stuck in "pending" past 15 minutes so a crashed or lost
+  # PrepareTelegramMediaJob cannot hold back its thread forever (#1276).
+  telegram_media_sweep:
+    class: TelegramMediaSweepJob
+    queue: default
+    schedule: every 5 minutes
+
   visit_poll:
     class: Visits::PollJob
     queue: default

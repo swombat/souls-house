@@ -264,6 +264,265 @@ class PrepareTelegramMediaJobTest < ActiveSupport::TestCase
     assert_not_requested send
   end
 
+  test "unexpected error fails pending media, notifies sender, wakes later message, and re-raises" do
+    message = create_media_message("voice")
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Did you hear that?",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    ElevenLabsStt.stub :transcribe, ->(*) { raise RuntimeError, "unexpected boom" } do
+      assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, message ]) do
+        assert_raises(RuntimeError) do
+          PrepareTelegramMediaJob.perform_now(message, "voice-file")
+        end
+      end
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "unexpected_error", message.media_error
+    assert_equal "[Voice message could not be received]", message.text
+    assert_requested send_stub, times: 1
+  end
+
+  test "transient download error preserves retry_on without failing pending media" do
+    message = create_media_message("photo")
+    stub_request(:post, "https://api.telegram.org/bot123:ABC/getFile").to_timeout
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+
+    assert_enqueued_with(job: PrepareTelegramMediaJob) do
+      PrepareTelegramMediaJob.perform_now(message, "photo-file")
+    end
+
+    message.reload
+    assert_equal "pending", message.media_status
+    assert_nil message.media_error
+    assert_not_requested send_stub
+  end
+
+  test "wake enqueue error preserves retry_on without failing ready media" do
+    message = create_media_message("photo")
+    stub_telegram_download("photo/file.png", file_fixture("test_image.png").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+
+    TelegramAgentTriggerJob.stub :perform_later, false do
+      assert_enqueued_with(job: PrepareTelegramMediaJob) do
+        PrepareTelegramMediaJob.perform_now(message, "photo-file")
+      end
+    end
+
+    message.reload
+    assert_equal "ready", message.media_status
+    assert_nil message.media_error
+    assert_nil message.wake_enqueued_at
+    assert_not_requested send_stub
+  end
+
+  test "already-failed media is skipped without downloading or waking" do
+    message = create_media_message("photo")
+    message.update!(media_status: "failed", media_error: "timed_out", text: "[Photo could not be received]")
+    get_file_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/getFile")
+
+    assert_no_enqueued_jobs only: TelegramAgentTriggerJob do
+      PrepareTelegramMediaJob.perform_now(message, "photo-file")
+    end
+
+    assert_not_requested get_file_stub
+    assert_equal "failed", message.reload.media_status
+    assert_equal "timed_out", message.media_error
+  end
+
+  test "late job finishing after timeout sweep does not overwrite failed or wake twice" do
+    message = create_media_message("voice")
+    message.update_columns(created_at: 20.minutes.ago)
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Following up after the voice note",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    # Simulate the timeout sweep winning the race while PrepareTelegramMediaJob is mid-flight.
+    ElevenLabsStt.stub :transcribe, ->(*) {
+      TelegramMediaSweepJob.perform_now
+      "Late transcription"
+    } do
+      assert_enqueued_jobs 1, only: TelegramAgentTriggerJob do
+        PrepareTelegramMediaJob.perform_now(message, "voice-file")
+      end
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "timed_out", message.media_error
+    assert_equal "[Voice message could not be received]", message.text
+    assert message.wake_enqueued_at.present?
+    assert_requested send_stub, times: 1
+  end
+
+  test "late job crashing after timeout sweep does not send a second failure notice or wake" do
+    message = create_media_message("voice")
+    message.update_columns(created_at: 20.minutes.ago)
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Still waiting",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    ElevenLabsStt.stub :transcribe, ->(*) {
+      TelegramMediaSweepJob.perform_now
+      raise RuntimeError, "late crash"
+    } do
+      assert_enqueued_jobs 1, only: TelegramAgentTriggerJob do
+        assert_raises(RuntimeError) do
+          PrepareTelegramMediaJob.perform_now(message, "voice-file")
+        end
+      end
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "timed_out", message.media_error
+    assert_requested send_stub, times: 1
+  end
+
+  test "dirty record during unexpected error still fails media on a fresh row without masking the error" do
+    message = create_media_message("voice")
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Waiting on this voice note",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    ElevenLabsStt.stub :transcribe, ->(*) {
+      message.assign_attributes(transcription: "unsaved partial write")
+      raise ActiveRecord::StatementInvalid, "simulated write failure"
+    } do
+      assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, message ]) do
+        error = assert_raises(ActiveRecord::StatementInvalid) do
+          PrepareTelegramMediaJob.perform_now(message, "voice-file")
+        end
+        assert_equal "simulated write failure", error.message
+      end
+    end
+
+    assert message.changed?
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "unexpected_error", message.media_error
+    assert_equal "[Voice message could not be received]", message.text
+    assert message.wake_enqueued_at.present?
+    assert_requested send_stub, times: 1
+  end
+
+  test "notification failure does not block releasing the follow-up wake" do
+    message = create_media_message("photo")
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Did you see that?",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("photo/file.txt", "not an image")
+    stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_raise(Net::ReadTimeout)
+
+    assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, message ]) do
+      PrepareTelegramMediaJob.perform_now(message, "photo-file")
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "invalid_media", message.media_error
+    assert message.wake_enqueued_at.present?
+  end
+
+  test "permanent error with rejected follow-up wake retries wake without resending failure notice" do
+    message = create_media_message("photo")
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Waiting after bad photo",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("photo/file.txt", "not an image")
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    TelegramAgentTriggerJob.stub :perform_later, false do
+      assert_enqueued_with(job: PrepareTelegramMediaJob) do
+        PrepareTelegramMediaJob.perform_now(message, "photo-file")
+      end
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "invalid_media", message.media_error
+    assert_nil message.wake_enqueued_at
+    assert_requested send_stub, times: 1
+
+    # Retry recovers the follow-up wake with no new inbound text and no second notice.
+    assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, message ]) do
+      PrepareTelegramMediaJob.perform_now(message, "photo-file")
+    end
+
+    assert message.reload.wake_enqueued_at.present?
+    assert_requested send_stub, times: 1
+  end
+
+  test "unexpected error with rejected follow-up wake re-raises original error and recovers on sweep without new text" do
+    message = create_media_message("voice")
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Still waiting after crash",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    stub_telegram_download("voice/file.webm", file_fixture("test_audio.webm").binread)
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+
+    ElevenLabsStt.stub :transcribe, ->(*) { raise RuntimeError, "unexpected crash" } do
+      TelegramAgentTriggerJob.stub :perform_later, false do
+        error = assert_raises(RuntimeError) do
+          PrepareTelegramMediaJob.perform_now(message, "voice-file")
+        end
+        assert_equal "unexpected crash", error.message
+      end
+    end
+
+    message.reload
+    assert_equal "failed", message.media_status
+    assert_equal "unexpected_error", message.media_error
+    assert_nil message.wake_enqueued_at
+    assert_requested send_stub, times: 1
+
+    # Sweep recovers the stranded wake without new inbound text or a second notice.
+    assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, message ]) do
+      TelegramMediaSweepJob.perform_now
+    end
+
+    assert message.reload.wake_enqueued_at.present?
+    assert_requested send_stub, times: 1
+  end
+
   private
 
   def context_group

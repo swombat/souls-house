@@ -1,0 +1,3 @@
+date: "2026-12-08"
+title: "Stuck Telegram media no longer blocks a thread"
+body: "Telegram photos, voice notes, and videos that fail unexpectedly or stay pending for more than 15 minutes now fail cleanly instead of holding back later messages in the same thread. The sender is notified when the media was addressed to the resident, and any messages waiting behind it are delivered."
