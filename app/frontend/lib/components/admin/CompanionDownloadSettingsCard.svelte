@@ -13,6 +13,10 @@
     { key: 'amd64', label: 'Linux x86-64' },
     { key: 'arm64', label: 'Linux ARM64' },
   ];
+  const windows = [
+    { key: 'amd64', label: 'Windows 64-bit (x64)' },
+    { key: 'arm64', label: 'Windows ARM64' },
+  ];
 </script>
 
 <Card>
@@ -61,8 +65,8 @@
     <div class="space-y-2 border-t pt-4">
       <p class="text-sm text-muted-foreground">
         Linux (no signing step). Shown beside the Mac download on every computer, each with its checksum. Set the
-        address and sha256 of the versioned installer or each release tarball together, or leave both blank to hide
-        that one.
+        address and sha256 of the versioned installer or each release tarball together, or leave both blank to hide that
+        one.
       </p>
       {#each linux as item (item.key)}
         <Label for="companion_linux_{item.key}_download_url">{item.label} address (https)</Label>
@@ -85,6 +89,37 @@
         {#if $page.props.errors?.[`companion_linux_${item.key}_download_sha256`]}
           <p class="text-sm text-destructive">
             {$page.props.errors[`companion_linux_${item.key}_download_sha256`].join(', ')}
+          </p>
+        {/if}
+      {/each}
+    </div>
+    <div class="space-y-2 border-t pt-4">
+      <p class="text-sm text-muted-foreground">
+        Windows (unsigned, per-user, read-only). Shown beside the Mac download on every computer, with a plain
+        SmartScreen warning and each installer's checksum. Set the address and sha256 together, or leave both blank to
+        hide that one. Leave blank until the release asset downloads without a GitHub login.
+      </p>
+      {#each windows as item (item.key)}
+        <Label for="companion_windows_{item.key}_download_url">{item.label} address (https)</Label>
+        <Input
+          id="companion_windows_{item.key}_download_url"
+          type="url"
+          bind:value={form[`companion_windows_${item.key}_download_url`]}
+          placeholder="Blank: not offered" />
+        {#if $page.props.errors?.[`companion_windows_${item.key}_download_url`]}
+          <p class="text-sm text-destructive">
+            {$page.props.errors[`companion_windows_${item.key}_download_url`].join(', ')}
+          </p>
+        {/if}
+        <Label for="companion_windows_{item.key}_download_sha256">Its sha256</Label>
+        <Input
+          id="companion_windows_{item.key}_download_sha256"
+          class="font-mono"
+          bind:value={form[`companion_windows_${item.key}_download_sha256`]}
+          placeholder="64 hex characters" />
+        {#if $page.props.errors?.[`companion_windows_${item.key}_download_sha256`]}
+          <p class="text-sm text-destructive">
+            {$page.props.errors[`companion_windows_${item.key}_download_sha256`].join(', ')}
           </p>
         {/if}
       {/each}

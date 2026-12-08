@@ -375,6 +375,47 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert_equal amd, setting.companion_linux_amd64_download_url
   end
 
+  test "each Windows download needs its own sha256, shows on every page, and clears on its own" do
+    sign_in @admin
+    base = "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1"
+    amd = "#{base}/souls-house-companion-v0.6.1-windows-amd64-setup.exe"
+    arm = "#{base}/souls-house-companion-v0.6.1-windows-arm64-setup.exe"
+
+    patch admin_settings_path, params: { setting: { companion_windows_amd64_download_url: amd } }
+    assert_nil Setting.instance.reload.companion_windows_amd64_download_url
+
+    patch admin_settings_path, params: { setting: { companion_windows_arm64_download_sha256: "cd" * 32 } }
+    assert_nil Setting.instance.reload.companion_windows_arm64_download_sha256
+
+    patch admin_settings_path, params: { setting: { companion_windows_amd64_download_url: "http://example.com/a.exe",
+      companion_windows_amd64_download_sha256: "ab" * 32 } }
+    assert_nil Setting.instance.reload.companion_windows_amd64_download_url
+
+    patch admin_settings_path, params: { setting: {
+      companion_windows_amd64_download_url: amd, companion_windows_amd64_download_sha256: "AB" * 32,
+      companion_windows_arm64_download_url: arm, companion_windows_arm64_download_sha256: "cd" * 32
+    } }
+    setting = Setting.instance.reload
+    assert_equal amd, setting.companion_windows_amd64_download_url
+    assert_equal "ab" * 32, setting.companion_windows_amd64_download_sha256
+    assert_equal arm, setting.companion_windows_arm64_download_url
+    assert_equal "cd" * 32, setting.companion_windows_arm64_download_sha256
+
+    get companion_path
+    shared = inertia_shared_props["site_settings"]
+    assert_equal amd, shared["companion_windows_amd64_download_url"]
+    assert_equal "ab" * 32, shared["companion_windows_amd64_download_sha256"]
+    assert_equal arm, shared["companion_windows_arm64_download_url"]
+    assert_equal "cd" * 32, shared["companion_windows_arm64_download_sha256"]
+
+    patch admin_settings_path, params: { setting: { companion_windows_arm64_download_url: "",
+      companion_windows_arm64_download_sha256: "" } }
+    setting = Setting.instance.reload
+    assert_nil setting.companion_windows_arm64_download_url
+    assert_nil setting.companion_windows_arm64_download_sha256
+    assert_equal amd, setting.companion_windows_amd64_download_url
+  end
+
   test "resuming the tweet halt ends its episode and fetches the cards that waited for it" do
     Setting.instance.update!(field_tweets_house_halted_at: 1.hour.ago, field_tweets_house_halt_reason: "TwitterAPI.io refused the house key (402)",
       field_tweets_house_halt_status: 402, field_tweets_house_halt_alerted_user_ids: [ @admin.id ])

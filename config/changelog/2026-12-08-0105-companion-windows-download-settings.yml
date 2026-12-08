@@ -1,0 +1,3 @@
+date: "2026-12-08"
+title: "Windows companion download settings and page copy"
+body: "Admin settings now have optional HTTPS download URL and SHA-256 checksum fields for the Windows companion installer (x64 and ARM64), left blank by default until a public release is ready. The /companion page and download card are ready to show Windows alongside Mac and Linux once an installer is configured—naming its per-user, read-only scope (no writes, commands, or desktop control), the Windows Defender SmartScreen warning for unsigned builds, and the early testing status—and now clarify per-platform capabilities and member enrolment rules even while the Windows links are off."

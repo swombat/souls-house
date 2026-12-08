@@ -59,8 +59,8 @@ class AboutSheet
   end
 
   # The computers the companion can be downloaded for, by what Site Admin
-  # holds: a Mac link, or a Linux arch with both its link and its sha256 (the
-  # test /companion uses). Empty when nothing is configured.
+  # holds: a Mac link, or a Linux or Windows arch with both its link and its
+  # sha256 (the test /companion uses). Empty when nothing is configured.
   def self.companion_platforms(settings: Setting.instance)
     platforms = []
     platforms << "Mac" if settings.companion_mac_download_url.present?
@@ -69,6 +69,11 @@ class AboutSheet
         settings.public_send("companion_linux_#{kind}_download_sha256").present?
     end
     platforms << "Linux computer" if linux
+    windows = %w[amd64 arm64].any? do |kind|
+      settings.public_send("companion_windows_#{kind}_download_url").present? &&
+        settings.public_send("companion_windows_#{kind}_download_sha256").present?
+    end
+    platforms << "Windows computer" if windows
     platforms
   end
 
@@ -270,7 +275,8 @@ class AboutSheet
     platforms = self.class.companion_platforms
     return text if platforms.empty?
 
-    "#{text} The companion is a small app you install on your #{platforms.join(' or ')}; it lets the residents " \
+    list = platforms.to_sentence(two_words_connector: " or ", last_word_connector: " or ")
+    "#{text} The companion is a small app you install on your #{list}; it lets the residents " \
       "you choose work on that computer. It is at /companion."
   end
 
