@@ -6,7 +6,13 @@ class PrepareTelegramMediaJob < ApplicationJob
 
   retry_on TelegramNotifiable::TelegramMediaTransientError, wait: :polynomially_longer, attempts: 3 do |job, _error|
     telegram_message = job.arguments.first
-    PrepareTelegramMediaJob.fail_media!(telegram_message, "temporary_download_failure") if telegram_message&.persisted?
+    if telegram_message&.persisted?
+      begin
+        PrepareTelegramMediaJob.fail_media!(telegram_message, "temporary_download_failure")
+      rescue WakeEnqueueError => e
+        Rails.logger.warn("[TelegramMedia] follow-up wake enqueue failed for message #{telegram_message.id}: #{e.message}")
+      end
+    end
   end
   retry_on WakeEnqueueError, wait: 30.seconds, attempts: 10
 
@@ -15,18 +21,35 @@ class PrepareTelegramMediaJob < ApplicationJob
   def self.fail_media!(telegram_message, category)
     return false unless telegram_message&.persisted?
 
+    fresh = TelegramMessage.find(telegram_message.id)
     transitioned = false
-    telegram_message.with_lock do
-      if telegram_message.media_status == "pending"
-        telegram_message.assign_attributes(media_status: "failed", media_error: category)
-        telegram_message.rebuild_text!
+    fresh.with_lock do
+      if fresh.media_status == "pending"
+        fresh.assign_attributes(media_status: "failed", media_error: category)
+        fresh.rebuild_text!
         transitioned = true
       end
     end
     return false unless transitioned
 
-    notify_media_failure(telegram_message, category) if telegram_message.addressed?
-    enqueue_follow_up_wake(telegram_message)
+    notify_media_failure(fresh, category) if fresh.addressed?
+    enqueue_follow_up_wake!(fresh)
+    true
+  rescue ActiveRecord::RecordNotFound
+    false
+  end
+
+  def self.enqueue_follow_up_wake!(telegram_message)
+    return false unless telegram_message&.persisted?
+
+    fresh = TelegramMessage.find(telegram_message.id)
+    return false if fresh.wake_enqueued_at.present?
+    return false unless addressed_message_after?(fresh)
+
+    job = TelegramAgentTriggerJob.perform_later(fresh.telegram_subscription, fresh)
+    raise WakeEnqueueError, "Could not enqueue the Resident wake" unless job.successfully_enqueued?
+
+    fresh.update!(wake_enqueued_at: Time.current)
     true
   rescue ActiveRecord::RecordNotFound
     false
@@ -36,6 +59,26 @@ class PrepareTelegramMediaJob < ApplicationJob
     telegram_message.telegram_subscription.telegram_messages
       .where(role: "user", addressed: true)
       .where("id > ?", telegram_message.id)
+      .exists?
+  end
+
+  def self.undelivered_addressed_message_after?(telegram_message)
+    return false unless addressed_message_after?(telegram_message)
+
+    subscription = telegram_message.telegram_subscription
+    cursor = AgentRuntimeInteraction
+      .where(
+        agent: subscription.agent,
+        trigger_kind: "telegram",
+        conversation_obfuscated_id: subscription.to_param
+      )
+      .where.not(last_included_message_id: nil)
+      .where(transport_status: 200...300, runtime_status: "ok")
+      .maximum(:last_included_message_id) || 0
+
+    subscription.telegram_messages
+      .where(role: "user", addressed: true)
+      .where("id > ?", [ telegram_message.id, cursor ].max)
       .exists?
   end
 
@@ -49,15 +92,8 @@ class PrepareTelegramMediaJob < ApplicationJob
         subscription.telegram_chat_id,
         failure_message(telegram_message.media_kind, category)
       )
-    rescue TelegramNotifiable::TelegramError => e
+    rescue StandardError => e
       Rails.logger.warn("[TelegramMedia] could not notify sender for message #{telegram_message.id}: #{e.class}")
-    end
-
-    def enqueue_follow_up_wake(telegram_message)
-      subscription = telegram_message.telegram_subscription
-      return unless addressed_message_after?(telegram_message)
-
-      TelegramAgentTriggerJob.perform_later(subscription, telegram_message)
     end
 
     def failure_message(kind, category)
@@ -76,6 +112,8 @@ class PrepareTelegramMediaJob < ApplicationJob
     telegram_message.reload
     return if telegram_message.media_status == "ready" && telegram_message.wake_enqueued_at.present?
     return enqueue_wake!(telegram_message) if telegram_message.media_status == "ready"
+    return if telegram_message.media_status == "failed" && telegram_message.wake_enqueued_at.present?
+    return self.class.enqueue_follow_up_wake!(telegram_message) if telegram_message.media_status == "failed"
     return unless telegram_message.media_status == "pending"
 
     agent = telegram_message.telegram_subscription.agent
@@ -103,9 +141,13 @@ class PrepareTelegramMediaJob < ApplicationJob
     fail_media!(telegram_message, error_category(e))
   rescue TelegramNotifiable::TelegramMediaTransientError, WakeEnqueueError
     raise
-  rescue StandardError
-    fail_media!(telegram_message, "unexpected_error")
-    raise
+  rescue StandardError => error
+    begin
+      fail_media!(telegram_message, "unexpected_error")
+    rescue StandardError => cleanup_error
+      Rails.logger.warn("[TelegramMedia] could not fail media for message #{telegram_message&.id}: #{cleanup_error.class}: #{cleanup_error.message}")
+    end
+    raise error
   ensure
     downloaded&.tempfile&.close!
   end

@@ -37,6 +37,7 @@ class TelegramMediaSweepJobTest < ActiveSupport::TestCase
     assert_equal "failed", stuck.media_status
     assert_equal "timed_out", stuck.media_error
     assert_equal "[Voice message could not be received]", stuck.text
+    assert stuck.wake_enqueued_at.present?
     assert_requested send_stub, times: 1
 
     # Re-running the sweep is a no-op.
@@ -103,6 +104,70 @@ class TelegramMediaSweepJobTest < ActiveSupport::TestCase
     assert_equal "failed", second.reload.media_status
     assert_equal "timed_out", second.media_error
     assert_requested send_stub, times: 1
+  end
+
+  test "recovers a rejected follow-up wake on a later sweep without resending the failure notice or new inbound text" do
+    stuck = create_media_message("voice", age: 16.minutes)
+    @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Are you there?",
+      sender_name: "Daniel",
+      sent_at: 1.second.from_now
+    )
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+      .to_return(status: 200, body: { ok: true, result: {} }.to_json)
+    failed_enqueue = Struct.new(:successfully_enqueued?).new(false)
+
+    TelegramAgentTriggerJob.stub :perform_later, failed_enqueue do
+      TelegramMediaSweepJob.perform_now
+    end
+
+    stuck.reload
+    assert_equal "failed", stuck.media_status
+    assert_equal "timed_out", stuck.media_error
+    assert_nil stuck.wake_enqueued_at
+    assert_requested send_stub, times: 1
+
+    # Next sweep recovers the wake without new inbound text and without resending the notice.
+    assert_enqueued_with(job: TelegramAgentTriggerJob, args: [ @subscription, stuck ]) do
+      TelegramMediaSweepJob.perform_now
+    end
+
+    assert stuck.reload.wake_enqueued_at.present?
+    assert_requested send_stub, times: 1
+
+    # Subsequent sweep is a no-op.
+    assert_no_enqueued_jobs only: TelegramAgentTriggerJob do
+      TelegramMediaSweepJob.perform_now
+    end
+    assert_requested send_stub, times: 1
+  end
+
+  test "skips failed media whose later addressed messages were already delivered" do
+    failed = create_media_message("photo", age: 2.hours, status: "failed", error: "too_large")
+    later = @subscription.telegram_messages.create!(
+      role: "user",
+      text: "Already handled",
+      sender_name: "Daniel",
+      sent_at: 1.hour.ago
+    )
+    AgentRuntimeInteraction.create!(
+      agent: @agent,
+      trigger_kind: "telegram",
+      conversation_obfuscated_id: @subscription.to_param,
+      last_included_message_id: later.id,
+      transport_status: 200,
+      runtime_status: "ok",
+      provider_auth_mode: "api_key",
+      started_at: 1.hour.ago
+    )
+    send_stub = stub_request(:post, "https://api.telegram.org/bot123:ABC/sendMessage")
+
+    assert_no_enqueued_jobs only: TelegramAgentTriggerJob do
+      TelegramMediaSweepJob.perform_now
+    end
+    assert_nil failed.reload.wake_enqueued_at
+    assert_not_requested send_stub
   end
 
   test "is scheduled every five minutes in production" do
