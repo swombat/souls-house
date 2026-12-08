@@ -6,16 +6,77 @@ class PrepareTelegramMediaJob < ApplicationJob
 
   retry_on TelegramNotifiable::TelegramMediaTransientError, wait: :polynomially_longer, attempts: 3 do |job, _error|
     telegram_message = job.arguments.first
-    job.send(:fail_media!, telegram_message, "temporary_download_failure") if telegram_message&.persisted?
+    PrepareTelegramMediaJob.fail_media!(telegram_message, "temporary_download_failure") if telegram_message&.persisted?
   end
   retry_on WakeEnqueueError, wait: 30.seconds, attempts: 10
 
   queue_as :default
 
+  def self.fail_media!(telegram_message, category)
+    return false unless telegram_message&.persisted?
+
+    transitioned = false
+    telegram_message.with_lock do
+      if telegram_message.media_status == "pending"
+        telegram_message.assign_attributes(media_status: "failed", media_error: category)
+        telegram_message.rebuild_text!
+        transitioned = true
+      end
+    end
+    return false unless transitioned
+
+    notify_media_failure(telegram_message, category) if telegram_message.addressed?
+    enqueue_follow_up_wake(telegram_message)
+    true
+  rescue ActiveRecord::RecordNotFound
+    false
+  end
+
+  def self.addressed_message_after?(telegram_message)
+    telegram_message.telegram_subscription.telegram_messages
+      .where(role: "user", addressed: true)
+      .where("id > ?", telegram_message.id)
+      .exists?
+  end
+
+  class << self
+
+    private
+
+    def notify_media_failure(telegram_message, category)
+      subscription = telegram_message.telegram_subscription
+      subscription.agent.telegram_send_message(
+        subscription.telegram_chat_id,
+        failure_message(telegram_message.media_kind, category)
+      )
+    rescue TelegramNotifiable::TelegramError => e
+      Rails.logger.warn("[TelegramMedia] could not notify sender for message #{telegram_message.id}: #{e.class}")
+    end
+
+    def enqueue_follow_up_wake(telegram_message)
+      subscription = telegram_message.telegram_subscription
+      return unless addressed_message_after?(telegram_message)
+
+      TelegramAgentTriggerJob.perform_later(subscription, telegram_message)
+    end
+
+    def failure_message(kind, category)
+      return "That video is over souls.house's 20 MB Telegram limit. Please trim or compress it and send it again." if category == "too_large" && kind == "video"
+      return "That #{kind} is over souls.house's 20 MB Telegram limit. Please send a smaller file." if category == "too_large"
+      return "souls.house couldn't download that file after several attempts. Please try sending it again." if category == "temporary_download_failure"
+      return "souls.house took too long to process that #{kind}. Please try sending it again." if category == "timed_out"
+      return "souls.house couldn't process that #{kind}. Please try sending it again." if category == "unexpected_error"
+
+      "souls.house couldn't read that #{kind}. Please try a different file."
+    end
+
+  end
+
   def perform(telegram_message, file_id, telegram_metadata = {})
     telegram_message.reload
     return if telegram_message.media_status == "ready" && telegram_message.wake_enqueued_at.present?
     return enqueue_wake!(telegram_message) if telegram_message.media_status == "ready"
+    return unless telegram_message.media_status == "pending"
 
     agent = telegram_message.telegram_subscription.agent
     @glossary_account = agent.account
@@ -26,11 +87,25 @@ class PrepareTelegramMediaJob < ApplicationJob
     )
 
     prepare_downloaded_media(telegram_message, downloaded.tempfile, telegram_metadata)
-    telegram_message.update!(media_status: "ready", media_error: nil)
-    telegram_message.rebuild_text!
+
+    transitioned = false
+    telegram_message.with_lock do
+      if telegram_message.media_status == "pending"
+        telegram_message.assign_attributes(media_status: "ready", media_error: nil)
+        telegram_message.rebuild_text!
+        transitioned = true
+      end
+    end
+    return unless transitioned
+
     enqueue_wake!(telegram_message)
   rescue TelegramNotifiable::TelegramMediaPermanentError => e
     fail_media!(telegram_message, error_category(e))
+  rescue TelegramNotifiable::TelegramMediaTransientError, WakeEnqueueError
+    raise
+  rescue StandardError
+    fail_media!(telegram_message, "unexpected_error")
+    raise
   ensure
     downloaded&.tempfile&.close!
   end
@@ -180,48 +255,15 @@ class PrepareTelegramMediaJob < ApplicationJob
   end
 
   def fail_media!(telegram_message, category)
-    return unless telegram_message&.persisted?
-
-    telegram_message.update!(media_status: "failed", media_error: category)
-    telegram_message.rebuild_text!
-    notify_media_failure(telegram_message, category) if telegram_message.addressed?
-    enqueue_follow_up_wake(telegram_message)
-  end
-
-  def notify_media_failure(telegram_message, category)
-    subscription = telegram_message.telegram_subscription
-    subscription.agent.telegram_send_message(
-      subscription.telegram_chat_id,
-      failure_message(telegram_message.media_kind, category)
-    )
-  rescue TelegramNotifiable::TelegramError => e
-    Rails.logger.warn("[TelegramMedia] could not notify sender for message #{telegram_message.id}: #{e.class}")
-  end
-
-  def enqueue_follow_up_wake(telegram_message)
-    subscription = telegram_message.telegram_subscription
-    return unless addressed_message_after?(telegram_message)
-
-    TelegramAgentTriggerJob.perform_later(subscription, telegram_message)
+    self.class.fail_media!(telegram_message, category)
   end
 
   def addressed_message_after?(telegram_message)
-    telegram_message.telegram_subscription.telegram_messages
-      .where(role: "user", addressed: true)
-      .where("id > ?", telegram_message.id)
-      .exists?
+    self.class.addressed_message_after?(telegram_message)
   end
 
   def error_category(error)
     error.is_a?(TelegramNotifiable::TelegramMediaTooLarge) ? "too_large" : "invalid_media"
-  end
-
-  def failure_message(kind, category)
-    return "That video is over souls.house's 20 MB Telegram limit. Please trim or compress it and send it again." if category == "too_large" && kind == "video"
-    return "That #{kind} is over souls.house's 20 MB Telegram limit. Please send a smaller file." if category == "too_large"
-    return "souls.house couldn't download that file after several attempts. Please try sending it again." if category == "temporary_download_failure"
-
-    "souls.house couldn't read that #{kind}. Please try a different file."
   end
 
   Upload = Struct.new(:io, :original_filename, :content_type) do
