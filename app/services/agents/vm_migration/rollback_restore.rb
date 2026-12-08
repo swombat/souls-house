@@ -24,10 +24,6 @@ module Agents
 
         [ "restore", "#{snapshot_id}:#{path(role)}", "--target", path(role), "--verify" ]
       end
-
-      def self.verified_args?(args)
-        args.first == "restore" && args.include?("--verify")
-      end
     end
   end
 end

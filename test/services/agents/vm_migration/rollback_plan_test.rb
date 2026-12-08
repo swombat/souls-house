@@ -76,16 +76,6 @@ class Agents::VmMigration::RollbackPlanTest < ActiveSupport::TestCase
     assert_raises(Agents::VmMigration::RollbackPlan::Unsafe) { plan(volumes: LIVE.merge(extra: "x")).targets }
   end
 
-  test "refuses to reuse fresh volumes left by an earlier attempt" do
-    leftover = "hk-agent-u1-state-rb2"
-
-    error = assert_raises(Agents::VmMigration::RollbackPlan::Unsafe) do
-      plan.check_fresh_absent!(exists: ->(name) { name == leftover })
-    end
-    assert_match leftover, error.message
-    assert plan.check_fresh_absent!(exists: ->(_) { false })
-  end
-
   test "requires a positive generation" do
     assert_raises(ArgumentError) { plan(generation: 0) }
   end
@@ -101,10 +91,11 @@ class Agents::VmMigration::RollbackPlanTest < ActiveSupport::TestCase
     assert_equal 5, docker.calls.count { |argv| argv[2] == "create" }
   end
 
-  test "allocate creates nothing when any fresh name already exists" do
+  test "allocate creates nothing when any fresh name already exists, and names the leftover" do
     docker = FakeDocker.new(existing: { "hk-agent-u1-work-rb2" => "u1/2/#{'b' * 32}" })
 
-    assert_raises(Agents::VmMigration::RollbackPlan::Unsafe) { plan.allocate!(docker:, nonce: "a" * 32) }
+    error = assert_raises(Agents::VmMigration::RollbackPlan::Unsafe) { plan.allocate!(docker:, nonce: "a" * 32) }
+    assert_match "already exist: hk-agent-u1-work-rb2", error.message
     assert_equal 0, docker.calls.count { |argv| argv[2] == "create" }
   end
 

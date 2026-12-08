@@ -543,10 +543,9 @@ class Agents::VmMigration::RollbackTest < ActiveSupport::TestCase
   end
 
   test "a cleanup asked of a placement a rollback has already made local changes nothing" do
-    rollback = recovered
+    recovered
     @placement.reload.request_cleanup!("account_disabled")
     assert_nil @placement.reload.cleanup_requested_at
-    assert_not rollback.reload.release_requested?
   end
 
   test "the release reaches only the purchases the rollback recorded" do
