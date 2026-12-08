@@ -101,9 +101,16 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/field/voices/#{voice.to_param}", effect: -> { !FieldVoice.kept.exists?(voice.id) } }
   end
 
+  # Starts from a stored print and an uploaded sample, so the effect is that
+  # both are gone, not only that learning was switched off (Mira, #1267).
   sweep "DELETE /api/v1/field/voices/:id/print", keys: :human, own: :no_content, refused: { resident: :forbidden } do |side, _kind|
-    voice = sweep_voice(side)
-    { path: "/api/v1/field/voices/#{voice.to_param}/print", effect: -> { !voice.reload.remember } }
+    sample = sweep_sample(side)
+    voice = sample.field_voice
+    print = FieldVoiceprint.create!(account: side.account, field_voice: voice, generation: voice.print_generation,
+      print: "sweep-not-a-biometric-print", profile: "ecapa-sweep", sample_digest: "sweep",
+      sample_count: 1, recording_count: 0, speech_ms: 4_000)
+    { path: "/api/v1/field/voices/#{voice.to_param}/print",
+      effect: -> { !FieldVoiceprint.exists?(print.id) && !FieldVoiceSample.exists?(sample.id) && !voice.reload.remember } }
   end
 
   sweep "POST /api/v1/field/voices/:id/remember", keys: :human, own: :no_content, refused: { resident: :forbidden } do |side, _kind|
