@@ -81,7 +81,7 @@
   }
 </script>
 
-<div class="inline-flex items-center gap-2">
+<div class="inline-flex max-w-full items-center gap-2">
   <button
     type="button"
     onclick={toggle}

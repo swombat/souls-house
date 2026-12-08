@@ -79,7 +79,7 @@
         bind:value={content}
         disabled={saving}
         data-testid="edit-message-text"
-        class="w-full min-h-[100px] resize-none border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+        class="w-full min-h-[100px] resize-none border border-input rounded-md px-3 py-2 text-base md:text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
       ></textarea>
       <div class="flex justify-end gap-2">
         <Button variant="outline" onclick={cancel} disabled={saving}>Cancel</Button>
