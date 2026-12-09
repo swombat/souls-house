@@ -28,10 +28,6 @@ gem "star_gates"
 gem "rails_app_version", "~> 1.5"
 # Use pg as the database for Active Record
 gem "pg", "~> 1.7"
-# json 3 raises on hashes holding the same key as a string and a symbol;
-# Telegram media metadata does that (NeKAEJ, 7 Dec). Stay on 2.x until
-# those hashes are found and normalised.
-gem "json", "~> 2.21"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 6.6.0"
 # Build JSON APIs with ease [https://github.com/rails/jbuilder]
