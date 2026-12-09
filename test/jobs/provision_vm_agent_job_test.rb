@@ -608,6 +608,30 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
     end
   end
 
+  # YXDKkY: Miriam's import failed twice saying only "resource_limit_exceeded".
+  # What a person reads now names the limit, in Hetzner's words.
+  test "a GitHub import refused for a limit says which limit, on the import and on the resident" do
+    with_house do
+      request = approved_import
+      assert_enqueued_with(job: ProvisionVmAgentJob) { run_import(request, reviewed_checkout) }
+      agent = request.agent
+      refusal = begin
+        HetznerCloudClient.new(token: "t", allowed_server_types: [], allowed_locations: []).send(:handle,
+          Struct.new(:code, :body).new("403", { error: { code: "resource_limit_exceeded", message: "Primary IP limit exceeded",
+                                                         details: { limits: [ { name: "primary_ip_limit" } ] } } }.to_json), :post)
+      rescue HetznerCloudClient::Error => e
+        e
+      end
+      @client.on_create = ->(_) { raise refusal }
+
+      run_job(agent)
+
+      said = "Starting on its own server failed: Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)"
+      assert_equal [ "failed", said ], [ request.reload.status, request.last_error ]
+      assert_equal said, agent.reload.sandbox_last_error
+    end
+  end
+
   test "past the deadline a provisioned server is deleted, deletion confirmed, enrollment revoked" do
     with_house do
       agent = born!

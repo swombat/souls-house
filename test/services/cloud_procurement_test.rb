@@ -279,6 +279,69 @@ class CloudProcurementTest < ActiveSupport::TestCase
     assert_equal [ "fsn1" ], @client.creates.map { _1[:location] }.uniq
   end
 
+  # The error a real HetznerCloudClient raises for this reply, through its
+  # own parsing, so these tests hold the shape Hetzner actually sends.
+  def hetzner_error(status, body)
+    client = HetznerCloudClient.new(token: "t", allowed_server_types: [], allowed_locations: [])
+    client.send(:handle, Struct.new(:code, :body).new(status.to_s, body.to_json), :get)
+  rescue HetznerCloudClient::Error => e
+    e
+  end
+
+  def primary_ip_refusal
+    hetzner_error(403, error: { code: "resource_limit_exceeded", message: "Primary IP limit exceeded",
+                                details: { limits: [ { name: "primary_ip_limit" } ] } })
+  end
+
+  test "a limit refusal keeps which limit on the purchase, and says it" do
+    operation = plan!
+    @client.on_create = ->(_) { raise primary_ip_refusal }
+    service.submit!(operation)
+
+    operation.reload
+    assert_equal "refused", operation.state
+    assert_equal [ "resource_limit_exceeded", "Primary IP limit exceeded", [ "primary_ip_limit" ] ],
+                 [ operation.last_error_code, operation.last_error_message, operation.last_error_limits ]
+    assert_equal "Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)", operation.refusal_text
+  end
+
+  test "a refusal with no details or no kept text reads as before" do
+    operation = plan!
+    @client.on_create = ->(_) { raise hetzner_error(412, error: { code: "resource_unavailable", message: "no cx23 in fsn1" }) }
+    service.submit!(operation)
+    assert_equal "Hetzner refused the server: no cx23 in fsn1 (resource_unavailable)", operation.reload.refusal_text
+
+    other = plan!(placement: AgentPlacement.create!(agent: agents(:code_reviewer), backend: "hetzner_cloud", state: "pending"))
+    @client.on_create = ->(_) { raise hetzner_error(422, error: { code: "invalid_input", message: "bad user_data: token" }) }
+    service.submit!(other)
+    assert_equal [ "invalid_input", nil, [] ], [ other.reload.last_error_code, other.last_error_message, other.last_error_limits ]
+    assert_equal "the server order was refused (invalid_input)", other.refusal_text
+  end
+
+  test "a later record of the purchase never inherits an earlier diagnosis" do
+    operation = plan!
+    @client.on_create = ->(_) { raise HetznerCloudClient::CreateOutcomeUnknown.new("timeout", code: "outcome_unknown") }
+    service.submit!(operation)
+    @client.on_list = ->(_) { raise primary_ip_refusal }
+    service.reconcile!(operation)
+    assert_equal [ "primary_ip_limit" ], operation.reload.last_error_limits
+
+    # A code with no text of its own replaces the sentence, not just the code.
+    @client.on_list = ->(_) { raise HetznerCloudClient::Error.new("down", code: "unavailable") }
+    service.reconcile!(operation)
+    assert_equal [ "unavailable", nil, [] ], [ operation.reload.last_error_code, operation.last_error_message, operation.last_error_limits ]
+
+    @client.on_list = ->(_) { raise primary_ip_refusal }
+    service.reconcile!(operation)
+    @client.on_list = nil
+    @client.servers[4242] = server_for(operation.reload, status: "initializing")
+    service.reconcile!(operation)
+
+    operation.reload
+    assert_equal "reconciling", operation.state
+    assert_equal [ nil, nil, [] ], [ operation.last_error_code, operation.last_error_message, operation.last_error_limits ]
+  end
+
   test "a taken provider name needs review rather than a refusal" do
     operation = plan!
     @client.on_create = ->(_) { raise HetznerCloudClient::NameTaken.new("taken", status: 409, code: "uniqueness_error") }

@@ -31,16 +31,29 @@ class HetznerCloudClient
   PAGINATION_KEYS = %w[page per_page next_page last_page total_entries].freeze
   RETRYABLE_CODES = %w[rate_limit_exceeded locked conflict timeout unavailable].freeze
   CAPACITY_CODES = %w[resource_unavailable resource_limit_exceeded placement_error].freeze
+  # Only these refusals keep Hetzner's own sentence: theirs is a fixed text
+  # about the account or the datacentre ("Primary IP limit exceeded"). Other
+  # codes, invalid_input above all, can quote what was sent, and the create
+  # carries an enrollment token, so their text is never kept.
+  MESSAGE_KEPT_CODES = CAPACITY_CODES
+  PROVIDER_MESSAGE_MAX = 160
+  LIMIT_NAME = /\A[a-z][a-z0-9_]{0,63}\z/
+  LIMIT_NAMES_MAX = 5
   NETWORK_ERRORS = [SystemCallError, IOError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError].freeze
 
   class Error < StandardError
 
-    attr_reader :status, :code
+    # provider_message: Hetzner's one-line refusal text, for MESSAGE_KEPT_CODES
+    # only. limit_names: the limits a resource_limit_exceeded names, e.g.
+    # primary_ip_limit. Both empty for anything this house raised itself.
+    attr_reader :status, :code, :provider_message, :limit_names
 
-    def initialize(message, status: nil, code: nil)
+    def initialize(message, status: nil, code: nil, provider_message: nil, limit_names: [])
       super(message)
       @status = status
       @code = code
+      @provider_message = provider_message
+      @limit_names = limit_names
     end
 
     # Whether the same read or delete may reasonably be tried again later.
@@ -454,7 +467,8 @@ class HetznerCloudClient
   end
 
   # Error text carries only Hetzner's error code and the HTTP status, never the
-  # upstream message, which can echo request inputs.
+  # upstream message, which can echo request inputs. The message is kept apart,
+  # and only for codes whose text is Hetzner's own (MESSAGE_KEPT_CODES).
   def handle(response, method)
     status = response.code.to_i
     body = response.body.present? ? JSON.parse(response.body) : {}
@@ -470,7 +484,7 @@ class HetznerCloudClient
       raise CreateOutcomeUnknown.new(message, status:, code: "outcome_unknown")
     end
 
-    raise error_class(code, status).new(message, status:, code:)
+    raise error_class(code, status).new(message, status:, code:, **refusal_detail(code, error))
   rescue JSON::ParserError
     if method == :post
       raise CreateOutcomeUnknown.new("Hetzner Cloud create returned an unreadable response (HTTP #{status})", status:, code: "outcome_unknown")
@@ -488,6 +502,18 @@ class HetznerCloudClient
     return NameTaken if code == "uniqueness_error"
 
     Error
+  end
+
+  # The narrow part of a refusal worth keeping: a bounded single line of
+  # Hetzner's text and the validated limit names. Never the raw details. A
+  # malformed limits list loses the names, not the sentence.
+  def refusal_detail(code, error)
+    return {} unless MESSAGE_KEPT_CODES.include?(code)
+
+    text = error["message"].is_a?(String) ? error["message"].gsub(/[[:cntrl:]]/, " ").squish : ""
+    limits = error["details"].is_a?(Hash) && error["details"]["limits"].is_a?(Array) ? error["details"]["limits"] : []
+    names = limits.filter_map { |limit| limit["name"] if limit.is_a?(Hash) && limit["name"].is_a?(String) && limit["name"].match?(LIMIT_NAME) }
+    { provider_message: text.presence&.truncate(PROVIDER_MESSAGE_MAX), limit_names: names.uniq.first(LIMIT_NAMES_MAX) }
   end
 
 end

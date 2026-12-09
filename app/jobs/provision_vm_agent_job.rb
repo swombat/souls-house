@@ -116,7 +116,7 @@ class ProvisionVmAgentJob < ApplicationJob
     end
 
     case operation.reload.state
-    when "refused" then raise Failed, "the server order was refused (#{operation.last_error_code || 'no code'})"
+    when "refused" then raise Failed, operation.refusal_text
     when "needs_review" then raise Failed, "the server order needs review (#{operation.review_reason})"
     when "deleting", "deleted" then raise Failed, "the server is being deleted"
     end

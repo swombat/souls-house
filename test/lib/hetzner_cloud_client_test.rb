@@ -57,6 +57,54 @@ class HetznerCloudClientTest < ActiveSupport::TestCase
     assert_not_requested :any, /api\.hetzner\.cloud/
   end
 
+  # YXDKkY: Hetzner's real reply to Miriam's order on 7 Dec. The code alone
+  # said "resource_limit_exceeded"; only the message and details said which.
+  PRIMARY_IP_REFUSAL = { error: { code: "resource_limit_exceeded", message: "Primary IP limit exceeded",
+                                  details: { limits: [ { name: "primary_ip_limit" } ] } } }.freeze
+
+  test "a limit refusal keeps Hetzner's sentence and the limit's name, apart from the error text" do
+    stub_request(:post, "#{API}/servers").to_return(status: 403, body: PRIMARY_IP_REFUSAL.to_json)
+
+    error = assert_raises(HetznerCloudClient::CapacityUnavailable) { create!(user_data: "token-in-here") }
+
+    assert_equal "resource_limit_exceeded", error.code
+    assert_equal "Primary IP limit exceeded", error.provider_message
+    assert_equal [ "primary_ip_limit" ], error.limit_names
+    assert_equal "Hetzner Cloud resource_limit_exceeded (HTTP 403)", error.message
+  end
+
+  test "a refusal without details keeps its sentence; malformed limits lose only the names" do
+    stub_request(:post, "#{API}/servers")
+      .to_return(status: 412, body: { error: { code: "resource_unavailable", message: "no cx23 in fsn1" } }.to_json).then
+      .to_return(status: 403, body: { error: { code: "resource_limit_exceeded", message: "Server limit exceeded",
+                                               details: { limits: [ "server_limit", { name: "Not A Name" }, { name: 7 }, { name: "server_limit" } ] } } }.to_json).then
+      .to_return(status: 403, body: { error: { code: "resource_limit_exceeded", message: "Server limit exceeded", details: { limits: "server_limit" } } }.to_json)
+
+    first = assert_raises(HetznerCloudClient::CapacityUnavailable) { create! }
+    assert_equal [ "no cx23 in fsn1", [] ], [ first.provider_message, first.limit_names ]
+    mixed = assert_raises(HetznerCloudClient::CapacityUnavailable) { create! }
+    assert_equal [ "Server limit exceeded", [ "server_limit" ] ], [ mixed.provider_message, mixed.limit_names ],
+                 "unusable entries are dropped, a valid name is kept once"
+    unlisted = assert_raises(HetznerCloudClient::CapacityUnavailable) { create! }
+    assert_equal [ "Server limit exceeded", [] ], [ unlisted.provider_message, unlisted.limit_names ]
+  end
+
+  test "only a capacity refusal keeps text, and that text is one bounded line" do
+    echo = "invalid user_data: #cloud-config\nrunner_token: secret-enrollment"
+    stub_request(:post, "#{API}/servers")
+      .to_return(status: 422, body: { error: { code: "invalid_input", message: echo, details: { fields: [ { name: "user_data" } ] } } }.to_json).then
+      .to_return(status: 403, body: { error: { code: "resource_limit_exceeded", message: "Primary IP\n\tlimit #{'x' * 400}" } }.to_json)
+
+    echoed = assert_raises(HetznerCloudClient::Error) { create! }
+    assert_nil echoed.provider_message
+    assert_empty echoed.limit_names
+
+    long = assert_raises(HetznerCloudClient::CapacityUnavailable) { create! }
+    assert_operator long.provider_message.length, :<=, HetznerCloudClient::PROVIDER_MESSAGE_MAX
+    assert long.provider_message.start_with?("Primary IP limit x")
+    assert_no_match(/[[:cntrl:]]/, long.provider_message)
+  end
+
   test "a create that times out is reported as outcome unknown, not retried" do
     stub = stub_request(:post, "#{API}/servers").to_timeout
 
