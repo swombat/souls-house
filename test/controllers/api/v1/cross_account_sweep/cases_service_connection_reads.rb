@@ -1,0 +1,77 @@
+require "minitest/mock"
+require "support/telegram_comms_helpers"
+
+# Reads through a service connection: the refresh-broker token, the read proxy
+# (Monzo), and the comms reads (Telegram). Each finds the connection through
+# the calling resident's effective AgentServiceAccess, so only resident keys
+# use them (a person's key gets 403) and another account's resident finds
+# nothing. Sends and Postiz posting are not here.
+module ApiV1CrossAccountSweep
+
+  # A resident's enabled access to a connection in its own account.
+  def self.grant(side, connection)
+    side.resident.agent_service_accesses.create!(service_connection: connection, enabled: true)
+    connection
+  end
+
+  def self.sweep_oauth_connection(side, provider:, strategy:, access_token:)
+    grant(side, side.account.service_connections.create!(
+      connected_by_user: side.user, provider:, external_subject_id: "#{provider}-#{SecureRandom.hex(4)}",
+      management_scope: "personal", credential_kind: "oauth2",
+      credential_payload_hash: { "access_token" => access_token, "refresh_token" => "sweep-refresh",
+                                 "expires_at" => 2.days.from_now.utc.iso8601 },
+      credential_metadata: { "credential_strategy" => strategy }
+    ))
+  end
+
+  # A Monzo read-proxy connection whose provider answers only this side's
+  # token, so the owner's 200 means the owner's connection was read.
+  def self.sweep_monzo(side)
+    token = "monzo-sweep-#{SecureRandom.hex(6)}"
+    WebMock::API.stub_request(:get, "https://api.monzo.com/accounts")
+      .with(headers: { "Authorization" => "Bearer #{token}" })
+      .to_return(status: 200, body: { accounts: [] }.to_json)
+    sweep_oauth_connection(side, provider: "monzo", strategy: "read_proxy", access_token: token)
+  end
+
+  def self.sweep_telegram(side)
+    connection = grant(side, TelegramSweep.telegram_connection(account: side.account, user: side.user))
+    connection.comms_chats.create!(provider_chat_id: "user:1", kind: "direct", sync_state: { "synced" => true })
+    connection
+  end
+
+  # TelegramCommsHelpers' setup and fake connector, outside a test instance.
+  TelegramSweep = Object.new.extend(TelegramCommsHelpers)
+
+  SC_RESIDENT_ONLY = { keys: :resident, refused: { human: :forbidden } }.freeze
+
+  sweep "GET /api/v1/service_connections/:service_connection_id/access_token", **SC_RESIDENT_ONLY do |side, _kind|
+    connection = sweep_oauth_connection(side, provider: "oura", strategy: "refresh_broker", access_token: "oura-sweep")
+    { path: "/api/v1/service_connections/#{connection.public_id}/access_token" }
+  end
+
+  sweep "GET /api/v1/service_connections/:service_connection_id/read/*path", **SC_RESIDENT_ONLY do |side, _kind|
+    { path: "/api/v1/service_connections/#{sweep_monzo(side).public_id}/read/accounts" }
+  end
+
+  # The bare root names no readable path, so even the owner's resident is
+  # refused, but only after its connection is found: 403 there, 404 outside.
+  sweep "GET /api/v1/service_connections/:service_connection_id/read", **SC_RESIDENT_ONLY, own: :forbidden do |side, _kind|
+    { path: "/api/v1/service_connections/#{sweep_monzo(side).public_id}/read" }
+  end
+
+  sweep "GET /api/v1/service_connections/:service_connection_id/comms/chats", **SC_RESIDENT_ONLY do |side, _kind|
+    { path: "/api/v1/service_connections/#{sweep_telegram(side).public_id}/comms/chats" }
+  end
+
+  sweep "GET /api/v1/service_connections/:service_connection_id/comms/messages", **SC_RESIDENT_ONLY do |side, _kind|
+    { path: "/api/v1/service_connections/#{sweep_telegram(side).public_id}/comms/messages", params: { chat: "user:1" } }
+  end
+
+  sweep "GET /api/v1/service_connections/:service_connection_id/comms/search", **SC_RESIDENT_ONLY do |side, _kind|
+    connection = sweep_telegram(side)
+    { path: "/api/v1/service_connections/#{connection.public_id}/comms/search", params: { query: "lunch" },
+      around: ->(request) { TelegramSweep.with_telegram_connector(replies: { "search" => { results: [] } }) { request.call } } }
+  end
+
+end
