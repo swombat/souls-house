@@ -36,10 +36,10 @@ class AuditLog < ApplicationRecord
   # Audit data for a record's last save: its saved changes (minus
   # updated_at) merged over extra data, with filtered parameters masked.
   def self.data_with_changes(record, **extra_data)
-    changes = record.saved_changes.except(:updated_at)
+    changes = record.saved_changes.except(:updated_at).symbolize_keys
     ActiveSupport::ParameterFilter
       .new(Rails.application.config.filter_parameters)
-      .filter(extra_data.merge(changes))
+      .filter(extra_data.symbolize_keys.merge(changes))
   end
 
   def display_action

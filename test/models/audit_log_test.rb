@@ -284,4 +284,17 @@ class AuditLogTest < ActiveSupport::TestCase
     assert_not_includes results, log3  # update action (not in filter)
   end
 
+  test "data_with_changes keeps one key per field when extra_data overlaps saved_changes" do
+    old_name = @account.name
+    @account.update!(name: "Renamed For Audit")
+
+    data = AuditLog.data_with_changes(@account, name: "extra", note: "kept")
+    assert_equal [ "name" ], data.keys.map(&:to_s).grep("name")
+    assert_equal [ old_name, "Renamed For Audit" ], data[:name]
+    assert_equal "kept", data[:note]
+
+    log = AuditLog.create!(user: @user, account: @account, action: :update_account, auditable: @account, data: data)
+    assert_equal({ "name" => [ old_name, "Renamed For Audit" ], "note" => "kept" }, log.reload.data)
+  end
+
 end
