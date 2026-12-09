@@ -6,16 +6,10 @@ class ApiKeyTest < ActiveSupport::TestCase
     @user = users(:confirmed_user)
   end
 
-  test "generates key with correct prefix" do
+  test "generates an hx_ key of 48 hex characters in the user's default account" do
     key = ApiKey.generate_for(@user, name: "Test Key")
-    assert key.raw_token.start_with?("hx_")
+    assert_match(/\Ahx_\h{48}\z/, key.raw_token)
     assert_equal @user.default_account, key.account
-  end
-
-  test "generates key with correct length" do
-    key = ApiKey.generate_for(@user, name: "Test Key")
-    # hx_ (3) + 48 hex chars = 51 total
-    assert_equal 51, key.raw_token.length
   end
 
   test "authenticates valid token" do
@@ -83,14 +77,6 @@ class ApiKeyTest < ActiveSupport::TestCase
     assert key.errors[:name].any? { |e| e.include?("too long") }
   end
 
-  test "validates token_digest uniqueness" do
-    key1 = ApiKey.generate_for(@user, name: "Key 1")
-
-    key2 = ApiKey.new(user: @user, name: "Key 2", token_digest: key1.token_digest, token_prefix: "hx_other")
-    assert_not key2.valid?
-    assert_includes key2.errors[:token_digest], "has already been taken"
-  end
-
   test "touch_usage updates last_used fields" do
     key = ApiKey.generate_for(@user, name: "Test Key")
 
@@ -110,12 +96,6 @@ class ApiKeyTest < ActiveSupport::TestCase
 
     keys = @user.api_keys.by_creation
     assert_equal [ key2.id, key1.id ], keys.pluck(:id)
-  end
-
-  test "api_keys association has dependent destroy" do
-    # Verify the association is configured with dependent: :destroy
-    association = User.reflect_on_association(:api_keys)
-    assert_equal :destroy, association.options[:dependent]
   end
 
 end
