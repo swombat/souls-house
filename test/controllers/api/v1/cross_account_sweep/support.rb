@@ -18,6 +18,8 @@ module ApiV1CrossAccountSweep
   #          a lambda, called per request (a fresh Idempotency-Key each time).
   #          as: overrides the request encoding (JSON for writes by default;
   #          as: nil sends params, a file among them, as multipart).
+  #          around: a lambda given the request as a callable; it must call
+  #          it once (a stubbed outbound client around a proxying route).
   #          A write case's effect is a lambda that is true once the owner's
   #          request has made its change.
   Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do

@@ -6,6 +6,10 @@ module Api
     # via Visits::Client (which refuses redirects and non-public hosts).
     class VisitsController < BaseController
 
+      # A visit belongs to the resident that made it; a key naming another
+      # account gets 404, never its own list (the sweep's id-less rule).
+      include ApiHomeAccountOnly
+
       before_action :require_agent!
       before_action :set_active_visit, except: %i[index destroy]
 

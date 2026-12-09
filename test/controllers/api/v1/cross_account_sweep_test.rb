@@ -14,6 +14,7 @@ require_relative "cross_account_sweep/cases_field_items"
 require_relative "cross_account_sweep/cases_field_recordings"
 require_relative "cross_account_sweep/cases_field_voice_samples"
 require_relative "cross_account_sweep/cases_field_collections"
+require_relative "cross_account_sweep/cases_visits"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -40,6 +41,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV["SOULSHOUSE_STONES_DOMAIN"] = @stones_domain
+    WebMock.reset! # the visited-house stubs (cases_visits.rb)
   end
 
   # A header credential must be what refuses: 401 or 403. A 404 there could be
@@ -182,7 +184,11 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     params = target.fetch(:params, {})
     # JSON unless the case says otherwise (as: nil sends a file as multipart).
     as = target.key?(:as) ? target[:as] : (:json unless sweep_case.verb == :get)
-    send(sweep_case.verb, target[:path], params:, headers:, as:)
+    request = -> { send(sweep_case.verb, target[:path], params:, headers:, as:) }
+    # around: wraps every request on this target, outsider's and owner's alike
+    # (a stubbed outbound client), so a gate that let the outsider through
+    # would reach the same stub and answer like the owner.
+    target[:around] ? target[:around].call(request) : request.call
   end
 
   def usage_touch?(sql, payload, acting_key)
