@@ -288,13 +288,14 @@ class AuditLogTest < ActiveSupport::TestCase
     old_name = @account.name
     @account.update!(name: "Renamed For Audit")
 
-    data = AuditLog.data_with_changes(@account, name: "extra", note: "kept")
+    data = AuditLog.data_with_changes(@account, name: "extra", reason: "kept", note: "private")
     assert_equal [ "name" ], data.keys.map(&:to_s).grep("name")
     assert_equal [ old_name, "Renamed For Audit" ], data[:name]
-    assert_equal "kept", data[:note]
+    assert_equal "kept", data[:reason]
+    assert_equal "[FILTERED]", data[:note]
 
     log = AuditLog.create!(user: @user, account: @account, action: :update_account, auditable: @account, data: data)
-    assert_equal({ "name" => [ old_name, "Renamed For Audit" ], "note" => "kept" }, log.reload.data)
+    assert_equal({ "name" => [ old_name, "Renamed For Audit" ], "reason" => "kept", "note" => "[FILTERED]" }, log.reload.data)
   end
 
 end
