@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_080000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1043,6 +1043,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_060000) do
     t.integer "placement_generation", default: 1, null: false
     t.string "purpose", default: "placement", null: false
     t.string "placement_label"
+    t.string "last_error_limits", default: [], null: false, array: true
     t.index ["agent_placement_id"], name: "index_cloud_procurement_operations_one_unresolved", unique: true, where: "((state)::text <> ALL (ARRAY[('refused'::character varying)::text, ('deleted'::character varying)::text]))"
     t.index ["location", "state"], name: "index_cloud_procurement_operations_on_location_and_state"
     t.index ["provider_name"], name: "index_cloud_procurement_operations_on_provider_name", unique: true
