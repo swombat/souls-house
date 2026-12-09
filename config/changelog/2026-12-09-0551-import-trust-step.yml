@@ -1,0 +1,3 @@
+date: "2026-12-09"
+title: "A GitHub import on its own server can be trusted"
+body: "The site operator's trust step for a GitHub import on its own server could not succeed: the house refused the waiting resident's key, and the new server's home was owned by root. Both are fixed, the step now says which of the two it hit if either happens again, and site admins are emailed once when an import starts waiting for it, with the time its server will be released."

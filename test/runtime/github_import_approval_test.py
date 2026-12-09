@@ -69,6 +69,55 @@ class ManagedImportTest(unittest.TestCase):
                 run.assert_not_called()
             self.assertTrue(guard.check(lambda: approved))
 
+    # #1279: two separate failures used to print the same "check house approval".
+    ENV = {"SOULSHOUSE_GITHUB_IMPORT_ID": "12", "SOULSHOUSE_GITHUB_IMPORT_FINGERPRINT": "opaque",
+           "SOULSHOUSE_GITHUB_IMPORT_REPOSITORY": "owner/home", "SOULSHOUSE_GITHUB_IMPORT_BRANCH": "main",
+           "SOULSHOUSE_PORTABLE_HOME_ID": "identity"}
+    APPROVED = {"approved": True, "import_id": "12", "credential_fingerprint": "opaque", "repository": "owner/home",
+                "branch": "main", "portable_home_id": "identity", "home_profile": "portable_v1"}
+
+    def refusal(self, fetch, run=None):
+        with patch.dict(os.environ, self.ENV, clear=True), \
+                patch.object(guard.imported_home, "validate", return_value=(Path("/home/agent/identity"), {"identity_id": "identity"})), \
+                patch.object(guard.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit) as raised:
+                guard.main(fetch)
+        return str(raised.exception.code)
+
+    def test_a_key_the_house_refuses_is_named_with_its_status(self):
+        import io
+        import urllib.error
+
+        def refused():
+            raise urllib.error.HTTPError("https://house.example/api/v1/agent/github_import_approval", 401,
+                                         "Unauthorized", {}, io.BytesIO(b'{"error":"Invalid or missing API key"}'))
+        message = self.refusal(refused)
+        self.assertEqual("Managed GitHub import bootstrap refused: the house refused this resident's key for its "
+                         "approval (HTTP 401)", message)
+        self.assertNotIn("Invalid or missing", message)
+
+    def test_a_home_git_refuses_as_dubious_is_named_as_ownership(self):
+        import subprocess
+
+        def git(argv, **kwargs):
+            raise subprocess.CalledProcessError(128, argv, b"", b"fatal: detected dubious ownership in repository at '/home/agent/identity'")
+        message = self.refusal(lambda: self.APPROVED, run=git)
+        self.assertEqual("Managed GitHub import bootstrap refused: the home at /home/agent/identity is not owned by "
+                         "the agent user, so git refuses to work in it", message)
+
+    def test_any_other_git_failure_says_git_and_its_exit_only(self):
+        import subprocess
+
+        def git(argv, **kwargs):
+            raise subprocess.CalledProcessError(2, argv, b"", b"secret-looking text")
+        message = self.refusal(lambda: self.APPROVED, run=git)
+        self.assertEqual("Managed GitHub import bootstrap refused: git could not configure the home at "
+                         "/home/agent/identity (exit 2)", message)
+
+    def test_anything_else_keeps_the_one_line_without_detail(self):
+        message = self.refusal(lambda: {**self.APPROVED, "credential_fingerprint": "changed"})
+        self.assertEqual("Managed GitHub import bootstrap refused; check house approval", message)
+
     def test_guard_precedes_hook_import_and_sync_start(self):
         text = (RUNTIME / "entrypoint.sh").read_text()
         self.assertLess(text.index("github_import_approval.py"), text.index("runtime_hooks.py"))

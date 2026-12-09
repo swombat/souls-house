@@ -200,6 +200,7 @@ class ProvisionVmAgentJob < ApplicationJob
         request.update!(status: "needs_runtime_trust", last_error: nil)
         agent.update_columns(active: false, paused: true, runtime: "offline", updated_at: Time.current)
       end
+      tell_site_admins_trust_is_waiting(placement)
       false
     when :unsupported then raise Failed, "its runtime image does not support managed GitHub imports"
     else
@@ -208,6 +209,18 @@ class ProvisionVmAgentJob < ApplicationJob
       Agents::RemoteRuntime.check_runtime_trust!(agent)
       false
     end
+  end
+
+  # Granting trust is a site operator's step, and nothing else says it is
+  # waiting (#1279). Asked on every sweep while untrusted, so a lost enqueue
+  # or a failed send is tried again; the job tells each site admin once per
+  # placement generation. A failure here never holds up the birth.
+  def tell_site_admins_trust_is_waiting(placement)
+    return unless GithubImportTrustWaitAlertJob.owed?(placement)
+
+    GithubImportTrustWaitAlertJob.perform_later(placement.id, placement.generation)
+  rescue StandardError => e
+    Rails.logger.error("[vm_birth] placement=#{placement.id} trust-wait notice not queued: #{e.class}")
   end
 
   # A ready GitHub import approved again (GithubResidentImportJob sent a

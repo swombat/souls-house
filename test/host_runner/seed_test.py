@@ -73,6 +73,7 @@ class SeedHomeTest(unittest.TestCase):
         self.volume = os.path.join(self.tmp.name, "volumes", "agent-1-identity")
         self.docker = VolumeDocker(self.volume)
         self.served = []
+        self.chowned = []
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -85,7 +86,11 @@ class SeedHomeTest(unittest.TestCase):
             for start in range(0, len(data), 7):
                 write(data[start:start + 7])
             return True, ""
-        return runner.ResidentHost(self.state, docker=self.docker, fetch_seed=fetch)
+        return runner.ResidentHost(self.state, docker=self.docker, fetch_seed=fetch, chown=self.record_chown)
+
+    def record_chown(self, path, uid, gid):
+        # Whether the marker existed yet, from the volume this chown is in.
+        self.chowned.append((path, uid, gid, os.path.lexists(os.path.join(self.volume, runner.SEED_MARKER))))
 
     def payload(self, data=HOME, **overrides):
         base = {"container_name": "agent-1", "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
@@ -109,6 +114,29 @@ class SeedHomeTest(unittest.TestCase):
             self.assertEqual(self.payload()["sha256"], handle.read().strip())
         self.assertFalse(os.path.exists(os.path.join(self.volume, runner.SEED_STAGING)))
         self.assertIn(["docker", "volume", "create", "agent-1-identity"], self.docker.calls)
+
+    def test_every_seeded_entry_and_the_volume_root_go_to_the_resident_before_the_marker(self):
+        # #716 / #1279: github-import-trust-setup runs git as agent before the
+        # entrypoint's chown ever has, and git refuses a root-owned checkout.
+        result = self.run_seed(self.host(), self.payload())
+        self.assertEqual("done", result["outcome"], result)
+        staging = os.path.join(self.volume, runner.SEED_STAGING)
+        owned = {os.path.relpath(path, staging) if path.startswith(staging + os.sep) else path
+                 for path, _uid, _gid, _marker in self.chowned}
+        self.assertEqual({"soul.md", "memory", "memory/.keep", "memory/daily-journals",
+                          "memory/daily-journals/README.md", self.volume}, owned)
+        self.assertEqual({(1000, 1000)}, {(uid, gid) for _path, uid, gid, _marker in self.chowned})
+        self.assertFalse(any(marker for *_rest, marker in self.chowned), "chowned after the marker was written")
+        self.assertEqual(self.volume, self.chowned[-1][0], "the volume root is owned last, just before the marker")
+
+    def test_a_seed_that_cannot_be_owned_is_not_marked_done(self):
+        def refuse(path, uid, gid):
+            raise PermissionError(1, "Operation not permitted", path)
+        host = self.host()
+        host.chown = refuse
+        result = self.run_seed(host, self.payload())
+        self.assertNotEqual("done", result["outcome"], result)
+        self.assertFalse(os.path.lexists(os.path.join(self.volume, runner.SEED_MARKER)))
 
     def test_a_role_seeds_its_own_volume_under_the_same_rules(self):
         result = self.run_seed(self.host(), self.payload(role="repo"))

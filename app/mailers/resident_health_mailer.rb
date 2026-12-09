@@ -151,6 +151,21 @@ class ResidentHealthMailer < ApplicationMailer
     mail(to: recipient.email_address, subject: "#{@agent.name}'s turn is stuck: its outcome is unknown")
   end
 
+  # GithubImportTrustWaitAlertJob (#1279): a GitHub import on its own server
+  # waits for a site operator to grant runtime trust there. Site admins only.
+  def github_import_waiting_for_trust(placement, recipient)
+    return unless recipient.site_admin
+
+    @owner = recipient
+    @agent = placement.agent
+    @account = @agent.account
+    @import = @agent.github_resident_import
+    @server_id = placement.provider_server_id
+    @release_at = placement.birth_deadline_at && format_time(placement.birth_deadline_at.iso8601)
+    @import_url = account_github_resident_import_url(@account, @import)
+    mail(to: recipient.email_address, subject: "#{@agent.name} is waiting for a site operator to grant runtime trust")
+  end
+
   private
 
   def load(streak)

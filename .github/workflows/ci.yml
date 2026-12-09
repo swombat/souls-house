@@ -315,6 +315,9 @@ jobs:
         run: |
           python3 -m pip install 'cryptography==46.0.3'
           python3 -m unittest discover -s test/host_runner -p '*_test.py'
+          # Seeded ownership needs root, as the runner on a resident's server has
+          # (#716). Same interpreter, run as root; it skips in the line above.
+          sudo -E env "PATH=$PATH" SEED_OWNERSHIP_REQUIRE_ROOT=1 python3 -m unittest discover -s test/host_runner -p 'seed_ownership_root_test.py' -v
       - name: Rollback restore verification against the pinned restic
         if: ${{ !cancelled() }}
         # The binary comes out of the exact image (by digest) the rollback
