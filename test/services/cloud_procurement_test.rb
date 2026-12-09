@@ -288,34 +288,32 @@ class CloudProcurementTest < ActiveSupport::TestCase
     e
   end
 
-  def primary_ip_refusal
-    hetzner_error(403, error: { code: "resource_limit_exceeded", message: "Primary IP limit exceeded",
+  SENTINEL = "sentinel-7f3a".freeze
+
+  def primary_ip_refusal(message: "Primary IP limit exceeded")
+    hetzner_error(403, error: { code: "resource_limit_exceeded", message:,
                                 details: { limits: [ { name: "primary_ip_limit" } ] } })
   end
 
-  test "a limit refusal keeps which limit on the purchase, and says it" do
+  test "a limit refusal keeps which limit on the purchase, in the house's words" do
     operation = plan!
-    @client.on_create = ->(_) { raise primary_ip_refusal }
+    @client.on_create = ->(_) { raise primary_ip_refusal(message: "Primary IP limit exceeded #{SENTINEL}") }
     service.submit!(operation)
 
     operation.reload
     assert_equal "refused", operation.state
-    assert_equal [ "resource_limit_exceeded", "Primary IP limit exceeded", [ "primary_ip_limit" ] ],
-                 [ operation.last_error_code, operation.last_error_message, operation.last_error_limits ]
+    assert_equal [ "resource_limit_exceeded", [ "primary_ip_limit" ] ], [ operation.last_error_code, operation.last_error_limits ]
     assert_equal "Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)", operation.refusal_text
+    assert_not_includes operation.attributes.to_json, SENTINEL
   end
 
-  test "a refusal with no details or no kept text reads as before" do
+  test "a refusal naming no recognised limit says only its code" do
     operation = plan!
-    @client.on_create = ->(_) { raise hetzner_error(412, error: { code: "resource_unavailable", message: "no cx23 in fsn1" }) }
+    @client.on_create = ->(_) { raise hetzner_error(412, error: { code: "resource_unavailable", message: "no cx23 #{SENTINEL}" }) }
     service.submit!(operation)
-    assert_equal "Hetzner refused the server: no cx23 in fsn1 (resource_unavailable)", operation.reload.refusal_text
 
-    other = plan!(placement: AgentPlacement.create!(agent: agents(:code_reviewer), backend: "hetzner_cloud", state: "pending"))
-    @client.on_create = ->(_) { raise hetzner_error(422, error: { code: "invalid_input", message: "bad user_data: token" }) }
-    service.submit!(other)
-    assert_equal [ "invalid_input", nil, [] ], [ other.reload.last_error_code, other.last_error_message, other.last_error_limits ]
-    assert_equal "the server order was refused (invalid_input)", other.refusal_text
+    assert_equal [ "resource_unavailable", [] ], [ operation.reload.last_error_code, operation.last_error_limits ]
+    assert_equal "the server order was refused (resource_unavailable)", operation.refusal_text
   end
 
   test "a later record of the purchase never inherits an earlier diagnosis" do
@@ -326,10 +324,10 @@ class CloudProcurementTest < ActiveSupport::TestCase
     service.reconcile!(operation)
     assert_equal [ "primary_ip_limit" ], operation.reload.last_error_limits
 
-    # A code with no text of its own replaces the sentence, not just the code.
+    # A later code without limits replaces the limits, not just the code.
     @client.on_list = ->(_) { raise HetznerCloudClient::Error.new("down", code: "unavailable") }
     service.reconcile!(operation)
-    assert_equal [ "unavailable", nil, [] ], [ operation.reload.last_error_code, operation.last_error_message, operation.last_error_limits ]
+    assert_equal [ "unavailable", [] ], [ operation.reload.last_error_code, operation.last_error_limits ]
 
     @client.on_list = ->(_) { raise primary_ip_refusal }
     service.reconcile!(operation)
@@ -339,7 +337,7 @@ class CloudProcurementTest < ActiveSupport::TestCase
 
     operation.reload
     assert_equal "reconciling", operation.state
-    assert_equal [ nil, nil, [] ], [ operation.last_error_code, operation.last_error_message, operation.last_error_limits ]
+    assert_equal [ nil, [] ], [ operation.last_error_code, operation.last_error_limits ]
   end
 
   test "a taken provider name needs review rather than a refusal" do

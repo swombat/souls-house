@@ -117,23 +117,22 @@ class CloudProcurementOperation < ApplicationRecord
     { HetznerCloudClient::OPERATION_LABEL => public_id }
   end
 
-  # The only way CloudProcurement writes last_error_code: the three columns
-  # move together, so a later code (or none) never inherits an earlier
-  # refusal's sentence or limit names. error is the HetznerCloudClient::Error
-  # the code came from, or nil for a code this house chose itself.
+  # The only way CloudProcurement writes last_error_code: code and limit
+  # names move together, so a later code (or none) never inherits an earlier
+  # refusal's limits. error is the HetznerCloudClient::Error the code came
+  # from, or nil for a code this house chose itself.
   def self.error_columns(code, error = nil)
-    { last_error_code: code, last_error_message: error&.provider_message,
-      last_error_limits: error&.limit_names || [] }
+    { last_error_code: code, last_error_limits: error&.limit_names || [] }
   end
 
-  # Why the order was refused, for the person whose birth or import failed:
-  # Hetzner's own words and the limit's name when it gave them, the bare code
-  # for anything else and for rows from before the message was kept.
+  # Why the order was refused, for the person whose birth or import failed.
+  # The words are the house's, for limits it recognises; anything else, and
+  # rows from before limits were kept, say only the code.
   def refusal_text
-    return "the server order was refused (#{last_error_code || 'no code'})" if last_error_message.blank?
+    explained = last_error_limits.filter_map { |name| HetznerCloudClient::KNOWN_LIMITS[name]&.then { "#{_1} (#{name})" } }
+    return "the server order was refused (#{last_error_code || 'no code'})" if explained.empty?
 
-    named = last_error_limits.presence&.join(", ") || last_error_code
-    "Hetzner refused the server: #{last_error_message} (#{named})"
+    "Hetzner refused the server: #{explained.join('; ')}"
   end
 
   private
