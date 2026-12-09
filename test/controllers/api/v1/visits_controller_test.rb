@@ -64,6 +64,27 @@ class Api::V1::VisitsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "revoked", @visit.reload.status
   end
 
+  # ApiHomeAccountOnly covers every action, not only the list: naming another
+  # account on an id route is 404 before anything reaches the visited house.
+  test "an id route refuses a foreign account_id and answers its own" do
+    other = Account.create!(name: "Elsewhere", account_type: :team)
+    stub_request(:get, "https://other.souls.house/api/v1/visit")
+      .to_return(status: 200, body: { ok: true }.to_json, headers: { "Content-Type" => "application/json" })
+
+    Visits::Client.stub(:new, @public_client) do
+      get "/api/v1/visits/#{@visit.to_param}", params: { account_id: other.to_param }, headers: auth(@resident_key)
+      assert_response :not_found
+      assert_not_requested :get, "https://other.souls.house/api/v1/visit"
+
+      delete "/api/v1/visits/#{@visit.to_param}", params: { account_id: other.to_param }, headers: auth(@resident_key)
+      assert_response :not_found
+      assert_equal "active", @visit.reload.status
+
+      get "/api/v1/visits/#{@visit.to_param}", params: { account_id: @agent.account.to_param }, headers: auth(@resident_key)
+      assert_response :success
+    end
+  end
+
   private
 
   def auth(key)
