@@ -35,13 +35,31 @@ class ApiKey < ApplicationRecord
     key
   end
 
-  def self.authenticate(token)
+  # A GitHub import's resident is inactive while it waits for a site operator
+  # to grant runtime trust, and still inactive while it starts after that
+  # (ProvisionVmAgentJob activates it only once it is ready). Both
+  # github-import-trust-setup and the entrypoint ask the house for the
+  # import's approval in exactly those states, with the resident's own key
+  # (#1279). Only the approval endpoint asks for this.
+  WAITING_GITHUB_IMPORT_STATUSES = %w[needs_runtime_trust provisioning].freeze
+
+  def self.authenticate(token, waiting_github_import: false)
     return nil if token.blank?
     key = find_by(token_digest: Digest::SHA256.hexdigest(token))
     return unless key
 
     agent = key.agent
-    key if !agent || (agent.active? && agent.hosted?)
+    return key if !agent || (agent.active? && agent.hosted?)
+
+    key if waiting_github_import && key.waiting_github_import_key?
+  end
+
+  # The container key of a hosted resident whose GitHub import is waiting
+  # for, or starting after, runtime trust. Never a key the resident named.
+  def waiting_github_import_key?
+    return false unless agent&.hosted? && agent.outbound_api_key_id == id
+
+    agent.github_resident_import&.status.in?(WAITING_GITHUB_IMPORT_STATUSES) || false
   end
 
   def account_access_revoked?

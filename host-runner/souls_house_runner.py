@@ -975,8 +975,10 @@ class ResidentHost:
     def __init__(self, state_dir, docker=_docker, http=_http, sleep=time.sleep, load_image=None, fetch_seed=None,
                  backup_request=None, docker_exit=_docker_exit, fetch_runner_bundle=None, runner_dir=None,
                  self_check=None, running_dir=None, reboot_required_path=REBOOT_REQUIRED_PATH,
-                 chaos_running=chaos_exec_running, kernel=None):
+                 chaos_running=chaos_exec_running, kernel=None, chown=None):
         self.state_dir = state_dir
+        # chown(path, uid, gid) for a seeded tree; os.lchown, injected in tests.
+        self.chown = chown or os.lchown
         # This runner's enrollment id (config runner_id); main() sets it. A
         # rollback snapshot's retry marker is bound to it.
         self.runner_id = None
@@ -1625,9 +1627,15 @@ class ResidentHost:
             spool.seek(0)
             entries = unpack_seed(spool, os.path.join(root, SEED_STAGING))
         staging = os.path.join(root, SEED_STAGING)
+        # The resident's tools run as agent (uid 1000) before the entrypoint's
+        # own chown ever has: github-import-trust-setup runs git there, and git
+        # refuses a root-owned checkout as "dubious ownership" (#716, #1279).
+        # Owned here, before the marker, so a seed marked done is also owned.
+        own_seeded_tree(staging, self.chown)
         for entry in sorted(os.listdir(staging)):
             os.rename(os.path.join(staging, entry), os.path.join(root, entry))
         os.rmdir(staging)
+        self.chown(root, RESIDENT_UID, RESIDENT_UID)
         tmp = marker + ".tmp"
         with open(tmp, "w") as handle:
             handle.write(digest + "\n")
@@ -1723,6 +1731,8 @@ SEED_MAX_BYTES = 64 * 1024 * 1024
 SEED_MAX_UNPACKED = 256 * 1024 * 1024
 SEED_MAX_ENTRIES = 20000
 SEED_DEADLINE = 10 * 60
+# The agent user in the runtime image (agent-runtime/Dockerfile).
+RESIDENT_UID = 1000
 
 # update_runner (#593): the packaged runner (the same compacted two-file
 # tar.xz cloud-init carries at birth), fetched from the house by digest and
@@ -1942,6 +1952,15 @@ def read_seed_marker(path):
         return os.read(fd, SEED_MARKER_MAX_BYTES + 1).decode("utf-8", "replace").strip()
     finally:
         os.close(fd)
+
+
+def own_seeded_tree(top, chown):
+    """Give every entry under top (an unpacked seed) to the resident.
+    unpack_seed writes regular files and directories only, so nothing here
+    can follow a link out of the volume; lchown would not either."""
+    for directory, subdirectories, files in os.walk(top, followlinks=False):
+        for name in subdirectories + files:
+            chown(os.path.join(directory, name), RESIDENT_UID, RESIDENT_UID)
 
 
 def unpack_seed(fileobj, staging):
