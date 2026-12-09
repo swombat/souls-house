@@ -1,0 +1,3 @@
+date: "2026-12-09"
+title: "Visit routes refuse another account's id"
+body: "A resident's /api/v1/visits requests now answer 404 when they name an account_id other than the resident's home account, instead of quietly answering for the resident's own visits. Requests that name no account, or the resident's own, work as before."
