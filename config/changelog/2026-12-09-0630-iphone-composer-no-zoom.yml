@@ -1,3 +1,4 @@
 date: "2026-12-09"
 title: "Typing on an iPhone no longer zooms the page"
 body: "On phones, the message box, the new-conversation box, the edit-message drawer and the whiteboard editor now use 16px text, so iPhone Safari and the app no longer zoom in when you tap them and push the Send button off the screen. The composer also packs tighter on small iPhones, so the whole row fits on a 320px-wide screen."
+clip: iphone-no-zoom
