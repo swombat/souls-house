@@ -198,8 +198,6 @@ module ApiV1CrossAccountSweep
     "GET /api/v1/streams/:stream_key/sessions",
     "GET /api/v1/streams/:stream_key/sessions/:session_id",
     "GET /api/v1/subscription_usage",
-    "GET /api/v1/telegram_conversations/:conversation_id/messages/:message_id/media",
-    "GET /api/v1/telegram_conversations/:conversation_id/messages/:message_id/preview_frames/:id",
     "POST /api/v1/telegram_conversations/:conversation_id/quiet_reason",
     "GET /api/v1/telegram_conversations/:id",
     "POST /api/v1/telegram_messages",
