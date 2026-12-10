@@ -352,7 +352,7 @@ accessories:
         - LOCAL_TRANSCRIPTION_TOKEN
     options:
       ulimit: core=0 # No core may hold resident audio.
-      memory: 2g
+      memory: 3g
       cpus: 4
       read-only: true
       tmpfs: /tmp

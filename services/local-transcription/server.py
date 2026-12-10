@@ -1,6 +1,6 @@
 """Private CPU local transcription service for Field split-channel call recordings.
 
-GET  /health     -> {"ready": true, "engine": "phonon-2.5-en", "version": "1"}
+GET  /health     -> {"ready": true, "busy": false, "engine": "phonon-2.5-en", "version": "1"}
 POST /transcribe -> multipart/form-data with `audio` file and optional `hotwords` JSON array.
 
 One job at a time (immediate 503 if busy). Logs nothing about requests, audio,
@@ -90,6 +90,8 @@ def make_server(
     tmp_dir: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     gate = threading.BoundedSemaphore(1)
+    busy_lock = threading.Lock()
+    state = {"busy": False}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -117,9 +119,16 @@ def make_server(
 
         def do_GET(self):
             if self.path == "/health":
+                with busy_lock:
+                    is_busy = state["busy"]
                 self.reply(
                     200,
-                    {"ready": True, "engine": ENGINE_ID, "version": SERVICE_VERSION},
+                    {
+                        "ready": True,
+                        "busy": is_busy,
+                        "engine": ENGINE_ID,
+                        "version": SERVICE_VERSION,
+                    },
                 )
             else:
                 self.reply(404, {"error": "Not found"})
@@ -140,6 +149,8 @@ def make_server(
             # retries later rather than timing out into a paid Scribe fallback.
             if not gate.acquire(blocking=False):
                 return self.reply(503, {"error": "Busy"})
+            with busy_lock:
+                state["busy"] = True
 
             try:
                 raw = self.rfile.read(size)
@@ -169,6 +180,8 @@ def make_server(
             except Exception:
                 self.reply(500, {"error": "Transcription failed"})
             finally:
+                with busy_lock:
+                    state["busy"] = False
                 gate.release()
 
     server = ThreadingHTTPServer((host, port), Handler)

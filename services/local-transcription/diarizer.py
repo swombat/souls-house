@@ -89,20 +89,25 @@ class FastOnnxDiarizer:
         n = len(audio)
         if n < self.window_size:
             padded = np.pad(audio, (0, self.window_size - n))
-            chunks = padded[None, :]
             starts = [0]
         else:
+            padded = None
             starts = list(range(0, n - self.window_size + 1, shift))
             if starts[-1] + self.window_size < n:
                 starts.append(n - self.window_size)
-            chunks = np.stack([audio[s : s + self.window_size] for s in starts], axis=0)
 
         outs = []
         bs = 32
-        for i in range(0, len(chunks), bs):
+        for i in range(0, len(starts), bs):
             if check_cancelled:
                 check_cancelled()
-            batch = chunks[i : i + bs, None, :].astype(np.float32)
+            batch_starts = starts[i : i + bs]
+            if padded is not None:
+                batch = padded[None, None, :].astype(np.float32)
+            else:
+                batch = np.stack(
+                    [audio[s : s + self.window_size] for s in batch_starts], axis=0
+                )[:, None, :].astype(np.float32)
             (y,) = self.seg_sess.run([self.out_name], {self.in_name: batch})
             outs.append(y)
         log_probs = np.vstack(outs)

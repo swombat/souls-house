@@ -18,6 +18,7 @@ from audio import (
     SAMPLE_RATE,
     apply_loudspeaker_echo_gate,
     decode_audio_16k,
+    detect_local_acoustic_activity,
     extract_language_window,
     merge_spans,
     probe_stereo_split,
@@ -28,7 +29,9 @@ from pipeline import (
     SERVICE_VERSION,
     build_scribe_words,
     compute_cross_channel_overlaps,
+    compute_remote_acoustic_activity,
     compute_remote_overlap_spans,
+    intersect_spans,
     sanitize_hotwords,
     verify_model_dir,
 )
@@ -161,6 +164,26 @@ class PipelineFormatTests(unittest.TestCase):
         rem = compute_remote_overlap_spans(post, frame_s=0.5)
         self.assertEqual(merge_spans(rem), [[2.0, 3.0]])
 
+    def test_acoustic_cross_channel_overlap_catches_unrecognized_local_interjection(self):
+        # Regression for Mira's review: remote phrase at 10-16s on Left, quiet
+        # local interjection at 12-13s on Right that yields ZERO recognized words.
+        post = np.zeros((40, 1), dtype=np.float32)  # 0.5s frames -> 20s total
+        post[20:32, 0] = 0.85  # 10.0s .. 16.0s remote speech
+        remote_activity = compute_remote_acoustic_activity(post, frame_s=0.5)
+
+        rng = np.random.default_rng(11)
+        R_clean = np.zeros(SAMPLE_RATE * 20, dtype=np.float32)
+        R_clean[SAMPLE_RATE * 12 : SAMPLE_RATE * 13] = (
+            rng.standard_normal(SAMPLE_RATE) * 0.008
+        ).astype(np.float32)
+        local_activity = detect_local_acoustic_activity(R_clean, sr=SAMPLE_RATE)
+
+        # Even with zero recognized local words, acoustic intersection flags 12-13s.
+        cross = merge_spans(intersect_spans(remote_activity, local_activity), gap_s=0.10)
+        self.assertTrue(cross, "Expected acoustic overlap span despite zero local ASR words")
+        self.assertLessEqual(cross[0][0], 12.0)
+        self.assertGreaterEqual(cross[0][1], 13.0)
+
     def test_sanitize_hotwords_caps_and_dedups(self):
         raw = [f"term_{i}" for i in range(30)] + ["term_0", "  ", ""]
         cleaned = sanitize_hotwords(raw)
@@ -221,7 +244,10 @@ class ServerContractTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
             body = json.loads(resp.read())
-            self.assertEqual(body, {"ready": True, "engine": ENGINE_ID, "version": SERVICE_VERSION})
+            self.assertEqual(
+                body,
+                {"ready": True, "busy": False, "engine": ENGINE_ID, "version": SERVICE_VERSION},
+            )
 
         with self.assertRaises(HTTPError) as ctx:
             urlopen(f"{base}/nope")
@@ -284,6 +310,9 @@ class ServerContractTests(unittest.TestCase):
         t.start()
         self.assertTrue(fake.started.wait(timeout=2.0))
 
+        with urlopen(f"{base}/health") as resp:
+            self.assertTrue(json.loads(resp.read())["busy"])
+
         req2 = Request(
             f"{base}/transcribe",
             data=body,
@@ -297,6 +326,8 @@ class ServerContractTests(unittest.TestCase):
 
         fake.release.set()
         t.join(timeout=3.0)
+        with urlopen(f"{base}/health") as resp:
+            self.assertFalse(json.loads(resp.read())["busy"])
 
     def test_parse_multipart_rejects_bad_hotwords(self):
         ct, body = _build_multipart([("audio", b"abc", "a.wav"), ("hotwords", b"{not-a-list}", None)])
