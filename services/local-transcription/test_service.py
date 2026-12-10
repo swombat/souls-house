@@ -277,9 +277,9 @@ class PipelineFormatTests(unittest.TestCase):
             def diarize(
                 self,
                 _audio,
-                cos_threshold=0.68,
+                cos_threshold=0.65,
                 linkage_method="average",
-                min_cluster_total_s=8.0,
+                min_cluster_total_s=30.0,
                 check_cancelled=None,
             ):
                 self.seen_cos_threshold = cos_threshold
@@ -374,9 +374,9 @@ class PipelineFormatTests(unittest.TestCase):
             def diarize(
                 self,
                 _audio,
-                cos_threshold=0.68,
+                cos_threshold=0.65,
                 linkage_method="average",
-                min_cluster_total_s=8.0,
+                min_cluster_total_s=30.0,
                 check_cancelled=None,
             ):
                 raise DiarizationBudgetExceeded("over budget")
@@ -636,6 +636,8 @@ class ServerContractTests(unittest.TestCase):
             self.assertTrue(data["eligible"])
             self.assertEqual(data["engine"], ENGINE_ID)
             self.assertEqual(fake.seen_hotwords, ["souls.house", "Lume"])
+            self.assertAlmostEqual(COS_THRESHOLD, 0.65, places=6)
+            self.assertAlmostEqual(MIN_CLUSTER_TOTAL_S, 30.0, places=6)
             self.assertAlmostEqual(fake.seen_cos_threshold, COS_THRESHOLD, places=6)
             self.assertEqual(fake.seen_linkage_method, LINKAGE_METHOD)
             self.assertAlmostEqual(fake.seen_min_cluster_total_s, MIN_CLUSTER_TOTAL_S, places=6)
