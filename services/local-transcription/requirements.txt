@@ -15,7 +15,7 @@ h11==0.16.0
 hf-xet==1.8.2
 httpcore2==2.18.1
 httpx2==2.18.1
-huggingface_hub==2.6.0
+huggingface_hub==2.7.0
 idna==3.21
 Jinja2==3.1.6
 kernels==0.19.1
@@ -37,14 +37,13 @@ regex==2026.12.8
 rich==15.0.0
 safetensors==0.8.0
 scipy==1.17.1
-setuptools==84.2.1
 shellingham==1.5.4
 sherpa_onnx==2.0.4
 sherpa-onnx-core==2.0.4
 soundfile==0.14.0
 sympy==1.14.0
 tokenizers==0.23.3
-tomlkit==1.5.3
+tomlkit==0.15.3
 torch==2.15.0+cpu
 tqdm==4.70.1
 transformers==5.27.0
