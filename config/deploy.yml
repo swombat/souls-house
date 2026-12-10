@@ -128,6 +128,18 @@
     end
   end
 
+  # Local transcription (services/local-transcription). Off until
+  # HOUSE_LOCAL_TRANSCRIPTION_IMAGE is set: with it unset nothing here changes.
+  # Turning it on needs HOUSE_LOCAL_TRANSCRIPTION_DIGEST and
+  # LOCAL_TRANSCRIPTION_TOKEN (24+ chars) in .kamal/secrets.
+  local_transcription_image = house_optional.call("HOUSE_LOCAL_TRANSCRIPTION_IMAGE")
+  if local_transcription_image
+    local_transcription_digest = ENV["HOUSE_LOCAL_TRANSCRIPTION_DIGEST"].to_s.strip
+    unless local_transcription_digest.match?(/\Asha256:[0-9a-f]{64}\z/)
+      raise "Set HOUSE_LOCAL_TRANSCRIPTION_DIGEST to the reviewed local transcription image digest (sha256:...)."
+    end
+  end
+
   comms_any = comms_whatsapp_image || comms_telegram_image
   if comms_any
     comms_tls_dir = house.call("HOUSE_COMMS_TLS_DIR")
@@ -182,6 +194,9 @@ env:
 <% if voice_embeddings_image %>
     VOICE_EMBEDDING_URL: http://souls-house-voice-embeddings:8080 # FieldVoiceprints::VoiceEmbeddings; audio stays on the private network.
 <% end %>
+<% if local_transcription_image %>
+    LOCAL_TRANSCRIPTION_URL: http://souls-house-local-transcription:8080 # Local split-channel call transcription; audio stays on the private network.
+<% end %>
 <% if comms_whatsapp_image %>
     # Rails → WhatsApp connector commands: mutual TLS over the private network
     # (CommsConnector). Setting these is what makes WhatsApp appear on the
@@ -205,6 +220,9 @@ env:
 <% end %>
 <% if voice_embeddings_image %>
     - VOICE_EMBEDDING_TOKEN # Same private token on web/jobs and the voice-embeddings accessory.
+<% end %>
+<% if local_transcription_image %>
+    - LOCAL_TRANSCRIPTION_TOKEN # Same private token on web/jobs and the local-transcription accessory.
 <% end %>
 <% if comms_any %>
     - COMMS_COMMAND_KEY # Signs Rails → connector commands; same value on the connectors.
@@ -320,6 +338,25 @@ accessories:
       read-only: true
       tmpfs: /tmp
     # No public port. Kamal's private network supplies souls-house-voice-embeddings.
+<% end %>
+<% if local_transcription_image %>
+  local-transcription:
+    # Built from services/local-transcription, reviewed, pinned by digest.
+    # Boot it with `bin/kamal accessory boot local-transcription`; it survives
+    # web deploys. Private CPU transcription for Field split-channel English
+    # call recordings (Phonon-2.5-English + ONNX diarization).
+    image: <%= local_transcription_image %>@<%= local_transcription_digest %>
+    host: <%= house_host %>
+    env:
+      secret:
+        - LOCAL_TRANSCRIPTION_TOKEN
+    options:
+      ulimit: core=0 # No core may hold resident audio.
+      memory: 3g
+      cpus: 4
+      read-only: true
+      tmpfs: /tmp
+    # No public port. Kamal's private network supplies souls-house-local-transcription.
 <% end %>
 <% if comms_whatsapp_image %>
   comms-whatsapp:
