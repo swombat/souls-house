@@ -2,7 +2,8 @@
 # (spec §2, §5). Separate from ElevenLabsStt, which stays synchronous for
 # voice notes. Errors carry our own wording and the status code only: no
 # vendor text is stored or logged, so no transcript or signed URL can leak
-# through an error.
+# through an error. ElevenLabs's refusal status (payment_issue) is a code,
+# not text, and is kept, so a billing refusal doesn't read as any other 401.
 class ElevenLabsScribe
 
   class Error < StandardError; end
@@ -120,9 +121,11 @@ class ElevenLabsScribe
     yield code if block_given?
 
     unless expect.include?(code)
+      refusal = ElevenLabsRefusal.status(response.body)
+      raise PermanentError, "Scribe refused the request (#{code} #{refusal})" if refusal && ElevenLabsRefusal::BILLING.include?(refusal)
       raise TransientError, "Scribe returned #{code}" if code == 429 || code >= 500
 
-      raise PermanentError, "Scribe refused the request (#{code})"
+      raise PermanentError, refusal ? "Scribe refused the request (#{code} #{refusal})" : "Scribe refused the request (#{code})"
     end
     return {} if response.body.blank?
 

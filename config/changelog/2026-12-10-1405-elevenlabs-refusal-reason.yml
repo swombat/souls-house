@@ -1,0 +1,3 @@
+date: "2026-12-10"
+title: "ElevenLabs errors say the real reason"
+body: "When ElevenLabs refuses a voice note, a spoken reply or a Field recording because of a billing problem on the ElevenLabs account (a failed invoice, or credits run out), the house now says so, with ElevenLabs's own explanation, instead of \"Invalid ElevenLabs API key\". A key missing a permission says that too. Field recordings show only ElevenLabs's status code, such as payment_issue, never its wording."

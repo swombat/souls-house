@@ -94,9 +94,11 @@ class ElevenLabsStt
       end
       text = data["text"]&.strip
       text.presence
-    when 401
-      raise Error, "Invalid ElevenLabs API key"
+    when 401, 402, 403
+      raise Error, ElevenLabsRefusal.describe(response.body)
     when 429
+      raise Error, ElevenLabsRefusal.describe(response.body) if ElevenLabsRefusal.billing?(response.body)
+
       raise Error, "ElevenLabs rate limit exceeded. Please try again later."
     when 422
       error_msg = JSON.parse(response.body).dig("error", "message") rescue "Invalid request"
