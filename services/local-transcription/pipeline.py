@@ -23,7 +23,7 @@ from audio import (
     apply_loudspeaker_echo_gate,
     decode_channel_f32_16k,
     detect_local_acoustic_activity,
-    extract_language_window_file,
+    extract_language_windows_file,
     merge_spans,
     probe_audio_file,
     probe_stereo_split_file,
@@ -282,11 +282,30 @@ class LocalTranscriptionPipeline:
 
             if check_cancelled:
                 check_cancelled()
-            lang_window = extract_language_window_file(in_path, duration_s=duration_s, window_s=20.0)
-            lang, lang_prob, _ = self.lid_model.detect_language(lang_window)
-            del lang_window
-            lang = str(lang or "")
-            lang_prob_f = float(lang_prob or 0.0)
+            lang_windows = extract_language_windows_file(in_path, duration_s=duration_s, window_s=20.0)
+            lang = ""
+            lang_prob_f = 0.0
+            best_en_prob = -1.0
+            best_other: tuple[str, float] = ("", 0.0)
+            for win in lang_windows:
+                if check_cancelled:
+                    check_cancelled()
+                w_lang, w_prob, _ = self.lid_model.detect_language(win)
+                w_lang = str(w_lang or "")
+                w_prob_f = float(w_prob or 0.0)
+                if w_lang == "en" and w_prob_f >= ENGLISH_MIN_PROB:
+                    lang, lang_prob_f = w_lang, w_prob_f
+                    break
+                if w_lang == "en" and w_prob_f > best_en_prob:
+                    best_en_prob = w_prob_f
+                elif w_prob_f > best_other[1]:
+                    best_other = (w_lang, w_prob_f)
+            else:
+                if best_en_prob >= 0.0:
+                    lang, lang_prob_f = "en", best_en_prob
+                else:
+                    lang, lang_prob_f = best_other
+            del lang_windows
             if lang != "en" or lang_prob_f < ENGLISH_MIN_PROB:
                 return {
                     "eligible": False,

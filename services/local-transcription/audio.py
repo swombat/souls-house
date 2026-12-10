@@ -252,35 +252,86 @@ def probe_stereo_split(
     return {"eligible": True, "reason": None, "lr_corr": round(corr, 4)}
 
 
-def extract_language_window_file(
+def _peak_normalize(sig: np.ndarray, target_peak: float = 0.9) -> np.ndarray:
+    peak = float(np.max(np.abs(sig))) if len(sig) else 0.0
+    if peak > 0.0:
+        return (sig * (target_peak / peak)).astype(np.float32)
+    return sig.astype(np.float32)
+
+
+def _best_single_channel_window(
+    L: np.ndarray,
+    R: np.ndarray,
+    sr: int = SAMPLE_RATE,
+    window_s: float = 20.0,
+) -> tuple[float, np.ndarray]:
+    """Pick the highest raw-RMS single-channel window without mixing quiet-channel noise."""
+    win_n = int(window_s * sr)
+    best_rms = -1.0
+    best_seg: np.ndarray | None = None
+    for ch in (L, R):
+        n = len(ch)
+        if n == 0:
+            continue
+        if n <= win_n:
+            rms = float(np.sqrt(np.dot(ch, ch) / n))
+            if rms > best_rms:
+                best_rms = rms
+                best_seg = ch
+        else:
+            step = 5 * sr
+            for start in range(0, n - win_n + 1, step):
+                seg = ch[start : start + win_n]
+                rms = float(np.sqrt(np.dot(seg, seg) / len(seg)))
+                if rms > best_rms:
+                    best_rms = rms
+                    best_seg = seg
+    if best_seg is None:
+        return 0.0, np.zeros(win_n, dtype=np.float32)
+    return best_rms, _peak_normalize(best_seg.copy())
+
+
+def extract_language_windows_file(
     in_path: str | Path,
     *,
     duration_s: float,
     window_s: float = 20.0,
-) -> np.ndarray:
-    """Pick the most active 20s level-balanced window by decoding only bounded slices."""
+) -> list[np.ndarray]:
+    """Return up to 3 single-channel 20s windows ordered by raw RMS descending.
+
+    Avoids mixing a quiet channel's amplified noise floor into the active channel
+    and avoids post-peak-normalization crest-factor inversion when ranking slices.
+    """
     if duration_s <= 0 or duration_s <= 60.0:
         sl = decode_slice_16k(in_path, channels=2, start_s=0.0, duration_s=60.0)
         if len(sl) == 0:
-            return np.zeros(int(window_s * SAMPLE_RATE), dtype=np.float32)
-        return extract_language_window(sl[:, 0], sl[:, 1], sr=SAMPLE_RATE, window_s=window_s)
+            return [np.zeros(int(window_s * SAMPLE_RATE), dtype=np.float32)]
+        _, win = _best_single_channel_window(sl[:, 0], sl[:, 1], sr=SAMPLE_RATE, window_s=window_s)
+        return [win]
 
-    best_win: np.ndarray | None = None
-    best_energy = -1.0
+    candidates: list[tuple[float, np.ndarray]] = []
     max_start = max(0.0, duration_s - window_s)
     for p in (0.10, 0.35, 0.65):
         s = min(max_start, duration_s * p)
         sl = decode_slice_16k(in_path, channels=2, start_s=s, duration_s=window_s)
         if len(sl) == 0:
             continue
-        win = extract_language_window(sl[:, 0], sl[:, 1], sr=SAMPLE_RATE, window_s=window_s)
-        energy = float(np.dot(win, win) / max(len(win), 1))
-        if energy > best_energy:
-            best_energy = energy
-            best_win = win
-    if best_win is None:
-        return np.zeros(int(window_s * SAMPLE_RATE), dtype=np.float32)
-    return best_win
+        raw_rms, win = _best_single_channel_window(sl[:, 0], sl[:, 1], sr=SAMPLE_RATE, window_s=window_s)
+        candidates.append((raw_rms, win))
+    if not candidates:
+        return [np.zeros(int(window_s * SAMPLE_RATE), dtype=np.float32)]
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [win for _, win in candidates]
+
+
+def extract_language_window_file(
+    in_path: str | Path,
+    *,
+    duration_s: float,
+    window_s: float = 20.0,
+) -> np.ndarray:
+    """Return the highest raw-RMS single-channel 20s window for language detection."""
+    return extract_language_windows_file(in_path, duration_s=duration_s, window_s=window_s)[0]
 
 
 def extract_language_window(
@@ -289,32 +340,9 @@ def extract_language_window(
     sr: int = SAMPLE_RATE,
     window_s: float = 20.0,
 ) -> np.ndarray:
-    """Return a level-balanced mono speech window (~20s) for language detection."""
-    l_rms = float(np.sqrt(np.dot(L, L) / max(len(L), 1)))
-    r_rms = float(np.sqrt(np.dot(R, R) / max(len(R), 1)))
-    l_norm = L / max(l_rms, 1e-4)
-    r_norm = R / max(r_rms, 1e-4)
-    mix = 0.5 * (l_norm + r_norm)
-    peak = float(np.max(np.abs(mix))) if len(mix) else 0.0
-    if peak > 0:
-        mix = (mix * (0.9 / peak)).astype(np.float32)
-    else:
-        mix = mix.astype(np.float32)
-
-    win_n = int(window_s * sr)
-    if len(mix) <= win_n:
-        return mix
-
-    step = 5 * sr
-    best_start = 0
-    best_energy = -1.0
-    for start in range(0, len(mix) - win_n + 1, step):
-        seg = mix[start : start + win_n]
-        energy = float(np.dot(seg, seg) / len(seg))
-        if energy > best_energy:
-            best_energy = energy
-            best_start = start
-    return mix[best_start : best_start + win_n].copy()
+    """Return the highest raw-RMS single-channel speech window (~20s) for language detection."""
+    _, win = _best_single_channel_window(L, R, sr=sr, window_s=window_s)
+    return win
 
 
 def apply_loudspeaker_echo_gate(
