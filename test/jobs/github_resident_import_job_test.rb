@@ -373,23 +373,69 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
     assert_equal GithubResidentImportJob::FAILURE_MESSAGE, request.reload.last_error
   end
 
+  test "a name taken after the validation passed, caught by the name index, still leaves the plain reason" do
+    request = import_request(name: "Index raced")
+    approve_fixture(request)
+    holder_named("Index raced", request.account)
+    # A real violation of the name index, as the job's insert would raise it.
+    violation = unique_violation(name: "Index raced", account: request.account)
+    assert_equal "index_agents_on_account_id_and_name",
+      violation.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    # The insert is simulated at the checkout, so only the first check runs.
+    request = racing_name_check(request, misses: 1)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, ->(*) { raise violation }) do
+        assert_raises(ActiveRecord::RecordNotUnique) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    request = GithubResidentImport.find_by(id: request.id)
+    assert_equal "failed", request.status
+    assert_equal "This account already has a resident called Index raced. Choose another name for this import.", request.last_error
+  end
+
+  test "another unique index keeps the general message even when the name is also taken" do
+    request = import_request(name: "Home raced")
+    approve_fixture(request)
+    holder_named("Home raced", request.account, portable_home_id: "held-home")
+    violation = unique_violation(name: "Different name", account: request.account, portable_home_id: "held-home")
+    assert_equal "index_agents_on_portable_home_id",
+      violation.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    # The insert is simulated at the checkout, so only the first check runs.
+    request = racing_name_check(request, misses: 1)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, ->(*) { raise violation }) do
+        assert_raises(ActiveRecord::RecordNotUnique) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, GithubResidentImport.find_by(id: request.id).last_error
+  end
+
   private
+
+  # A real unique violation from PostgreSQL, raised inside a savepoint so the
+  # test's transaction survives it.
+  def unique_violation(name:, account:, **attrs)
+    Agent.transaction(requires_new: true) { holder_named(name, account, **attrs) }
+    flunk "expected a unique violation"
+  rescue ActiveRecord::RecordNotUnique => violation
+    violation
+  end
 
   def holder_named(name, account, **attrs)
     account.agents.new({ name:, model_id: Chat::MODELS.first[:model_id], runtime: "offline",
       active: false, paused: true }.merge(attrs)).tap { |agent| agent.save!(validate: false) }
   end
 
-  # The race the checks can't close: both refusal checks (at the start and
-  # after the checkout) miss the holder, as if it appeared just after them;
+  # The race the checks can't close: the refusal checks (at the start and,
+  # when the checkout is reached, after it) miss the holder, as if it appeared just after them;
   # the failure rescue then reads the name as it really is.
-  def racing_name_check(request)
+  def racing_name_check(request, misses: 2)
     request = GithubResidentImport.find(request.id)
     checks = 0
     real = GithubResidentImport.instance_method(:name_holder_error)
     request.define_singleton_method(:name_holder_error) do
       checks += 1
-      checks <= 2 ? nil : real.bind_call(self)
+      checks <= misses ? nil : real.bind_call(self)
     end
     request
   end

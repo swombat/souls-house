@@ -112,12 +112,18 @@ class GithubResidentImportJob < ApplicationJob
 
   private
 
+  NAME_INDEX = "index_agents_on_account_id_and_name".freeze
+
   # The one failure a person can act on from its own sentence: this
   # import's resident refused only because its name is taken, which a name
-  # taken between the check below and the save still reaches. Matched on the
-  # structured error, never on exception text; anything else, an Agent with
-  # a second error included, keeps the general message (#711).
+  # taken between the check below and the save still reaches: as a Rails
+  # validation, or, when the other resident commits after that validation
+  # and before the insert, as the name index itself (Mira, #1298). Matched on
+  # structured errors, never on exception text; anything else, an Agent with
+  # a second error or another unique index included, keeps the general
+  # message (#711).
   def failure_message(request, error)
+    return name_index_message(request, error) if error.is_a?(ActiveRecord::RecordNotUnique)
     return FAILURE_MESSAGE unless error.is_a?(ActiveRecord::RecordInvalid)
 
     record = error.record
@@ -125,6 +131,14 @@ class GithubResidentImportJob < ApplicationJob
       record.name == request.name
     details = record.errors.details
     return FAILURE_MESSAGE unless details.keys == [ :name ] && details[:name].all? { |detail| detail[:error] == :taken }
+
+    request.name_holder_error || FAILURE_MESSAGE
+  end
+
+  def name_index_message(request, error)
+    cause = error.cause
+    return FAILURE_MESSAGE unless defined?(PG::UniqueViolation) && cause.is_a?(PG::UniqueViolation) &&
+      cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == NAME_INDEX
 
     request.name_holder_error || FAILURE_MESSAGE
   end
