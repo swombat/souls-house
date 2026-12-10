@@ -126,10 +126,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         outsiders_own = c.build.call(outsider, kind)
 
         before = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
+        WebMock::RequestRegistry.instance.reset!
         writes = sql_writes(outsider.key(kind)) do
           assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
         assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]} (body: #{response.body.to_s[0, 300]})"
+        assert_no_outbound target, "#{c.route}: a denied #{kind} request"
         assert_empty writes, "#{c.route}: a denied #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
         assert_empty before.keys.reject { |table| before[table] == after[table] },
@@ -153,10 +155,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         # A refusal is held to what the cross-account 404 is held to: nothing
         # written, nothing enqueued, every table as it was (Mira, #1267).
         before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        WebMock::RequestRegistry.instance.reset!
         writes = sql_writes(owner.key(kind)) do
           assert_no_enqueued_jobs { request_as owner, kind, c, target }
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
+        assert_no_outbound target, "#{c.route}: a refused #{kind} request"
         assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
         assert_empty before.keys.reject { |table| before[table] == after[table] },
@@ -212,6 +216,16 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
       .gsub(%r{(host_runner/images/):id}, "\\1sha256:#{digest}")
       .gsub(%r{(host_runner/(?:seeds|runner_bundles|birth_bundles)/):id}, "\\1#{digest}")
       .gsub(/:[a-z_]\w*/, "sweep-bogus")
+  end
+
+  # Nothing left the house for a denied or refused request: no HTTP request
+  # through WebMock (registry reset just before it), and no call recorded by
+  # the target's stubbed client (outbound:, a lambda returning the calls so
+  # far). Checked before any owner request can add to the same trace (Mira).
+  def assert_no_outbound(target, label)
+    requested = WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map(&:to_s)
+    assert_empty requested, "#{label} made HTTP requests"
+    assert_empty target[:outbound].call, "#{label} reached the stubbed outbound client" if target[:outbound]
   end
 
   # Exact: :ok is 200 and only 200.

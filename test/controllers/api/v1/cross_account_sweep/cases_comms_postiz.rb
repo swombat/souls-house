@@ -24,14 +24,16 @@ module ApiV1CrossAccountSweep
 
   sweep "POST /api/v1/service_connections/:service_connection_id/comms/messages", **SC_RESIDENT_ONLY, own: :created do |side, _kind|
     connection, chat = sweep_whatsapp_sender(side)
+    calls = []
     answer = lambda do |send|
+      calls << send.id
       raise "the connector was asked to send through another side's connection" unless send.service_connection_id == connection.id
 
       CommsSendSweep.sent_outcome(send)
     end
     { path: "/api/v1/service_connections/#{connection.public_id}/comms/messages",
       params: { chat: chat.provider_chat_id, text: "Swept send", client_request_id: "sweep-#{SecureRandom.hex(4)}" },
-      around: ->(request) { CommsConnector.stub(:send_text, answer) { request.call } },
+      around: ->(request) { CommsConnector.stub(:send_text, answer) { request.call } }, outbound: -> { calls },
       effect: -> { CommsSend.where(service_connection: connection, comms_chat: chat, status: "sent").exists? } }
   end
 
@@ -49,9 +51,10 @@ module ApiV1CrossAccountSweep
   def self.postiz_adapter(connection, calls)
     adapter = Object.new
     check = lambda do |given, operation|
+      calls << operation
       raise "Postiz was called with another side's connection" unless given.id == connection.id
 
-      calls << operation
+      true
     end
     adapter.define_singleton_method(:list_channels) { |given| check.(given, :channels) && [ { id: "c1" } ] }
     adapter.define_singleton_method(:create_draft) { |given, **| check.(given, :draft) && [ { id: "draft1" } ] }
@@ -65,7 +68,8 @@ module ApiV1CrossAccountSweep
     calls = []
     adapter = postiz_adapter(connection, calls)
     target = { path: "/api/v1/service_connections/#{connection.public_id}/postiz/#{segment}", params:,
-      around: ->(request) { Services::Definition.fetch("postiz").stub(:adapter, adapter) { request.call } } }
+      around: ->(request) { Services::Definition.fetch("postiz").stub(:adapter, adapter) { request.call } },
+      outbound: -> { calls } }
     target[:as] = as unless as == :json
     # A GET has no effect to name; a write's is the call it made.
     operation == :channels ? target : target.merge(effect: -> { calls.include?(operation) })
