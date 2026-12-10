@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1530,6 +1530,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_140000) do
     t.string "vendor_delete_error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "engine", limit: 32, default: "scribe", null: false
     t.index ["account_id", "created_at"], name: "index_field_recording_dispatches_on_account_id_and_created_at"
     t.index ["account_id"], name: "index_field_recording_dispatches_on_account_id"
     t.index ["attempt_token"], name: "index_field_recording_dispatches_on_attempt_token", unique: true
@@ -1660,6 +1661,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_140000) do
     t.string "summary_claim_token"
     t.datetime "summary_refresh_due_at"
     t.datetime "import_held_at"
+    t.string "transcript_engine", limit: 32
+    t.jsonb "overlap_spans"
     t.index ["account_id", "created_at"], name: "index_field_recordings_on_account_id_and_created_at"
     t.index ["account_id", "import_key"], name: "index_field_recordings_on_account_id_and_import_key", unique: true, where: "(import_key IS NOT NULL)"
     t.index ["account_id"], name: "index_field_recordings_on_account_id"
@@ -3285,6 +3288,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_140000) do
     t.datetime "eleven_labs_house_refused_at"
     t.string "eleven_labs_house_refusal_status", limit: 64
     t.jsonb "eleven_labs_house_refusal_alerted_user_ids", default: [], null: false
+    t.boolean "local_transcription_enabled", default: true, null: false
   end
 
   create_table "speech_charges", force: :cascade do |t|

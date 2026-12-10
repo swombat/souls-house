@@ -309,6 +309,7 @@ module Api
             created_at: recording.created_at.iso8601,
             ready_at: recording.ready_at&.iso8601,
             transcript_source: recording.transcript_source,
+            transcript_engine: recording.transcript_engine,
             recorded_at: recording.recorded_at&.iso8601,
             source_path: recording.source_path,
             import_key: recording.import_key,

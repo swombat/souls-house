@@ -9,6 +9,7 @@ class FieldRecordingDispatch < ApplicationRecord
 
   OUTCOMES = %w[in_flight succeeded failed superseded].freeze
   NO_ID = "no transcription id"
+  SCRIBE = "scribe"
   EXPOSURE_WINDOW = FieldRecordingReservation::WINDOW
   # Audio the house will send for one account in the allowance window, counting every
   # attempt, as a multiple of the account's transcription allowance. Room for
@@ -20,12 +21,14 @@ class FieldRecordingDispatch < ApplicationRecord
   belongs_to :account
 
   validates :outcome, inclusion: { in: OUTCOMES }
+  validates :engine, presence: true, length: { maximum: 32 }
   validates :audio_ms, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
 
   # Every send to the vendor: recording dispatches here, and each send of a
-  # voice note or Telegram audio (TranscriptionCharge).
+  # voice note or Telegram audio (TranscriptionCharge). A local attempt
+  # (jMAQOj) sends nothing to the vendor, so it isn't counted.
   def self.exposure_ms(account, now: Time.current)
-    where(account:, created_at: (now - EXPOSURE_WINDOW)..).sum(:audio_ms) + TranscriptionCharge.exposure_ms(account, now:)
+    where(account:, engine: SCRIBE, created_at: (now - EXPOSURE_WINDOW)..).sum(:audio_ms) + TranscriptionCharge.exposure_ms(account, now:)
   end
 
   def self.exposure_limit_ms(account)
