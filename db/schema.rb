@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_080000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3282,6 +3282,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_080000) do
     t.string "companion_windows_amd64_download_sha256", limit: 64
     t.string "companion_windows_arm64_download_url", limit: 500
     t.string "companion_windows_arm64_download_sha256", limit: 64
+    t.datetime "eleven_labs_house_refused_at"
+    t.string "eleven_labs_house_refusal_status", limit: 64
+    t.jsonb "eleven_labs_house_refusal_alerted_user_ids", default: [], null: false
   end
 
   create_table "speech_charges", force: :cascade do |t|

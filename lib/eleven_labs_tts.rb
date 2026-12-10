@@ -60,7 +60,11 @@ class ElevenLabsTts
     Net::HTTP.start(uri.hostname, uri.port, use_ssl: true,
       read_timeout: READ_TIMEOUT, open_timeout: OPEN_TIMEOUT) do |http|
       http.request(request) do |response|
-        handle_response(response) unless response.code.to_i == 200
+        if response.code.to_i == 200
+          observe_house_key(200, nil)
+        else
+          handle_response(response)
+        end
         response.read_body do |chunk|
           in_caller = true
           yield chunk
@@ -95,6 +99,7 @@ class ElevenLabsTts
   end
 
   def handle_response(response)
+    observe_house_key(response.code, response.body)
     case response.code.to_i
     when 200
       response.body
@@ -111,6 +116,12 @@ class ElevenLabsTts
       Rails.logger.error("ElevenLabs TTS error: #{response.code} - #{response.body}")
       raise Error, "Speech synthesis service unavailable. Please try again."
     end
+  end
+
+  # Only a request on the house's own key says anything about the house's
+  # ElevenLabs billing (ElevenLabsHouseKey); an account's key is its own.
+  def observe_house_key(code, body)
+    ElevenLabsHouseKey.observe(code, body) if @api_key.blank?
   end
 
 end
