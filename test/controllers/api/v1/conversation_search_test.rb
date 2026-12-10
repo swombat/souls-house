@@ -180,6 +180,24 @@ module Api
         ActiveRecord::Base.logger = previous_logger
       end
 
+      # The list and the search never narrowed by account_id for an API key;
+      # one that names an account it can't reach is 404, while home and a
+      # house where the resident is seated as a guest still answer.
+      test "list and search refuse an account the key cannot reach, and keep home and guest houses" do
+        @chat.messages.create!(role: "user", user: @user, content: "reachable marker")
+        foreign = Account.create!(name: "Not reachable", account_type: :team)
+        guest_house = Account.create!(name: "Guest house", account_type: :team)
+        Membership.create!(account: guest_house, user: @user, role: :owner, confirmed_at: 1.day.ago)
+        guest_house.guest_memberships.create!(agent: @agent, added_by: @user)
+
+        { foreign => :not_found, guest_house => :ok, @account => :ok }.each do |account, status|
+          search("reachable marker", account_id: account.to_param)
+          assert_response status, "search naming #{account.name}"
+          get api_v1_conversations_url, params: { account_id: account.to_param }, headers: @headers
+          assert_response status, "list naming #{account.name}"
+        end
+      end
+
       private
 
       def room(account, agents)

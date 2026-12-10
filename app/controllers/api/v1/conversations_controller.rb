@@ -12,6 +12,12 @@ module Api
       TITLE_MAX_LENGTH = 255
       MODEL_ID_MAX_LENGTH = 255
       LIST_FILTERS = %w[active archived deleted].freeze
+
+      # For an API key, the list and the search span every room the key may
+      # read; account_id never narrowed them. A key that names an account it
+      # can't reach gets 404 instead of its own rooms answering for it.
+      before_action :refuse_unreachable_account_id!, only: %i[index search]
+
       rescue_from RoomSelectorError do |error|
         render json: { error: error.message, code: "invalid_room_selector" }, status: :unprocessable_entity
       end
@@ -216,6 +222,15 @@ module Api
       end
 
       private
+
+      # requested_account admits the key's home and, for a resident, houses
+      # where it is seated as a guest. An app token's account_id is already
+      # resolved (or refused) by ApiAuthentication#resolve_app_account.
+      def refuse_unreachable_account_id!
+        return if app_token_request? || params[:account_id].blank?
+
+        requested_account
+      end
 
       def literal_content_match(query)
         # A named bind lets the existing query filter redact SQL logs too.
