@@ -1,5 +1,5 @@
 import { encodeWav } from '$lib/voice-mode';
-import { readTranscription, transcriptionRequest } from '$lib/voice-note-recovery';
+import { readTranscription, signedIdForm, transcriptionRequest } from '$lib/voice-note-recovery';
 
 // Each spoken turn in voice mode is also kept as a recording and transcribed
 // the way a voice note is (#756, Daniel in eqRORj jKVlPJ/eBzxKe): the live
@@ -69,9 +69,21 @@ export function transcribeTurn({
       await request({ accountId, chatId }, 'POST', form, { signal: controller?.signal })
     );
     if (result.ok) return { text: result.text, signedId: result.signedId, error: null };
-    return { text: '', signedId: result.saved === 'saved' ? result.signedId || null : null, error: result.error };
+    const signedId = result.saved === 'saved' ? result.signedId || null : null;
+    if (result.noSpeech) return { text: '', signedId, error: null, noSpeech: true };
+    return { text: '', signedId, error: result.error };
   })().catch((error) => ({ text: '', signedId: null, error: error?.message || 'Transcription failed.' }));
   return Promise.race([attempt, timedOut]).finally(() => clearTimeout(timer));
+}
+
+// Best-effort cleanup of a saved turn recording that turned out to have no
+// words (so ambient noise doesn't accumulate orphan blobs until sweep).
+// Never rejects and never blocks the next turn.
+export function discardTurnRecording({ accountId, chatId, signedId, request = transcriptionRequest }) {
+  if (!signedId) return Promise.resolve(null);
+  return Promise.resolve()
+    .then(() => request({ accountId, chatId }, 'DELETE', signedIdForm(signedId)))
+    .catch(() => null);
 }
 
 // What a turn is sent as. ElevenLabs' text when it has words; otherwise the

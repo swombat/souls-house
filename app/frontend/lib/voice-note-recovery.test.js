@@ -84,7 +84,14 @@ describe('reading transcription answers', () => {
 
   it('distinguishes saved, unsaved and gone from the app', async () => {
     const saved = await readTranscription(
-      json(422, { error: 'No speech detected', saved: true, retryable: true, audio_signed_id: 's1', expires_at: 'x' })
+      json(422, {
+        error: 'No speech detected',
+        no_speech: true,
+        saved: true,
+        retryable: true,
+        audio_signed_id: 's1',
+        expires_at: 'x',
+      })
     );
     expect(saved).toMatchObject({
       ok: false,
@@ -92,6 +99,31 @@ describe('reading transcription answers', () => {
       signedId: 's1',
       error: 'No speech detected',
       retryable: true,
+      noSpeech: true,
+    });
+
+    const legacyNoSpeech = await readTranscription(
+      json(422, { error: 'No speech detected', saved: true, retryable: true, audio_signed_id: 's2', expires_at: 'x' })
+    );
+    expect(legacyNoSpeech).toMatchObject({
+      ok: false,
+      saved: 'saved',
+      signedId: 's2',
+      error: 'No speech detected',
+      retryable: true,
+      noSpeech: true,
+    });
+
+    const providerError = await readTranscription(
+      json(422, { error: 'Rate limit exceeded', saved: true, retryable: true, audio_signed_id: 's3', expires_at: 'x' })
+    );
+    expect(providerError).toMatchObject({
+      ok: false,
+      saved: 'saved',
+      signedId: 's3',
+      error: 'Rate limit exceeded',
+      retryable: true,
+      noSpeech: false,
     });
 
     const unsaved = await readTranscription(json(503, { error: 'not saved', saved: false, retryable: true }));
