@@ -253,6 +253,43 @@ module Api
         assert_equal({ "resident_id" => @agent.to_param, "resident_name" => "Comms Sender", "send_id" => send.public_id }, message["sent_by"])
       end
 
+      # Two independent signals: from_own_number says which account sent it
+      # (the owner's phone, a linked device, or the house); sent_by says a
+      # resident sent it through the house. An own-number message without
+      # sent_by was not sent by any resident.
+      test "reading marks messages from the connection's own number, independently of sent_by" do
+        @connection.update!(external_subject_id: "447700900001")
+        grant_send!
+        with_fake_connector { send_text(client_request_id: "own-1") }
+        send = CommsSend.last
+        own = "447700900001@s.whatsapp.net"
+        CommsEvents.receive!(@connection.reload, { "type" => "message.upsert", "attempt" => @connection.pairing_attempt, "messages" => [
+          { "provider_message_id" => send.provider_message_id, "chat" => @chat.provider_chat_id, "sender_id" => own,
+            "sent_at" => "2026-10-24T12:00:00Z", "body" => "hello" },
+          { "provider_message_id" => "typed-on-phone", "chat" => @chat.provider_chat_id, "sender_id" => own,
+            "sent_at" => "2026-10-24T12:01:00Z", "body" => "from the handset" },
+          { "provider_message_id" => "from-alice", "chat" => @chat.provider_chat_id, "sender_id" => @chat.provider_chat_id,
+            "sent_at" => "2026-10-24T12:02:00Z", "body" => "hi back" }
+        ] }, nonce: SecureRandom.hex(16))
+
+        get api_v1_service_connection_comms_messages_url(@connection.public_id, chat: @chat.provider_chat_id), headers: auth
+        assert_response :ok
+        by_id = response.parsed_body["messages"].index_by { |message| message["provider_message_id"] }
+        assert by_id[send.provider_message_id]["from_own_number"]
+        assert by_id[send.provider_message_id]["sent_by"], "sent through the house: both signals"
+        assert by_id["typed-on-phone"]["from_own_number"]
+        assert_not by_id["typed-on-phone"].key?("sent_by"), "typed on the phone: no resident sent it"
+        assert_not by_id["from-alice"].key?("from_own_number")
+      end
+
+      test "with no own number known, nothing is marked" do
+        @connection.update!(external_subject_id: nil)
+        assert_nil @connection.own_sender_id
+        message = @connection.comms_messages.create!(comms_chat: @chat, provider_message_id: "m1", sender_id: nil,
+                                                      sent_at: Time.current, body: "x")
+        assert_not message.as_comms_json.key?(:from_own_number)
+      end
+
       test "neither the text nor the chat appears in the logs" do
         grant_send!
         canary = "canary-#{SecureRandom.hex(8)}"
