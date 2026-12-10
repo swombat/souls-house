@@ -335,7 +335,7 @@ class ServiceConnection < ApplicationRecord
     notes = definition.runtime_notes
     return notes unless sendable_by?(agent)
 
-    notes.grep_v(/There is no way to send/) + CommsSending::RUNTIME_NOTES
+    notes.grep_v(/There is no way to send|Sending needs a separate grant/) + CommsSending::RUNTIME_NOTES
   end
 
   # Login attempts (Telegram). Each transition happens under the row lock,

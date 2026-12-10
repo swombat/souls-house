@@ -41,7 +41,7 @@ module CommsSending
   PER_DAY = 100
 
   # Added to a connection's runtime notes for a resident that may send
-  # (ServiceConnection#runtime_notes), in place of "no way to send".
+  # (ServiceConnection#runtime_notes), in place of the base note that sending needs a separate grant.
   RUNTIME_NOTES = [
     "The owner has let you send: soulshouse-comms send --chat <id> --text - (text on stdin) [--request-id <id>]. " \
     "The message goes out AS THE OWNER, from the owner's own account, and shows on the owner's phone. " \
