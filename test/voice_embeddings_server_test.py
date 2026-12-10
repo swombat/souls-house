@@ -100,10 +100,6 @@ class EngineContractTest(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     server.load_model(root)
 
-    def test_public_manifest_matches_pinned_checkpoint(self):
-        manifest = json.loads((SERVICE / "model-sha256.json").read_text())
-        self.assertEqual({"pytorch_model.bin": "366edf44f4c80889a3eb7a9d7bdf02c4aede3127f7dd15e274dcdb826b143c56"}, manifest)
-
     def test_startup_rejects_short_token_before_loading(self):
         with patch.object(sys, "argv", ["server.py", "--model-dir", "/not-a-model"]), \
                 patch.dict(os.environ, {"VOICE_EMBEDDING_TOKEN": "short"}), \

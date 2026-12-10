@@ -1,6 +1,7 @@
 """The background work-volume repair (#1254): fd-pinned, never follows, bounded fds, path-free errors."""
 import errno
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).parents[1] / "agent-runtime/work_ownership_repair.py"
@@ -156,12 +158,15 @@ class WorkOwnershipRepairTest(unittest.TestCase):
         self.assertEqual(("boot-7", "done"), tuple(json.loads(receipt.read_text())[k] for k in ("boot", "status")))
 
     def test_a_receipt_that_cannot_be_written_is_reported_and_fails(self):
-        with patch.object(module, "UID", os.getuid()), patch.object(module, "GID", os.getgid()):
-            result = subprocess.run([sys.executable, str(SCRIPT), str(self.work), str(self.state / "missing"), "boot-9"],
-                                    capture_output=True, text=True)
-        self.assertEqual(1, result.returncode)
-        self.assertIn('"receipt_error": "ENOENT"', result.stderr)
-        self.assertNotIn(str(self.state), result.stderr)
+        # The repair itself succeeds here, so the exit code is the receipt's alone.
+        stderr = io.StringIO()
+        with patch.object(module, "UID", os.getuid()), patch.object(module, "GID", os.getgid()), \
+             patch.object(module, "REQUIRE_MOUNT_ROOT", False), redirect_stderr(stderr):
+            code = module.main(["repair", str(self.work), str(self.state / "missing"), "boot-9"])
+        self.assertEqual(1, code)
+        self.assertIn('"errors": {}', stderr.getvalue())
+        self.assertIn('"receipt_error": "ENOENT"', stderr.getvalue())
+        self.assertNotIn(str(self.state), stderr.getvalue())
 
 
 if __name__ == "__main__":
