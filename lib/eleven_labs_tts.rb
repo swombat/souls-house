@@ -17,9 +17,9 @@ class ElevenLabsTts
 
   DEFAULT_VOICE_SETTINGS = VoiceDelivery::DEFAULT_VOICE_SETTINGS
 
-  # api_key: an account's own ElevenLabs key (SpeechEngine: resident speech
-  # never uses the house's). Omitted only by house-paid paths such as the voice
-  # picker's preview, which fall back to the house credential.
+  # api_key: the key SpeechEngine.eleven_labs_key chose, the account's own or
+  # the house's (Account#house_eleven_labs_key). Omitted by house-paid paths
+  # such as the voice picker's preview, which fall back to the house credential.
   # house: the key is the house's own (SpeechEngine::Key#house?), so its
   # refusals and successes say something about the house's ElevenLabs
   # billing (ElevenLabsHouseKey). An account may speak on the house's key
