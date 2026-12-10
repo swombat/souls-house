@@ -2,11 +2,42 @@
 from __future__ import annotations
 
 from pathlib import Path
+import math
 from typing import Callable
 import numpy as np
 import onnxruntime as ort
 from scipy.cluster.hierarchy import fcluster, linkage
 import sherpa_onnx
+
+DEFAULT_COS_THRESHOLD = 0.68
+MIN_COS_THRESHOLD = 0.55
+MAX_COS_THRESHOLD = 0.68
+DEFAULT_LINKAGE_METHOD = "average"
+VALID_LINKAGE_METHODS = ("average", "complete")
+# Pre-allocation cap for dense (total_frames, K) float32 projection accounting
+# for both global_timeline and posteriors arrays (2 * total_frames * K * 4 bytes).
+# At 2 hours (~424k frames), 128 MiB covers up to ~39 remote speakers while
+# staying safely inside the 3 GiB container memory envelope.
+MAX_PROJECTION_BYTES = 128 * 1024 * 1024
+
+
+class DiarizationBudgetExceeded(Exception):
+    """Raised before allocating an oversized dense speaker-projection matrix."""
+
+
+def validate_clustering_params(cos_threshold: float, linkage_method: str) -> tuple[float, str]:
+    if isinstance(cos_threshold, bool) or not isinstance(cos_threshold, (int, float)):
+        raise ValueError(
+            f"cos_threshold must be a finite number in [{MIN_COS_THRESHOLD}, {MAX_COS_THRESHOLD}]"
+        )
+    threshold = float(cos_threshold)
+    if not (math.isfinite(threshold) and MIN_COS_THRESHOLD <= threshold <= MAX_COS_THRESHOLD):
+        raise ValueError(
+            f"cos_threshold must be a finite number in [{MIN_COS_THRESHOLD}, {MAX_COS_THRESHOLD}]"
+        )
+    if not isinstance(linkage_method, str) or linkage_method not in VALID_LINKAGE_METHODS:
+        raise ValueError(f"linkage must be one of {', '.join(VALID_LINKAGE_METHODS)}")
+    return threshold, linkage_method
 
 
 def _build_powerset_mapping(num_classes: int, num_speakers: int, max_set: int) -> np.ndarray:
@@ -57,11 +88,14 @@ class FastOnnxDiarizer:
         *,
         shift_s: float = 2.5,
         min_emb_dur_s: float = 1.2,
-        cos_threshold: float = 0.68,
+        cos_threshold: float = DEFAULT_COS_THRESHOLD,
+        linkage_method: str = DEFAULT_LINKAGE_METHOD,
         min_anchor_dur: float = 2.2,
         min_cluster_total_s: float = 8.0,
+        max_projection_bytes: int = MAX_PROJECTION_BYTES,
         check_cancelled: Callable[[], None] | None = None,
     ) -> tuple[np.ndarray, float]:
+        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
         feat = self._extract_features(
             audio,
             shift_s=shift_s,
@@ -73,8 +107,10 @@ class FastOnnxDiarizer:
         return self._cluster_and_project(
             feat,
             cos_threshold=cos_threshold,
+            linkage_method=linkage_method,
             min_anchor_dur=min_anchor_dur,
             min_cluster_total_s=min_cluster_total_s,
+            max_projection_bytes=max_projection_bytes,
         )
 
     def _extract_features(
@@ -166,9 +202,12 @@ class FastOnnxDiarizer:
         feat: dict,
         *,
         cos_threshold: float,
+        linkage_method: str = DEFAULT_LINKAGE_METHOD,
         min_anchor_dur: float,
         min_cluster_total_s: float,
+        max_projection_bytes: int = MAX_PROJECTION_BYTES,
     ) -> tuple[np.ndarray, float]:
+        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
         n = feat["n_samples"]
         starts = feat["starts"]
         probs = feat["probs"]
@@ -192,7 +231,7 @@ class FastOnnxDiarizer:
         if len(anchor_embs) == 1:
             raw_labels = np.array([1])
         else:
-            Z = linkage(anchor_embs, method="average", metric="cosine")
+            Z = linkage(anchor_embs, method=linkage_method, metric="cosine")
             raw_labels = fcluster(Z, t=cos_threshold, criterion="distance")
 
         uniq = sorted(set(raw_labels))
@@ -213,6 +252,14 @@ class FastOnnxDiarizer:
         sims = embs @ centroids.T
         assign = np.argmax(sims, axis=1)
         K = centroids.shape[0]
+        # Check dense projection budget (global_timeline + posteriors, both float32)
+        # before allocating either array so an over-split result declines cleanly.
+        projected_bytes = int(total_frames) * int(K) * 4 * 2
+        if projected_bytes > max_projection_bytes:
+            raise DiarizationBudgetExceeded(
+                f"Diarization projection requires {projected_bytes} bytes "
+                f"({total_frames} frames x {K} clusters), exceeding {max_projection_bytes} byte budget"
+            )
         for k in range(K):
             m = (assign == k) & (durs >= min_anchor_dur)
             if m.any():
