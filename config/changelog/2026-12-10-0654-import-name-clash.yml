@@ -1,0 +1,3 @@
+date: "2026-12-10"
+title: "A GitHub import whose name is taken says so"
+body: "Asking to import a resident under a name another resident in the account already has, retired residents included, is now refused with that reason instead of failing after approval with a general message. If the name is taken while the request waits, approval is refused with the same sentence and nothing is queued. Until the import has made its resident, the request's page has a field to change the name; it then waits for approval again."

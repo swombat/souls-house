@@ -39,3 +39,19 @@ test('no move control without the house offering one', () => {
   render(GithubImportStatus, { request });
   expect(screen.queryByTestId('github-import-move')).not.toBeInTheDocument();
 });
+
+test('the owner can change the name of a request that has made no resident', async () => {
+  const failed = { ...request, status: 'failed', name: 'Taken', last_error: 'This account already has a resident called Taken. Choose another name for this import.' };
+  render(GithubImportStatus, { request: failed, rename: { url: '/rename' } });
+  expect(screen.getByText('Taken')).toBeVisible();
+  const button = screen.getByRole('button', { name: 'Change name' });
+  expect(button).toBeDisabled();
+  await fireEvent.input(screen.getByLabelText('New name'), { target: { value: '  Fresh  ' } });
+  await fireEvent.click(button);
+  expect(router.post).toHaveBeenCalledWith('/rename', { name: 'Fresh' }, expect.any(Object));
+});
+
+test('no rename control unless the house offers one', () => {
+  render(GithubImportStatus, { request: { ...request, name: 'Settled' } });
+  expect(screen.queryByTestId('github-import-rename')).not.toBeInTheDocument();
+});
