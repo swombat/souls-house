@@ -231,14 +231,18 @@ class CommsSendGrantTest < ActiveSupport::TestCase
 
   test "the manifest offers the send endpoint only to a granted resident while sending is switched on" do
     assert_nil @connection.runtime_credentials(agent: @agent)["send_endpoint"]
-    assert_includes @connection.runtime_entry(agent: @agent)["notes"].join, "no way to send"
+    # A reader is told the live rule, not "no way to send": a grant made after
+    # this manifest was written works before the notes catch up.
+    reader_notes = @connection.runtime_entry(agent: @agent)["notes"].join
+    assert_includes reader_notes, "checks on every send"
+    assert_not_includes reader_notes, "no way to send"
 
     grant_send!
     credentials = @connection.reload.runtime_credentials(agent: @agent)
     assert_equal credentials["messages_endpoint"], credentials["send_endpoint"]
     notes = @connection.runtime_entry(agent: @agent)["notes"].join
     assert_includes notes, "AS THE OWNER"
-    assert_not_includes notes, "no way to send"
+    assert_not_includes notes, "Sending needs a separate grant", "a sender is not told it still needs one"
     assert_not credentials.key?("callback_secret")
 
     without_sending { assert_nil @connection.runtime_credentials(agent: @agent)["send_endpoint"] }

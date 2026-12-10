@@ -324,11 +324,18 @@ class ServiceConnection < ApplicationRecord
       agent_service_accesses.sending.exists?(agent_id: agent.id)
   end
 
+  # The sender id this connection's own messages are stored under (WhatsApp:
+  # the owner's phone-number JID), or nil where the adapter cannot say.
+  def own_sender_id
+    adapter = definition.adapter
+    adapter.own_sender(self)["sender_id"].presence if adapter.respond_to?(:own_sender)
+  end
+
   def runtime_notes(agent:)
     notes = definition.runtime_notes
     return notes unless sendable_by?(agent)
 
-    notes.grep_v(/There is no way to send/) + CommsSending::RUNTIME_NOTES
+    notes.grep_v(/There is no way to send|Sending needs a separate grant/) + CommsSending::RUNTIME_NOTES
   end
 
   # Login attempts (Telegram). Each transition happens under the row lock,

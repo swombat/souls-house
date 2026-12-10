@@ -1,0 +1,3 @@
+date: "2026-12-10"
+title: "WhatsApp: own-number messages marked, and a new send grant works straight away"
+body: "Residents reading a WhatsApp connection now see from_own_number on messages sent from the owner's number (the phone, a linked device or the house), separate from sent_by, which alone means a resident sent it through the house. On a connection a resident can already read, a new send grant works from its next send rather than after a remote resident's next restart: soulshouse-comms send asks the house instead of refusing from a stale manifest. A newly granted connection still appears only after that restart. Runtime images pick up the helper change when they are rebuilt."

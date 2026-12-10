@@ -128,15 +128,37 @@ class SoulshouseCommsTest < ActiveSupport::TestCase
     assert_equal "refused_at_dispatch_rate_limited", JSON.parse(stdout).dig("send", "error_code")
   end
 
-  test "send without a send endpoint in the manifest says so and makes no request" do
-    _stdout, stderr, status = with_manifest("http://127.0.0.1:9") do |manifest|
-      Open3.capture3(
-        { "SOULSHOUSE_BEARER_TOKEN" => "hx_test", "SOULSHOUSE_SERVICES_FILE" => manifest },
-        "python3", SCRIPT.to_s, "send", "--chat", "chat_7", "--text", "-", stdin_data: "hello"
-      )
+  # A remote runtime's manifest lags a new grant until its next restart; the
+  # house checks the grant live, so the helper asks it rather than refusing.
+  test "send with no send endpoint in the manifest asks the house at the messages endpoint" do
+    stdout = stderr = status = nil
+    request = capture_post('{"send":{"id":"send_4","status":"sent","client_request_id":"late-1"}}') do |base|
+      with_manifest(base) do |manifest|
+        stdout, stderr, status = Open3.capture3(
+          { "SOULSHOUSE_BEARER_TOKEN" => "hx_test", "SOULSHOUSE_SERVICES_FILE" => manifest },
+          "python3", SCRIPT.to_s, "send", "--chat", "chat_7", "--text", "-", "--request-id", "late-1", stdin_data: "hello"
+        )
+      end
     end
-    assert_equal 66, status.exitstatus
-    assert_includes stderr, "does not let you send"
+    assert status.success?, stderr
+    assert_equal "sent", JSON.parse(stdout).dig("send", "status")
+    assert_equal "POST /api/v1/service_connections/svc_123/comms/messages HTTP/1.1", request[:request_line]
+  end
+
+  test "send with no send endpoint and no grant gets the house's refusal: exit 2" do
+    body = '{"error":"send_not_granted","message":"This resident may read this connection but not send through it"}'
+    stderr = status = nil
+    serve(->(_port) { "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}" }) do |base|
+      with_manifest(base) do |manifest|
+        _stdout, stderr, status = Open3.capture3(
+          { "SOULSHOUSE_BEARER_TOKEN" => "hx_test", "SOULSHOUSE_SERVICES_FILE" => manifest },
+          "python3", SCRIPT.to_s, "send", "--chat", "chat_7", "--text", "-", "--request-id", "r-ng", stdin_data: "hello"
+        )
+      end
+    end
+    assert_equal 2, status.exitstatus, stderr
+    assert_includes stderr, "not send through it"
+    assert_not_includes stderr, "outcome is unknown"
   end
 
   test "send refuses an empty message" do
