@@ -947,7 +947,7 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
 
       # The choice skips only the switch: the server limit still refuses.
       @setting.update!(vm_resident_limit: 1)
-      second = import_request(connection: request.service_connection, placement: "own_server", portable_home_id: "another-portable-home")
+      second = import_request(connection: request.service_connection, name: "Second import", placement: "own_server", portable_home_id: "another-portable-home")
       approve_fixture(second)
       assert_no_difference("Agent.count") { run_import(second, reviewed_checkout) }
       assert_equal "failed", second.status
