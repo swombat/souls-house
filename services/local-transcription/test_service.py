@@ -20,6 +20,7 @@ from audio import (
     decode_audio_16k,
     detect_local_acoustic_activity,
     extract_language_window,
+    extract_language_windows_file,
     merge_spans,
     probe_stereo_split,
     segment_local_channel,
@@ -27,6 +28,7 @@ from audio import (
 from pipeline import (
     ENGINE_ID,
     SERVICE_VERSION,
+    LocalTranscriptionPipeline,
     build_scribe_words,
     compute_cross_channel_overlaps,
     compute_remote_acoustic_activity,
@@ -123,6 +125,51 @@ class AudioProbeTests(unittest.TestCase):
         self.assertEqual(len(win), SAMPLE_RATE * 15)
         self.assertGreater(float(np.sqrt(np.mean(win ** 2))), 0.05)
 
+    def test_extract_language_window_does_not_boost_quiet_channel_noise(self):
+        # Regression: speech on Left + low-level room noise on Right must not
+        # amplify Right's noise floor into the language-detection window.
+        n = SAMPLE_RATE * 20
+        rng = np.random.default_rng(12)
+        t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
+        L = (0.12 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+        R = (rng.standard_normal(n) * 0.0005).astype(np.float32)
+        win = extract_language_window(L, R, sr=SAMPLE_RATE, window_s=20.0)
+        corr_l = abs(float(np.corrcoef(win, L)[0, 1]))
+        corr_r = abs(float(np.corrcoef(win, R)[0, 1]))
+        self.assertGreater(corr_l, 0.999)
+        self.assertLess(corr_r, 0.05)
+
+    def test_extract_language_windows_file_ranks_by_raw_rms_not_post_norm_noise(self):
+        # Regression: 90s stereo recording where 10% slice is low-level
+        # stationary noise (low crest factor) and 35% slice has spiky speech-like
+        # bursts on Left (high crest factor) + quiet room noise on Right.
+        import tempfile
+
+        n = SAMPLE_RATE * 90
+        rng = np.random.default_rng(13)
+        L = (rng.standard_normal(n) * 0.0002).astype(np.float32)
+        R = (rng.standard_normal(n) * 0.0002).astype(np.float32)
+        # 10% slice (9s..29s): uniform low-crest noise at rms ~0.001
+        L[SAMPLE_RATE * 9 : SAMPLE_RATE * 29] = rng.uniform(-0.0017, 0.0017, SAMPLE_RATE * 20).astype(np.float32)
+        R[SAMPLE_RATE * 9 : SAMPLE_RATE * 29] = rng.uniform(-0.0017, 0.0017, SAMPLE_RATE * 20).astype(np.float32)
+        # 35% slice (31.5s..51.5s): spiky speech-like signal on Left (high peak, higher raw RMS)
+        seg_a = int(SAMPLE_RATE * 31.5)
+        seg_b = int(SAMPLE_RATE * 51.5)
+        t = np.arange(seg_b - seg_a, dtype=np.float32) / SAMPLE_RATE
+        speech = (0.08 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float32)
+        speech[::4000] = 0.85  # high crest factor spike
+        L[seg_a:seg_b] = speech
+
+        wav = _encode_wav(np.stack([L, R], axis=1))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "call.wav"
+            p.write_bytes(wav)
+            windows = extract_language_windows_file(p, duration_s=90.0, window_s=20.0)
+        self.assertEqual(len(windows), 3)
+        # First-ranked window must be the 35% speech slice, not the 10% stationary noise slice.
+        corr_speech = abs(float(np.corrcoef(windows[0], speech)[0, 1]))
+        self.assertGreater(corr_speech, 0.99)
+
     def test_segment_local_channel_and_merge_spans(self):
         n = SAMPLE_RATE * 6
         R = np.zeros(n, dtype=np.float32)
@@ -193,6 +240,90 @@ class PipelineFormatTests(unittest.TestCase):
     def test_verify_model_dir_fails_closed_on_missing(self):
         with self.assertRaises(RuntimeError):
             verify_model_dir("/nonexistent-model-dir-for-test")
+
+    def test_pipeline_language_gate_checks_fallback_slices(self):
+        # Build a 90s uncorrelated stereo WAV so extract_language_windows_file yields 3 slices.
+        n = SAMPLE_RATE * 90
+        rng = np.random.default_rng(14)
+        L = (rng.standard_normal(n) * 0.08).astype(np.float32)
+        R = (rng.standard_normal(n) * 0.01).astype(np.float32)
+        wav = _encode_wav(np.stack([L, R], axis=1))
+
+        class StubLid:
+            def __init__(self, answers):
+                self._answers = list(answers)
+                self.calls = 0
+
+            def detect_language(self, _audio):
+                ans = self._answers[min(self.calls, len(self._answers) - 1)]
+                self.calls += 1
+                return ans[0], ans[1], []
+
+        class StubSpeech:
+            def transcribe_array_detailed(self, _audio, hotwords=None):
+                return type("Res", (), {"words": [{"start": 1.0, "end": 1.5, "text": "hello"}]})()
+
+        class StubDiarizer:
+            def diarize(self, _audio, cos_threshold=0.68, check_cancelled=None):
+                return np.ones((20, 1), dtype=np.float32), 0.5
+
+        # Case 1: slice 1 looks like noise ("fi", 0.46), slice 2 is confident English -> eligible!
+        pipe = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe.lid_model = StubLid([("fi", 0.46), ("en", 0.94), ("en", 0.91)])
+        pipe.speech = StubSpeech()
+        pipe.diarizer = StubDiarizer()
+        out = pipe.transcribe_bytes(wav)
+        self.assertTrue(out["eligible"])
+        self.assertEqual(pipe.lid_model.calls, 3)
+        self.assertEqual(out["metrics"]["language"], "en")
+        self.assertGreaterEqual(out["metrics"]["language_prob"], 0.9)
+
+        # Case 2: conflicting confident non-English first (es .98 / es .96 / en .91) -> rejected.
+        pipe2 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe2.lid_model = StubLid([("es", 0.98), ("es", 0.96), ("en", 0.91)])
+        pipe2.speech = StubSpeech()
+        pipe2.diarizer = StubDiarizer()
+        out2 = pipe2.transcribe_bytes(wav)
+        self.assertFalse(out2["eligible"])
+        self.assertEqual(out2["reason"], "non_english")
+        self.assertEqual(pipe2.lid_model.calls, 1)
+        self.assertEqual(out2["metrics"]["language"], "es")
+        self.assertAlmostEqual(out2["metrics"]["language_prob"], 0.98, places=4)
+
+        # Case 3: confident English first, conflicting confident non-English later -> still rejected.
+        pipe3 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe3.lid_model = StubLid([("en", 0.91), ("es", 0.98), ("es", 0.96)])
+        pipe3.speech = StubSpeech()
+        pipe3.diarizer = StubDiarizer()
+        out3 = pipe3.transcribe_bytes(wav)
+        self.assertFalse(out3["eligible"])
+        self.assertEqual(out3["reason"], "non_english")
+        self.assertEqual(pipe3.lid_model.calls, 2)
+        self.assertEqual(out3["metrics"]["language"], "es")
+        self.assertAlmostEqual(out3["metrics"]["language_prob"], 0.98, places=4)
+
+        # Case 4: confident English on slices 1 & 2, confident non-English on slice 3 -> rejected.
+        pipe4 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe4.lid_model = StubLid([("en", 0.91), ("en", 0.94), ("es", 0.96)])
+        pipe4.speech = StubSpeech()
+        pipe4.diarizer = StubDiarizer()
+        out4 = pipe4.transcribe_bytes(wav)
+        self.assertFalse(out4["eligible"])
+        self.assertEqual(out4["reason"], "non_english")
+        self.assertEqual(pipe4.lid_model.calls, 3)
+        self.assertEqual(out4["metrics"]["language"], "es")
+        self.assertAlmostEqual(out4["metrics"]["language_prob"], 0.96, places=4)
+
+        # Case 5: all 3 slices are low-confidence non-English -> rejected after checking all 3.
+        pipe5 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe5.lid_model = StubLid([("fi", 0.46), ("de", 0.35), ("fr", 0.40)])
+        pipe5.speech = StubSpeech()
+        pipe5.diarizer = StubDiarizer()
+        out5 = pipe5.transcribe_bytes(wav)
+        self.assertFalse(out5["eligible"])
+        self.assertEqual(out5["reason"], "non_english")
+        self.assertEqual(pipe5.lid_model.calls, 3)
+        self.assertEqual(out5["metrics"]["language"], "fi")
 
 
 class FakePipeline:
