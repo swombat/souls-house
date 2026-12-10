@@ -20,7 +20,11 @@ class LocalTranscription
   class Failed < Error; end
 
   ENGINE_PREFIX = "phonon"
-  MAX_UPLOAD_BYTES = 512 * 1024 * 1024 # the service refuses more
+  # The service accepts up to 512 MiB, but holds the upload in memory several
+  # times over (request body, parsed part, file on tmpfs) beside 1.3 GiB of
+  # models in a 3 GiB container. A two-hour call in a compressed format is well
+  # under this; an uncompressed one that large goes to Scribe.
+  MAX_UPLOAD_BYTES = 128 * 1024 * 1024
   MAX_RESPONSE_BYTES = 64 * 1024 * 1024
   PRIVATE_HOSTS = %w[souls-house-local-transcription localhost 127.0.0.1 ::1].freeze
 
