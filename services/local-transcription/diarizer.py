@@ -9,12 +9,12 @@ import onnxruntime as ort
 from scipy.cluster.hierarchy import fcluster, linkage
 import sherpa_onnx
 
-DEFAULT_COS_THRESHOLD = 0.68
+DEFAULT_COS_THRESHOLD = 0.65
 MIN_COS_THRESHOLD = 0.55
 MAX_COS_THRESHOLD = 0.68
 DEFAULT_LINKAGE_METHOD = "average"
 VALID_LINKAGE_METHODS = ("average", "complete")
-DEFAULT_MIN_CLUSTER_TOTAL_S = 8.0
+DEFAULT_MIN_CLUSTER_TOTAL_S = 30.0
 MIN_CLUSTER_TOTAL_S = 8.0
 MAX_CLUSTER_TOTAL_S = 60.0
 # Pre-allocation cap for dense (total_frames, K) float32 projection accounting
