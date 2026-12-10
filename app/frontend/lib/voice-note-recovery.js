@@ -111,6 +111,7 @@ export async function readTranscription(response, { retrying = false } = {}) {
         expiresAt: data.expires_at || null,
         error: data.error || 'Transcription failed',
         retryable: data.retryable !== false,
+        noSpeech: data.no_speech === true || data.error === 'No speech detected',
       };
     }
     return {

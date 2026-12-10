@@ -101,6 +101,7 @@ vi.mock('$lib/voice-mode-turn-audio', async (importOriginal) => {
   return {
     ...real,
     transcribeTurn: vi.fn((args) => {
+      if (scribe.real) return real.transcribeTurn(args);
       scribe.calls.push({ length: args.samples.length, sampleRate: args.sampleRate });
       if (scribe.results.length) return Promise.resolve(scribe.results.shift());
       // The live commit happens in the same callback, just after this call.
@@ -118,13 +119,15 @@ import VoiceModePanel from './VoiceModePanel.svelte';
 import { startCapture } from '$lib/voice-mode-capture';
 
 let posts;
+let deletes;
 beforeEach(() => {
   callbacks = null;
   stopped = false;
   handles = [];
   transcriber = null;
   posts = [];
-  scribe = { calls: [], results: [] };
+  deletes = [];
+  scribe = { calls: [], results: [], real: false };
   sessionStorage.clear();
   setVisibility('visible');
   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
@@ -144,6 +147,10 @@ beforeEach(() => {
     },
   });
   globalThis.fetch = vi.fn(async (url, options) => {
+    if (options?.method === 'DELETE') {
+      deletes.push({ url, audio: options.body?.get('audio_signed_id') });
+      return { ok: true, status: 204, text: async () => '' };
+    }
     const form = options.body;
     posts.push({
       url,
@@ -985,4 +992,192 @@ test('a reopen that fails is tried again when the page comes back (#808 review)'
   showPage('hidden');
   showPage('visible');
   await waitFor(() => expect(handles).toHaveLength(2));
+});
+
+function wireFetch(transcriptionReplies, { holdDelete = false } = {}) {
+  const wireDeletes = [];
+  const wirePosts = [];
+  const pendingDeletes = [];
+  const jsonResponse = (status, body) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+    json: async () => body,
+  });
+
+  globalThis.fetch = vi.fn((url, options = {}) => {
+    if (url.endsWith('/transcription') && options.method === 'POST') {
+      const next = transcriptionReplies.shift();
+      return Promise.resolve(jsonResponse(next.status, next.body));
+    }
+    if (url.endsWith('/transcription') && options.method === 'DELETE') {
+      wireDeletes.push({ url, audio: options.body?.get('audio_signed_id') });
+      if (holdDelete) {
+        return new Promise((resolve) => {
+          pendingDeletes.push(() => resolve({ ok: true, status: 204, text: async () => '' }));
+        });
+      }
+      return Promise.resolve({ ok: true, status: 204, text: async () => '' });
+    }
+    const form = options.body;
+    wirePosts.push({
+      url,
+      content: form.get('message[content]'),
+      voiceMode: form.get('voice_mode'),
+      audio: form.get('audio_signed_id'),
+      clientId: form.get('client_message_id'),
+    });
+    return Promise.resolve(jsonResponse(201, { id: `m${wirePosts.length}` }));
+  });
+
+  return {
+    deletes: wireDeletes,
+    posts: wirePosts,
+    releaseDeletes: () => pendingDeletes.splice(0).forEach((resolve) => resolve()),
+  };
+}
+
+test('silent turn (422 no_speech) drops cleanly, fires non-blocking DELETE, and lets the next spoken turn post immediately (#776)', async () => {
+  scribe.real = true;
+  const wire = wireFetch(
+    [
+      {
+        status: 422,
+        body: {
+          error: 'No speech detected',
+          no_speech: true,
+          saved: true,
+          retryable: true,
+          audio_signed_id: 'sig-silent',
+          expires_at: '2026-12-17T06:00:00Z',
+        },
+      },
+      { status: 200, body: { text: 'Actually speaking now.', audio_signed_id: 'sig-spoken' } },
+    ],
+    { holdDelete: true }
+  );
+  render(VoiceModePanel, props);
+  await waitFor(() => expect(callbacks).not.toBeNull());
+
+  speak('', 2100);
+  await waitFor(() =>
+    expect(screen.getByTestId('voice-mode-note')).toHaveTextContent('Heard 2s of sound but no words')
+  );
+  await waitFor(() =>
+    expect(wire.deletes).toEqual([{ url: '/accounts/acc/chats/chat/transcription', audio: 'sig-silent' }])
+  );
+  expect(screen.queryByTestId('voice-mode-held')).toBeNull();
+  expect(screen.getByTestId('voice-mode-status')).toHaveTextContent('Waiting for you');
+  expect(wire.posts).toHaveLength(0);
+
+  // Next spoken turn posts immediately while the silent turn's DELETE is still pending.
+  speak('Actually speaking now.', 1500);
+  await waitFor(() => expect(wire.posts).toHaveLength(1));
+  expect(wire.posts[0]).toMatchObject({ content: 'Actually speaking now.', audio: 'sig-spoken' });
+  expect(screen.queryByTestId('voice-mode-held')).toBeNull();
+
+  wire.releaseDeletes();
+});
+
+test('legacy 422 "No speech detected" without no_speech flag still drops cleanly and unblocks the next turn (#776)', async () => {
+  scribe.real = true;
+  const wire = wireFetch(
+    [
+      {
+        status: 422,
+        body: {
+          error: 'No speech detected',
+          saved: true,
+          retryable: true,
+          audio_signed_id: 'sig-legacy',
+          expires_at: '2026-12-17T06:00:00Z',
+        },
+      },
+      { status: 200, body: { text: 'After legacy silence.', audio_signed_id: 'sig-after' } },
+    ],
+    { holdDelete: true }
+  );
+  render(VoiceModePanel, props);
+  await waitFor(() => expect(callbacks).not.toBeNull());
+
+  speak('', 1800);
+  await waitFor(() =>
+    expect(wire.deletes).toEqual([{ url: '/accounts/acc/chats/chat/transcription', audio: 'sig-legacy' }])
+  );
+  expect(screen.queryByTestId('voice-mode-held')).toBeNull();
+
+  speak('After legacy silence.', 1400);
+  await waitFor(() => expect(wire.posts).toHaveLength(1));
+  expect(wire.posts[0]).toMatchObject({ content: 'After legacy silence.', audio: 'sig-after' });
+
+  wire.releaseDeletes();
+});
+
+test('422 no_speech with live caption words sends rough transcript with recording attached and skips DELETE (#776)', async () => {
+  scribe.real = true;
+  const wire = wireFetch([
+    {
+      status: 422,
+      body: {
+        error: 'No speech detected',
+        no_speech: true,
+        saved: true,
+        retryable: true,
+        audio_signed_id: 'sig-rough',
+        expires_at: '2026-12-17T06:00:00Z',
+      },
+    },
+  ]);
+  render(VoiceModePanel, props);
+  await waitFor(() => expect(callbacks).not.toBeNull());
+
+  speak('caught by live caption', 1600);
+  await waitFor(() => expect(wire.posts).toHaveLength(1));
+  expect(wire.posts[0]).toMatchObject({
+    content: '(rough live transcript) caught by live caption',
+    audio: 'sig-rough',
+  });
+  expect(wire.deletes).toHaveLength(0);
+  expect(screen.queryByTestId('voice-mode-held')).toBeNull();
+});
+
+test('real 422 provider error without no_speech still holds for Retry, and retry finding no speech drops and deletes (#776)', async () => {
+  scribe.real = true;
+  const wire = wireFetch([
+    {
+      status: 422,
+      body: {
+        error: 'Rate limit exceeded',
+        saved: true,
+        retryable: true,
+        audio_signed_id: 'sig-err',
+        expires_at: '2026-12-17T06:00:00Z',
+      },
+    },
+    {
+      status: 422,
+      body: {
+        error: 'No speech detected',
+        no_speech: true,
+        saved: true,
+        retryable: true,
+        audio_signed_id: 'sig-retry-silent',
+        expires_at: '2026-12-17T06:00:00Z',
+      },
+    },
+  ]);
+  render(VoiceModePanel, props);
+  await waitFor(() => expect(callbacks).not.toBeNull());
+
+  speak('', 1900);
+  await waitFor(() => expect(screen.getByTestId('voice-mode-held-reason')).toHaveTextContent('Rate limit exceeded'));
+  expect(wire.posts).toHaveLength(0);
+  expect(wire.deletes).toHaveLength(0);
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByTestId('voice-mode-held')).toBeNull());
+  await waitFor(() =>
+    expect(wire.deletes).toEqual([{ url: '/accounts/acc/chats/chat/transcription', audio: 'sig-retry-silent' }])
+  );
+  expect(wire.posts).toHaveLength(0);
 });
