@@ -34,6 +34,7 @@ from diarizer import (
     DEFAULT_COS_THRESHOLD,
     DEFAULT_LINKAGE_METHOD,
     VALID_LINKAGE_METHODS,
+    DiarizationBudgetExceeded,
     FastOnnxDiarizer,
     validate_clustering_params,
 )
@@ -345,12 +346,27 @@ class LocalTranscriptionPipeline:
 
             if check_cancelled:
                 check_cancelled()
-            post_L, frame_s = self.diarizer.diarize(
-                L,
-                cos_threshold=cos_threshold,
-                linkage_method=linkage_method,
-                check_cancelled=check_cancelled,
-            )
+            try:
+                post_L, frame_s = self.diarizer.diarize(
+                    L,
+                    cos_threshold=cos_threshold,
+                    linkage_method=linkage_method,
+                    check_cancelled=check_cancelled,
+                )
+            except DiarizationBudgetExceeded:
+                del L, res_L
+                _trim_heap()
+                return {
+                    "eligible": False,
+                    "reason": "diarization_budget_exceeded",
+                    "metrics": {
+                        "audio_ms": audio_ms,
+                        "processing_ms": int(round((time.perf_counter() - t0) * 1000.0)),
+                        "lr_corr": probe["lr_corr"],
+                        "language": lang,
+                        "language_prob": round(lang_prob_f, 4),
+                    },
+                }
             remote_words: list[dict] = []
             for w in res_L.words:
                 text = str(w.get("text", "")).strip()

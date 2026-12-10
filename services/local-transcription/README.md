@@ -34,7 +34,7 @@ See `NOTICE` for full upstream attributions and training-data notes.
   retries cleanly instead of hitting an upload-phase socket reset.
 - `POST /transcribe` (`Authorization: Bearer <LOCAL_TRANSCRIPTION_TOKEN>`,
   `multipart/form-data` with `audio` file and optional `hotwords` JSON array of
-  up to 25 strings, optional `cos_threshold` float in `(0, 2]` defaulting to
+  up to 25 strings, optional `cos_threshold` float in `[0.55, 0.68]` defaulting to
   `0.68`, and optional `linkage` (`"average"` or `"complete"`, defaulting to
   `"average"`)):
   - `401 {"error": "Unauthorized"}`
@@ -45,7 +45,7 @@ See `NOTICE` for full upstream attributions and training-data notes.
     ```json
     {
       "eligible": false,
-      "reason": "too_long | mono_audio | correlated_audio | silent_channel | non_english",
+      "reason": "too_long | mono_audio | correlated_audio | silent_channel | non_english | diarization_budget_exceeded",
       "metrics": { "audio_ms": 1752000, "processing_ms": 420, "lr_corr": 0.9998 }
     }
     ```

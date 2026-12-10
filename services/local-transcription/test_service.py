@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 import time
 import unittest
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -25,7 +26,7 @@ from audio import (
     probe_stereo_split,
     segment_local_channel,
 )
-from diarizer import FastOnnxDiarizer
+from diarizer import DiarizationBudgetExceeded, FastOnnxDiarizer
 from pipeline import (
     COS_THRESHOLD,
     ENGINE_ID,
@@ -348,7 +349,68 @@ class PipelineFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pipe6.transcribe_bytes(wav, cos_threshold=0.0)
         with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, cos_threshold=0.54)
+        with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, cos_threshold=0.69)
+        with self.assertRaises(ValueError):
             pipe6.transcribe_bytes(wav, linkage_method="ward")
+
+        # Case 8: DiarizationBudgetExceeded declines cleanly instead of crashing.
+        class OverBudgetDiarizer:
+            def diarize(self, _audio, cos_threshold=0.68, linkage_method="average", check_cancelled=None):
+                raise DiarizationBudgetExceeded("over budget")
+
+        pipe8 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe8.lid_model = StubLid([("en", 0.95), ("en", 0.92), ("en", 0.91)])
+        pipe8.speech = StubSpeech()
+        pipe8.diarizer = OverBudgetDiarizer()
+        out8 = pipe8.transcribe_bytes(wav)
+        self.assertFalse(out8["eligible"])
+        self.assertEqual(out8["reason"], "diarization_budget_exceeded")
+        self.assertEqual(out8["metrics"]["language"], "en")
+
+    def test_diarizer_projection_budget_declines_before_allocation(self):
+        import diarizer as diarizer_mod
+
+        diar = FastOnnxDiarizer.__new__(FastOnnxDiarizer)
+        diar.window_size = SAMPLE_RATE * 10
+        diar.sample_rate = SAMPLE_RATE
+
+        # Synthetic two-hour call shape (~424k frames at 589 frames/10s) with 60
+        # mutually orthogonal surviving clusters: 2 * 424,083 * 60 * 4 ≈ 194 MiB
+        # exceeds the 128 MiB budget and must raise before np.zeros allocates it.
+        k = 60
+        embs = np.eye(k, dtype=np.float32)
+        probs = np.zeros((k, 589, 1), dtype=np.float32)
+        probs[:, :, 0] = 0.9
+        feat = {
+            "n_samples": SAMPLE_RATE * 7200,
+            "starts": [i * SAMPLE_RATE * 10 for i in range(k)],
+            "probs": probs,
+            "pairs": [(i, 0) for i in range(k)],
+            "embs": embs,
+            "durs": np.full(k, 9.0, dtype=np.float32),
+        }
+        real_zeros = np.zeros
+        attempted_shapes: list[tuple] = []
+
+        def guarded_zeros(shape, *args, **kwargs):
+            attempted_shapes.append(shape if isinstance(shape, tuple) else (shape,))
+            if isinstance(shape, tuple) and len(shape) == 2 and shape[0] > 100_000 and shape[1] >= k:
+                raise AssertionError(f"Attempted oversized allocation {shape}")
+            return real_zeros(shape, *args, **kwargs)
+
+        with mock.patch.object(diarizer_mod.np, "zeros", side_effect=guarded_zeros):
+            with self.assertRaises(DiarizationBudgetExceeded):
+                diar._cluster_and_project(
+                    feat,
+                    cos_threshold=0.68,
+                    linkage_method="average",
+                    min_anchor_dur=2.2,
+                    min_cluster_total_s=8.0,
+                )
+        oversized = [s for s in attempted_shapes if len(s) == 2 and s[0] > 1000]
+        self.assertEqual(oversized, [])
 
     def test_diarizer_clustering_respects_cos_threshold_and_linkage(self):
         diar = FastOnnxDiarizer.__new__(FastOnnxDiarizer)
@@ -525,25 +587,30 @@ class ServerContractTests(unittest.TestCase):
     def test_transcribe_optional_clustering_params_and_validation(self):
         fake = FakePipeline()
         base = self._start_server(fake)
-        ct, body = _build_multipart(
-            [
-                ("audio", b"fake-audio-bytes", "call.mp3"),
-                ("cos_threshold", b"0.60", None),
-                ("linkage", b"complete", None),
-            ]
-        )
-        req = Request(
-            f"{base}/transcribe",
-            data=body,
-            headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
-        )
-        with urlopen(req) as resp:
-            self.assertEqual(resp.status, 200)
-        self.assertAlmostEqual(fake.seen_cos_threshold, 0.60, places=6)
-        self.assertEqual(fake.seen_linkage_method, "complete")
+        for th, link in [("0.55", "average"), ("0.60", "complete"), ("0.65", "average"), ("0.68", "complete")]:
+            ct, body = _build_multipart(
+                [
+                    ("audio", b"fake-audio-bytes", "call.mp3"),
+                    ("cos_threshold", th.encode("utf-8"), None),
+                    ("linkage", link.encode("utf-8"), None),
+                ]
+            )
+            req = Request(
+                f"{base}/transcribe",
+                data=body,
+                headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
+            )
+            with urlopen(req) as resp:
+                self.assertEqual(resp.status, 200)
+            self.assertAlmostEqual(fake.seen_cos_threshold, float(th), places=6)
+            self.assertEqual(fake.seen_linkage_method, link)
 
         for bad_fields in [
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"0", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"0.001", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"0.54", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"0.69", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"1.0", None)],
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"-0.1", None)],
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"2.5", None)],
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"nan", None)],

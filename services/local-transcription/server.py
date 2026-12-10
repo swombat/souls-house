@@ -2,7 +2,7 @@
 
 GET  /health     -> {"ready": true, "busy": false, "engine": "phonon-2.5-en", "version": "1"}
 POST /transcribe -> multipart/form-data with `audio` file and optional `hotwords` JSON array,
-                    `cos_threshold` float in (0, 2], and `linkage` ("average" | "complete").
+                    `cos_threshold` float in [0.55, 0.68], and `linkage` ("average" | "complete").
 
 One job at a time (immediate 503 if busy). Logs nothing about requests, audio,
 hotwords, transcripts or credentials.
