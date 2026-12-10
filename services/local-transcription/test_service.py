@@ -1,0 +1,308 @@
+"""Unit, HTTP contract, and optional real-model offline tests for local-transcription."""
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+import threading
+import time
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import numpy as np
+import soundfile as sf
+
+from audio import (
+    SAMPLE_RATE,
+    apply_loudspeaker_echo_gate,
+    decode_audio_16k,
+    extract_language_window,
+    merge_spans,
+    probe_stereo_split,
+    segment_local_channel,
+)
+from pipeline import (
+    ENGINE_ID,
+    SERVICE_VERSION,
+    build_scribe_words,
+    compute_cross_channel_overlaps,
+    compute_remote_overlap_spans,
+    sanitize_hotwords,
+    verify_model_dir,
+)
+from server import make_server, parse_multipart
+
+
+def _encode_wav(samples: np.ndarray, sr: int = SAMPLE_RATE) -> bytes:
+    buf = io.BytesIO()
+    sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def _build_multipart(fields: list[tuple[str, bytes, str | None]], boundary: str = "testboundary123") -> tuple[str, bytes]:
+    parts = []
+    for name, data, filename in fields:
+        disp = f'form-data; name="{name}"'
+        if filename:
+            disp += f'; filename="{filename}"'
+        head = f"--{boundary}\r\nContent-Disposition: {disp}\r\n\r\n".encode("utf-8")
+        parts.append(head + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return f"multipart/form-data; boundary={boundary}", b"".join(parts)
+
+
+class AudioProbeTests(unittest.TestCase):
+    def test_decode_and_probe_mono_rejected(self):
+        rng = np.random.default_rng(1)
+        mono = (rng.standard_normal(SAMPLE_RATE * 2) * 0.1).astype(np.float32)
+        wav = _encode_wav(mono)
+        samples, ch, audio_ms = decode_audio_16k(wav)
+        self.assertEqual(ch, 1)
+        self.assertEqual(audio_ms, 2000)
+        probe = probe_stereo_split(samples)
+        self.assertFalse(probe["eligible"])
+        self.assertEqual(probe["reason"], "mono_audio")
+
+    def test_probe_correlated_dual_mono_rejected(self):
+        rng = np.random.default_rng(2)
+        sig = (rng.standard_normal(SAMPLE_RATE * 3) * 0.1).astype(np.float32)
+        stereo = np.stack([sig, sig * 0.95], axis=1)
+        probe = probe_stereo_split(stereo)
+        self.assertFalse(probe["eligible"])
+        self.assertEqual(probe["reason"], "correlated_audio")
+        self.assertGreater(probe["lr_corr"], 0.99)
+
+    def test_probe_silent_channel_rejected(self):
+        rng = np.random.default_rng(3)
+        L = (rng.standard_normal(SAMPLE_RATE * 3) * 0.1).astype(np.float32)
+        R = np.zeros_like(L)
+        probe = probe_stereo_split(np.stack([L, R], axis=1))
+        self.assertFalse(probe["eligible"])
+        self.assertEqual(probe["reason"], "silent_channel")
+
+    def test_probe_uncorrelated_split_call_accepted(self):
+        rng = np.random.default_rng(4)
+        L = (rng.standard_normal(SAMPLE_RATE * 5) * 0.1).astype(np.float32)
+        # Quiet local mic (-36 dB) on Right, independent of Left
+        R = (rng.standard_normal(SAMPLE_RATE * 5) * 0.0015).astype(np.float32)
+        probe = probe_stereo_split(np.stack([L, R], axis=1))
+        self.assertTrue(probe["eligible"])
+        self.assertIsNone(probe["reason"])
+        self.assertLess(abs(probe["lr_corr"]), 0.05)
+
+    def test_loudspeaker_echo_gate_suppresses_lagged_bleed_keeps_local_speech(self):
+        rng = np.random.default_rng(5)
+        n = SAMPLE_RATE * 4
+        L = np.zeros(n, dtype=np.float32)
+        R = np.zeros(n, dtype=np.float32)
+        # 0.5s..1.5s: remote talks on L and bleeds into R with 25ms lag
+        L[8000:24000] = (rng.standard_normal(16000) * 0.15).astype(np.float32)
+        lag = 400  # 25 ms
+        R[8000 + lag : 24000 + lag] = L[8000:24000] * 0.08
+        # 2.5s..3.5s: local speaker talks independently on R
+        R[40000:56000] = (rng.standard_normal(16000) * 0.05).astype(np.float32)
+
+        R_clean = apply_loudspeaker_echo_gate(L, R, sr=SAMPLE_RATE)
+        echo_rms = float(np.sqrt(np.mean(R_clean[9600:24000] ** 2)))
+        local_rms = float(np.sqrt(np.mean(R_clean[40000:56000] ** 2)))
+        self.assertLess(echo_rms, 1e-4)
+        self.assertGreater(local_rms, 0.04)
+
+    def test_extract_language_window_picks_active_window(self):
+        n = SAMPLE_RATE * 40
+        L = np.zeros(n, dtype=np.float32)
+        R = np.zeros(n, dtype=np.float32)
+        rng = np.random.default_rng(6)
+        L[SAMPLE_RATE * 20 : SAMPLE_RATE * 35] = (rng.standard_normal(SAMPLE_RATE * 15) * 0.2).astype(np.float32)
+        win = extract_language_window(L, R, sr=SAMPLE_RATE, window_s=15.0)
+        self.assertEqual(len(win), SAMPLE_RATE * 15)
+        self.assertGreater(float(np.sqrt(np.mean(win ** 2))), 0.05)
+
+    def test_segment_local_channel_and_merge_spans(self):
+        n = SAMPLE_RATE * 6
+        R = np.zeros(n, dtype=np.float32)
+        rng = np.random.default_rng(7)
+        R[SAMPLE_RATE * 1 : SAMPLE_RATE * 2] = (rng.standard_normal(SAMPLE_RATE) * 0.03).astype(np.float32)
+        R[SAMPLE_RATE * 4 : SAMPLE_RATE * 5] = (rng.standard_normal(SAMPLE_RATE) * 0.03).astype(np.float32)
+        segs = segment_local_channel(R)
+        self.assertEqual(len(segs), 2)
+        merged = merge_spans([(1.0, 2.0), (2.02, 3.0), (5.0, 6.0)], gap_s=0.05)
+        self.assertEqual(merged, [[1.0, 3.0], [5.0, 6.0]])
+
+
+class PipelineFormatTests(unittest.TestCase):
+    def test_build_scribe_words_exact_shape(self):
+        words = build_scribe_words(
+            [
+                {"start": 1.5, "end": 1.9, "text": "world", "speaker_id": "speaker_1"},
+                {"start": 1.0, "end": 1.4, "text": "Hello", "speaker_id": "speaker_0"},
+            ]
+        )
+        self.assertEqual(
+            words,
+            [
+                {"type": "word", "text": "Hello", "start": 1.0, "end": 1.4, "speaker_id": "speaker_0"},
+                {"type": "spacing", "text": " ", "start": 1.4, "end": 1.4, "speaker_id": "speaker_0"},
+                {"type": "word", "text": "world", "start": 1.5, "end": 1.9, "speaker_id": "speaker_1"},
+            ],
+        )
+
+    def test_cross_channel_and_remote_overlaps(self):
+        remote = [{"start": 1.0, "end": 2.5, "text": "hi", "speaker_id": "speaker_1"}]
+        local = [{"start": 2.0, "end": 3.0, "text": "yes", "speaker_id": "speaker_0"}]
+        cross = compute_cross_channel_overlaps(remote, local)
+        self.assertEqual(merge_spans(cross), [[2.0, 2.5]])
+
+        post = np.zeros((10, 2), dtype=np.float32)
+        post[3:6, 0] = 0.8
+        post[4:7, 1] = 0.8
+        rem = compute_remote_overlap_spans(post, frame_s=0.5)
+        self.assertEqual(merge_spans(rem), [[2.0, 3.0]])
+
+    def test_sanitize_hotwords_caps_and_dedups(self):
+        raw = [f"term_{i}" for i in range(30)] + ["term_0", "  ", ""]
+        cleaned = sanitize_hotwords(raw)
+        self.assertEqual(len(cleaned), 25)
+        self.assertEqual(cleaned[0], "term_0")
+
+    def test_verify_model_dir_fails_closed_on_missing(self):
+        with self.assertRaises(RuntimeError):
+            verify_model_dir("/nonexistent-model-dir-for-test")
+
+
+class FakePipeline:
+    def __init__(self, delay_s: float = 0.0, response: dict | None = None):
+        self.delay_s = delay_s
+        self.response = response or {
+            "eligible": True,
+            "engine": ENGINE_ID,
+            "words": [
+                {"type": "word", "text": "hello", "start": 0.1, "end": 0.4, "speaker_id": "speaker_0"}
+            ],
+            "overlap_spans": [],
+            "metrics": {
+                "audio_ms": 2000,
+                "processing_ms": 12,
+                "lr_corr": -0.002,
+                "language": "en",
+                "language_prob": 0.99,
+                "speaker_count": 1,
+                "local_speaker_id": "speaker_0",
+            },
+        }
+        self.seen_hotwords = None
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def transcribe_bytes(self, audio_bytes, *, hotwords=None, tmp_dir=None, check_cancelled=None):
+        self.seen_hotwords = hotwords
+        self.started.set()
+        if self.delay_s > 0:
+            self.release.wait(timeout=self.delay_s)
+        return self.response
+
+
+class ServerContractTests(unittest.TestCase):
+    TOKEN = "test-secret-token-0123456789abcdef"
+
+    def _start_server(self, pipeline):
+        srv = make_server(pipeline, self.TOKEN, host="127.0.0.1", port=0)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        return f"http://127.0.0.1:{srv.server_port}"
+
+    def test_health_and_404(self):
+        base = self._start_server(FakePipeline())
+        with urlopen(f"{base}/health") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+            body = json.loads(resp.read())
+            self.assertEqual(body, {"ready": True, "engine": ENGINE_ID, "version": SERVICE_VERSION})
+
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(f"{base}/nope")
+        self.assertEqual(ctx.exception.code, 404)
+
+    def test_auth_and_bad_request(self):
+        base = self._start_server(FakePipeline())
+        ct, body = _build_multipart([("audio", b"RIFFdata", "call.wav")])
+        req = Request(f"{base}/transcribe", data=body, headers={"Content-Type": ct, "Authorization": "Bearer wrong"})
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req)
+        self.assertEqual(ctx.exception.code, 401)
+
+        req_bad = Request(
+            f"{base}/transcribe",
+            data=b"not-multipart",
+            headers={"Content-Type": "text/plain", "Authorization": f"Bearer {self.TOKEN}"},
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_bad)
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_transcribe_success_and_hotwords(self):
+        fake = FakePipeline()
+        base = self._start_server(fake)
+        ct, body = _build_multipart(
+            [
+                ("audio", b"fake-audio-bytes", "call.mp3"),
+                ("hotwords", json.dumps(["souls.house", "Lume"]).encode("utf-8"), None),
+            ]
+        )
+        req = Request(
+            f"{base}/transcribe",
+            data=body,
+            headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
+        )
+        with urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+            data = json.loads(resp.read())
+            self.assertTrue(data["eligible"])
+            self.assertEqual(data["engine"], ENGINE_ID)
+            self.assertEqual(fake.seen_hotwords, ["souls.house", "Lume"])
+
+    def test_busy_returns_503_immediately(self):
+        fake = FakePipeline(delay_s=5.0)
+        base = self._start_server(fake)
+        ct, body = _build_multipart([("audio", b"fake-audio-bytes", "call.mp3")])
+
+        def first_req():
+            req = Request(
+                f"{base}/transcribe",
+                data=body,
+                headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
+            )
+            with urlopen(req) as resp:
+                resp.read()
+
+        t = threading.Thread(target=first_req)
+        t.start()
+        self.assertTrue(fake.started.wait(timeout=2.0))
+
+        req2 = Request(
+            f"{base}/transcribe",
+            data=body,
+            headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
+        )
+        t0 = time.perf_counter()
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req2)
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertLess(time.perf_counter() - t0, 1.0)
+
+        fake.release.set()
+        t.join(timeout=3.0)
+
+    def test_parse_multipart_rejects_bad_hotwords(self):
+        ct, body = _build_multipart([("audio", b"abc", "a.wav"), ("hotwords", b"{not-a-list}", None)])
+        with self.assertRaises(ValueError):
+            parse_multipart(ct, body)
+
+
+if __name__ == "__main__":
+    unittest.main()
