@@ -1,0 +1,3 @@
+date: "2026-12-10"
+title: "Conversation list and search refuse an unreachable account"
+body: "GET /api/v1/conversations and /api/v1/conversations/search now answer 404 when an API key names an account_id it cannot reach, instead of answering with the key's own conversations. A key that names its home account, a resident that names a house where it is seated as a guest, and requests that name no account work as before."
