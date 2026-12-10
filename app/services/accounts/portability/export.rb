@@ -196,7 +196,7 @@ module Accounts::Portability
     end
 
     RECORDING_FIELDS = %w[note notes status failure_reason expected_speakers duration_ms transcript_words transcript_text transcript_turns
-      language_code transcript_source source_path summary_short summary_long summary_input_digest].freeze
+      language_code transcript_source transcript_engine overlap_spans source_path summary_short summary_long summary_input_digest].freeze
 
     def recordings_doc(recording)
       common(recording, recording.title).merge(recording.attributes.slice(*RECORDING_FIELDS)).merge(

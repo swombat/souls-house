@@ -43,6 +43,40 @@ module FieldRecording::Transcription
     end
   end
 
+  # Claim the one local attempt (jMAQOj): queued → transcribing with a fresh
+  # attempt, like claim_dispatch!, but it uses none of the vendor attempts and
+  # sends nothing to the vendor, so neither bound applies. Only a recording
+  # that hasn't been dispatched anywhere yet goes local: whatever becomes of
+  # this attempt, the next one is Scribe's. nil when that isn't the case.
+  def claim_local_dispatch!(engine:)
+    with_lock do
+      next nil unless kept? && queued? && local_transcription_candidate?
+
+      token = SecureRandom.urlsafe_base64(24)
+      update!(status: "transcribing", attempt_token: token)
+      dispatches.create!(attempt_token: token, account:, audio_ms: duration_ms.to_i, engine:)
+    end
+  end
+
+  def local_transcription_candidate?
+    !supplied? && dispatch_count.zero? && !dispatches.exists? &&
+      audio.attached? && audio.byte_size <= LocalTranscription::MAX_UPLOAD_BYTES
+  end
+
+  # The local service was busy after all (an earlier run still going). The
+  # attempt never started, so it's undone rather than failed: the recording
+  # waits in queued for the local service again.
+  def release_local_attempt!(dispatch)
+    with_lock do
+      dispatch.reload
+      next :stale unless current_attempt?(dispatch) && dispatch.engine != "scribe" && dispatch.outcome == "in_flight"
+
+      dispatch.destroy!
+      update!(status: "queued", attempt_token: nil)
+      :released
+    end
+  end
+
   # On discard (under this recording's lock): anything still in flight will
   # never be accepted now, so it's superseded, and if its transcript id is
   # already known its vendor cleanup starts. A late id for it then queues
@@ -106,7 +140,7 @@ module FieldRecording::Transcription
         next :superseded
       end
 
-      store_transcript!(transcription)
+      store_transcript!(transcription, engine: dispatch.engine)
       dispatch.update!(outcome: "succeeded")
       reservation&.consume!(now:)
       :accepted
@@ -142,13 +176,15 @@ module FieldRecording::Transcription
     kept? && transcribing? && attempt_token.present? && attempt_token == dispatch.attempt_token
   end
 
-  def store_transcript!(transcription)
+  def store_transcript!(transcription, engine:)
     words = FieldRecording::Transcript.compact(transcription["words"])
     speakers.delete_all
     FieldRecording::Transcript.speakers(words).each { |attributes| speakers.create!(attributes) }
     speakers.reset
     self.transcript_words = words
     self.language_code = transcription["language_code"].to_s.presence
+    self.transcript_engine = engine
+    self.overlap_spans = transcription["overlap_spans"].presence
     self.transcript_text = render_transcript_text
     update!(status: "ready", ready_at: Time.current, attempt_token: nil, failure_reason: nil)
   end

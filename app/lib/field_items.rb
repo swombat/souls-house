@@ -238,6 +238,7 @@ module FieldItems
       uploader_name: recording.uploader_name,
       uploader_kind: recording.uploader_kind,
       transcript_source: recording.transcript_source,
+      transcript_engine: recording.transcript_engine,
       recorded_at: recording.recorded_at&.iso8601,
       source_path: recording.source_path,
       speaker_names: FieldRecordingSpeaker.grouped(speakers).map { |group| group.first.display_name },
