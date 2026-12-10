@@ -34,7 +34,9 @@ See `NOTICE` for full upstream attributions and training-data notes.
   retries cleanly instead of hitting an upload-phase socket reset.
 - `POST /transcribe` (`Authorization: Bearer <LOCAL_TRANSCRIPTION_TOKEN>`,
   `multipart/form-data` with `audio` file and optional `hotwords` JSON array of
-  up to 25 strings):
+  up to 25 strings, optional `cos_threshold` float in `(0, 2]` defaulting to
+  `0.68`, and optional `linkage` (`"average"` or `"complete"`, defaulting to
+  `"average"`)):
   - `401 {"error": "Unauthorized"}`
   - `400 {"error": "Invalid request"}` or `400 {"error": "Invalid audio"}`
   - `503 {"error": "Busy"}` — immediate fail-fast when another job is in flight

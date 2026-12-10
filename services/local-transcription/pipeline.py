@@ -30,14 +30,21 @@ from audio import (
     segment_local_channel,
     stream_echo_gated_right_16k,
 )
-from diarizer import FastOnnxDiarizer
+from diarizer import (
+    DEFAULT_COS_THRESHOLD,
+    DEFAULT_LINKAGE_METHOD,
+    VALID_LINKAGE_METHODS,
+    FastOnnxDiarizer,
+    validate_clustering_params,
+)
 
 ENGINE_ID = "phonon-2.5-en"
 SERVICE_VERSION = "1"
 ENGLISH_MIN_PROB = 0.60
 NON_ENGLISH_REJECT_PROB = 0.60
 MAX_HOTWORDS = 25
-COS_THRESHOLD = 0.68
+COS_THRESHOLD = DEFAULT_COS_THRESHOLD
+LINKAGE_METHOD = DEFAULT_LINKAGE_METHOD
 REMOTE_ACTIVE_PROB = 0.35
 REMOTE_OVERLAP_PROB = 0.55
 
@@ -240,9 +247,12 @@ class LocalTranscriptionPipeline:
         tmp_dir: str | Path | None = None,
         check_cancelled: Callable[[], None] | None = None,
         max_duration_s: float = MAX_ELIGIBLE_DURATION_S,
+        cos_threshold: float = COS_THRESHOLD,
+        linkage_method: str = LINKAGE_METHOD,
     ) -> dict:
         if not audio_bytes:
             raise ValueError("Empty audio payload")
+        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
         t0 = time.perf_counter()
         clean_hotwords = sanitize_hotwords(hotwords)
 
@@ -336,7 +346,10 @@ class LocalTranscriptionPipeline:
             if check_cancelled:
                 check_cancelled()
             post_L, frame_s = self.diarizer.diarize(
-                L, cos_threshold=COS_THRESHOLD, check_cancelled=check_cancelled
+                L,
+                cos_threshold=cos_threshold,
+                linkage_method=linkage_method,
+                check_cancelled=check_cancelled,
             )
             remote_words: list[dict] = []
             for w in res_L.words:

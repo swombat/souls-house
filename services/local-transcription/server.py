@@ -1,7 +1,8 @@
 """Private CPU local transcription service for Field split-channel call recordings.
 
 GET  /health     -> {"ready": true, "busy": false, "engine": "phonon-2.5-en", "version": "1"}
-POST /transcribe -> multipart/form-data with `audio` file and optional `hotwords` JSON array.
+POST /transcribe -> multipart/form-data with `audio` file and optional `hotwords` JSON array,
+                    `cos_threshold` float in (0, 2], and `linkage` ("average" | "complete").
 
 One job at a time (immediate 503 if busy). Logs nothing about requests, audio,
 hotwords, transcripts or credentials.
@@ -25,18 +26,21 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 os.environ["DO_NOT_TRACK"] = "1"
 
 from pipeline import (
+    COS_THRESHOLD,
     ENGINE_ID,
+    LINKAGE_METHOD,
     SERVICE_VERSION,
     ClientDisconnected,
     LocalTranscriptionPipeline,
+    validate_clustering_params,
 )
 
 MAX_BYTES = 512 * 1024 * 1024  # 512 MiB
 READ_TIMEOUT_S = 60
 
 
-def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, list[str]]:
-    """Parse multipart/form-data extracting `audio` bytes and optional `hotwords` JSON list."""
+def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, list[str], float, str]:
+    """Parse multipart/form-data extracting `audio`, `hotwords`, `cos_threshold`, and `linkage`."""
     if not content_type or not content_type.lower().startswith("multipart/form-data"):
         raise ValueError("Expected multipart/form-data")
     header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
@@ -46,6 +50,8 @@ def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, list[str]]:
 
     audio_bytes: bytes | None = None
     hotwords: list[str] = []
+    cos_threshold: float = COS_THRESHOLD
+    linkage_method: str = LINKAGE_METHOD
     for part in msg.iter_parts():
         disp_name = part.get_param("name", header="content-disposition")
         if disp_name == "audio":
@@ -62,10 +68,32 @@ def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, list[str]]:
                 if not isinstance(parsed, list) or not all(isinstance(x, str) for x in parsed):
                     raise ValueError("hotwords must be a JSON array of strings")
                 hotwords = parsed
+        elif disp_name == "cos_threshold":
+            payload = part.get_payload(decode=True)
+            if payload is not None:
+                try:
+                    raw_text = payload.decode("utf-8").strip()
+                except UnicodeDecodeError as exc:
+                    raise ValueError("Invalid cos_threshold") from exc
+                if raw_text:
+                    try:
+                        cos_threshold = float(raw_text)
+                    except ValueError as exc:
+                        raise ValueError("Invalid cos_threshold") from exc
+        elif disp_name == "linkage":
+            payload = part.get_payload(decode=True)
+            if payload is not None:
+                try:
+                    raw_text = payload.decode("utf-8").strip()
+                except UnicodeDecodeError as exc:
+                    raise ValueError("Invalid linkage") from exc
+                if raw_text:
+                    linkage_method = raw_text
 
     if not audio_bytes:
         raise ValueError("Missing audio part")
-    return audio_bytes, hotwords
+    cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
+    return audio_bytes, hotwords, cos_threshold, linkage_method
 
 
 def is_socket_closed(sock: socket.socket) -> bool:
@@ -157,7 +185,7 @@ def make_server(
                 if len(raw) != size:
                     return self.reply(400, {"error": "Invalid request"})
                 try:
-                    audio_bytes, hotwords = parse_multipart(
+                    audio_bytes, hotwords, cos_threshold, linkage_method = parse_multipart(
                         self.headers.get("Content-Type", ""), raw
                     )
                 except ValueError:
@@ -171,6 +199,8 @@ def make_server(
                     hotwords=hotwords,
                     tmp_dir=tmp_dir,
                     check_cancelled=self._check_cancelled,
+                    cos_threshold=cos_threshold,
+                    linkage_method=linkage_method,
                 )
                 self.reply(200, result)
             except ClientDisconnected:

@@ -25,8 +25,11 @@ from audio import (
     probe_stereo_split,
     segment_local_channel,
 )
+from diarizer import FastOnnxDiarizer
 from pipeline import (
+    COS_THRESHOLD,
     ENGINE_ID,
+    LINKAGE_METHOD,
     SERVICE_VERSION,
     LocalTranscriptionPipeline,
     build_scribe_words,
@@ -264,7 +267,13 @@ class PipelineFormatTests(unittest.TestCase):
                 return type("Res", (), {"words": [{"start": 1.0, "end": 1.5, "text": "hello"}]})()
 
         class StubDiarizer:
-            def diarize(self, _audio, cos_threshold=0.68, check_cancelled=None):
+            def __init__(self):
+                self.seen_cos_threshold = None
+                self.seen_linkage_method = None
+
+            def diarize(self, _audio, cos_threshold=0.68, linkage_method="average", check_cancelled=None):
+                self.seen_cos_threshold = cos_threshold
+                self.seen_linkage_method = linkage_method
                 return np.ones((20, 1), dtype=np.float32), 0.5
 
         # Case 1: slice 1 looks like noise ("fi", 0.46), slice 2 is confident English -> eligible!
@@ -325,6 +334,81 @@ class PipelineFormatTests(unittest.TestCase):
         self.assertEqual(pipe5.lid_model.calls, 3)
         self.assertEqual(out5["metrics"]["language"], "fi")
 
+        # Case 6: custom cos_threshold and linkage_method are forwarded to diarizer.
+        pipe6 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe6.lid_model = StubLid([("en", 0.95), ("en", 0.92), ("en", 0.91)])
+        pipe6.speech = StubSpeech()
+        pipe6.diarizer = StubDiarizer()
+        out6 = pipe6.transcribe_bytes(wav, cos_threshold=0.60, linkage_method="complete")
+        self.assertTrue(out6["eligible"])
+        self.assertAlmostEqual(pipe6.diarizer.seen_cos_threshold, 0.60, places=6)
+        self.assertEqual(pipe6.diarizer.seen_linkage_method, "complete")
+
+        # Case 7: invalid clustering params fail fast before decoding/inference.
+        with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, cos_threshold=0.0)
+        with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, linkage_method="ward")
+
+    def test_diarizer_clustering_respects_cos_threshold_and_linkage(self):
+        diar = FastOnnxDiarizer.__new__(FastOnnxDiarizer)
+        diar.window_size = SAMPLE_RATE * 10
+        diar.sample_rate = SAMPLE_RATE
+
+        def _unit(v):
+            arr = np.asarray(v, dtype=np.float32)
+            return arr / np.linalg.norm(arr)
+
+        # Two speaker groups with cosine similarity ~0.38 (distance ~0.62):
+        # merges at 0.68, splits at 0.55.
+        e_a = _unit([1.0, 0.0, 0.0])
+        e_b = _unit([0.38, np.sqrt(1.0 - 0.38 ** 2), 0.0])
+        embs = np.stack([e_a, e_a, e_b, e_b], axis=0)
+        probs = np.zeros((4, 10, 2), dtype=np.float32)
+        probs[:, :, 0] = 0.9
+        feat = {
+            "n_samples": SAMPLE_RATE * 20,
+            "starts": [0, SAMPLE_RATE * 3, SAMPLE_RATE * 6, SAMPLE_RATE * 9],
+            "probs": probs,
+            "pairs": [(0, 0), (1, 0), (2, 0), (3, 0)],
+            "embs": embs,
+            "durs": np.array([5.0, 5.0, 5.0, 5.0], dtype=np.float32),
+        }
+        post_loose, _ = diar._cluster_and_project(
+            feat, cos_threshold=0.68, linkage_method="average", min_anchor_dur=2.2, min_cluster_total_s=8.0
+        )
+        post_tight, _ = diar._cluster_and_project(
+            feat, cos_threshold=0.55, linkage_method="average", min_anchor_dur=2.2, min_cluster_total_s=8.0
+        )
+        self.assertEqual(post_loose.shape[1], 1)
+        self.assertEqual(post_tight.shape[1], 2)
+
+        # Linkage difference: 3 points on an arc at 0°, 35°, 70°.
+        # d(0°, 35°) = 1 - cos(35°) ≈ 0.181, d(35°, 70°) ≈ 0.181, d(0°, 70°) = 1 - cos(70°) ≈ 0.658.
+        # After {0°, 35°} merge, distance to 70° is:
+        #   average: (0.181 + 0.658) / 2 ≈ 0.420  -> merges at t=0.55 (1 cluster)
+        #   complete: max(0.181, 0.658) ≈ 0.658   -> stays split at t=0.55 (2 clusters)
+        angles = [0.0, np.deg2rad(35.0), np.deg2rad(70.0)]
+        arc_embs = np.stack([_unit([np.cos(a), np.sin(a), 0.0]) for a in angles], axis=0)
+        arc_probs = np.zeros((3, 10, 2), dtype=np.float32)
+        arc_probs[:, :, 0] = 0.9
+        arc_feat = {
+            "n_samples": SAMPLE_RATE * 20,
+            "starts": [0, SAMPLE_RATE * 3, SAMPLE_RATE * 6],
+            "probs": arc_probs,
+            "pairs": [(0, 0), (1, 0), (2, 0)],
+            "embs": arc_embs,
+            "durs": np.array([9.0, 9.0, 9.0], dtype=np.float32),
+        }
+        post_avg, _ = diar._cluster_and_project(
+            arc_feat, cos_threshold=0.55, linkage_method="average", min_anchor_dur=2.2, min_cluster_total_s=8.0
+        )
+        post_cmp, _ = diar._cluster_and_project(
+            arc_feat, cos_threshold=0.55, linkage_method="complete", min_anchor_dur=2.2, min_cluster_total_s=8.0
+        )
+        self.assertEqual(post_avg.shape[1], 1)
+        self.assertEqual(post_cmp.shape[1], 2)
+
 
 class FakePipeline:
     def __init__(self, delay_s: float = 0.0, response: dict | None = None):
@@ -347,11 +431,24 @@ class FakePipeline:
             },
         }
         self.seen_hotwords = None
+        self.seen_cos_threshold = None
+        self.seen_linkage_method = None
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def transcribe_bytes(self, audio_bytes, *, hotwords=None, tmp_dir=None, check_cancelled=None):
+    def transcribe_bytes(
+        self,
+        audio_bytes,
+        *,
+        hotwords=None,
+        tmp_dir=None,
+        check_cancelled=None,
+        cos_threshold=COS_THRESHOLD,
+        linkage_method=LINKAGE_METHOD,
+    ):
         self.seen_hotwords = hotwords
+        self.seen_cos_threshold = cos_threshold
+        self.seen_linkage_method = linkage_method
         self.started.set()
         if self.delay_s > 0:
             self.release.wait(timeout=self.delay_s)
@@ -422,6 +519,48 @@ class ServerContractTests(unittest.TestCase):
             self.assertTrue(data["eligible"])
             self.assertEqual(data["engine"], ENGINE_ID)
             self.assertEqual(fake.seen_hotwords, ["souls.house", "Lume"])
+            self.assertAlmostEqual(fake.seen_cos_threshold, COS_THRESHOLD, places=6)
+            self.assertEqual(fake.seen_linkage_method, LINKAGE_METHOD)
+
+    def test_transcribe_optional_clustering_params_and_validation(self):
+        fake = FakePipeline()
+        base = self._start_server(fake)
+        ct, body = _build_multipart(
+            [
+                ("audio", b"fake-audio-bytes", "call.mp3"),
+                ("cos_threshold", b"0.60", None),
+                ("linkage", b"complete", None),
+            ]
+        )
+        req = Request(
+            f"{base}/transcribe",
+            data=body,
+            headers={"Content-Type": ct, "Authorization": f"Bearer {self.TOKEN}"},
+        )
+        with urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+        self.assertAlmostEqual(fake.seen_cos_threshold, 0.60, places=6)
+        self.assertEqual(fake.seen_linkage_method, "complete")
+
+        for bad_fields in [
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"0", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"-0.1", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"2.5", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"nan", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"inf", None)],
+            [("audio", b"abc", "a.wav"), ("cos_threshold", b"not-a-float", None)],
+            [("audio", b"abc", "a.wav"), ("linkage", b"ward", None)],
+            [("audio", b"abc", "a.wav"), ("linkage", b"single", None)],
+        ]:
+            ct_bad, body_bad = _build_multipart(bad_fields)
+            req_bad = Request(
+                f"{base}/transcribe",
+                data=body_bad,
+                headers={"Content-Type": ct_bad, "Authorization": f"Bearer {self.TOKEN}"},
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(req_bad)
+            self.assertEqual(ctx.exception.code, 400)
 
     def test_busy_returns_503_immediately(self):
         fake = FakePipeline(delay_s=5.0)
