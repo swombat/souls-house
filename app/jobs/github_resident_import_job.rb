@@ -104,7 +104,7 @@ class GithubResidentImportJob < ApplicationJob
       rescue StandardError => agent_error
         Rails.logger.error("GitHub resident import #{id}: resident not paused after failure (#{agent_error.class})")
       end
-      request.update!(status: "failed", last_error: FAILURE_MESSAGE)
+      request.update!(status: "failed", last_error: failure_message(request, error))
     end
     Rails.logger.error("GitHub resident import #{id} failed (#{error.class})")
     raise
@@ -112,12 +112,29 @@ class GithubResidentImportJob < ApplicationJob
 
   private
 
+  # The one failure a person can act on from its own sentence: this
+  # import's resident refused only because its name is taken, which a name
+  # taken between the check below and the save still reaches. Matched on the
+  # structured error, never on exception text; anything else, an Agent with
+  # a second error included, keeps the general message (#711).
+  def failure_message(request, error)
+    return FAILURE_MESSAGE unless error.is_a?(ActiveRecord::RecordInvalid)
+
+    record = error.record
+    return FAILURE_MESSAGE unless record.is_a?(Agent) && record.github_resident_import_id == request.id &&
+      record.name == request.name
+    details = record.errors.details
+    return FAILURE_MESSAGE unless details.keys == [ :name ] && details[:name].all? { |detail| detail[:error] == :taken }
+
+    request.name_holder_error || FAILURE_MESSAGE
+  end
+
   # Why a request with no resident yet can't make one now. A retry for a
   # resident already created is never refused here.
   def new_resident_refusal(request)
     # A home held in another account fails like any setup failure, so the
     # requester learns nothing about who holds it.
-    request.home_holder_error || (FAILURE_MESSAGE if request.home_held_elsewhere?) ||
+    request.home_holder_error || (FAILURE_MESSAGE if request.home_held_elsewhere?) || request.name_holder_error ||
       Billing::BirthGate.import_refusal(request.account) || request.placement_refusal
   end
 

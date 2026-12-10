@@ -310,4 +310,88 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
     assert_nil second.agent
   end
 
+  test "a name taken before the job runs fails with the sentence, before the repository is fetched (#711)" do
+    request = import_request(name: "Already here")
+    approve_fixture(request)
+    holder_named("Already here", request.account)
+    Agents::GithubImportSource.stub(:new, ->(*) { flunk "refused before the repository is fetched" }) do
+      assert_no_difference "Agent.count" do
+        GithubResidentImportJob.perform_now(request.id)
+      end
+    end
+    request.reload
+    assert_equal "failed", request.status
+    assert_equal "This account already has a resident called Already here. Choose another name for this import.", request.last_error
+    assert_nil request.agent
+  end
+
+  test "a name taken between the check and the save still leaves the plain reason" do
+    request = import_request(name: "Raced name")
+    approve_fixture(request)
+    holder_named("Raced name", request.account)
+    request = racing_name_check(request)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, source_stub(request)) do
+        Agents::Volume.stub(:new, ->(*) { flunk "no home is seeded" }) do
+          refused = assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+          assert_equal [ :name ], refused.record.errors.details.keys
+        end
+      end
+    end
+    fresh = GithubResidentImport.find_by(id: request.id)
+    assert_equal "failed", fresh.status
+    assert_equal "This account already has a resident called Raced name. Choose another name for this import.", fresh.last_error
+    assert_nil fresh.agent
+  end
+
+  test "a resident refused for its name and something else keeps the general message" do
+    request = import_request(name: "Two problems")
+    approve_fixture(request)
+    # Holds both the name and the home: the save fails on two fields.
+    holder_named("Two problems", request.account, portable_home_id: request.portable_home_id)
+    request = racing_name_check(request)
+    request.define_singleton_method(:home_holder_error) { nil }
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, source_stub(request)) do
+        Agents::Volume.stub(:new, ->(*) { flunk "no home is seeded" }) do
+          refused = assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+          assert_equal %i[name portable_home_id], refused.record.errors.details.keys.sort
+        end
+      end
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, GithubResidentImport.find(request.id).last_error
+  end
+
+  test "an unrelated invalid record keeps the general message" do
+    request = import_request(name: "Unrelated")
+    approve_fixture(request)
+    invalid = GithubResidentImport.new
+    invalid.errors.add(:name, :taken)
+    Agents::GithubImportSource.stub(:new, ->(*) { raise ActiveRecord::RecordInvalid, invalid }) do
+      assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, request.reload.last_error
+  end
+
+  private
+
+  def holder_named(name, account, **attrs)
+    account.agents.new({ name:, model_id: Chat::MODELS.first[:model_id], runtime: "offline",
+      active: false, paused: true }.merge(attrs)).tap { |agent| agent.save!(validate: false) }
+  end
+
+  # The race the checks can't close: both refusal checks (at the start and
+  # after the checkout) miss the holder, as if it appeared just after them;
+  # the failure rescue then reads the name as it really is.
+  def racing_name_check(request)
+    request = GithubResidentImport.find(request.id)
+    checks = 0
+    real = GithubResidentImport.instance_method(:name_holder_error)
+    request.define_singleton_method(:name_holder_error) do
+      checks += 1
+      checks <= 2 ? nil : real.bind_call(self)
+    end
+    request
+  end
+
 end

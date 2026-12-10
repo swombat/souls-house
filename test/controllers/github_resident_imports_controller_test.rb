@@ -134,6 +134,74 @@ class GithubResidentImportsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Import request failed. This home is already linked to Reed. To continue with that resident, open the original import request.", error
   end
 
+  test "a request under a name a resident in this account has says so (#711)" do
+    connection = import_connection
+    @account.agents.new(name: "Taken name", model_id: Chat::MODELS.first[:model_id], runtime: "offline",
+      active: false, paused: true).save!(validate: false)
+    Agents::GithubImportSource.stub(:new, source_stub) do
+      assert_no_difference "GithubResidentImport.count" do
+        post account_github_resident_imports_path(@account), params: {
+          github_resident_import: { name: "Taken name", model_id: Chat::MODELS.first[:model_id],
+            service_connection_id: connection.public_id, branch: "main" }
+        }
+      end
+    end
+    assert_redirected_to new_account_github_resident_import_path(@account)
+    follow_redirect!
+    assert_equal [ "Import request failed. This account already has a resident called Taken name. Choose another name for this import." ],
+      inertia_shared_props.dig("errors", "base")
+  end
+
+  test "approving after the name was taken shows the sentence and queues nothing" do
+    request = import_request(name: "Raced")
+    @account.agents.new(name: "Raced", model_id: request.model_id, runtime: "offline",
+      active: false, paused: true).save!(validate: false)
+    Agents::GithubImportSource.stub(:new, source_stub(request)) do
+      assert_no_enqueued_jobs(only: GithubResidentImportJob) do
+        post approve_account_github_resident_import_path(@account, request),
+          params: { confirmed: "true", review_revision: request.review_revision }
+      end
+    end
+    assert_redirected_to account_github_resident_import_path(@account, request)
+    assert_equal "Approval failed. This account already has a resident called Raced. Choose another name for this import.",
+      flash[:alert]
+    assert_equal "pending_review", request.reload.status
+  end
+
+  test "the owner renames a request with no resident from its page" do
+    request = import_request(name: "Raced")
+    get account_github_resident_import_path(@account, request)
+    rename = inertia_shared_props.fetch("rename")
+    assert_equal rename_account_github_resident_import_path(@account, request), rename.fetch("url")
+
+    @account.agents.new(name: "Also taken", model_id: request.model_id, runtime: "offline",
+      active: false, paused: true).save!(validate: false)
+    post rename.fetch("url"), params: { name: "Also taken" }
+    assert_equal "This account already has a resident called Also taken. Choose another name for this import.", flash[:alert]
+    assert_equal "Raced", request.reload.name
+
+    post rename.fetch("url"), params: { name: "Fresh name" }
+    assert_redirected_to account_github_resident_import_path(@account, request)
+    assert_equal "Fresh name", request.reload.name
+    assert_equal "pending_review", request.status
+
+    login_as(users(:existing_user))
+    post rename.fetch("url"), params: { name: "Hijack" }
+    assert_response :not_found, "someone outside the account can't reach it; a member who can't approve is the model test"
+    assert_equal "Fresh name", request.reload.name
+  end
+
+  test "no rename control once the import has made its resident" do
+    request = import_request
+    @account.agents.new(github_resident_import_id: request.id, name: request.name, model_id: request.model_id,
+      runtime: "offline", active: false, paused: true).save!(validate: false)
+    get account_github_resident_import_path(@account, request)
+    assert_nil inertia_shared_props["rename"]
+    post rename_account_github_resident_import_path(@account, request), params: { name: "Later" }
+    assert_equal GithubResidentImport::RENAME_REFUSED, flash[:alert]
+    assert_equal "Imported test resident", request.reload.name
+  end
+
   test "a request for a home held in another account is accepted without saying so" do
     connection = import_connection
     other = accounts(:team_account).agents.new(name: "Elsewhere", model_id: Chat::MODELS.first[:model_id],
