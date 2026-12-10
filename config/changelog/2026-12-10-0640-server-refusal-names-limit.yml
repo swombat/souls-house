@@ -1,3 +1,4 @@
 date: "2026-12-10"
 title: "A refused server order names the limit it hit"
 body: "When a GitHub import on its own server fails because Hetzner refused the server over its Primary IP limit, the import and its resident now say \"Starting on its own server failed: Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)\" instead of only a code. Other refusals still show just their code; none of Hetzner's own wording is kept."
+clip: server-limit-named

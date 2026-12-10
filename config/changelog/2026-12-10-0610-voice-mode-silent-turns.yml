@@ -1,3 +1,4 @@
 date: "2026-12-10"
 title: "Voice mode drops silent turns instead of holding them as failed uploads"
 body: "Voice mode no longer queues background noise as a failed turn or makes you discard it before speaking again. When a recording has no detected speech, voice mode notes that no words were heard, cleans up the unused recording, and keeps listening—while still sending the rough live caption if live transcription caught words, and still holding real transcription errors for retry."
+clip: voice-silent-turns
