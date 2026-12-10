@@ -35,6 +35,7 @@ from diarizer import FastOnnxDiarizer
 ENGINE_ID = "phonon-2.5-en"
 SERVICE_VERSION = "1"
 ENGLISH_MIN_PROB = 0.60
+NON_ENGLISH_REJECT_PROB = 0.60
 MAX_HOTWORDS = 25
 COS_THRESHOLD = 0.68
 REMOTE_ACTIVE_PROB = 0.35
@@ -287,24 +288,26 @@ class LocalTranscriptionPipeline:
             lang_prob_f = 0.0
             best_en_prob = -1.0
             best_other: tuple[str, float] = ("", 0.0)
+            confident_other: tuple[str, float] | None = None
             for win in lang_windows:
                 if check_cancelled:
                     check_cancelled()
                 w_lang, w_prob, _ = self.lid_model.detect_language(win)
                 w_lang = str(w_lang or "")
                 w_prob_f = float(w_prob or 0.0)
-                if w_lang == "en" and w_prob_f >= ENGLISH_MIN_PROB:
-                    lang, lang_prob_f = w_lang, w_prob_f
+                if w_lang and w_lang != "en" and w_prob_f >= NON_ENGLISH_REJECT_PROB:
+                    confident_other = (w_lang, w_prob_f)
                     break
                 if w_lang == "en" and w_prob_f > best_en_prob:
                     best_en_prob = w_prob_f
                 elif w_prob_f > best_other[1]:
                     best_other = (w_lang, w_prob_f)
+            if confident_other is not None:
+                lang, lang_prob_f = confident_other
+            elif best_en_prob >= 0.0:
+                lang, lang_prob_f = "en", best_en_prob
             else:
-                if best_en_prob >= 0.0:
-                    lang, lang_prob_f = "en", best_en_prob
-                else:
-                    lang, lang_prob_f = best_other
+                lang, lang_prob_f = best_other
             del lang_windows
             if lang != "en" or lang_prob_f < ENGLISH_MIN_PROB:
                 return {

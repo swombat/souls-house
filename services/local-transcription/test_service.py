@@ -274,20 +274,56 @@ class PipelineFormatTests(unittest.TestCase):
         pipe.diarizer = StubDiarizer()
         out = pipe.transcribe_bytes(wav)
         self.assertTrue(out["eligible"])
-        self.assertEqual(pipe.lid_model.calls, 2)
+        self.assertEqual(pipe.lid_model.calls, 3)
         self.assertEqual(out["metrics"]["language"], "en")
         self.assertGreaterEqual(out["metrics"]["language_prob"], 0.9)
 
-        # Case 2: all 3 slices are Spanish -> rejected after checking all 3.
+        # Case 2: conflicting confident non-English first (es .98 / es .96 / en .91) -> rejected.
         pipe2 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
-        pipe2.lid_model = StubLid([("es", 0.95), ("es", 0.92), ("es", 0.96)])
+        pipe2.lid_model = StubLid([("es", 0.98), ("es", 0.96), ("en", 0.91)])
         pipe2.speech = StubSpeech()
         pipe2.diarizer = StubDiarizer()
         out2 = pipe2.transcribe_bytes(wav)
         self.assertFalse(out2["eligible"])
         self.assertEqual(out2["reason"], "non_english")
-        self.assertEqual(pipe2.lid_model.calls, 3)
+        self.assertEqual(pipe2.lid_model.calls, 1)
         self.assertEqual(out2["metrics"]["language"], "es")
+        self.assertAlmostEqual(out2["metrics"]["language_prob"], 0.98, places=4)
+
+        # Case 3: confident English first, conflicting confident non-English later -> still rejected.
+        pipe3 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe3.lid_model = StubLid([("en", 0.91), ("es", 0.98), ("es", 0.96)])
+        pipe3.speech = StubSpeech()
+        pipe3.diarizer = StubDiarizer()
+        out3 = pipe3.transcribe_bytes(wav)
+        self.assertFalse(out3["eligible"])
+        self.assertEqual(out3["reason"], "non_english")
+        self.assertEqual(pipe3.lid_model.calls, 2)
+        self.assertEqual(out3["metrics"]["language"], "es")
+        self.assertAlmostEqual(out3["metrics"]["language_prob"], 0.98, places=4)
+
+        # Case 4: confident English on slices 1 & 2, confident non-English on slice 3 -> rejected.
+        pipe4 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe4.lid_model = StubLid([("en", 0.91), ("en", 0.94), ("es", 0.96)])
+        pipe4.speech = StubSpeech()
+        pipe4.diarizer = StubDiarizer()
+        out4 = pipe4.transcribe_bytes(wav)
+        self.assertFalse(out4["eligible"])
+        self.assertEqual(out4["reason"], "non_english")
+        self.assertEqual(pipe4.lid_model.calls, 3)
+        self.assertEqual(out4["metrics"]["language"], "es")
+        self.assertAlmostEqual(out4["metrics"]["language_prob"], 0.96, places=4)
+
+        # Case 5: all 3 slices are low-confidence non-English -> rejected after checking all 3.
+        pipe5 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
+        pipe5.lid_model = StubLid([("fi", 0.46), ("de", 0.35), ("fr", 0.40)])
+        pipe5.speech = StubSpeech()
+        pipe5.diarizer = StubDiarizer()
+        out5 = pipe5.transcribe_bytes(wav)
+        self.assertFalse(out5["eligible"])
+        self.assertEqual(out5["reason"], "non_english")
+        self.assertEqual(pipe5.lid_model.calls, 3)
+        self.assertEqual(out5["metrics"]["language"], "fi")
 
 
 class FakePipeline:
