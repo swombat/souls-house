@@ -119,6 +119,7 @@ class ElevenLabsScribe
       open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT) { |http| http.request(request) }
     code = response.code.to_i
     yield code if block_given?
+    ElevenLabsHouseKey.observe(code, code >= 400 ? response.body : nil)
 
     unless expect.include?(code)
       refusal = ElevenLabsRefusal.status(response.body)

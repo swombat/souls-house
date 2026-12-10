@@ -17,17 +17,23 @@ class ElevenLabsTts
 
   DEFAULT_VOICE_SETTINGS = VoiceDelivery::DEFAULT_VOICE_SETTINGS
 
-  # api_key: an account's own ElevenLabs key (SpeechEngine: resident speech
-  # never uses the house's). Omitted only by house-paid paths such as the voice
-  # picker's preview, which fall back to the house credential.
-  def initialize(api_key: nil)
+  # api_key: the key SpeechEngine.eleven_labs_key chose, the account's own or
+  # the house's (Account#house_eleven_labs_key). Omitted by house-paid paths
+  # such as the voice picker's preview, which fall back to the house credential.
+  # house: the key is the house's own (SpeechEngine::Key#house?), so its
+  # refusals and successes say something about the house's ElevenLabs
+  # billing (ElevenLabsHouseKey). An account may speak on the house's key
+  # (Account#house_eleven_labs_key), so the key being passed in is not proof
+  # it is the account's; omitted, it means "no key was passed".
+  def initialize(api_key: nil, house: nil)
     @api_key = api_key
+    @house = house.nil? ? api_key.blank? : house
   end
 
   # delivery: the resident's VoiceDelivery (agents.voice_delivery), or nil for
   # the house defaults. Gain is not ElevenLabs' to apply; see AudioGain.
-  def self.synthesize(text, voice_id:, api_key: nil, delivery: nil)
-    new(api_key:).synthesize(text, voice_id: voice_id, delivery:)
+  def self.synthesize(text, voice_id:, api_key: nil, delivery: nil, house: nil)
+    new(api_key:, house:).synthesize(text, voice_id: voice_id, delivery:)
   end
 
   def synthesize(text, voice_id:, delivery: nil)
@@ -45,8 +51,8 @@ class ElevenLabsTts
       raise(Error, "ElevenLabs API key not configured")
   end
 
-  def self.stream(text, voice_id:, api_key: nil, delivery: nil, &block)
-    new(api_key:).stream(text, voice_id: voice_id, delivery:, &block)
+  def self.stream(text, voice_id:, api_key: nil, delivery: nil, house: nil, &block)
+    new(api_key:, house:).stream(text, voice_id: voice_id, delivery:, &block)
   end
 
   # Voice mode: the audio arrives in chunks as ElevenLabs makes it, so playback
@@ -60,7 +66,13 @@ class ElevenLabsTts
     Net::HTTP.start(uri.hostname, uri.port, use_ssl: true,
       read_timeout: READ_TIMEOUT, open_timeout: OPEN_TIMEOUT) do |http|
       http.request(request) do |response|
-        handle_response(response) unless response.code.to_i == 200
+        if response.code.to_i == 200
+          # ElevenLabs accepting the request is the signal, as SpeechCharge
+          # counts it: a body that breaks off later is transport, not billing.
+          observe_house_key(200, nil)
+        else
+          handle_response(response)
+        end
         response.read_body do |chunk|
           in_caller = true
           yield chunk
@@ -95,6 +107,7 @@ class ElevenLabsTts
   end
 
   def handle_response(response)
+    observe_house_key(response.code, response.body)
     case response.code.to_i
     when 200
       response.body
@@ -111,6 +124,12 @@ class ElevenLabsTts
       Rails.logger.error("ElevenLabs TTS error: #{response.code} - #{response.body}")
       raise Error, "Speech synthesis service unavailable. Please try again."
     end
+  end
+
+  # Only a request on the house's own key says anything about the house's
+  # ElevenLabs billing (ElevenLabsHouseKey); an account's key is its own.
+  def observe_house_key(code, body)
+    ElevenLabsHouseKey.observe(code, body) if @house
   end
 
 end

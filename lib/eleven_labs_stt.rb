@@ -39,6 +39,7 @@ class ElevenLabsStt
       response = post(audio_file, [])
     end
 
+    ElevenLabsHouseKey.observe(response.code, response.body)
     handle_response(response)
   end
 

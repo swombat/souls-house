@@ -37,7 +37,7 @@ class GenerateVoiceJob < ApplicationJob
     text = message.content_for_speech
     return if text.blank?
 
-    audio_data = ElevenLabsTts.synthesize(text, voice_id:, api_key: key.value, delivery:)
+    audio_data = ElevenLabsTts.synthesize(text, voice_id:, api_key: key.value, house: key.house?, delivery:)
     # Counted once the provider has made the audio, before anything local
     # that could still fail after it has billed (Carl, #1076).
     SpeechCharge.record!(key:, account:, agent:, message:, surface:, text:)
