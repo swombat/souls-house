@@ -43,7 +43,9 @@ module ElevenLabsHouseKey
     Rails.logger.error("[ElevenLabsHouseKey] clearing a refusal failed: #{error.class}")
   end
 
-  # A finished request on the house key: a billing refusal opens or keeps the
+  # A request on the house key that ElevenLabs answered (for a stream, the
+  # status line: acceptance is the signal, as SpeechCharge counts it). A
+  # billing refusal opens or keeps the
   # episode (a 4xx only; a 5xx is ElevenLabs's trouble whatever its body
   # says), a success closes it, and anything else (a bad file) is not
   # about the account's billing and leaves it as it is.
