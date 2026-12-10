@@ -33,6 +33,7 @@ from audio import (
 from diarizer import (
     DEFAULT_COS_THRESHOLD,
     DEFAULT_LINKAGE_METHOD,
+    DEFAULT_MIN_CLUSTER_TOTAL_S,
     VALID_LINKAGE_METHODS,
     DiarizationBudgetExceeded,
     FastOnnxDiarizer,
@@ -46,6 +47,7 @@ NON_ENGLISH_REJECT_PROB = 0.60
 MAX_HOTWORDS = 25
 COS_THRESHOLD = DEFAULT_COS_THRESHOLD
 LINKAGE_METHOD = DEFAULT_LINKAGE_METHOD
+MIN_CLUSTER_TOTAL_S = DEFAULT_MIN_CLUSTER_TOTAL_S
 REMOTE_ACTIVE_PROB = 0.35
 REMOTE_OVERLAP_PROB = 0.55
 
@@ -250,10 +252,13 @@ class LocalTranscriptionPipeline:
         max_duration_s: float = MAX_ELIGIBLE_DURATION_S,
         cos_threshold: float = COS_THRESHOLD,
         linkage_method: str = LINKAGE_METHOD,
+        min_cluster_total_s: float = MIN_CLUSTER_TOTAL_S,
     ) -> dict:
         if not audio_bytes:
             raise ValueError("Empty audio payload")
-        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
+        cos_threshold, linkage_method, min_cluster_total_s = validate_clustering_params(
+            cos_threshold, linkage_method, min_cluster_total_s
+        )
         t0 = time.perf_counter()
         clean_hotwords = sanitize_hotwords(hotwords)
 
@@ -351,6 +356,7 @@ class LocalTranscriptionPipeline:
                     L,
                     cos_threshold=cos_threshold,
                     linkage_method=linkage_method,
+                    min_cluster_total_s=min_cluster_total_s,
                     check_cancelled=check_cancelled,
                 )
             except DiarizationBudgetExceeded:

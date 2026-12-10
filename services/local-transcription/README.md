@@ -35,8 +35,9 @@ See `NOTICE` for full upstream attributions and training-data notes.
 - `POST /transcribe` (`Authorization: Bearer <LOCAL_TRANSCRIPTION_TOKEN>`,
   `multipart/form-data` with `audio` file and optional `hotwords` JSON array of
   up to 25 strings, optional `cos_threshold` float in `[0.55, 0.68]` defaulting to
-  `0.68`, and optional `linkage` (`"average"` or `"complete"`, defaulting to
-  `"average"`)):
+  `0.68`, optional `linkage` (`"average"` or `"complete"`, defaulting to
+  `"average"`), and optional `min_cluster_total_s` float in `[8.0, 60.0]`
+  defaulting to `8.0` summed overlapping anchor-window seconds):
   - `401 {"error": "Unauthorized"}`
   - `400 {"error": "Invalid request"}` or `400 {"error": "Invalid audio"}`
   - `503 {"error": "Busy"}` — immediate fail-fast when another job is in flight

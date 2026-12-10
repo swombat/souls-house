@@ -31,6 +31,7 @@ from pipeline import (
     COS_THRESHOLD,
     ENGINE_ID,
     LINKAGE_METHOD,
+    MIN_CLUSTER_TOTAL_S,
     SERVICE_VERSION,
     LocalTranscriptionPipeline,
     build_scribe_words,
@@ -271,10 +272,19 @@ class PipelineFormatTests(unittest.TestCase):
             def __init__(self):
                 self.seen_cos_threshold = None
                 self.seen_linkage_method = None
+                self.seen_min_cluster_total_s = None
 
-            def diarize(self, _audio, cos_threshold=0.68, linkage_method="average", check_cancelled=None):
+            def diarize(
+                self,
+                _audio,
+                cos_threshold=0.68,
+                linkage_method="average",
+                min_cluster_total_s=8.0,
+                check_cancelled=None,
+            ):
                 self.seen_cos_threshold = cos_threshold
                 self.seen_linkage_method = linkage_method
+                self.seen_min_cluster_total_s = min_cluster_total_s
                 return np.ones((20, 1), dtype=np.float32), 0.5
 
         # Case 1: slice 1 looks like noise ("fi", 0.46), slice 2 is confident English -> eligible!
@@ -354,10 +364,21 @@ class PipelineFormatTests(unittest.TestCase):
             pipe6.transcribe_bytes(wav, cos_threshold=0.69)
         with self.assertRaises(ValueError):
             pipe6.transcribe_bytes(wav, linkage_method="ward")
+        with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, min_cluster_total_s=7.9)
+        with self.assertRaises(ValueError):
+            pipe6.transcribe_bytes(wav, min_cluster_total_s=60.1)
 
         # Case 8: DiarizationBudgetExceeded declines cleanly instead of crashing.
         class OverBudgetDiarizer:
-            def diarize(self, _audio, cos_threshold=0.68, linkage_method="average", check_cancelled=None):
+            def diarize(
+                self,
+                _audio,
+                cos_threshold=0.68,
+                linkage_method="average",
+                min_cluster_total_s=8.0,
+                check_cancelled=None,
+            ):
                 raise DiarizationBudgetExceeded("over budget")
 
         pipe8 = LocalTranscriptionPipeline.__new__(LocalTranscriptionPipeline)
@@ -471,6 +492,37 @@ class PipelineFormatTests(unittest.TestCase):
         self.assertEqual(post_avg.shape[1], 1)
         self.assertEqual(post_cmp.shape[1], 2)
 
+    def test_diarizer_min_cluster_total_s_folds_small_clusters(self):
+        diar = FastOnnxDiarizer.__new__(FastOnnxDiarizer)
+        diar.window_size = SAMPLE_RATE * 10
+        diar.sample_rate = SAMPLE_RATE
+
+        e_major = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        e_small = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        # Major speaker: 4 x 9.0 s = 36.0 s; small fragment cluster: 2 x 5.0 s = 10.0 s.
+        embs = np.stack([e_major, e_major, e_major, e_major, e_small, e_small], axis=0)
+        probs = np.zeros((6, 10, 2), dtype=np.float32)
+        probs[:, :, 0] = 0.9
+        feat = {
+            "n_samples": SAMPLE_RATE * 30,
+            "starts": [i * SAMPLE_RATE * 3 for i in range(6)],
+            "probs": probs,
+            "pairs": [(i, 0) for i in range(6)],
+            "embs": embs,
+            "durs": np.array([9.0, 9.0, 9.0, 9.0, 5.0, 5.0], dtype=np.float32),
+        }
+        post_8, _ = diar._cluster_and_project(
+            feat, cos_threshold=0.65, linkage_method="average", min_anchor_dur=2.2, min_cluster_total_s=8.0
+        )
+        post_30, _ = diar._cluster_and_project(
+            feat, cos_threshold=0.65, linkage_method="average", min_anchor_dur=2.2, min_cluster_total_s=30.0
+        )
+        self.assertEqual(post_8.shape[1], 2)
+        self.assertEqual(post_30.shape[1], 1)
+        # Small-cluster frames (window 5 starts at 15 s -> frames 15..25) are folded
+        # into the surviving cluster, not dropped.
+        self.assertGreater(float(post_30[20:25, 0].max()), 0.5)
+
 
 class FakePipeline:
     def __init__(self, delay_s: float = 0.0, response: dict | None = None):
@@ -495,6 +547,7 @@ class FakePipeline:
         self.seen_hotwords = None
         self.seen_cos_threshold = None
         self.seen_linkage_method = None
+        self.seen_min_cluster_total_s = None
         self.started = threading.Event()
         self.release = threading.Event()
 
@@ -507,10 +560,12 @@ class FakePipeline:
         check_cancelled=None,
         cos_threshold=COS_THRESHOLD,
         linkage_method=LINKAGE_METHOD,
+        min_cluster_total_s=MIN_CLUSTER_TOTAL_S,
     ):
         self.seen_hotwords = hotwords
         self.seen_cos_threshold = cos_threshold
         self.seen_linkage_method = linkage_method
+        self.seen_min_cluster_total_s = min_cluster_total_s
         self.started.set()
         if self.delay_s > 0:
             self.release.wait(timeout=self.delay_s)
@@ -583,16 +638,23 @@ class ServerContractTests(unittest.TestCase):
             self.assertEqual(fake.seen_hotwords, ["souls.house", "Lume"])
             self.assertAlmostEqual(fake.seen_cos_threshold, COS_THRESHOLD, places=6)
             self.assertEqual(fake.seen_linkage_method, LINKAGE_METHOD)
+            self.assertAlmostEqual(fake.seen_min_cluster_total_s, MIN_CLUSTER_TOTAL_S, places=6)
 
     def test_transcribe_optional_clustering_params_and_validation(self):
         fake = FakePipeline()
         base = self._start_server(fake)
-        for th, link in [("0.55", "average"), ("0.60", "complete"), ("0.65", "average"), ("0.68", "complete")]:
+        for th, link, min_s in [
+            ("0.55", "average", "8"),
+            ("0.60", "complete", "20.5"),
+            ("0.65", "average", "30"),
+            ("0.68", "complete", "60"),
+        ]:
             ct, body = _build_multipart(
                 [
                     ("audio", b"fake-audio-bytes", "call.mp3"),
                     ("cos_threshold", th.encode("utf-8"), None),
                     ("linkage", link.encode("utf-8"), None),
+                    ("min_cluster_total_s", min_s.encode("utf-8"), None),
                 ]
             )
             req = Request(
@@ -604,6 +666,7 @@ class ServerContractTests(unittest.TestCase):
                 self.assertEqual(resp.status, 200)
             self.assertAlmostEqual(fake.seen_cos_threshold, float(th), places=6)
             self.assertEqual(fake.seen_linkage_method, link)
+            self.assertAlmostEqual(fake.seen_min_cluster_total_s, float(min_s), places=6)
 
         for bad_fields in [
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"0", None)],
@@ -618,6 +681,13 @@ class ServerContractTests(unittest.TestCase):
             [("audio", b"abc", "a.wav"), ("cos_threshold", b"not-a-float", None)],
             [("audio", b"abc", "a.wav"), ("linkage", b"ward", None)],
             [("audio", b"abc", "a.wav"), ("linkage", b"single", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"0", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"-5", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"7.9", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"60.1", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"nan", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"inf", None)],
+            [("audio", b"abc", "a.wav"), ("min_cluster_total_s", b"not-a-float", None)],
         ]:
             ct_bad, body_bad = _build_multipart(bad_fields)
             req_bad = Request(
