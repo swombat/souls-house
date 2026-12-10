@@ -14,6 +14,9 @@ MIN_COS_THRESHOLD = 0.55
 MAX_COS_THRESHOLD = 0.68
 DEFAULT_LINKAGE_METHOD = "average"
 VALID_LINKAGE_METHODS = ("average", "complete")
+DEFAULT_MIN_CLUSTER_TOTAL_S = 8.0
+MIN_CLUSTER_TOTAL_S = 8.0
+MAX_CLUSTER_TOTAL_S = 60.0
 # Pre-allocation cap for dense (total_frames, K) float32 projection accounting
 # for both global_timeline and posteriors arrays (2 * total_frames * K * 4 bytes).
 # At 2 hours (~424k frames), 128 MiB covers up to ~39 remote speakers while
@@ -25,7 +28,11 @@ class DiarizationBudgetExceeded(Exception):
     """Raised before allocating an oversized dense speaker-projection matrix."""
 
 
-def validate_clustering_params(cos_threshold: float, linkage_method: str) -> tuple[float, str]:
+def validate_clustering_params(
+    cos_threshold: float,
+    linkage_method: str,
+    min_cluster_total_s: float = DEFAULT_MIN_CLUSTER_TOTAL_S,
+) -> tuple[float, str, float]:
     if isinstance(cos_threshold, bool) or not isinstance(cos_threshold, (int, float)):
         raise ValueError(
             f"cos_threshold must be a finite number in [{MIN_COS_THRESHOLD}, {MAX_COS_THRESHOLD}]"
@@ -37,7 +44,16 @@ def validate_clustering_params(cos_threshold: float, linkage_method: str) -> tup
         )
     if not isinstance(linkage_method, str) or linkage_method not in VALID_LINKAGE_METHODS:
         raise ValueError(f"linkage must be one of {', '.join(VALID_LINKAGE_METHODS)}")
-    return threshold, linkage_method
+    if isinstance(min_cluster_total_s, bool) or not isinstance(min_cluster_total_s, (int, float)):
+        raise ValueError(
+            f"min_cluster_total_s must be a finite number in [{MIN_CLUSTER_TOTAL_S}, {MAX_CLUSTER_TOTAL_S}]"
+        )
+    min_cluster = float(min_cluster_total_s)
+    if not (math.isfinite(min_cluster) and MIN_CLUSTER_TOTAL_S <= min_cluster <= MAX_CLUSTER_TOTAL_S):
+        raise ValueError(
+            f"min_cluster_total_s must be a finite number in [{MIN_CLUSTER_TOTAL_S}, {MAX_CLUSTER_TOTAL_S}]"
+        )
+    return threshold, linkage_method, min_cluster
 
 
 def _build_powerset_mapping(num_classes: int, num_speakers: int, max_set: int) -> np.ndarray:
@@ -91,11 +107,13 @@ class FastOnnxDiarizer:
         cos_threshold: float = DEFAULT_COS_THRESHOLD,
         linkage_method: str = DEFAULT_LINKAGE_METHOD,
         min_anchor_dur: float = 2.2,
-        min_cluster_total_s: float = 8.0,
+        min_cluster_total_s: float = DEFAULT_MIN_CLUSTER_TOTAL_S,
         max_projection_bytes: int = MAX_PROJECTION_BYTES,
         check_cancelled: Callable[[], None] | None = None,
     ) -> tuple[np.ndarray, float]:
-        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
+        cos_threshold, linkage_method, min_cluster_total_s = validate_clustering_params(
+            cos_threshold, linkage_method, min_cluster_total_s
+        )
         feat = self._extract_features(
             audio,
             shift_s=shift_s,
@@ -204,10 +222,12 @@ class FastOnnxDiarizer:
         cos_threshold: float,
         linkage_method: str = DEFAULT_LINKAGE_METHOD,
         min_anchor_dur: float,
-        min_cluster_total_s: float,
+        min_cluster_total_s: float = DEFAULT_MIN_CLUSTER_TOTAL_S,
         max_projection_bytes: int = MAX_PROJECTION_BYTES,
     ) -> tuple[np.ndarray, float]:
-        cos_threshold, linkage_method = validate_clustering_params(cos_threshold, linkage_method)
+        cos_threshold, linkage_method, min_cluster_total_s = validate_clustering_params(
+            cos_threshold, linkage_method, min_cluster_total_s
+        )
         n = feat["n_samples"]
         starts = feat["starts"]
         probs = feat["probs"]
