@@ -95,9 +95,9 @@ class ElevenLabsStt
       text = data["text"]&.strip
       text.presence
     when 401, 402, 403
-      raise Error, ElevenLabsRefusal.describe(response.body)
+      raise Error, ElevenLabsRefusal.describe(response.body, code: response.code)
     when 429
-      raise Error, ElevenLabsRefusal.describe(response.body) if ElevenLabsRefusal.billing?(response.body)
+      raise Error, ElevenLabsRefusal.describe(response.body, code: response.code) if ElevenLabsRefusal.billing?(response.body)
 
       raise Error, "ElevenLabs rate limit exceeded. Please try again later."
     when 422

@@ -35,8 +35,10 @@ module ElevenLabsRefusal
   def self.billing?(body) = BILLING.include?(status(body))
 
   # Our sentence for a refused request (401, 402, 403, or a 429 that is
-  # really a quota), with ElevenLabs's own message where it gave one.
-  def self.describe(body)
+  # really a quota), with ElevenLabs's own message where it gave one. Only a
+  # 401 with nothing readable is called a bad key; any other unclassified
+  # refusal says its HTTP status and diagnoses nothing.
+  def self.describe(body, code:)
     reason = parse(body)
     said = ->(text) { reason&.message ? "#{text} ElevenLabs says: #{reason.message}" : text }
 
@@ -45,8 +47,10 @@ module ElevenLabsRefusal
       said.("The ElevenLabs account has a billing or quota problem (#{reason.status}), not a bad key.")
     when "missing_permissions"
       said.("The ElevenLabs API key lacks a permission this needs.")
-    when nil, "invalid_api_key"
+    when "invalid_api_key"
       "Invalid ElevenLabs API key"
+    when nil
+      code.to_i == 401 ? "Invalid ElevenLabs API key" : said.("ElevenLabs refused the request (HTTP #{code}).")
     else
       reason.message ? "ElevenLabs refused the request (#{reason.status}): #{reason.message}" :
         "ElevenLabs refused the request (#{reason.status})"

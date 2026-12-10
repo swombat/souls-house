@@ -122,7 +122,8 @@ class ElevenLabsScribe
 
     unless expect.include?(code)
       refusal = ElevenLabsRefusal.status(response.body)
-      raise PermanentError, "Scribe refused the request (#{code} #{refusal})" if refusal && ElevenLabsRefusal::BILLING.include?(refusal)
+      # A quota sent as 429 won't clear by retrying; a 5xx still retries.
+      raise PermanentError, "Scribe refused the request (#{code} #{refusal})" if code == 429 && ElevenLabsRefusal::BILLING.include?(refusal)
       raise TransientError, "Scribe returned #{code}" if code == 429 || code >= 500
 
       raise PermanentError, refusal ? "Scribe refused the request (#{code} #{refusal})" : "Scribe refused the request (#{code})"
