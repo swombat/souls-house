@@ -75,6 +75,9 @@ class LocalTranscription
     words = body["words"]
     raise Failed unless body["eligible"] == true && engine.start_with?(ENGINE_PREFIX) && engine.length <= 32
     raise Failed unless words.is_a?(Array) && words.all? { |word| valid_word?(word) }
+    # A call with nothing recognised is a failure, not an empty transcript:
+    # Scribe gets a chance at it (Mira, #1306).
+    raise Failed unless words.any? { |word| word["type"] == "word" && word["text"].strip.present? }
 
     Result.new(engine:, words:, overlap_spans: clean_spans(body["overlap_spans"]), metrics:)
   end

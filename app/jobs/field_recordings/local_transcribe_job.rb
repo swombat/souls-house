@@ -19,9 +19,12 @@ module FieldRecordings
     # the safer place.
     MAX_BUSY_WAITS = 120
 
-    def perform(recording_id, busy_waits: 0, client: LocalTranscription)
+    def perform(recording_id, busy_waits: 0, client: LocalTranscription, enabled: LocalTranscription.enabled?)
       recording = FieldRecording.find_by(id: recording_id)
       return unless recording
+      # Turned off in Site Admin (or unconfigured) while this job waited:
+      # nothing is uploaded, and the recording goes to Scribe (Mira, #1306).
+      return give_up(recording) unless enabled
 
       if client.busy?
         return wait_or_give_up(recording, busy_waits)

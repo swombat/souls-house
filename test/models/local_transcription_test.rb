@@ -88,10 +88,12 @@ class LocalTranscriptionTest < ActiveSupport::TestCase
       { body: { eligible: true, engine: "phonon-2.5-en", words: [ word("x", 1.0, 0.5) ] }.to_json },
       { body: { eligible: true, engine: "whisper", words: [] }.to_json },
       { body: { eligible: true, engine: "phonon-2.5-en", words: [ word("x", 0.0, 0.5, "Daniel") ] }.to_json },
-      { body: "not json" }
+      { body: "not json" },
+      { body: { eligible: true, engine: "phonon-2.5-en", words: [] }.to_json },
+      { body: { eligible: true, engine: "phonon-2.5-en", words: [ { "type" => "spacing", "text" => " ", "start" => 0, "end" => 0, "speaker_id" => "speaker_0" } ] }.to_json }
     )
     assert_raises(LocalTranscription::Busy) { transcribe }
-    5.times { assert_raises(LocalTranscription::Failed) { transcribe } }
+    7.times { assert_raises(LocalTranscription::Failed) { transcribe } }
   end
 
   test "a dropped connection is a failure, not busy" do

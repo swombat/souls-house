@@ -42,7 +42,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
 
   test "a call the house transcribes is ready, with its engine, overlap and allowance consumed, and nothing at the vendor" do
     client = FakeLocal.new(answer: result)
-    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
 
     @recording.reload
     assert @recording.ready?
@@ -61,7 +61,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(answer: LocalTranscription::Ineligible.new(reason: "correlated_audio", metrics: {}))
 
     assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ]) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
     end
     @recording.reload
     assert @recording.queued?
@@ -73,7 +73,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(answer: LocalTranscription::Failed.new)
 
     assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ]) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
     end
     assert @recording.reload.queued?
     refute @recording.local_transcription_candidate?
@@ -83,7 +83,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(busy: true)
 
     assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
     end
     @recording.reload
     assert @recording.queued?
@@ -96,7 +96,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(answer: LocalTranscription::Busy.new)
 
     assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
     end
     @recording.reload
     assert @recording.queued?
@@ -108,7 +108,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(busy: true)
 
     assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ]) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, busy_waits: FieldRecordings::LocalTranscribeJob::MAX_BUSY_WAITS, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, busy_waits: FieldRecordings::LocalTranscribeJob::MAX_BUSY_WAITS, client:, enabled: true)
     end
     refute @recording.reload.local_transcription_candidate?
   end
@@ -117,7 +117,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
     client = FakeLocal.new(busy: LocalTranscription::Failed.new)
 
     assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ]) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:)
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
     end
     refute @recording.reload.local_transcription_candidate?
     assert_equal 0, FieldRecordingDispatch.exposure_ms(@account)
@@ -138,7 +138,7 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
   end
 
   test "after a local attempt, TranscribeJob sends to Scribe" do
-    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client: FakeLocal.new(answer: LocalTranscription::Failed.new))
+    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client: FakeLocal.new(answer: LocalTranscription::Failed.new), enabled: true)
 
     with_local_transcription do
       scribe = FakeScribe.new(submit: ElevenLabsScribe::Submission.new(request_id: "req_1", transcription_id: "tr_1"))
@@ -149,11 +149,22 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
   end
 
   test "speakers of a house transcript aren't used for voiceprints" do
-    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client: FakeLocal.new(answer: result))
+    FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client: FakeLocal.new(answer: result), enabled: true)
     speaker = @recording.reload.speakers.first
 
     error = assert_raises(FieldVoiceprints::Sample::Refused) { FieldVoiceprints::Sample.segments_for(speaker) }
     assert_match "transcribed in the house", error.message
+  end
+
+  test "switched off while it waited: nothing is uploaded and Scribe takes it" do
+    client = FakeLocal.new(answer: result)
+
+    assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ]) do
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: false)
+    end
+    assert_empty client.sent
+    assert @recording.reload.queued?
+    refute @recording.local_transcription_candidate?
   end
 
   private
