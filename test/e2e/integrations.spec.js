@@ -98,6 +98,16 @@ for (const role of ['primary_user', 'secondary_user']) {
         await expect(page).toHaveURL(/\/integrations\?connect=github/);
         await expect(page.getByRole('heading', { name: 'Connect GitHub repository', exact: true })).toBeVisible();
       }
+      // #599: the form says what the adapter does. The token's permissions are
+      // the authority; the repository only checks that the token works.
+      const githubHelp = page.getByTestId('github-token-help');
+      await expect(githubHelp).toContainText('only used to check that the token works');
+      await expect(githubHelp).toContainText('For several organisations');
+      await expect(githubHelp).toContainText('cannot be limited to chosen repositories');
+      await expect(githubHelp).not.toContainText('one repository');
+      await expect(page.getByLabel('Repository to check')).toBeVisible();
+      await expect(page.getByLabel('Personal access token')).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`${role}-github-connect.png`), fullPage: true });
       await expect(page.getByLabel('Integration scope')).toHaveCount(0);
       await page.goto(`${base}/integrations?connect=google_workspace`);
       if (role === 'primary_user') {
