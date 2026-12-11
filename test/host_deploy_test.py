@@ -1330,15 +1330,17 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("success", self.w.data["state"])
 
     def pinned_fixture(self, refs, running="chaos 47.11.0.1", missing=(), inactive=(), on_vm=(),
-                       vm=None, vm_retired=()):
+                       vm=None, vm_states=None):
         """vm maps a VM resident's id to the answers its Rails script gives:
         "image" (what its runner last confirmed, None when unreachable), and
         lists of "start" and "status" results consumed in order."""
         self.w.settings.update(custom_residents={}, stock_repositories=["stock"],
                                stock_repository="stock", stock_aliases=["stock:latest"],
                                development_repository="dev", idle_wait_seconds=0)
+        vm_states = vm_states or {}
         residents = [dict(id=i, container_name=f"r{i}", container_image=f"stock:{i}",
-                          active=i not in inactive, on_vm=i in on_vm, vm_retired=i in vm_retired)
+                          active=i not in inactive, on_vm=i in on_vm,
+                          vm_placement_state=vm_states.get(i, "ready" if i in on_vm else None))
                      for i in range(len(refs))]
         labels = {f"stock:{i}": ref for i, ref in enumerate(refs)}
         vm = {i: dict(answers) for i, answers in (vm or {}).items()}
@@ -1489,21 +1491,42 @@ class WorkerTest(unittest.TestCase):
         rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
         self.assertEqual(["0"], rolled)
 
-    def test_active_resident_whose_server_was_retired_is_left_alone(self):
-        # Resident 53 (Dec 2026): a refused VM birth leaves the agent active
-        # with a retired placement and no server. Probing it called it
-        # unreachable and every Update Chaos ended partial for two weeks.
-        commands = self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,), on_vm=(1,),
-                                       vm_retired=(1,))
-        self.w.rebuild_residents()
+    def test_active_vm_residents_with_no_live_server_are_left_alone(self):
+        # #1292: staged, failed, and retired VM placements have no live server
+        # to roll even when the resident row is still active.
+        commands = self.pinned_fixture(
+            ["c" * 40] * 4, missing=(1, 2, 3), on_vm=(1, 2, 3),
+            vm_states={1: "staged", 2: "failed", 3: "retired"})
+        steps = []
+        report = self.w.report
+        with patch.object(self.w, "report", side_effect=lambda step, **fields: (steps.append(step), report(step, **fields))):
+            self.w.rebuild_residents()
         self.assertEqual("all residents healthy", self.w.data["step"])
         self.assertNotEqual("partial", self.w.data["state"])
-        self.assertEqual([1], self.w.data["server_retired"])
+        self.assertEqual([1, 2, 3], self.w.data["vm_without_server"])
+        self.assertIn("vm_without_server", gate.FIELDS)
+        self.assertNotIn("on_vm", self.w.data)
         self.assertNotIn("skipped", self.w.data)
+        self.assertIn("active VM residents without a live server left alone", steps)
         self.assertEqual([], self.vm_calls)
-        self.assertNotIn(call("r1"), self.w.container_exists.call_args_list)
+        for name in ("r1", "r2", "r3"):
+            self.assertNotIn(call(name), self.w.container_exists.call_args_list)
+        self.assertFalse(any(c[:2] == ["docker", "exec"] and any(f"r{i}" in c for i in (1, 2, 3))
+                             for c in commands))
         rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
         self.assertEqual(["0"], rolled)
+        self.assertIsNone(self.queue())
+
+    def test_active_pending_vm_placement_stays_in_scope_and_marks_run_partial(self):
+        # An active pending birth can still start on the old stock alias
+        # mid-build, so it must remain in scope rather than looking green.
+        self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,), on_vm=(1,),
+                            vm_states={1: "pending"}, vm={1: dict(image=None)})
+        self.w.rebuild_residents()
+        self.assertEqual("partial", self.w.data["state"])
+        self.assertEqual([1], self.w.data["skipped"])
+        self.assertEqual(["inspect"], [env["DEPLOY_VM_MODE"] for env in self.vm_calls])
+        self.assertEqual([1], self.queue()["external_skipped"])
 
     def vm_fixture(self, start, status=(), image=None, ref=None, refs=("c" * 40, "c" * 40)):
         answers = dict(image=image or self.RUNNING, start=list(start), status=list(status))
@@ -1924,7 +1947,8 @@ class WorkerTest(unittest.TestCase):
 
     # #1029: a VM resident skipped by a run stays owed until it has the image.
 
-    def vm_sweep(self, host=None, vm=(), confirmed=RUNNING, running_version="chaos 47.11.0.1"):
+    def vm_sweep(self, host=None, vm=(), confirmed=RUNNING, running_version="chaos 47.11.0.1",
+                 active=True, placement_state="ready"):
         """One minute-sweep tick. host: the answer every host resident gives;
         vm: the VM script's start/status answers, consumed in order. An
         inspect answers with confirmed (the image the VM's runner last
@@ -1933,14 +1957,21 @@ class WorkerTest(unittest.TestCase):
         answers = list(vm)
         modes = []
 
+        def for_id(value, resident_id):
+            return value[resident_id] if isinstance(value, dict) else value
+
         def rails(code, env=None):
             if "DEPLOY_VM_MODE" in env:
                 modes.append(env["DEPLOY_VM_MODE"])
+                resident_id = int(env["DEPLOY_RESIDENT_ID"])
                 if env["DEPLOY_VM_MODE"] == "inspect":
-                    return {"result": "inspected", "running": confirmed is not None, "image": confirmed}
+                    seen_image = for_id(confirmed, resident_id)
+                    return {"result": "inspected", "running": seen_image is not None, "image": seen_image,
+                            "active": for_id(active, resident_id),
+                            "placement_state": for_id(placement_state, resident_id)}
                 if env["DEPLOY_VM_MODE"] == "start":
                     # The approved image goes to the start, compared under its locks.
-                    self.assertEqual(confirmed, env.get("DEPLOY_RESIDENT_EXPECTED_IMAGE_ID"))
+                    self.assertEqual(for_id(confirmed, resident_id), env.get("DEPLOY_RESIDENT_EXPECTED_IMAGE_ID"))
                 self.assertEqual(self.BUILT, env["DEPLOY_RESIDENT_IMAGE_ID"])
                 return answers.pop(0)
             return {"result": host}
@@ -2141,6 +2172,30 @@ class WorkerTest(unittest.TestCase):
         # Readable and not newer: it starts.
         self.assertEqual(["inspect", "start"], self.vm_sweep(vm=[{"result": "busy"}]))
 
+    def test_sweep_settles_retired_vm_without_proving_image_or_moving_births(self):
+        # #1292: clearing a retired entry removes the rollout debt, but never
+        # proves an unproven image or moves the births alias.
+        self.owe([1, 2], canary_proven=False, births_image_moved=False, births_allowed=True)
+        modes = self.vm_sweep(
+            confirmed={1: None, 2: None},
+            placement_state={1: "retired", 2: "ready"})
+        self.assertEqual(["inspect", "inspect"], modes)
+        queue = self.queue()
+        self.assertEqual([2], queue["external_skipped"])
+        self.assertEqual([], queue["held"])
+        self.assertFalse(queue["canary_proven"])
+        self.assertFalse(queue["births_image_moved"])
+
+        for case in ({"placement_state": "retired"}, {"placement_state": "failed"},
+                     {"placement_state": "staged"}, {"active": False, "placement_state": "ready"}):
+            self.owe([1], canary_proven=False, births_image_moved=False, births_allowed=True)
+            self.assertEqual(["inspect"], self.vm_sweep(confirmed=None, **case))
+            self.assertIsNone(self.queue())
+            last = json.loads((self.root / "last-sweep.json").read_text())
+            self.assertEqual([], last["external_skipped"])
+            self.assertFalse(last["canary_proven"])
+            self.assertFalse(last["births_image_moved"])
+
     def test_failing_vm_blocks_births_and_records_no_phantom_tag(self):
         commands = self.pinned_fixture(
             ["c" * 40, "c" * 40, "c" * 40], missing=(2,), on_vm=(2,),
@@ -2193,7 +2248,7 @@ class WorkerTest(unittest.TestCase):
     def test_rails_query_marks_residents_on_their_own_vm(self):
         source = (OPS / "worker.py").read_text()
         self.assertIn("'on_vm'=>a.placement&.backend=='hetzner_cloud'", source)
-        self.assertIn("'vm_retired'=>a.placement&.state=='retired'", source)
+        self.assertIn("'vm_placement_state'=>a.placement&.state", source)
 
     def test_active_resident_without_container_stops_before_building(self):
         commands = self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,))
