@@ -39,6 +39,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "openai/gpt-6-sol" => [ "OpenAI", %w[none low medium high xhigh max] ],
       "openai/gpt-6-sol-pro" => [ "OpenAI", %w[none low medium high xhigh max] ],
       "openai/gpt-6.1-terra" => [ "OpenAI", %w[none low medium high xhigh max] ],
+      "openai/gpt-6.3-astra" => [ "OpenAI", %w[low medium high xhigh max] ],
       "openai/gpt-6.2-astra" => [ "OpenAI", %w[low medium high xhigh max] ],
       "openai/gpt-6.2-sol" => [ "OpenAI", %w[low medium high xhigh max] ],
       "openai/gpt-6-luna" => [ "OpenAI", %w[none low medium high xhigh max] ],
@@ -71,9 +72,9 @@ class ChatThinkingTest < ActiveSupport::TestCase
     end
   end
 
-  test "GPT-6.2 Astra, GPT-6.2 Sol and Gemini 3.8 are top picks and available in their provider groups" do
+  test "GPT-6.3 Astra, GPT-6.2 Sol and Gemini 3.8 are top picks and available in their provider groups" do
     {
-      "openai/gpt-6.2-astra" => [ "GPT-6.2 Astra", "OpenAI", "gpt-6.2-astra" ],
+      "openai/gpt-6.3-astra" => [ "GPT-6.3 Astra", "OpenAI", "gpt-6.3-astra" ],
       "openai/gpt-6.2-sol" => [ "GPT-6.2 Sol", "OpenAI", "gpt-6.2-sol" ],
       "google/gemini-3.8-flash" => [ "Gemini 3.8 Flash", "Google", "gemini-3.8-flash" ]
     }.each do |id, (label, group, provider_id)|
@@ -84,6 +85,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       assert_equal provider_id, Chat.provider_model_id(id)
     end
     assert_equal [ "OpenAI" ], Chat::MODELS.select { |model| model[:model_id] == "openai/gpt-6-astra" }.pluck(:group)
+    assert_equal [ "OpenAI" ], Chat::MODELS.select { |model| model[:model_id] == "openai/gpt-6.2-astra" }.pluck(:group)
     assert Chat.model_config("openai/gpt-5.6-sol")
     assert Chat.model_config("google/gemini-3.7-flash")
     assert Chat.supports_audio_input?("google/gemini-3.8-flash")
@@ -344,7 +346,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
     assert_equal "grok-4.7", top_xai_model[:provider_model_id]
   end
 
-  # One latest flagship per lab, except OpenAI: GPT-6.2 Astra and Sol both,
+  # One latest flagship per lab, except OpenAI: the latest Astra and Sol both,
   # on Daniel's ask (souls.house YAqvNY eDbmBM, 2026-11-17).
   test "Top Models includes the latest flagship per lab" do
     top_model_ids = Chat::MODELS
@@ -352,7 +354,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       .map { |model| model[:model_id] }
 
     assert_equal [
-      "openai/gpt-6.2-astra",
+      "openai/gpt-6.3-astra",
       "openai/gpt-6.2-sol",
       "anthropic/claude-opus-5.5",
       "deepseek/deepseek-v4-pro-0813",

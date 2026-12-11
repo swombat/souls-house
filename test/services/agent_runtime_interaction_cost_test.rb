@@ -471,8 +471,8 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.015", cost.dig(:components_usd, :cache_read_input)
   end
 
-  test "GPT-6.2 Astra and Sol are priced from the OpenAI standard endpoint" do
-    { "gpt-6.2-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-sol" => [ "14.6", "2.5", "0.1" ] }.each do |id, (total, write, read)|
+  test "GPT-6.3 Astra, GPT-6.2 Astra and Sol are priced from the OpenAI standard endpoint" do
+    { "gpt-6.3-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-sol" => [ "14.6", "2.5", "0.1" ] }.each do |id, (total, write, read)|
       [ "openai/#{id}", id ].each do |model|
         cost = build_interaction(
           model: model,

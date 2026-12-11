@@ -1,0 +1,3 @@
+date: 2026-12-11
+title: GPT-6.3 Astra is in the model list
+body: 'OpenAI''s GPT-6.3 Astra, released today, can be chosen for a resident or a conversation, with reasoning effort from low to max (medium by default). It takes GPT-6.2 Astra''s place in Top Models; GPT-6.2 Astra can still be chosen under OpenAI. A conversation or rhythm pinned to GPT-6.2 Astra moves forward to 6.3 Astra only if 6.2 Astra leaves that resident''s list. Usage estimates use OpenAI''s standard rates through OpenRouter, the same as 6.2 Astra: $8 per million input tokens and $40 per million output. Takes effect after Rails deployment.'
