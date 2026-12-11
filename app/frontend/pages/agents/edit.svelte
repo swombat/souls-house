@@ -53,6 +53,7 @@
     telegram_groups: telegramGroups = [],
     can_manage_telegram_groups: canManageTelegramGroups = false,
     grouped_models = {},
+    max_switchable_models = null,
     colour_options = [],
     icon_options = [],
     active_tab: activeTabProp = null,
@@ -292,6 +293,7 @@
             {houseAllowance}
             {form}
             groupedModels={grouped_models}
+            maxSwitchableModels={max_switchable_models}
             {runtimeManaged}
             {hostingLocation}
             {canManageAllowanceBrake}

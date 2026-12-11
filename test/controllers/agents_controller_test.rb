@@ -148,6 +148,12 @@ class AgentsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, marker
   end
 
+  test "edit gives the conversation-models form the server's limit (#601)" do
+    get edit_account_agent_path(@account, @agent), params: { tab: "settings" }
+    assert_response :success
+    assert_equal Agent::ModelSwitching::MAX_SWITCHABLE_MODELS, inertia_shared_props["max_switchable_models"]
+  end
+
   test "resident URLs are canonical and old links retain their query" do
     assert_equal "/accounts/#{@account.to_param}/residents", account_agents_path(@account)
     get "/accounts/#{@account.to_param}/agents", params: { create: true }
