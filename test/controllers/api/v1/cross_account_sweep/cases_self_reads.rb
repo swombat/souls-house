@@ -29,9 +29,14 @@ module ApiV1CrossAccountSweep
   end
 
   # The provider client is stubbed; it answers with the resident it was
-  # built for, so the read shows whose usage was fetched.
-  def self.sweep_usage_around
-    client = ->(agent) { Object.new.tap { |c| c.define_singleton_method(:usage) { |**| { "agent" => agent.to_param } } } }
+  # built for, so the read shows whose usage was fetched, and records each
+  # call (the case's outbound: trace), so a refusal is shown not to ask it.
+  def self.sweep_usage_around(calls)
+    client = lambda do |agent|
+      Object.new.tap do |c|
+        c.define_singleton_method(:usage) { |**options| calls << [ agent&.to_param, options ]; { "agent" => agent&.to_param } }
+      end
+    end
     lambda do |request|
       Agents::Sandbox.stub(:subscription_provider_for, ->(_agent) { "anthropic" }) do
         Agents::Sandbox.stub(:chaos_model_for, ->(_agent) { "sweep-model" }) do
@@ -42,8 +47,9 @@ module ApiV1CrossAccountSweep
   end
 
   sweep_self "GET /api/v1/subscription_usage", key: :resident, refused: { human: :forbidden } do |side|
+    calls = []
     { path: "/api/v1/subscription_usage", seen: side.resident.to_param,
-      around: sweep_usage_around, read: ->(body) { body["agent"] } }
+      around: sweep_usage_around(calls), outbound: -> { calls }, read: ->(body) { body["agent"] } }
   end
 
 end
