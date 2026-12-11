@@ -30,7 +30,8 @@ module ApiV1CrossAccountSweep
     "POST /api/v1/rhythms",
     "POST /api/v1/safeguard_detections/:safeguard_detection_id/reclaim",
     "GET /api/v1/subscription_usage",
-    "POST /api/v1/x_reads",
+    # Holds no account state; its resident-only 403 is in youtube_reads_controller_test.rb.
+    # SHARED would be a product decision (Mira, Reed, #1337).
     "POST /api/v1/youtube_reads",
   ].freeze
 
