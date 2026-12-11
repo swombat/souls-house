@@ -19,6 +19,11 @@ CONFIG = Path("/etc/house-deploy")
 CODE = Path("/opt/house-deploy")
 SHA = re.compile(r"[0-9a-f]{40}")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+# VM placement states that own no live server to roll (#1292): staged has
+# ordered nothing; failed and retired have halted provisioning / been cleaned
+# up. Active pending placements stay in scope because a birth can still start
+# on the old stock alias mid-build.
+VM_NO_SERVER_STATES = ("staged", "failed", "retired")
 # Host residents a Rebuild found busy. The run records them here and ends; the
 # minute timer (`worker.py sweep`) rolls each one in the first minute it is
 # idle, so a resident who is busy for hours still moves the same day.
@@ -658,22 +663,19 @@ class Worker:
         ACTIVE resident is real damage, so that still stops the run.
 
         A resident on its own VM has its container there, not on this host, so
-        it is never probed here or counted as missing. An active one is
-        returned separately and rolled through its runner (roll_vm_residents);
-        an inactive one (a retired throwaway) is left alone and reported.
-
-        So is an active one whose placement is retired: its server was
-        deleted (a refused birth, a cleanup), so there is no runner to reach
-        and nothing to roll. Probing it would call it unreachable and leave
-        every run partial for good (resident 53, red since 26 Nov 2026). A
-        VM that should be there and doesn't answer still stops being green."""
-        present, absent, elsewhere, server_retired, on_vm = [], [], [], [], []
+        it is never probed here or counted as missing. An active one whose VM
+        placement is ready or pending is returned separately and rolled through
+        its runner (roll_vm_residents); an inactive one or one whose VM
+        placement has no live server (staged, failed, or retired) is left alone
+        and reported. A VM that should be there and doesn't answer still stops
+        being green."""
+        present, absent, elsewhere, vm_without_server, on_vm = [], [], [], [], []
         for resident in residents:
             if resident.get("on_vm"):
                 if not resident["active"]:
                     elsewhere.append(resident["id"])
-                elif resident.get("vm_retired"):
-                    server_retired.append(resident["id"])
+                elif resident.get("vm_placement_state") in VM_NO_SERVER_STATES:
+                    vm_without_server.append(resident["id"])
                 else:
                     on_vm.append(resident)
             elif self.container_exists(resident["container_name"]):
@@ -686,8 +688,9 @@ class Worker:
             self.report("inactive residents without containers left alone", absent=absent)
         if elsewhere:
             self.report("inactive residents on their own servers left alone", on_vm=elsewhere)
-        if server_retired:
-            self.report("residents whose server was retired left alone", server_retired=server_retired)
+        if vm_without_server:
+            self.report("active VM residents without a live server left alone",
+                        vm_without_server=vm_without_server)
         return present, on_vm
 
     def inspect_image(self, image):
@@ -714,7 +717,7 @@ class Worker:
             "puts({residents:Agent.hosted.where.not(container_name:[nil,'']).includes(:placement)"
             ".order(:id).map{|a| a.attributes.slice('id','container_name','container_image','active','paused')"
             ".merge('on_vm'=>a.placement&.backend=='hetzner_cloud',"
-            "'vm_retired'=>a.placement&.state=='retired')}}.to_json)"
+            "'vm_placement_state'=>a.placement&.state)}}.to_json)"
         )["residents"]
         residents, vm_residents = self.present_residents(residents)
         if not residents and not vm_residents:
@@ -1346,6 +1349,11 @@ class Sweeper(Worker):
                 try:
                     seen = self.rails(script, {"DEPLOY_VM_MODE": "inspect",
                                                "DEPLOY_RESIDENT_ID": str(resident_id)})
+                    if (seen.get("active") is False
+                            or seen.get("placement_state") in VM_NO_SERVER_STATES):
+                        reason = "inactive" if seen.get("active") is False else seen.get("placement_state")
+                        settled(resident_id, f"left alone ({reason})")
+                        continue
                     running = seen.get("image") if seen.get("running") else None
                     if not isinstance(running, str) or not IMAGE_ID.fullmatch(running):
                         self.note(f"vm resident {resident_id}: no confirmed image; left owed\n")

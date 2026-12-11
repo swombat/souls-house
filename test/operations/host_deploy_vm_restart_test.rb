@@ -63,6 +63,25 @@ class HostDeployVmRestartTest < ActiveJob::TestCase
     result = run_script("inspect")
     assert result.fetch("running")
     assert_equal RUNNING, result.fetch("image")
+    assert_equal true, result.fetch("active")
+    assert_equal "ready", result.fetch("placement_state")
+  end
+
+  test "inspect reports active and placement_state for retired, failed, and inactive VM placements" do
+    @placement.update!(state: "retired", provider_server_id: nil)
+    retired = run_script("inspect")
+    assert_not retired.fetch("running")
+    assert_nil retired.fetch("image")
+    assert_equal true, retired.fetch("active")
+    assert_equal "retired", retired.fetch("placement_state")
+
+    @agent.update!(active: false)
+    @placement.update!(state: "failed")
+    inactive_failed = run_script("inspect")
+    assert_not inactive_failed.fetch("running")
+    assert_nil inactive_failed.fetch("image")
+    assert_equal false, inactive_failed.fetch("active")
+    assert_equal "failed", inactive_failed.fetch("placement_state")
   end
 
   test "inspect says unreachable when the runner has gone quiet" do
