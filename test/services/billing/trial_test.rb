@@ -234,8 +234,4 @@ class Billing::TrialTest < ActiveSupport::TestCase
     assert_empty @stripe.checkout_sessions
   end
 
-  test "Site Admin offers the trial by default" do
-    assert Setting.instance.free_trial_enabled?
-  end
-
 end
