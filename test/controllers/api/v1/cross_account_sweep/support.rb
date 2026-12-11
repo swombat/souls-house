@@ -24,7 +24,10 @@ module ApiV1CrossAccountSweep
   #          answered so far; a denied or refused request must leave it empty.
   #          A write case's effect is a lambda that is true once the owner's
   #          request has made its change.
-  Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
+  # outsider: the outsider's exact status, :not_found unless the route skips
+  #          what another account names instead of refusing it (an empty
+  #          200). The no-writes and unchanged-tables checks hold either way.
+  Case = Struct.new(:route, :keys, :own, :refused, :outsider, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last
     def own_status(kind) = own.is_a?(Hash) ? own.fetch(kind) : own
@@ -33,7 +36,7 @@ module ApiV1CrossAccountSweep
   KINDS = %i[human resident].freeze
   CASES = {}
 
-  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, &build)
+  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, outsider: :not_found, &build)
     raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
 
     keys = Array(keys)
@@ -43,7 +46,7 @@ module ApiV1CrossAccountSweep
       raise ArgumentError, "#{route}: each key kind must be swept or refused, exactly once"
     end
 
-    CASES[route] = Case.new(route:, keys:, own:, refused:, build:)
+    CASES[route] = Case.new(route:, keys:, own:, refused:, outsider:, build:)
   end
 
   # An account with one owner and one resident, and a key of each kind.

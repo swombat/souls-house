@@ -19,6 +19,7 @@ require_relative "cross_account_sweep/cases_service_connection_reads"
 require_relative "cross_account_sweep/cases_telegram_media"
 require_relative "cross_account_sweep/cases_idless"
 require_relative "cross_account_sweep/cases_comms_postiz"
+require_relative "cross_account_sweep/cases_conversation_writes"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -115,7 +116,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
 
   CASES.each_value do |c|
     c.keys.each do |kind|
-      test "#{c.route}, #{kind} key: another account's is 404 with no state change; the owner's is #{c.own_status(kind)}" do
+      test "#{c.route}, #{kind} key: another account's is #{c.outsider} with no state change; the owner's is #{c.own_status(kind)}" do
         outsider = ApiV1CrossAccountSweep.make_side("outsider")
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner, kind)
@@ -130,7 +131,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         writes = sql_writes(outsider.key(kind)) do
           assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
-        assert_response :not_found, "#{c.route}: an outsider's #{kind} key reached #{target[:path]} (body: #{response.body.to_s[0, 300]})"
+        assert_status c.outsider, "#{c.route}: an outsider's #{kind} key reached #{target[:path]}"
         assert_no_outbound target, "#{c.route}: a denied #{kind} request"
         assert_empty writes, "#{c.route}: a denied #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))
