@@ -25,6 +25,7 @@ require_relative "cross_account_sweep/cases_account_admin"
 require_relative "cross_account_sweep/cases_companion_operations"
 require_relative "cross_account_sweep/cases_self"
 require_relative "cross_account_sweep/cases_me"
+require_relative "cross_account_sweep/cases_resident_connections"
 require_relative "cross_account_sweep/cases_memory"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
