@@ -23,6 +23,8 @@ module ApiV1CrossAccountSweep
     "GET /api/v1/guest_memberships",
     "POST /api/v1/house_inference/chat/completions",
     "GET /api/v1/house_inference/models",
+    # An API key's pending list is empty for every caller, so no self-case
+    # can tell two sides apart; its boundary is held in invitations_controller_test.rb.
     "GET /api/v1/invitations",
     "GET /api/v1/reply_attention",
     "POST /api/v1/rhythms",
