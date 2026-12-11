@@ -30,6 +30,7 @@ require_relative "cross_account_sweep/cases_memory"
 require_relative "cross_account_sweep/cases_residents"
 require_relative "cross_account_sweep/cases_posts"
 require_relative "cross_account_sweep/cases_rooms_commitments_reflexes"
+require_relative "cross_account_sweep/cases_repositories_watches"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -149,7 +150,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         unless c.outsider == :not_found
           assert target[:outsider_body], "#{c.route}: an outsider's #{c.outsider} needs outsider_body"
           target[:outsider_body].each do |field, value|
-            assert_equal value, response.parsed_body[field.to_s], "#{c.route}: an outsider's #{kind} response #{field}"
+            shown = response.parsed_body[field.to_s]
+            if value.respond_to?(:call)
+              assert value.call(shown, outsiders_own), "#{c.route}: an outsider's #{kind} response #{field}: #{shown.inspect}"
+            else
+              assert_equal value, shown, "#{c.route}: an outsider's #{kind} response #{field}"
+            end
           end
         end
         assert_no_outbound target, "#{c.route}: a denied #{kind} request"
