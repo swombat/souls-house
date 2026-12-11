@@ -205,12 +205,16 @@ module ApiV1CrossAccountSweep
       effect: -> { ReplyDismissal.exists?(chat:, user: side.user) } }
   end
 
-  # The outsider names the owner's tag, which its own account can't resolve.
-  sweep "PATCH /api/v1/conversations/bulk/visual_tag", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+  # Clearing a tag reaches the chat scope with no tag lookup in front of it,
+  # so another account's conversation IDs are skipped (an empty 200, no
+  # audit entry) and only the owner's request clears its tag (Reed). A
+  # foreign visual_tag_id is 404 (conversation_bulk_actions_test.rb).
+  sweep "PATCH /api/v1/conversations/bulk/visual_tag", keys: :human, refused: { resident: :forbidden }, outsider: :ok do |side, _kind|
     chat = seated_chat(side)
     tag = side.account.visual_tags.create!(label: "Done", icon: "Check", colour: "rose")
-    { path: "/api/v1/conversations/bulk/visual_tag", params: { conversation_ids: [ chat.to_param ], visual_tag_id: tag.to_param },
-      effect: -> { chat.reload.visual_tag_id == tag.id } }
+    chat.update!(visual_tag: tag)
+    { path: "/api/v1/conversations/bulk/visual_tag", params: { conversation_ids: [ chat.to_param ], visual_tag_id: nil },
+      effect: -> { chat.reload.visual_tag_id.nil? } }
   end
 
 end
