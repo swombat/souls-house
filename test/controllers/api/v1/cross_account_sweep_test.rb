@@ -132,6 +132,14 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
           assert_no_enqueued_jobs { request_as outsider, kind, c, target }
         end
         assert_status c.outsider, "#{c.route}: an outsider's #{kind} key reached #{target[:path]}"
+        # A route that skips another account's IDs answers 200, so its body
+        # must show that nothing was acted on (Mira, #1316).
+        unless c.outsider == :not_found
+          assert target[:outsider_body], "#{c.route}: an outsider's #{c.outsider} needs outsider_body"
+          target[:outsider_body].each do |field, value|
+            assert_equal value, response.parsed_body[field.to_s], "#{c.route}: an outsider's #{kind} response #{field}"
+          end
+        end
         assert_no_outbound target, "#{c.route}: a denied #{kind} request"
         assert_empty writes, "#{c.route}: a denied #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: outsider.key(kind))

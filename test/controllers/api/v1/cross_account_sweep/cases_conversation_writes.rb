@@ -202,7 +202,8 @@ module ApiV1CrossAccountSweep
     chat = seated_chat(side)
     sweep_message(chat, side)
     { path: "/api/v1/conversations/bulk/mark_read", params: { conversation_ids: [ chat.to_param ] },
-      effect: -> { ReplyDismissal.exists?(chat:, user: side.user) } }
+      effect: -> { ReplyDismissal.exists?(chat:, user: side.user) },
+      outsider_body: { conversation_ids: [] } }
   end
 
   # Clearing a tag reaches the chat scope with no tag lookup in front of it,
@@ -214,7 +215,8 @@ module ApiV1CrossAccountSweep
     tag = side.account.visual_tags.create!(label: "Done", icon: "Check", colour: "rose")
     chat.update!(visual_tag: tag)
     { path: "/api/v1/conversations/bulk/visual_tag", params: { conversation_ids: [ chat.to_param ], visual_tag_id: nil },
-      effect: -> { chat.reload.visual_tag_id.nil? } }
+      effect: -> { chat.reload.visual_tag_id.nil? },
+      outsider_body: { conversation_ids: [] } }
   end
 
 end

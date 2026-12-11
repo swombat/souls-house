@@ -26,7 +26,9 @@ module ApiV1CrossAccountSweep
   #          request has made its change.
   # outsider: the outsider's exact status, :not_found unless the route skips
   #          what another account names instead of refusing it (an empty
-  #          200). The no-writes and unchanged-tables checks hold either way.
+  #          200). The no-writes and unchanged-tables checks hold either way,
+  #          and such a target names outsider_body: { field => value }, which
+  #          the outsider's response must match (conversation_ids: []).
   Case = Struct.new(:route, :keys, :own, :refused, :outsider, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last
