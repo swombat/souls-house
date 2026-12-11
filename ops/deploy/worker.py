@@ -660,14 +660,22 @@ class Worker:
         A resident on its own VM has its container there, not on this host, so
         it is never probed here or counted as missing. An active one is
         returned separately and rolled through its runner (roll_vm_residents);
-        an inactive one (a retired throwaway) is left alone and reported."""
-        present, absent, elsewhere, on_vm = [], [], [], []
+        an inactive one (a retired throwaway) is left alone and reported.
+
+        So is an active one whose placement is retired: its server was
+        deleted (a refused birth, a cleanup), so there is no runner to reach
+        and nothing to roll. Probing it would call it unreachable and leave
+        every run partial for good (resident 53, red since 26 Nov 2026). A
+        VM that should be there and doesn't answer still stops being green."""
+        present, absent, elsewhere, server_retired, on_vm = [], [], [], [], []
         for resident in residents:
             if resident.get("on_vm"):
-                if resident["active"]:
-                    on_vm.append(resident)
-                else:
+                if not resident["active"]:
                     elsewhere.append(resident["id"])
+                elif resident.get("vm_retired"):
+                    server_retired.append(resident["id"])
+                else:
+                    on_vm.append(resident)
             elif self.container_exists(resident["container_name"]):
                 present.append(resident)
             elif resident["active"]:
@@ -678,6 +686,8 @@ class Worker:
             self.report("inactive residents without containers left alone", absent=absent)
         if elsewhere:
             self.report("inactive residents on their own servers left alone", on_vm=elsewhere)
+        if server_retired:
+            self.report("residents whose server was retired left alone", server_retired=server_retired)
         return present, on_vm
 
     def inspect_image(self, image):
@@ -703,7 +713,8 @@ class Worker:
             "raise 'Async admission required' unless ResidentTurn.enabled?; "
             "puts({residents:Agent.hosted.where.not(container_name:[nil,'']).includes(:placement)"
             ".order(:id).map{|a| a.attributes.slice('id','container_name','container_image','active','paused')"
-            ".merge('on_vm'=>a.placement&.backend=='hetzner_cloud')}}.to_json)"
+            ".merge('on_vm'=>a.placement&.backend=='hetzner_cloud',"
+            "'vm_retired'=>a.placement&.state=='retired')}}.to_json)"
         )["residents"]
         residents, vm_residents = self.present_residents(residents)
         if not residents and not vm_residents:
