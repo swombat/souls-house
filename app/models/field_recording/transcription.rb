@@ -59,7 +59,7 @@ module FieldRecording::Transcription
   end
 
   def local_transcription_candidate?
-    !supplied? && dispatch_count.zero? && !dispatches.exists? &&
+    transcribe_with.nil? && !supplied? && dispatch_count.zero? && !dispatches.exists? &&
       audio.attached? && audio.byte_size <= LocalTranscription::MAX_UPLOAD_BYTES
   end
 
