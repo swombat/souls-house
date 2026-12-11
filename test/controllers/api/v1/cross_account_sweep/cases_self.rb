@@ -8,7 +8,12 @@ module ApiV1CrossAccountSweep
 
   AVATAR_PNG = Rails.root.join("test/fixtures/files/test_avatar.png")
 
-  def self.fetched_avatar = ->(_url) { RemoteImageFetch::Result.new(io: StringIO.new(File.binread(AVATAR_PNG)), filename: "a.png", content_type: "image/png") }
+  # The house's image fetch, stubbed: answers with the test picture and records
+  # each address it was asked for (the case's outbound: trace).
+  def self.fetched_avatar(calls) = ->(url) {
+    calls << url
+    RemoteImageFetch::Result.new(io: StringIO.new(File.binread(AVATAR_PNG)), filename: "a.png", content_type: "image/png")
+  }
 
   # ElevenLabs answers nothing from a test: no catalogue, every voice allowed.
   def self.quiet_voices = ->(request) {
@@ -44,6 +49,7 @@ module ApiV1CrossAccountSweep
   sweep_self "PATCH /api/v1/agent/hook_expectations", **RESIDENT_SELF do |side|
     agent = side.resident
     event = HookPresence::EVENTS.first
+    agent.update!(hook_expectations: {})
     { path: "/api/v1/agent/hook_expectations", params: { event:, state: "off" },
       state: -> { agent.reload.hook_expectations }, effect: -> { agent.reload.hook_expectations&.dig(event, "state") == "off" } }
   end
@@ -64,8 +70,10 @@ module ApiV1CrossAccountSweep
 
   sweep_self "PATCH /api/v1/agent/avatar", **RESIDENT_SELF do |side|
     agent = side.resident
+    agent.avatar.purge if agent.avatar.attached?
+    calls = []
     { path: "/api/v1/agent/avatar", params: { url: "https://pics.example/#{side.name}.png" },
-      around: ->(request) { RemoteImageFetch.stub(:call, fetched_avatar) { request.call } },
+      around: ->(request) { RemoteImageFetch.stub(:call, fetched_avatar(calls)) { request.call } }, outbound: -> { calls },
       state: -> { agent.reload.avatar.attachment&.blob_id }, effect: -> { agent.reload.avatar.attached? } }
   end
 

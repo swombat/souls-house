@@ -196,10 +196,15 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
       end
 
       [ [ a, b ], [ b, a ] ].each do |me, other|
-        mine = targets[me]
         theirs = targets[other]
-        named = mine.merge(params: mine.fetch(:params, {}).merge(account_id: other.account.id))
-        [ [ mine, c.own, "its own request" ], [ named, c.named, "naming #{other.name}'s account" ] ].each do |target, status, label|
+        [ [ {}, c.own, "its own request" ],
+          [ { account_id: other.account.to_param }, c.named, "naming #{other.name}'s account" ] ].each do |extra, status, label|
+          # A write starts from freshly seeded state each time, its effect not
+          # yet true, so a request that does nothing can't pass on the change
+          # an earlier one made (Mira, #1320).
+          mine = c.verb == :get ? targets[me] : c.build.call(me)
+          assert_not mine[:effect].call, "#{c.route}: #{me.name}'s seeded state already shows the change" unless c.verb == :get
+          target = mine.merge(params: mine.fetch(:params, {}).merge(extra))
           others_before = theirs[:state]&.call
           request_as me, c.key, c, target
           assert_status status, "#{c.route}: #{me.name}'s #{c.key} key, #{label}"
@@ -221,10 +226,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner)
         before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        WebMock::RequestRegistry.instance.reset!
         writes = sql_writes(owner.key(kind)) do
           assert_no_enqueued_jobs { request_as owner, kind, c, target }
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
+        assert_no_outbound target, "#{c.route}: a refused #{kind} request"
         assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
         assert_empty before.keys.reject { |table| before[table] == after[table] },
