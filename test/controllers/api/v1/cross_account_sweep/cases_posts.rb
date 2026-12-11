@@ -27,8 +27,11 @@ module ApiV1CrossAccountSweep
     integration
   end
 
-  def self.own_x_post(side)
-    WebMock::RequestPattern.new(:post, X_TWEETS_URL, headers: { "Authorization" => "Bearer #{x_token(side)}" })
+  # This request's own text, sent with this side's own token: an earlier
+  # post by the same side can't satisfy it (Mira, #1330).
+  def self.own_x_post(side, text)
+    WebMock::RequestPattern.new(:post, X_TWEETS_URL, headers: { "Authorization" => "Bearer #{x_token(side)}" },
+                                                     body: WebMock::API.hash_including("text" => text))
   end
 
   def self.tweet_log(side, status:)
@@ -67,7 +70,7 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/x_posts", params: { text: }, headers: fresh_idempotency_key,
       state: -> { logs.reload.pluck(:id) },
       # Posted through this side's own token, not merely recorded here (Mira).
-      effect: -> { logs.exists?(text:, status: "posted") && WebMock::RequestRegistry.instance.times_executed(own_x_post(side)) > 0 } }
+      effect: -> { logs.exists?(text:, status: "posted") && WebMock::RequestRegistry.instance.times_executed(own_x_post(side, text)) == 1 } }
   end
 
   sweep "GET /api/v1/x_posts/:id", **RESIDENT_ONLY do |side, _kind|
