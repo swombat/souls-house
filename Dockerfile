@@ -54,9 +54,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       build-essential git openssh-client pkg-config \
       libvips libpq-dev libicu-dev libyaml-dev libssl-dev libreadline-dev libffi-dev zlib1g-dev \
       passwd vim neovim \
-      postgresql-client-16 ffmpeg docker-cli python3; \
+      postgresql-client-16 ffmpeg docker-cli python3 python3-venv; \
     docker --version; \
     rm -rf /var/lib/apt/lists/*
+
+# Keep the witness client isolated from the resident/runtime Python.
+COPY requirements-resident-witness.txt /tmp/resident-witness-requirements.txt
+RUN python3 -m venv /opt/resident-witness && \
+    /opt/resident-witness/bin/pip install --no-cache-dir --require-hashes \
+      -r /tmp/resident-witness-requirements.txt && \
+    rm /tmp/resident-witness-requirements.txt
 
 ########################
 # BUILD (from dependencies)
@@ -88,6 +95,9 @@ COPY config/ config/
 COPY agent-runtime/command_preview_policy.json agent-runtime/command_preview_policy.json
 COPY agent-runtime/imported_home.py agent-runtime/imported_home.py
 COPY agent-runtime/standard_home_sync.py agent-runtime/standard_home_sync.py
+COPY agent-runtime/resident_witness_bridge.py agent-runtime/resident_witness_bridge.py
+COPY agent-runtime/resident_witness_calendar.py agent-runtime/resident_witness_calendar.py
+COPY agent-runtime/resident_witness_ots.py agent-runtime/resident_witness_ots.py
 COPY host-runner/souls_house_runner.py host-runner/souls_house_runner.py
 COPY host-runner/backup_proxy.py host-runner/backup_proxy.py
 COPY host-runner/carry_restore.py host-runner/carry_restore.py

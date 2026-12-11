@@ -10,6 +10,12 @@
 #     schedule: at 5am every day
 
 production:
+  # Inert unless the house explicitly enables resident file witness.
+  resident_witness_sweep:
+    class: ResidentWitnessSweepJob
+    queue: default
+    schedule: every hour at minute 55
+
   account_portability_expiry:
     class: AccountPortability::ExpiryJob
     queue: default
