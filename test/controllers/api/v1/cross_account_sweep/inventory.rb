@@ -6,7 +6,6 @@ module ApiV1CrossAccountSweep
   # arrives here from NOT_SWEPT only as a product decision.
   SHARED = {
     "GET /api/v1/about_house" => "what this release offers; holds nothing about any account (#566)",
-    "POST /api/v1/youtube_reads" => "reads a public video through the house's Gemini key; resident keys only, writes nothing for any account",
   }.freeze
 
   # API-key routes not swept yet. Compared by name, not count: sweeping one
@@ -31,6 +30,9 @@ module ApiV1CrossAccountSweep
     "POST /api/v1/rhythms",
     "POST /api/v1/safeguard_detections/:safeguard_detection_id/reclaim",
     "GET /api/v1/subscription_usage",
+    # Holds no account state; its resident-only 403 is in youtube_reads_controller_test.rb.
+    # SHARED would be a product decision (Mira, Reed, #1337).
+    "POST /api/v1/youtube_reads",
   ].freeze
 
   # Routes that never take an API key. Each names the credential it does

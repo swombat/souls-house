@@ -3,7 +3,8 @@
 # caller's own resident (a MeteredActionEvent), and that event is what must
 # land on the caller and nowhere else. The reader is stubbed; each request's
 # fake answer carries a provider id made from its own query, so the event the
-# effect finds is this request's, not an earlier one's.
+# effect finds is this request's, not an earlier one's. A refused request
+# must not reach the reader (outbound).
 module ApiV1CrossAccountSweep
 
   def self.sweep_x_reader(calls)
@@ -22,7 +23,7 @@ module ApiV1CrossAccountSweep
     events = MeteredActionEvent.where(agent: side.resident, action: Api::V1::XReadsController::ACTION)
     calls = []
     { path: "/api/v1/x_reads", params: { operation: "search", query: },
-      around: ->(request) { XReader.stub(:new, -> { sweep_x_reader(calls) }) { request.call } },
+      around: ->(request) { XReader.stub(:new, -> { sweep_x_reader(calls) }) { request.call } }, outbound: -> { calls },
       state: -> { events.reload.pluck(:id) },
       effect: -> {
         calls.map { |c| c[:query] } == [ query ] &&
