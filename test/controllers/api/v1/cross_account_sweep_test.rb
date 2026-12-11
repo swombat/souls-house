@@ -35,6 +35,7 @@ require_relative "cross_account_sweep/cases_tags_plan_offer"
 require_relative "cross_account_sweep/cases_telegram"
 require_relative "cross_account_sweep/cases_invitations_session"
 require_relative "cross_account_sweep/cases_reads"
+require_relative "cross_account_sweep/cases_self_reads"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
