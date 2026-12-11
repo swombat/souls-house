@@ -16,7 +16,6 @@ module ApiV1CrossAccountSweep
     "GET /api/v1/admin/users",
     "GET /api/v1/agent/github_import_approval",
     "DELETE /api/v1/announcements/:id",
-    "GET /api/v1/attention",
     "POST /api/v1/cable_ticket",
     "GET /api/v1/field/songs/lookup",
     "POST /api/v1/field/swarm_search",
@@ -26,10 +25,8 @@ module ApiV1CrossAccountSweep
     # An API key's pending list is empty for every caller, so no self-case
     # can tell two sides apart; its boundary is held in invitations_controller_test.rb.
     "GET /api/v1/invitations",
-    "GET /api/v1/reply_attention",
     "POST /api/v1/rhythms",
     "POST /api/v1/safeguard_detections/:safeguard_detection_id/reclaim",
-    "GET /api/v1/subscription_usage",
     # Holds no account state; its resident-only 403 is in youtube_reads_controller_test.rb.
     # SHARED would be a product decision (Mira, Reed, #1337).
     "POST /api/v1/youtube_reads",
