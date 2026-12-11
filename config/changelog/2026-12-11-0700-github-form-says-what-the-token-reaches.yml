@@ -1,0 +1,3 @@
+date: "2026-12-11"
+title: "The GitHub connection form says what a token reaches"
+body: "The form for connecting GitHub used to say a token should have access to one repository, which made an owner with several organisations think he needed a connection for every repository. It now says what is true: residents you choose get whatever the token can reach, with its permissions, and the repository you enter is only used to check that the token works. A fine-grained token reaches one owner, so for several organisations you can connect one fine-grained token for each, or one classic token. Nothing changes in what the form accepts."
