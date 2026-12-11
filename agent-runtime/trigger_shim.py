@@ -704,7 +704,14 @@ def persistent_trigger(
 
             events = parse_events(result.stdout)
             stale = events["process_id"] != record["chaos_process_id"]
-            if result.returncode == 0 and not stale:
+            # A resume reaped after its turn (runtime_activity) ran that turn to
+            # the end; a failed one may already have posted or acted. Report it
+            # as it is, failure included, and keep the session: a fresh run
+            # would replay the same wake (Mira, #1317).
+            reaped = getattr(result, "reaped_after_turn", False)
+            if reaped and result.returncode != 0 and not stale:
+                log.warning(f"resumed turn failed and was reaped; not re-running fresh session_id={session_id}")
+            if (result.returncode == 0 or reaped) and not stale:
                 usage = invocation_usage(record, events)
                 next_sequence = next_trigger_sequence(record)
                 update_session_record(

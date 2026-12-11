@@ -625,6 +625,7 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
             "    time.sleep(600)",
         ]) + "\n")
         fake.chmod(0o755)
+        previous_bin = shim.CHAOS_BIN
         shim.CHAOS_BIN = str(fake)
         shim._activity_context.reporter = self.reporter
         shim._activity_context.cancel_event = threading.Event()
@@ -638,11 +639,67 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         finally:
             shim._activity_context.reporter = None
             shim._activity_context.cancel_event = None
+            shim.CHAOS_BIN = previous_bin
         self.assertEqual(200, first_status, first)
         self.assertEqual(200, second_status, second)
         self.assertNotEqual("already_running", second.get("status"))
         self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
         self.assertEqual("pid-hung", second["telemetry"]["session"]["chaos_process_id"])
+
+    def test_a_reaped_failed_resume_is_not_replayed_fresh_and_the_next_wake_enters(self):
+        # Mira's hold on #1317: a failed turn may already have posted or acted,
+        # so a reaped failed resume must stay a failure, not become a fresh run.
+        shim = load_shim()
+        if shim is None:
+            self.skipTest("flask not installed")
+        import tempfile
+        work = Path(tempfile.mkdtemp())
+        runs = work / "runs"
+        fake = work / "fake-chaos"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env python3",
+            "import json, sys, time",
+            "args = sys.argv[1:]",
+            "if args and args[0] == '--version':",
+            "    print('fake-chaos 0.0.1'); sys.exit(0)",
+            "if 'exec' not in args:",
+            "    sys.exit(0)",
+            "sys.stdin.read()",
+            "resumed = 'resume' in args",
+            f"with open({str(runs)!r}, 'a') as f: f.write(('resume' if resumed else 'fresh') + '\\n')",
+            "pid = args[args.index('resume') + 1] if resumed else 'pid-fails'",
+            "print(json.dumps({'type': 'process.started', 'process_id': pid}), flush=True)",
+            "print(json.dumps({'type': 'turn.started'}), flush=True)",
+            f"failing = resumed and open({str(runs)!r}).read().count('resume') == 1",
+            "print(json.dumps({'type': 'turn.failed' if failing else 'turn.completed', 'error': {'message': 'x'}}), flush=True)",
+            "if failing:",
+            "    time.sleep(600)",
+        ]) + "\n")
+        fake.chmod(0o755)
+        previous_bin = shim.CHAOS_BIN
+        shim.CHAOS_BIN = str(fake)
+        shim._activity_context.reporter = self.reporter
+        shim._activity_context.cancel_event = threading.Event()
+        self.reporter.reap_after_turn = .3
+        try:
+            with shim.app.app_context():
+                shim.persistent_trigger("sess-fails", "REQUEST", None, "test-model", 60)
+                failed, failed_status = shim.persistent_trigger("sess-fails", "REQUEST 2", "DELTA", "test-model", 60)
+                after_failure = runs.read_text().split()
+                following, following_status = shim.persistent_trigger("sess-fails", "REQUEST 3", "DELTA", "test-model", 60)
+                failed, following = failed.get_json(), following.get_json()
+        finally:
+            shim._activity_context.reporter = None
+            shim._activity_context.cancel_event = None
+            shim.CHAOS_BIN = previous_bin
+        # The failed resume is reported as failed and nothing ran fresh after it.
+        self.assertEqual(500, failed_status, failed)
+        self.assertEqual("error", failed["status"])
+        self.assertEqual(["fresh", "resume"], after_failure)
+        # The next distinct wake enters and resumes the same session.
+        self.assertEqual(200, following_status, following)
+        self.assertEqual("resumed", following["telemetry"]["session"]["outcome"])
+        self.assertEqual(["fresh", "resume", "resume"], runs.read_text().split())
 
     def test_a_process_that_exits_after_its_turn_is_not_marked_reaped(self):
         self.reporter.cancel_event = threading.Event()
