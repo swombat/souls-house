@@ -36,8 +36,6 @@ module ApiV1CrossAccountSweep
       effect: -> { sv.hits.include?(remote) } }
   end
 
-  RESIDENT_ONLY = { keys: :resident, refused: { human: :forbidden } }.freeze
-
   # No id in the path: the account is the one named in account_id.
   sweep "GET /api/v1/visits", **RESIDENT_ONLY do |side, _kind|
     sweep_visit(side)
