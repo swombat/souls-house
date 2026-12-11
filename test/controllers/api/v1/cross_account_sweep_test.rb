@@ -23,6 +23,7 @@ require_relative "cross_account_sweep/cases_conversation_writes"
 require_relative "cross_account_sweep/cases_account_admin"
 require_relative "cross_account_sweep/cases_companion_operations"
 require_relative "cross_account_sweep/cases_self"
+require_relative "cross_account_sweep/cases_memory"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -189,7 +190,10 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
       b = ApiV1CrossAccountSweep.make_side("b")
       targets = { a => c.build.call(a), b => c.build.call(b) }
       targets.each_value { |t| assert_routes_to c.route, c.verb, t[:path] }
-      if c.verb == :get
+      # A read names what it shows (read:); anything else is a write. A POST
+      # can be a read (a recall answers from the caller's own vault).
+      reads = targets[a].key?(:read)
+      if reads
         assert_not_equal targets[a][:seen], targets[b][:seen], "#{c.route}: seed the two sides so their reads can be told apart"
       else
         assert targets.values.all? { |t| t[:effect] && t[:state] }, "#{c.route} is a write: name its effect and state"
@@ -202,20 +206,23 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
           # A write starts from freshly seeded state each time, its effect not
           # yet true, so a request that does nothing can't pass on the change
           # an earlier one made (Mira, #1320).
-          mine = c.verb == :get ? targets[me] : c.build.call(me)
-          assert_not mine[:effect].call, "#{c.route}: #{me.name}'s seeded state already shows the change" unless c.verb == :get
+          mine = reads ? targets[me] : c.build.call(me)
+          assert_not mine[:effect].call, "#{c.route}: #{me.name}'s seeded state already shows the change" unless reads
           target = mine.merge(params: mine.fetch(:params, {}).merge(extra))
           others_before = theirs[:state]&.call
           request_as me, c.key, c, target
           assert_status status, "#{c.route}: #{me.name}'s #{c.key} key, #{label}"
+          unless reads
+            # The other side is untouched whether or not the request succeeded.
+            others_after = theirs[:state].call
+            assert others_before == others_after, "#{c.route}: #{me.name}'s write, #{label}, changed #{other.name}'s (#{others_before.inspect} -> #{others_after.inspect})"
+          end
           next unless status == c.own
 
-          if c.verb == :get
+          if reads
             assert_equal mine[:seen], mine[:read].call(response.parsed_body), "#{c.route}: #{me.name}'s read, #{label}, shows another's"
           else
             assert mine[:effect].call, "#{c.route}: #{me.name}'s write, #{label}, did not make its change"
-            others_after = theirs[:state].call
-            assert others_before == others_after, "#{c.route}: #{me.name}'s write, #{label}, changed #{other.name}'s (#{others_before.inspect} -> #{others_after.inspect})"
           end
         end
       end

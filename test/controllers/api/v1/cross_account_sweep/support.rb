@@ -65,7 +65,8 @@ module ApiV1CrossAccountSweep
   # build:   build.(side) seeds side's own state and returns { path:, params:,
   #          as:, seen:, read:, state:, effect: }:
   #          seen:   for a read, the side's own value; the two sides' differ.
-  #          read:   for a read, a lambda body -> the value the body shows.
+  #          read:   a lambda body -> the value the body shows; its presence
+  #                  makes the case a read, whatever the verb.
   #          state:  for a write, a lambda -> the side's persisted value; the
   #                  other side's request must leave it as it was.
   #          effect: for a write, a lambda true once the side's own request
