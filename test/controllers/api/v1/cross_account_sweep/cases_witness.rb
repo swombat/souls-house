@@ -3,6 +3,8 @@
 module ApiV1CrossAccountSweep
 
   def self.witness_key(side)
+    return side.resident_key if side.resident.outbound_api_key_id == side.resident_key.id
+
     key = ApiKey.generate_for(side.user, name: "House runtime", agent: side.resident)
     side.resident.update!(outbound_api_key: key)
     side.resident_key = key
@@ -17,9 +19,10 @@ module ApiV1CrossAccountSweep
   end
 
   # Ingress has no target resident: the runtime key is the only identity.
-  sweep_self "POST /api/v1/resident_witness/entries", key: :resident, refused: { human: :not_found }, own: :created do |side|
+  sweep_self "POST /api/v1/resident_witness/entries", key: :resident,
+    refused: { human: :not_found }, own: :created, named: :unprocessable_entity do |side|
     witness_key(side)
-    digest = Digest::SHA256.hexdigest("cross-account-sweep witness #{side.name}")
+    digest = SecureRandom.hex(32)
     entries = ResidentWitnessEntry.where(agent: side.resident)
     {
       path: "/api/v1/resident_witness/entries",
