@@ -421,8 +421,8 @@ module Services
           label: "Personal access token",
           type: "password",
           placeholder: "github_pat_… or ghp_…",
-          help: "Fine-grained or classic. Residents can do whatever this token's GitHub permissions allow, so give " \
-                "it only the repositories and permissions they need."
+          help: "Fine-grained or classic. Residents can do whatever this token's GitHub permissions allow. A classic " \
+                "token cannot be limited to chosen repositories; a fine-grained one can."
         }
       ],
       runtime_notes: [

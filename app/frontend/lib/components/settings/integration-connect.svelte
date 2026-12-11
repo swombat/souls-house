@@ -146,7 +146,7 @@
             to check that the token works.
           </p>
           <p>
-            A
+            For several organisations, connect one
             <a
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
@@ -154,16 +154,17 @@
               class="font-medium text-primary underline underline-offset-4">
               fine-grained token
             </a>
-            reaches one owner: you, or one organisation. For several organisations, connect one fine-grained token for each,
-            or one
+            for each: a fine-grained token reaches one owner, you or one organisation, and you choose its repositories and
+            permissions. A
             <a
               href="https://github.com/settings/tokens/new"
               target="_blank"
               rel="noopener noreferrer"
               class="font-medium text-primary underline underline-offset-4">
-              classic token</a
-            >, which reaches every organisation that allows classic tokens. Either way, give it only the repositories
-            and permissions residents need.
+              classic token
+            </a>
+            can span organisations but cannot be limited to chosen repositories: it reaches whatever your own GitHub access
+            and its scopes allow, wherever an organisation's policy permits classic tokens.
           </p>
         </div>
       {/if}

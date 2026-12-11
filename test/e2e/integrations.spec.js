@@ -103,6 +103,7 @@ for (const role of ['primary_user', 'secondary_user']) {
       const githubHelp = page.getByTestId('github-token-help');
       await expect(githubHelp).toContainText('only used to check that the token works');
       await expect(githubHelp).toContainText('For several organisations');
+      await expect(githubHelp).toContainText('cannot be limited to chosen repositories');
       await expect(githubHelp).not.toContainText('one repository');
       await expect(page.getByLabel('Repository to check')).toBeVisible();
       await expect(page.getByLabel('Personal access token')).toBeVisible();
