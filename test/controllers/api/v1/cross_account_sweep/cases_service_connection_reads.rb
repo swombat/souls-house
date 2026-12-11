@@ -70,8 +70,15 @@ module ApiV1CrossAccountSweep
 
   sweep "GET /api/v1/service_connections/:service_connection_id/comms/search", **SC_RESIDENT_ONLY do |side, _kind|
     connection = sweep_telegram(side)
+    calls = []
     { path: "/api/v1/service_connections/#{connection.public_id}/comms/search", params: { query: "lunch" },
-      around: ->(request) { TelegramSweep.with_telegram_connector(replies: { "search" => { results: [] } }) { request.call } } }
+      around: lambda { |request|
+        TelegramSweep.with_telegram_connector(replies: { "search" => { results: [] } }) do |requests|
+          request.call
+          calls.concat(requests)
+        end
+      },
+      outbound: -> { calls } }
   end
 
 end
