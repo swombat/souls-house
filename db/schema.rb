@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_121500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_143000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3315,6 +3315,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_121500) do
     t.string "eleven_labs_house_refusal_status", limit: 64
     t.jsonb "eleven_labs_house_refusal_alerted_user_ids", default: [], null: false
     t.boolean "local_transcription_enabled", default: true, null: false
+    t.boolean "resident_witness_enabled", default: false, null: false
   end
 
   create_table "speech_charges", force: :cascade do |t|

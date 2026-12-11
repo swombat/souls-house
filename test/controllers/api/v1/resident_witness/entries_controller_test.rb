@@ -12,16 +12,8 @@ module Api
           @agent.update!(outbound_api_key: @key)
           @headers = { "Authorization" => "Bearer #{@key.raw_token}" }
           @path = "/api/v1/resident_witness/entries"
-          @previous_enabled = ENV["RESIDENT_WITNESS_ENABLED"]
-          ENV["RESIDENT_WITNESS_ENABLED"] = "1"
-        end
-
-        teardown do
-          if @previous_enabled.nil?
-            ENV.delete("RESIDENT_WITNESS_ENABLED")
-          else
-            ENV["RESIDENT_WITNESS_ENABLED"] = @previous_enabled
-          end
+          @settings = Setting.instance
+          @settings.update!(resident_witness_enabled: true)
         end
 
         test "submits only a digest for the server's UTC collection day and retries idempotently" do
@@ -100,10 +92,10 @@ module Api
         end
 
         test "disabled endpoint and non-runtime or non-outbound keys are hidden" do
-          ENV.delete("RESIDENT_WITNESS_ENABLED")
+          @settings.update!(resident_witness_enabled: false)
           get "#{@path}/#{'f' * 64}", headers: @headers
           assert_response :not_found
-          ENV["RESIDENT_WITNESS_ENABLED"] = "1"
+          @settings.update!(resident_witness_enabled: true)
 
           named_key = ApiKey.generate_for(@agent.account.owner, name: "Named runtime", agent: @agent)
           get "#{@path}/#{'f' * 64}", headers: { "Authorization" => "Bearer #{named_key.raw_token}" }

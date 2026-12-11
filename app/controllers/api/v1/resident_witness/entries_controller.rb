@@ -67,7 +67,7 @@ module Api
         private
 
         def require_resident_witness_enabled!
-          head :not_found unless ENV["RESIDENT_WITNESS_ENABLED"] == "1"
+          head :not_found unless Setting.resident_witness_enabled?
         end
 
         def require_hosted_runtime!

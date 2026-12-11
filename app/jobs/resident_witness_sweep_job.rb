@@ -9,7 +9,7 @@ class ResidentWitnessSweepJob < ApplicationJob
   PROOFS_PER_CALL = 64
 
   def perform
-    return unless ENV["RESIDENT_WITNESS_ENABLED"] == "1"
+    return unless Setting.resident_witness_enabled?
 
     today = Time.current.utc.to_date
     cutoff = today - RETRY_DAYS

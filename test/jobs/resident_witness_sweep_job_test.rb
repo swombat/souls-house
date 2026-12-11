@@ -6,15 +6,14 @@ class ResidentWitnessSweepJobTest < ActiveJob::TestCase
 
   setup do
     travel_to Time.utc(2026, 12, 12, 1)
-    @previous_flag = ENV["RESIDENT_WITNESS_ENABLED"]
-    ENV["RESIDENT_WITNESS_ENABLED"] = "1"
+    @settings = Setting.instance
+    @settings.update!(resident_witness_enabled: true)
     @batch = ResidentWitnessBatch.create!(day: Date.new(2026, 12, 11))
     @first = entry(@batch, :research_assistant, "a" * 64)
     @second = entry(@batch, :code_reviewer, "b" * 64)
   end
 
   teardown do
-    ENV["RESIDENT_WITNESS_ENABLED"] = @previous_flag
     travel_back
   end
 
@@ -52,7 +51,7 @@ class ResidentWitnessSweepJobTest < ActiveJob::TestCase
   end
 
   test "the off switch does not even seal a batch" do
-    ENV.delete("RESIDENT_WITNESS_ENABLED")
+    @settings.update!(resident_witness_enabled: false)
     ResidentWitnessBridge.stub(:call, ->(*) { flunk "disabled calendar call" }) { ResidentWitnessSweepJob.perform_now }
     assert_nil @batch.reload.sealed_at
   end

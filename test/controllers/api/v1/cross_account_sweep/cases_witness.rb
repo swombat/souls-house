@@ -10,24 +10,16 @@ module ApiV1CrossAccountSweep
     side.resident_key = key
   end
 
-  def self.with_witness_enabled(request)
-    previous = ENV["RESIDENT_WITNESS_ENABLED"]
-    ENV["RESIDENT_WITNESS_ENABLED"] = "1"
-    request.call
-  ensure
-    ENV["RESIDENT_WITNESS_ENABLED"] = previous
-  end
-
   # Ingress has no target resident: the runtime key is the only identity.
   sweep_self "POST /api/v1/resident_witness/entries", key: :resident,
     refused: { human: :not_found }, own: :created, named: :unprocessable_entity do |side|
+    Setting.instance.update!(resident_witness_enabled: true)
     witness_key(side)
     digest = SecureRandom.hex(32)
     entries = ResidentWitnessEntry.where(agent: side.resident)
     {
       path: "/api/v1/resident_witness/entries",
       params: { digest: },
-      around: ->(request) { with_witness_enabled(request) },
       state: -> { entries.order(:id).pluck(:id, :digest) },
       effect: -> {
         entries.joins(:resident_witness_batch)
@@ -37,13 +29,13 @@ module ApiV1CrossAccountSweep
   end
 
   sweep "GET /api/v1/resident_witness/entries/:digest", keys: [ :resident ], refused: { human: :not_found } do |side, _kind|
+    Setting.instance.update!(resident_witness_enabled: true)
     witness_key(side)
     digest = Digest::SHA256.hexdigest("cross-account-sweep witness lookup #{side.name}")
     batch = ResidentWitnessBatch.create_or_find_by!(day: Time.current.utc.to_date)
     batch.resident_witness_entries.create!(agent: side.resident, digest:)
     {
-      path: "/api/v1/resident_witness/entries/#{digest}",
-      around: ->(request) { with_witness_enabled(request) }
+      path: "/api/v1/resident_witness/entries/#{digest}"
     }
   end
 
@@ -55,12 +47,7 @@ end
 class Api::V1::CrossAccountSweepWitnessDisclosureTest < ActionDispatch::IntegrationTest
 
   setup do
-    @previous_enabled = ENV["RESIDENT_WITNESS_ENABLED"]
-    ENV["RESIDENT_WITNESS_ENABLED"] = "1"
-  end
-
-  teardown do
-    ENV["RESIDENT_WITNESS_ENABLED"] = @previous_enabled
+    Setting.instance.update!(resident_witness_enabled: true)
   end
 
   test "a proof lookup is private to its hosted resident key" do

@@ -14,7 +14,6 @@ end
 
 abort "smoke test must use the final image's non-root user" if Process.uid.zero?
 abort "smoke test must use the installed interpreter" if ENV.key?("RESIDENT_WITNESS_PYTHON")
-abort "witness must remain off" if ENV["RESIDENT_WITNESS_ENABLED"] == "1"
 
 require Rails.root.join("app/services/resident_witness_bridge").to_s
 
