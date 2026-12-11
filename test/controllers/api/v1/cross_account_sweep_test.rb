@@ -22,11 +22,14 @@ require_relative "cross_account_sweep/cases_comms_postiz"
 require_relative "cross_account_sweep/cases_conversation_writes"
 require_relative "cross_account_sweep/cases_account_admin"
 require_relative "cross_account_sweep/cases_companion_operations"
+require_relative "cross_account_sweep/cases_self"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
 #   1. swept (cross_account_sweep/cases_*.rb): another account's key gets 404
-#      and writes nothing, and the key's own account reaches the action;
+#      and writes nothing, and the key's own account reaches the action; or,
+#      for a route that acts on the caller itself (sweep_self), each caller
+#      reads and changes only its own, even naming the other's account;
 #   2. SHARED: answers alike for every account, on purpose, with a reason;
 #   3. NOT_SWEPT: named, not yet covered. Compared by name, so retiring one
 #      cannot make room for another;
@@ -69,7 +72,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   test "every /api/v1 route is in exactly one place, and every place names only real routes" do
     routes = ApiV1CrossAccountSweep.router.keys
     places = {
-      "swept" => CASES.keys, "SHARED" => SHARED.keys, "NOT_SWEPT" => NOT_SWEPT, "OTHER_AUTH" => OTHER_AUTH.keys
+      "swept" => CASES.keys, "swept (self)" => SELF_CASES.keys, "SHARED" => SHARED.keys, "NOT_SWEPT" => NOT_SWEPT, "OTHER_AUTH" => OTHER_AUTH.keys
     }
 
     places.each do |name, keys|
@@ -172,6 +175,56 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
         assert_no_outbound target, "#{c.route}: a refused #{kind} request"
+        assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
+        after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        assert_empty before.keys.reject { |table| before[table] == after[table] },
+          "#{c.route}: a refused #{kind} request changed these tables"
+      end
+    end
+  end
+
+  SELF_CASES.each_value do |c|
+    test "#{c.route}, #{c.key} key: each caller reads and changes only its own, even naming the other's account" do
+      a = ApiV1CrossAccountSweep.make_side("a")
+      b = ApiV1CrossAccountSweep.make_side("b")
+      targets = { a => c.build.call(a), b => c.build.call(b) }
+      targets.each_value { |t| assert_routes_to c.route, c.verb, t[:path] }
+      if c.verb == :get
+        assert_not_equal targets[a][:seen], targets[b][:seen], "#{c.route}: seed the two sides so their reads can be told apart"
+      else
+        assert targets.values.all? { |t| t[:effect] && t[:state] }, "#{c.route} is a write: name its effect and state"
+      end
+
+      [ [ a, b ], [ b, a ] ].each do |me, other|
+        mine = targets[me]
+        theirs = targets[other]
+        named = mine.merge(params: mine.fetch(:params, {}).merge(account_id: other.account.id))
+        [ [ mine, c.own, "its own request" ], [ named, c.named, "naming #{other.name}'s account" ] ].each do |target, status, label|
+          others_before = theirs[:state]&.call
+          request_as me, c.key, c, target
+          assert_status status, "#{c.route}: #{me.name}'s #{c.key} key, #{label}"
+          next unless status == c.own
+
+          if c.verb == :get
+            assert_equal mine[:seen], mine[:read].call(response.parsed_body), "#{c.route}: #{me.name}'s read, #{label}, shows another's"
+          else
+            assert mine[:effect].call, "#{c.route}: #{me.name}'s write, #{label}, did not make its change"
+            others_after = theirs[:state].call
+            assert others_before == others_after, "#{c.route}: #{me.name}'s write, #{label}, changed #{other.name}'s (#{others_before.inspect} -> #{others_after.inspect})"
+          end
+        end
+      end
+    end
+
+    c.refused.each do |kind, status|
+      test "#{c.route} refuses a #{kind} key with #{status}, on the caller's own state, with no state change" do
+        owner = ApiV1CrossAccountSweep.make_side("owner")
+        target = c.build.call(owner)
+        before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
+        writes = sql_writes(owner.key(kind)) do
+          assert_no_enqueued_jobs { request_as owner, kind, c, target }
+        end
+        assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
         assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
         after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
         assert_empty before.keys.reject { |table| before[table] == after[table] },

@@ -51,6 +51,40 @@ module ApiV1CrossAccountSweep
     CASES[route] = Case.new(route:, keys:, own:, refused:, outsider:, build:)
   end
 
+  # A route that acts on the caller itself (/api/v1/agent/..., a person's own
+  # account list), not on a record an account owns, so there is no other
+  # account's target to 404 on (Mira, YbkLqe). The boundary it holds is that
+  # each caller reads and changes only its own. Two sides, each seeded:
+  #
+  # key:     the one kind the route serves; refused: { other kind => exact
+  #          status }, asserted on the caller's own state with nothing written.
+  # own:     the exact status of the caller's own request.
+  # named:   the exact status when the same request also names the other
+  #          side's account_id (own unless the route refuses a foreign one).
+  #          When it is own, the request must still act on the caller only.
+  # build:   build.(side) seeds side's own state and returns { path:, params:,
+  #          as:, seen:, read:, state:, effect: }:
+  #          seen:   for a read, the side's own value; the two sides' differ.
+  #          read:   for a read, a lambda body -> the value the body shows.
+  #          state:  for a write, a lambda -> the side's persisted value; the
+  #                  other side's request must leave it as it was.
+  #          effect: for a write, a lambda true once the side's own request
+  #                  made its change.
+  SelfCase = Struct.new(:route, :key, :own, :named, :refused, :build, keyword_init: true) do
+    def verb = route.split(" ", 2).first.downcase.to_sym
+  end
+
+  SELF_CASES = {}
+
+  def self.sweep_self(route, key:, refused:, own: :ok, named: own, &build)
+    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route) || SELF_CASES.key?(route)
+    unless ([ key ] + refused.keys).sort == KINDS.sort
+      raise ArgumentError, "#{route}: the other key kind must be refused"
+    end
+
+    SELF_CASES[route] = SelfCase.new(route:, key:, own:, named:, refused:, build:)
+  end
+
   # An account with one owner and one resident, and a key of each kind.
   Side = Struct.new(:name, :account, :user, :resident, :human_key, :resident_key, keyword_init: true) do
     def key(kind) = kind == :resident ? resident_key : human_key
