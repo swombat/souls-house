@@ -374,6 +374,7 @@ Rails.application.routes.draw do
     resources :field_recording_uploads, path: "field/recordings/uploads", only: [ :create ]
     resources :field_recordings, path: "field/recordings", only: [ :show, :create, :update, :destroy ] do
       post :retry, on: :member
+      post :retranscribe, on: :member
       post :resummarize, on: :member
       post :identify_again, on: :member
       patch :line, on: :member, action: :correct_line

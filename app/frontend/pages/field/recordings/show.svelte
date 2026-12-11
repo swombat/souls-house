@@ -198,6 +198,17 @@
     router.post(`${recording.show_url}/retry`);
   }
 
+  // Site admins only (jMAQOj): a copy of this recording, sent to Scribe, so
+  // the house's transcript and Scribe's can be compared side by side.
+  function retranscribe() {
+    const message =
+      'Make a second copy of this recording and send it to ElevenLabs Scribe? ' +
+      'This one keeps its transcript, named speakers and summary. The copy is paid for, ' +
+      "counts against this Field's transcription allowance again, and doesn't get this one's share links.";
+    if (!confirm(message)) return;
+    router.post(`${recording.show_url}/retranscribe`);
+  }
+
   // The passes that ran when the transcript landed, run again: voices this
   // Field has remembered since, and names it has learned. Only speakers nobody
   // has decided about get a guess, and a guess waits for a person to confirm.
@@ -326,6 +337,17 @@
       </Button>
     </div>
     <p class="text-muted-foreground mt-1">{meta}</p>
+    {#if recording.retranscribable}
+      <Button
+        variant="ghost"
+        size="sm"
+        class="mt-1 -ml-3 text-muted-foreground"
+        onclick={retranscribe}
+        title="A copy of this recording, transcribed by ElevenLabs Scribe, to compare with this one"
+        data-testid="retranscribe-scribe">
+        <ArrowClockwise class="size-4" /> Re-transcribe with Scribe
+      </Button>
+    {/if}
     {#if recording.note}
       <p class="mt-3 whitespace-pre-wrap">{recording.note}</p>
     {/if}
