@@ -2,6 +2,7 @@ require "test_helper"
 require_relative "cross_account_sweep/support"
 require_relative "cross_account_sweep/inventory"
 # Static requires: the CI shard planner refuses dynamic ones.
+require_relative "cross_account_sweep/cases_witness"
 require_relative "cross_account_sweep/cases_agents_and_conversations"
 require_relative "cross_account_sweep/cases_conversation_parts"
 require_relative "cross_account_sweep/cases_account_things"
