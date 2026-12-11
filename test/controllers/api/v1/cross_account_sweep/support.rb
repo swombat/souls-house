@@ -38,6 +38,10 @@ module ApiV1CrossAccountSweep
   KINDS = %i[human resident].freeze
   CASES = {}
 
+  # The two single-kind shapes the case files share.
+  RESIDENT_ONLY = { keys: :resident, refused: { human: :forbidden } }.freeze
+  HUMAN_ONLY = { keys: :human, refused: { resident: :forbidden } }.freeze
+
   def self.sweep(route, keys: KINDS, own: :ok, refused: {}, outsider: :not_found, &build)
     raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
 

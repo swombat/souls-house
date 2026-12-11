@@ -5,8 +5,6 @@
 # set it up. Another account's resident reaches none of the owner's.
 module ApiV1CrossAccountSweep
 
-  RESIDENT_ONLY = { keys: :resident, refused: { human: :forbidden } }.freeze
-
   def self.notice_room(side)
     side.account.chats.create!(model_id: "openrouter/auto", title: "Sweep connections #{side.name}", agents: [ side.resident ])
   end
