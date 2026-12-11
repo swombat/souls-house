@@ -3,6 +3,7 @@ module Api
     module ResidentWitness
       class EntriesController < BaseController
 
+        wrap_parameters false
         prepend_before_action :require_resident_witness_enabled!
         before_action :require_hosted_runtime!
 

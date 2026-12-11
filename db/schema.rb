@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_121500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2926,6 +2926,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_160000) do
     t.index ["state", "created_at"], name: "index_resident_turns_on_state_and_created_at"
   end
 
+  create_table "resident_witness_batches", force: :cascade do |t|
+    t.date "day", null: false
+    t.jsonb "calendar_state", default: {}, null: false
+    t.string "state", default: "pending", null: false
+    t.jsonb "sealed_digests", default: [], null: false
+    t.datetime "sealed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["day"], name: "index_resident_witness_batches_on_day", unique: true
+  end
+
+  create_table "resident_witness_entries", force: :cascade do |t|
+    t.bigint "resident_witness_batch_id", null: false
+    t.bigint "agent_id", null: false
+    t.string "digest", limit: 64, null: false
+    t.binary "proof"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["agent_id", "digest", "resident_witness_batch_id"], name: "index_resident_witness_entries_for_agent_digest"
+    t.index ["agent_id"], name: "index_resident_witness_entries_on_agent_id"
+    t.index ["resident_witness_batch_id", "agent_id"], name: "index_resident_witness_entries_on_batch_and_agent", unique: true
+    t.index ["resident_witness_batch_id", "digest"], name: "index_resident_witness_entries_on_batch_and_digest", unique: true
+    t.index ["resident_witness_batch_id"], name: "index_resident_witness_entries_on_resident_witness_batch_id"
+    t.check_constraint "digest::text ~ '^[0-9a-f]{64}$'::text", name: "resident_witness_entries_digest_format"
+  end
+
   create_table "rhythm_agents", force: :cascade do |t|
     t.bigint "rhythm_id", null: false
     t.bigint "agent_id", null: false
@@ -4142,6 +4168,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_160000) do
   add_foreign_key "resident_subscriptions", "agents"
   add_foreign_key "resident_turns", "agent_runtime_interactions"
   add_foreign_key "resident_turns", "agents"
+  add_foreign_key "resident_witness_entries", "agents", on_delete: :cascade
+  add_foreign_key "resident_witness_entries", "resident_witness_batches", on_delete: :cascade
   add_foreign_key "rhythm_agents", "agents", on_delete: :cascade
   add_foreign_key "rhythm_agents", "rhythms", on_delete: :cascade
   add_foreign_key "rhythm_holds", "agents", on_delete: :nullify
