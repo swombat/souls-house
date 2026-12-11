@@ -20,10 +20,12 @@ module ApiV1CrossAccountSweep
     side.resident.telegram_subscriptions.find_or_create_by!(user: side.user) { |s| s.telegram_chat_id = rand(10**9) }
   end
 
-  # This request's own text, through this side's own bot.
-  def self.own_telegram_send(side, text)
+  # This request's own text, through this side's own bot, to this thread's
+  # own chat: the stored row says which thread was recorded, the chat_id
+  # which chat was actually sent to (Mira, #1333).
+  def self.own_telegram_send(side, thread, text)
     WebMock::RequestPattern.new(:post, "https://#{TELEGRAM_HOST}/bot#{telegram_bot_token(side)}/sendMessage",
-                                body: WebMock::API.hash_including("text" => text))
+                                body: WebMock::API.hash_including("text" => text, "chat_id" => thread.telegram_chat_id))
   end
 
   sweep "GET /api/v1/telegram_conversations/:id", **RESIDENT_ONLY do |side, _kind|
@@ -48,7 +50,7 @@ module ApiV1CrossAccountSweep
     { path: "/api/v1/telegram_messages", params: { reply_to: thread.to_param, text: },
       # Stored in this thread and sent once through this side's own bot.
       effect: -> { thread.telegram_messages.exists?(role: "assistant", text:) &&
-                   WebMock::RequestRegistry.instance.times_executed(own_telegram_send(side, text)) == 1 } }
+                   WebMock::RequestRegistry.instance.times_executed(own_telegram_send(side, thread, text)) == 1 } }
   end
 
   sweep_self "GET /api/v1/telegram_subscribers", key: :resident, refused: { human: :forbidden } do |side|
