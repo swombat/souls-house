@@ -28,14 +28,16 @@ module ApiV1CrossAccountSweep
     }
   end
 
-  sweep "GET /api/v1/resident_witness/entries/:digest", keys: [ :resident ], refused: { human: :not_found } do |side, _kind|
+  sweep "POST /api/v1/resident_witness/proofs/lookup", keys: [ :resident ], refused: { human: :not_found } do |side, _kind|
     Setting.instance.update!(resident_witness_enabled: true)
     witness_key(side)
     digest = Digest::SHA256.hexdigest("cross-account-sweep witness lookup #{side.name}")
     batch = ResidentWitnessBatch.create_or_find_by!(day: Time.current.utc.to_date)
-    batch.resident_witness_entries.create!(agent: side.resident, digest:)
+    proof = "synthetic proof for #{side.name}"
+    batch.resident_witness_entries.create!(agent: side.resident, digest:, proof:)
     {
-      path: "/api/v1/resident_witness/entries/#{digest}"
+      path: "/api/v1/resident_witness/proofs/lookup", params: { digest: },
+      seen: Base64.strict_encode64(proof), read: ->(body) { body.fetch("proof") }
     }
   end
 
@@ -59,15 +61,15 @@ class Api::V1::CrossAccountSweepWitnessDisclosureTest < ActionDispatch::Integrat
     proof = "\x00synthetic-proof\xff".b
     batch = ResidentWitnessBatch.create_or_find_by!(day: Time.current.utc.to_date)
     batch.resident_witness_entries.create!(agent: owner.resident, digest:, proof:)
-    path = "/api/v1/resident_witness/entries/#{digest}"
+    path = "/api/v1/resident_witness/proofs/lookup"
 
-    get path, headers: { "Authorization" => "Bearer #{outsider_key.raw_token}" }
+    post path, params: { digest: }, as: :json, headers: { "Authorization" => "Bearer #{outsider_key.raw_token}" }
     assert_response :not_found
     refute_includes response.body, digest
     refute_includes response.body, Base64.strict_encode64(proof)
     refute_includes response.body, "synthetic-proof"
 
-    get path, headers: { "Authorization" => "Bearer #{owner_key.raw_token}" }
+    post path, params: { digest: }, as: :json, headers: { "Authorization" => "Bearer #{owner_key.raw_token}" }
     assert_response :ok
     assert_equal "proof_available", response.parsed_body["state"]
     assert_equal Base64.strict_encode64(proof), response.parsed_body["proof"]

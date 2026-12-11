@@ -133,7 +133,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner, kind)
         assert_routes_to c.route, c.verb, target[:path]
-        assert target[:effect] || c.verb == :get, "#{c.route} is a write: name its effect"
+        assert target[:effect] || target[:read] || c.verb == :get, "#{c.route} is a write: name its effect"
         # The outsider gets the same setup in its own account (a vault, a seat,
         # a feature switched on), so its 404 can't come from lacking one (Reed).
         outsiders_own = c.build.call(outsider, kind)
@@ -158,13 +158,24 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         assert_empty before.keys.reject { |table| before[table] == after[table] },
           "#{c.route}: a denied #{kind} request changed these tables"
 
-        request_as owner, kind, c, target
+        if target[:read]
+          assert_without_effect(owner.key(kind), target, "#{c.route}: the owner's read") do
+            request_as owner, kind, c, target
+          end
+        else
+          request_as owner, kind, c, target
+        end
         assert_status c.own_status(kind), "#{c.route}: the owner's #{kind} key, same target"
+        assert_equal target.fetch(:seen), target[:read].call(response.parsed_body) if target[:read]
         # A write case names the change the owner's request makes, so a status
         # alone can't pass for the operation having happened.
         assert target[:effect].call, "#{c.route}: the owner's #{kind} request did not make its change" if target[:effect]
         request_as outsider, kind, c, outsiders_own
         assert_status c.own_status(kind), "#{c.route}: the outsider's #{kind} key on its own equivalent target"
+        if outsiders_own[:read]
+          assert_not_equal target.fetch(:seen), outsiders_own.fetch(:seen)
+          assert_equal outsiders_own.fetch(:seen), outsiders_own[:read].call(response.parsed_body)
+        end
       end
     end
 

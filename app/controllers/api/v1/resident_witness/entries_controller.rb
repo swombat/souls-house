@@ -47,8 +47,12 @@ module Api
           end
         end
 
-        def show
-          digest = params[:digest]
+        def lookup
+          # A digest in a URL can survive in proxy logs even when Rails filters it.
+          return head :unsupported_media_type unless request.media_type == "application/json"
+
+          body = request.request_parameters
+          digest = body["digest"] if body.is_a?(Hash) && body.keys == [ "digest" ]
           raise ActiveRecord::RecordNotFound unless digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/)
 
           entry = ResidentWitnessEntry.joins(:resident_witness_batch)

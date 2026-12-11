@@ -12,6 +12,7 @@ module Api
           @agent.update!(outbound_api_key: @key)
           @headers = { "Authorization" => "Bearer #{@key.raw_token}" }
           @path = "/api/v1/resident_witness/entries"
+          @proof_path = "/api/v1/resident_witness/proofs/lookup"
           @settings = Setting.instance
           @settings.update!(resident_witness_enabled: true)
         end
@@ -66,7 +67,7 @@ module Api
           digest = "e" * 64
           post @path, params: { digest: digest }, headers: @headers, as: :json
           entry = ResidentWitnessEntry.last
-          get "#{@path}/#{digest}", headers: @headers
+          lookup(digest)
           assert_response :ok
           assert_equal "pending", response.parsed_body["state"]
           assert_nil response.parsed_body["proof"]
@@ -74,11 +75,11 @@ module Api
           peer = agents(:code_reviewer)
           peer_key = ApiKey.generate_for(peer.account.owner, name: "Peer runtime", agent: peer)
           peer.update!(runtime: "offline", outbound_api_key: peer_key)
-          get "#{@path}/#{digest}", headers: { "Authorization" => "Bearer #{peer_key.raw_token}" }
+          lookup(digest, { "Authorization" => "Bearer #{peer_key.raw_token}" })
           assert_response :not_found
 
           entry.update!(proof: "\x00witness\xff".b)
-          get "#{@path}/#{digest}", headers: @headers
+          lookup(digest)
           assert_response :ok
           assert_equal "proof_available", response.parsed_body["state"]
           assert_equal Base64.strict_encode64(entry.proof), response.parsed_body["proof"]
@@ -86,24 +87,50 @@ module Api
           batch = entry.resident_witness_batch
           batch.update!(day: 15.days.ago.utc.to_date)
           entry.update!(proof: nil)
-          get "#{@path}/#{digest}", headers: @headers
+          lookup(digest)
           assert_response :ok
           assert_equal "expired", response.parsed_body["state"]
         end
 
         test "disabled endpoint and non-runtime or non-outbound keys are hidden" do
           @settings.update!(resident_witness_enabled: false)
-          get "#{@path}/#{'f' * 64}", headers: @headers
+          lookup("f" * 64)
           assert_response :not_found
           @settings.update!(resident_witness_enabled: true)
 
           named_key = ApiKey.generate_for(@agent.account.owner, name: "Named runtime", agent: @agent)
-          get "#{@path}/#{'f' * 64}", headers: { "Authorization" => "Bearer #{named_key.raw_token}" }
+          lookup("f" * 64, { "Authorization" => "Bearer #{named_key.raw_token}" })
           assert_response :not_found
 
           human_key = ApiKey.generate_for(@agent.account.owner, name: "Human key")
-          get "#{@path}/#{'f' * 64}", headers: { "Authorization" => "Bearer #{human_key.raw_token}" }
+          lookup("f" * 64, { "Authorization" => "Bearer #{human_key.raw_token}" })
           assert_response :not_found
+        end
+
+        test "lookup accepts the digest only in filtered JSON and never in a route path" do
+          digest = "f" * 64
+          post @path, params: { digest: }, headers: @headers, as: :json
+          assert_response :created
+
+          lookup(digest)
+          assert_response :ok
+          assert_equal "[FILTERED]", request.filtered_parameters["digest"]
+          assert_equal @proof_path, request.fullpath
+
+          get "#{@path}/#{digest}", headers: @headers
+          assert_response :not_found
+          post "#{@proof_path}?digest=#{digest}", params: {}, headers: @headers, as: :json
+          assert_response :not_found
+          post @proof_path, params: { digest:, day: "2020-01-01" }, headers: @headers, as: :json
+          assert_response :not_found
+          post @proof_path, params: { digest: }, headers: @headers
+          assert_response :unsupported_media_type
+        end
+
+        private
+
+        def lookup(digest, headers = @headers)
+          post @proof_path, params: { digest: }, headers:, as: :json
         end
 
       end
