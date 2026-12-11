@@ -169,17 +169,10 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         assert_routes_to c.route, c.verb, target[:path]
         # A refusal is held to what the cross-account 404 is held to: nothing
         # written, nothing enqueued, every table as it was (Mira, #1267).
-        before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
-        WebMock::RequestRegistry.instance.reset!
-        writes = sql_writes(owner.key(kind)) do
-          assert_no_enqueued_jobs { request_as owner, kind, c, target }
+        assert_without_effect(owner.key(kind), target, "#{c.route}: a refused #{kind} request") do
+          request_as owner, kind, c, target
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
-        assert_no_outbound target, "#{c.route}: a refused #{kind} request"
-        assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
-        after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
-        assert_empty before.keys.reject { |table| before[table] == after[table] },
-          "#{c.route}: a refused #{kind} request changed these tables"
       end
     end
   end
@@ -210,7 +203,15 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
           assert_not mine[:effect].call, "#{c.route}: #{me.name}'s seeded state already shows the change" unless reads
           target = mine.merge(params: mine.fetch(:params, {}).merge(extra))
           others_before = theirs[:state]&.call
-          request_as me, c.key, c, target
+          if status == c.own
+            request_as me, c.key, c, target
+          else
+            # A named request that is refused is held to what any refusal is
+            # held to, on the caller's side too (Mira, #1322).
+            assert_without_effect(me.key(c.key), target, "#{c.route}: #{me.name}'s #{c.key} key, #{label}, refused") do
+              request_as me, c.key, c, target
+            end
+          end
           assert_status status, "#{c.route}: #{me.name}'s #{c.key} key, #{label}"
           unless reads
             # The other side is untouched whether or not the request succeeded.
@@ -232,22 +233,30 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
       test "#{c.route} refuses a #{kind} key with #{status}, on the caller's own state, with no state change" do
         owner = ApiV1CrossAccountSweep.make_side("owner")
         target = c.build.call(owner)
-        before = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
-        WebMock::RequestRegistry.instance.reset!
-        writes = sql_writes(owner.key(kind)) do
-          assert_no_enqueued_jobs { request_as owner, kind, c, target }
+        assert_without_effect(owner.key(kind), target, "#{c.route}: a refused #{kind} request") do
+          request_as owner, kind, c, target
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
-        assert_no_outbound target, "#{c.route}: a refused #{kind} request"
-        assert_empty writes, "#{c.route}: a refused #{kind} request issued writes"
-        after = ApiV1CrossAccountSweep.fingerprint(acting_key: owner.key(kind))
-        assert_empty before.keys.reject { |table| before[table] == after[table] },
-          "#{c.route}: a refused #{kind} request changed these tables"
       end
     end
   end
 
   private
+
+  # The request in the block leaves no trace: no write statements, no jobs,
+  # no outbound call, every table as it was.
+  def assert_without_effect(acting_key, target, label)
+    before = ApiV1CrossAccountSweep.fingerprint(acting_key: acting_key)
+    WebMock::RequestRegistry.instance.reset!
+    writes = sql_writes(acting_key) do
+      assert_no_enqueued_jobs { yield }
+    end
+    assert_no_outbound target, label
+    assert_empty writes, "#{label} issued writes"
+    after = ApiV1CrossAccountSweep.fingerprint(acting_key: acting_key)
+    assert_empty before.keys.reject { |table| before[table] == after[table] },
+      "#{label} changed these tables"
+  end
 
   # Write statements attempted while the block runs, as "OPERATION table"
   # (never values), apart from the acting key's own usage stamp.
