@@ -1330,7 +1330,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("success", self.w.data["state"])
 
     def pinned_fixture(self, refs, running="chaos 47.11.0.1", missing=(), inactive=(), on_vm=(),
-                       vm=None):
+                       vm=None, vm_retired=()):
         """vm maps a VM resident's id to the answers its Rails script gives:
         "image" (what its runner last confirmed, None when unreachable), and
         lists of "start" and "status" results consumed in order."""
@@ -1338,7 +1338,7 @@ class WorkerTest(unittest.TestCase):
                                stock_repository="stock", stock_aliases=["stock:latest"],
                                development_repository="dev", idle_wait_seconds=0)
         residents = [dict(id=i, container_name=f"r{i}", container_image=f"stock:{i}",
-                          active=i not in inactive, on_vm=i in on_vm)
+                          active=i not in inactive, on_vm=i in on_vm, vm_retired=i in vm_retired)
                      for i in range(len(refs))]
         labels = {f"stock:{i}": ref for i, ref in enumerate(refs)}
         vm = {i: dict(answers) for i, answers in (vm or {}).items()}
@@ -1486,6 +1486,22 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn(call("r1"), self.w.container_exists.call_args_list)
         self.assertFalse(any("r1" in c for c in commands if c[:2] == ["docker", "exec"]))
         self.assertEqual([], self.vm_calls)
+        rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
+        self.assertEqual(["0"], rolled)
+
+    def test_active_resident_whose_server_was_retired_is_left_alone(self):
+        # Resident 53 (Dec 2026): a refused VM birth leaves the agent active
+        # with a retired placement and no server. Probing it called it
+        # unreachable and every Update Chaos ended partial for two weeks.
+        commands = self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,), on_vm=(1,),
+                                       vm_retired=(1,))
+        self.w.rebuild_residents()
+        self.assertEqual("all residents healthy", self.w.data["step"])
+        self.assertNotEqual("partial", self.w.data["state"])
+        self.assertEqual([1], self.w.data["server_retired"])
+        self.assertNotIn("skipped", self.w.data)
+        self.assertEqual([], self.vm_calls)
+        self.assertNotIn(call("r1"), self.w.container_exists.call_args_list)
         rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
         self.assertEqual(["0"], rolled)
 
@@ -2177,6 +2193,7 @@ class WorkerTest(unittest.TestCase):
     def test_rails_query_marks_residents_on_their_own_vm(self):
         source = (OPS / "worker.py").read_text()
         self.assertIn("'on_vm'=>a.placement&.backend=='hetzner_cloud'", source)
+        self.assertIn("'vm_retired'=>a.placement&.state=='retired'", source)
 
     def test_active_resident_without_container_stops_before_building(self):
         commands = self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,))
