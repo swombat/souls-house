@@ -254,4 +254,20 @@ class FieldRecordingTest < ActiveSupport::TestCase
     assert r.valid?
   end
 
+  test "trying a failed Scribe copy again keeps it on Scribe" do
+    copy = house_transcribed.retranscribe_with_scribe!(by: @user)
+    copy.update_columns(status: "failed")
+
+    again = copy.retry!(by: @user)
+    assert_equal "scribe", again.transcribe_with
+    again.admit!(60_000)
+    assert_not again.reload.local_transcription_candidate?
+  end
+
+  test "trying an ordinary recording again leaves it free to go to the house's engine" do
+    r = recording
+    r.update_columns(status: "failed")
+    assert_nil r.retry!(by: @user).transcribe_with
+  end
+
 end

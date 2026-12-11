@@ -345,7 +345,10 @@ class FieldRecording < ApplicationRecord
 
       account.field_recordings.create!(
         title:, note:, notes:, expected_speakers:, uploaded_by: by, retried_from: self, audio: audio.blob,
-        playback: (playback.blob if playback.attached?)
+        playback: (playback.blob if playback.attached?),
+        # A Scribe copy that failed is tried again with Scribe: "Try again"
+        # retries the comparison that was asked for (Mira, #1312).
+        transcribe_with:
       )
     end
   end
