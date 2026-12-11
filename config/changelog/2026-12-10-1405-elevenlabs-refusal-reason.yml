@@ -1,3 +1,4 @@
 date: "2026-12-10"
 title: "ElevenLabs errors say the real reason"
 body: "When ElevenLabs refuses to transcribe a voice note because of a billing problem on the ElevenLabs account (a failed invoice, or credits run out), the house now says so, with ElevenLabs's own explanation, instead of \"Invalid ElevenLabs API key\". A key missing a permission says that too, and other refusals give their status rather than blaming the key. A Field recording that fails the same way shows ElevenLabs's status code, such as payment_issue, never its wording."
+clip: elevenlabs-real-reason
