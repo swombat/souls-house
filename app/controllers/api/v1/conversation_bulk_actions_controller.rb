@@ -3,6 +3,8 @@ module Api
     # Many conversations in one request, for a person's credential: the web
     # sidebar's Actions menu (Chats::BulkActionsController) over the API.
     # Scoped to the request's account; IDs outside it are skipped, not errors.
+    # A request that changes nothing writes no audit entry either, so naming
+    # another account's conversations leaves no trace in any table.
     class ConversationBulkActionsController < BaseController
 
       include ApiHumanConversation
@@ -34,7 +36,7 @@ module Api
           ids = ConversationBulk.decode_ids(conversation_ids_param)
           ConversationBulk.mark_read!(chats: account.chats.visible_to(current_api_user).kept.where(id: ids), user: current_api_user)
         end
-        audit_human_action("bulk_dismiss_reply_expectations", nil, account: account, conversation_ids: acted)
+        audit_human_action("bulk_dismiss_reply_expectations", nil, account: account, conversation_ids: acted) if acted.any?
         render json: { conversation_ids: acted }
       end
 
@@ -49,7 +51,7 @@ module Api
         ids = ConversationBulk.decode_ids(conversation_ids_param)
         tag = VisualTag.resolve_for(account, params[:visual_tag_id])
         changed = ConversationBulk.set_tag!(chats: account.chats.visible_to(current_api_user).kept.where(id: ids), tag: tag, by: current_api_user)
-        audit_human_action("bulk_set_visual_tag", nil, account: account, conversation_ids: changed, visual_tag_id: tag&.to_param)
+        audit_human_action("bulk_set_visual_tag", nil, account: account, conversation_ids: changed, visual_tag_id: tag&.to_param) if changed.any?
         render json: { conversation_ids: changed, visual_tag: tag&.as_json }
       rescue ActiveRecord::InvalidForeignKey
         render json: {
