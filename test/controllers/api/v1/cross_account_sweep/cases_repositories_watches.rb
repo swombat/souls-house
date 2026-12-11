@@ -1,7 +1,7 @@
 # Repositories connected for watches, and the watch list and arm
 # (Api::V1::RepositoriesController, Api::V1::WatchesController). Both take the
 # account from the key, never from a named account_id: the two lists answer
-# another account's key with its own empty list, and create/delete find the
+# another account's key with exactly its own fixture, and create/delete find the
 # named connection, repository or chat only in the caller's own scope, so
 # another account's ids are 404 before GitHub is asked anything. GitHub is a
 # fake client that records which connection each call went through.
@@ -71,15 +71,14 @@ module ApiV1CrossAccountSweep
     end
   end
 
-  # Only its own: the outsider's list holds the one repository seeded in
-  # its own account, never the owner's.
-  def self.only_its_own(owners_id)
-    ->(list) { list.is_a?(Array) && list.one? && list.none? { |item| item["id"] == owners_id } }
-  end
+  # The outsider's list shows exactly the one fixture seeded in its own
+  # account: its id, nothing else, so the owner's can't be there and an
+  # empty or anonymous entry can't pass.
+  ONLY_ITS_OWN = ->(list, outsiders_own) { list.is_a?(Array) && list.map { |item| item["id"] } == [ outsiders_own.fetch(:own_id) ] }
 
   sweep "GET /api/v1/repositories", outsider: :ok do |side, kind|
     repository = sweep_repository(side, sweep_granted_github(side), kind)
-    { path: "/api/v1/repositories", params: in_account(side), outsider_body: { repositories: only_its_own(repository.to_param) } }
+    { path: "/api/v1/repositories", params: in_account(side), own_id: repository.to_param, outsider_body: { repositories: ONLY_ITS_OWN } }
   end
 
   sweep "POST /api/v1/repositories", own: :created do |side, kind|
@@ -106,7 +105,7 @@ module ApiV1CrossAccountSweep
   # A resident lists the watches it armed; a person the account's.
   sweep "GET /api/v1/watches", outsider: :ok do |side, _kind|
     watch = sweep_watch(side)
-    { path: "/api/v1/watches", params: in_account(side), outsider_body: { watches: only_its_own(watch.to_param) } }
+    { path: "/api/v1/watches", params: in_account(side), own_id: watch.to_param, outsider_body: { watches: ONLY_ITS_OWN } }
   end
 
   sweep "POST /api/v1/watches", own: :created do |side, kind|

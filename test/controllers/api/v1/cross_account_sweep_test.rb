@@ -152,7 +152,7 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
           target[:outsider_body].each do |field, value|
             shown = response.parsed_body[field.to_s]
             if value.respond_to?(:call)
-              assert value.call(shown), "#{c.route}: an outsider's #{kind} response #{field}: #{shown.inspect}"
+              assert value.call(shown, outsiders_own), "#{c.route}: an outsider's #{kind} response #{field}: #{shown.inspect}"
             else
               assert_equal value, shown, "#{c.route}: an outsider's #{kind} response #{field}"
             end
