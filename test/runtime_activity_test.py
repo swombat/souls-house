@@ -539,6 +539,120 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         heartbeats = [event["data"]["phase"] for event in self.events() if event["type"] == "heartbeat"]
         self.assertEqual([None, "waking", None], heartbeats)
 
+    # Mira's run 35401 (Dec 2026): Chaos finished its turn and never exited,
+    # so the shim held the session for a day and answered every wake "busy".
+    def hung_after(self, *events, sleep=60):
+        lines = "".join(f"print({json.dumps(json.dumps(e))},flush=True);" for e in events)
+        return f"import os,time;open(os.environ['PIDFILE'],'w').write(str(os.getpid()));{lines}time.sleep({sleep})"
+
+    def run_hung(self, script, timeout=10, reap_after=.3):
+        import os, tempfile
+        pidfile = tempfile.mktemp()
+        self.reporter.cancel_event = threading.Event()
+        self.reporter.reap_after_turn = reap_after
+        before = time.monotonic()
+        result = self.reporter.run([sys.executable, "-c", script], "", {"PIDFILE": pidfile, "PATH": os.environ["PATH"]}, timeout)
+        elapsed = time.monotonic() - before
+        pid = int(Path(pidfile).read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        return result, elapsed
+
+    def test_a_process_hung_after_its_turn_is_reaped_and_reports_the_turn_it_finished(self):
+        result, elapsed = self.run_hung(self.hung_after(
+            {"type": "process.started", "process_id": "proc-35401"},
+            {"type": "turn.started"},
+            {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+        ))
+        self.assertLess(elapsed, 5)
+        self.assertTrue(result.reaped_after_turn)
+        # Exit 0, not the kill's -9: a failed resume would rerun the turn fresh.
+        self.assertEqual(0, result.returncode)
+        self.assertIn("proc-35401", result.stdout)
+        shim = load_shim()
+        if shim is not None:
+            events = shim.parse_events(result.stdout)
+            self.assertEqual("proc-35401", events["process_id"])
+
+    def test_a_process_hung_after_a_failed_turn_is_reaped_as_failed(self):
+        result, _ = self.run_hung(self.hung_after({"type": "turn.started"}, {"type": "turn.failed", "error": {"message": "x"}}))
+        self.assertTrue(result.reaped_after_turn)
+        self.assertEqual(1, result.returncode)
+
+    def test_commentary_after_the_turn_does_not_keep_the_process(self):
+        result, _ = self.run_hung(self.hung_after(
+            {"type": "turn.completed"},
+            {"type": "item.completed", "item": {"type": "agent_message", "phase": "commentary", "text": "done"}},
+        ))
+        self.assertTrue(result.reaped_after_turn)
+        self.assertEqual(0, result.returncode)
+
+    def test_work_after_the_turn_is_not_reaped(self):
+        # A stop-hook continuation is a new turn; a tool call is work. Either
+        # keeps the process until its own exit or the run's deadline.
+        for after in ({"type": "turn.started"},
+                      {"type": "item.started", "item": {"id": "c1", "type": "command_execution", "command": "true"}}):
+            with self.subTest(after=after["type"]):
+                self.reporter.cancel_event = threading.Event()
+                self.reporter.reap_after_turn = .3
+                script = self.hung_after({"type": "turn.completed"}, after, sleep=60)
+                import os, tempfile
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.reporter.run([sys.executable, "-c", script], "",
+                                      {"PIDFILE": tempfile.mktemp(), "PATH": os.environ["PATH"]}, 1.5)
+
+    def test_a_hung_process_no_longer_answers_the_next_wake_busy(self):
+        # Mira's ask (YbkLqe): not just that the old card closes, but that the
+        # next wake for the same session runs, resumed, instead of "busy".
+        shim = load_shim()
+        if shim is None:
+            self.skipTest("flask not installed")
+        import os, tempfile
+        fake = Path(tempfile.mkdtemp()) / "fake-chaos"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env python3",
+            "import json, sys, time",
+            "args = sys.argv[1:]",
+            "if args and args[0] == '--version':",
+            "    print('fake-chaos 0.0.1'); sys.exit(0)",
+            "sys.stdin.read()",
+            "resumed = 'resume' in args",
+            "pid = args[args.index('resume') + 1] if resumed else 'pid-hung'",
+            "print(json.dumps({'type': 'process.started', 'process_id': pid}), flush=True)",
+            "print(json.dumps({'type': 'turn.started'}), flush=True)",
+            "print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 1, 'output_tokens': 1}}), flush=True)",
+            "if not resumed:",
+            "    time.sleep(600)",
+        ]) + "\n")
+        fake.chmod(0o755)
+        shim.CHAOS_BIN = str(fake)
+        shim._activity_context.reporter = self.reporter
+        shim._activity_context.cancel_event = threading.Event()
+        self.reporter.reap_after_turn = .3
+        try:
+            with shim.app.app_context():
+                # Unreaped, this run would end at its 60 s timeout with a 504.
+                first, first_status = shim.persistent_trigger("sess-hung", "REQUEST", None, "test-model", 60)
+                second, second_status = shim.persistent_trigger("sess-hung", "REQUEST 2", "DELTA", "test-model", 60)
+                first, second = first.get_json(), second.get_json()
+        finally:
+            shim._activity_context.reporter = None
+            shim._activity_context.cancel_event = None
+        self.assertEqual(200, first_status, first)
+        self.assertEqual(200, second_status, second)
+        self.assertNotEqual("already_running", second.get("status"))
+        self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
+        self.assertEqual("pid-hung", second["telemetry"]["session"]["chaos_process_id"])
+
+    def test_a_process_that_exits_after_its_turn_is_not_marked_reaped(self):
+        self.reporter.cancel_event = threading.Event()
+        self.reporter.reap_after_turn = .3
+        result = self.reporter.run([sys.executable, "-c", self.hung_after({"type": "turn.completed"}, sleep=0)], "",
+                                   {"PIDFILE": __import__("tempfile").mktemp(), "PATH": __import__("os").environ["PATH"]}, 5)
+        self.assertFalse(result.reaped_after_turn)
+        self.assertEqual(0, result.returncode)
+
+
 
 if __name__ == "__main__":
     unittest.main()

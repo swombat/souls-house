@@ -41,6 +41,15 @@ PLAN_READ_PAGES = 10
 PLAN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,199}")
 
 
+# A Chaos process whose turn ended this long ago, with no work since, is hung
+# after its turn: it holds the conversation slot (every later wake is answered
+# busy) and keeps the run reporting until its deadline, which can be a day
+# away (Mira, run 35401, 10-11 Dec 2026). The shim knows the process is its
+# own, so it ends it here. Rails's "exit not confirmed" (#1137) stays a
+# diagnostic; this is the cleanup that it never did.
+REAP_AFTER_TURN_SECS = 30 * 60
+
+
 def is_work_event(event):
     """True for a Chaos event showing the model did something: any item other
     than an error, or a completed turn. Used to refuse a retry of a run that
@@ -83,6 +92,7 @@ class Reporter:
         "mcp_tool_call": "tool", "web_search": "search",
         "collab_tool_call": "delegation",
     }
+    reap_after_turn = REAP_AFTER_TURN_SECS
 
     def __init__(self, config, app_url, provider, auth_mode):
         origin = urllib.parse.urlsplit(app_url or "")
@@ -524,6 +534,12 @@ class Reporter:
         stderr = bytearray()
         work_seen = False
         gap_seen = False
+        # (monotonic time, "turn.completed" | "turn.failed") while the latest
+        # turn has ended with no work since; None otherwise. The same events
+        # that clear Rails's turn_ended_at clear it: a new turn, a wake hook,
+        # a tool. Commentary and plan flushes after a turn do not.
+        turn_ended = None
+        reaped = None
 
         def source_gap():
             nonlocal gap_seen
@@ -534,7 +550,7 @@ class Reporter:
                     self.stream_gap()
 
         def read_stdout():
-            nonlocal retained_size, process_started, work_seen
+            nonlocal retained_size, process_started, work_seen, turn_ended
             while True:
                 line = proc.stdout.readline(1024 * 1024 + 1)
                 if not line:
@@ -553,6 +569,7 @@ class Reporter:
                         continue
                     # Before any filtering: a run that acted must not be retried.
                     work_seen = work_seen or is_work_event(event)
+                    turn_ended = self._turn_ended_after(event, turn_ended)
                     with self.lock:
                         if self.attempt_id == reader_attempt_id:
                             self.project(event)
@@ -598,6 +615,18 @@ class Reporter:
                     raise subprocess.TimeoutExpired(args, timeout)
                 if self.silence and self.silence.tick(time.time()):
                     logging.getLogger(__name__).info("silence notice written run_id=%s", self.run_id)
+                ended = turn_ended
+                if ended is not None and time.monotonic() - ended[0] >= self.reap_after_turn:
+                    reaped = ended[1]
+                    logging.getLogger(__name__).warning(
+                        "reaping chaos process hung after %s run_id=%s idle=%.0fs",
+                        reaped, self.run_id, time.monotonic() - ended[0])
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=5)
+                    break
                 try:
                     proc.wait(timeout=min(.5 if cancel is not None else 5, remaining))
                 except subprocess.TimeoutExpired:
@@ -640,12 +669,33 @@ class Reporter:
         self.poll_plan(wait=True)
         if self.native_plan_id and not self.plan_pointer():
             self.read_native(self.native_plan_id, wait=True)
-        completed = subprocess.CompletedProcess(args, proc.returncode,
+        # A reaped process exits by our signal, not by its own choice. Report
+        # the exit its finished turn implies: a nonzero code on a resume would
+        # send the shim to a fresh fallback that runs the turn again.
+        returncode = proc.returncode
+        if reaped is not None:
+            returncode = 0 if reaped == "turn.completed" else 1
+        completed = subprocess.CompletedProcess(args, returncode,
                                                 (process_started + b"".join(retained)).decode(errors="replace"),
                                                 stderr.decode(errors="replace"))
         completed.work_seen = work_seen
         completed.source_gap = gap_seen
+        completed.reaped_after_turn = reaped is not None
         return completed
+
+    def _turn_ended_after(self, event, turn_ended):
+        kind = event.get("type")
+        if kind in ("turn.completed", "turn.failed"):
+            return (time.monotonic(), kind)
+        if kind == "turn.started":
+            return None
+        if kind == "hook.started" and event.get("event_name") in self.WAKE_HOOK_EVENTS:
+            return None
+        item = event.get("item")
+        if kind in ("item.started", "item.updated", "item.completed") and isinstance(item, dict) \
+                and item.get("type") in self.CATEGORIES:
+            return None
+        return turn_ended
 
     def finish(self, response):
         body_response, status = response if isinstance(response, tuple) else (response, 200)
