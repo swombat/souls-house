@@ -11,6 +11,8 @@
   let {
     form,
     groupedModels = {},
+    // The server's limit on additional conversation models (Agent::ModelSwitching).
+    maxSwitchableModels = null,
     selectedModel = $bindable(),
     runtimeManaged = false,
     houseAllowance = null,
@@ -53,6 +55,7 @@
     <AgentConversationModels
       {form}
       {groupedModels}
+      {maxSwitchableModels}
       defaultModelId={selectedModel}
       agentName={$form.agent.name || 'this resident'} />
   </AgentModelPanel>
