@@ -31,10 +31,6 @@ module ApiV1CrossAccountSweep
     "DELETE /api/v1/session",
     "GET /api/v1/session",
     "GET /api/v1/subscription_usage",
-    "POST /api/v1/telegram_conversations/:conversation_id/quiet_reason",
-    "GET /api/v1/telegram_conversations/:id",
-    "POST /api/v1/telegram_messages",
-    "GET /api/v1/telegram_subscribers",
     "POST /api/v1/x_reads",
     "POST /api/v1/youtube_reads",
   ].freeze
