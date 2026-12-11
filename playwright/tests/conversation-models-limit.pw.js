@@ -6,7 +6,7 @@ const ids = (n) => Array.from({ length: n }, (_, i) => `anthropic/m${i + 1}`);
 // #601: the server refuses more than its limit on save. The form shows the
 // count and, at the limit, disables only the unticked boxes, so an owner can
 // still swap one model for another before saving (Mira's acceptance test).
-test('at the limit an owner can untick one and tick its replacement', async ({ mount, page }, testInfo) => {
+test('at the limit an owner can untick one and tick its replacement', async ({ mount, page }) => {
   const component = await mount(ConversationModelsHarness, { props: { selected: ids(7) } });
   await component.getByRole('button', { name: /Additional available models/ }).click();
   const count = component.getByTestId('conversation-models-count');
@@ -19,7 +19,7 @@ test('at the limit an owner can untick one and tick its replacement', async ({ m
   await expect(component.getByRole('checkbox', { name: 'Model 9', exact: true })).toBeDisabled();
   await expect(component.getByRole('checkbox', { name: 'Model 10', exact: true })).toBeDisabled();
   await expect(component.getByRole('checkbox', { name: 'Model 1', exact: true })).toBeEnabled();
-  await page.screenshot({ path: testInfo.outputPath('conversation-models-at-limit.png'), fullPage: true });
+  await page.screenshot({ path: 'test-results/conversation-models-at-limit.png', fullPage: true });
 
   await component.getByRole('checkbox', { name: 'Model 1', exact: true }).uncheck();
   await expect(count).toHaveText('7 of 8 chosen.');
