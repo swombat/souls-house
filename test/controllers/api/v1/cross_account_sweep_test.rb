@@ -33,6 +33,7 @@ require_relative "cross_account_sweep/cases_rooms_commitments_reflexes"
 require_relative "cross_account_sweep/cases_repositories_watches"
 require_relative "cross_account_sweep/cases_tags_plan_offer"
 require_relative "cross_account_sweep/cases_telegram"
+require_relative "cross_account_sweep/cases_invitations_session"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -195,7 +196,11 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     test "#{c.route}, #{c.key} key: each caller reads and changes only its own, even naming the other's account" do
       a = ApiV1CrossAccountSweep.make_side("a")
       b = ApiV1CrossAccountSweep.make_side("b")
-      targets = { a => c.build.call(a), b => c.build.call(b) }
+      # By identity: a build may replace a side's key (DELETE /session signs
+      # its own key out), which changes the Side struct's value hash.
+      targets = {}.compare_by_identity
+      targets[a] = c.build.call(a)
+      targets[b] = c.build.call(b)
       targets.each_value { |t| assert_routes_to c.route, c.verb, t[:path] }
       # A read names what it shows (read:); anything else is a write. A POST
       # can be a read (a recall answers from the caller's own vault).
