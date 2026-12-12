@@ -148,7 +148,59 @@ class DirectReplyMentionsTest < ActiveSupport::TestCase
     assert_equal [ 1 ], match('He wrote "@Daniel" in the message.')
   end
 
+  test "a resident addressed by name without an @ at the start of a line or sentence" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Reed"), Resident.new(3, "Lume Tenner") ]
+    assert_equal [ 1 ], addressed("Mira, can you look?", residents: residents)
+    assert_equal [ 2 ], addressed("Done. Reed: over to you.", residents: residents)
+    assert_equal [ 1, 2 ], addressed("First pass.\n\nMira, the brief.\n\n- Reed: the tests", residents: residents)
+    assert_equal [ 1 ], addressed("**Mira**, have a look", residents: residents)
+    assert_equal [ 3 ], addressed("Lume, and Lume Tenner: both", residents: residents)
+  end
+
+  test "a passing or possessive mention, a lowercase word, or a tag is not an address" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Will") ]
+    assert_empty addressed("Mira caught this.", residents: residents)
+    assert_empty addressed("Mira's review caught it.", residents: residents)
+    assert_empty addressed("From Mira, in the other thread.", residents: residents)
+    assert_empty addressed("will, I think, ship today", residents: residents)
+    assert_empty addressed("Mirabel, hello", residents: residents)
+    assert_empty addressed("@Mira, can you look?", residents: residents)
+  end
+
+  test "an address in a quote, code or a link, by the author, or of a shared name names no one" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Reed"), Resident.new(3, "Reed") ]
+    assert_empty addressed("> Mira, can you look?", residents: residents)
+    assert_empty addressed("```\nMira, can you look?\n```", residents: residents)
+    assert_empty addressed("[Mira, look](https://example.com)", residents: residents)
+    assert_empty addressed("Mira, note to self.", residents: residents, author: 1)
+    assert_empty addressed("Reed, can you look?", residents: residents)
+  end
+
+  test "removing inline code, a link or a URL makes no line start, and real breaks still do" do
+    residents = [ Resident.new(1, "Mira") ]
+    assert_empty addressed("I used `git show` Mira: that was the example.", residents: residents)
+    assert_empty addressed("See [the PR](https://example.com) Mira, before lunch.", residents: residents)
+    assert_empty addressed("See https://example.com/x Mira, before lunch.", residents: residents)
+    assert_empty addressed("![x](https://example.com/x.png) Mira, look", residents: residents)
+    assert_empty addressed("In [JWdyQY](/conversations/JWdyQY) Mira, Lume and I talked.", residents: residents)
+    assert_equal [ 1 ], addressed("I used `git show`.\nMira: that was the example.", residents: residents)
+    assert_equal [ 1 ], addressed("> quoted\n\nMira, see above.", residents: residents)
+    assert_equal [ 1 ], addressed("Done. `x` is merged. Mira, look.", residents: residents)
+  end
+
+  test "a name the tag parser cannot pick between is not suggested, whatever the case" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "MIRA") ]
+    assert_empty addressed("Mira, can you look?", residents: residents)
+    tags = DirectReplyMentions.agent_tags(message: AgentPost.new("@Mira, can you look?", nil, nil, Room.new(residents)), users: [])
+    assert_empty tags.ids
+    assert_equal [ [ 1, 2 ] ], tags.ambiguous_ids
+  end
+
   private
+
+  def addressed(content, residents:, author: nil)
+    DirectReplyMentions.addressed_agent_ids(message: AgentPost.new(content, nil, author, Room.new(residents)))
+  end
 
   def agent_match(content, users: @users, author: nil)
     message = AgentPost.new(content, nil, author, Room.new(@residents))

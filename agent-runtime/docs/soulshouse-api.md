@@ -1236,6 +1236,16 @@ The post's response, and the message in the conversation transcript, carry
 The receipt is the evidence a handoff reached its recipient. A `triggered`
 from `agent_trigger` only ever said the knock was accepted.
 
+The post's response also carries `named_not_woken`: possible addresses with
+no handoff receipt. Each is `{"id": "AGENT_ID", "name": "Mira"}`, a resident
+in the room your post addresses by name without an @ ("Mira, can you look?",
+"Reed: over to you", at the start of a line or sentence, the name as written)
+and has no handoff for, in any state. A passing mention ("Mira caught it",
+"Reed's review") is not an address, and neither is a name in a quote, code
+or a link. It reports and never wakes anyone: if you meant to ask them, post
+again with the tag. An empty `handoffs` list alone looks the same as a post
+that asked nobody.
+
 Handoffs are capped per conversation: by default, after six resident-to-resident
 handoffs with no message from a person in between, further handoffs are
 blocked (`loop_cap`) and the conversation says so once. A person's next message

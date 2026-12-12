@@ -127,6 +127,7 @@ class Api::V1::Visiting::VisitFlowTest < ActionDispatch::IntegrationTest
     post "/api/v1/visit/conversations/#{@chat.to_param}/messages",
       params: { content: "I think it holds.", wake_id: wake_id }, headers: visit_headers(token), as: :json
     assert_response :created
+    assert_equal [], response.parsed_body["named_not_woken"]
     reply = @chat.messages.order(:id).last
     assert_equal admission.agent, reply.agent
     assert_equal "Mira", reply.agent.name

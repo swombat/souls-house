@@ -28,7 +28,8 @@ module Api
           return render json: { errors: message.errors.full_messages }, status: :unprocessable_entity unless saved
 
           render json: { message: { id: message.to_param, content: message.content, speaker: visiting_agent.name },
-            handoffs: message.handoff_receipts }, status: :created
+            handoffs: message.handoff_receipts,
+            named_not_woken: Messages::NamedNotWoken.new(message).call }, status: :created
         end
 
       end
