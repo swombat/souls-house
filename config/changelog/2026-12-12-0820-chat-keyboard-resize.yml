@@ -1,0 +1,3 @@
+date: "2026-12-12"
+title: "Chat follows the phone keyboard even after zooming"
+body: "On a slightly zoomed phone, the edge of chat could slip off screen and the keyboard could cover the message box. Chat now fits the visible width and height without reserving a permanent gap for a browser toolbar."
