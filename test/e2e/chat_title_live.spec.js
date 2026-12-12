@@ -23,7 +23,7 @@ test('a title given after the page opened reaches the header live', async ({ pag
     await page.goto(`/accounts/${setup.account_param}/chats/${chatId}`);
 
     const heading = page.getByTitle('Edit chat title', { exact: true });
-    await expect(heading).toHaveText('New Chat');
+    await expect(heading).toHaveText('New Conversation');
 
     const titled = await request.post('/test/e2e/title_chat', {
       data: { chat_id: chatId, title: 'Planning the autumn walk' },

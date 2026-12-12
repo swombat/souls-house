@@ -13,6 +13,7 @@
   let titleEditValue = $state('');
   let titleInputRef = $state(null);
   let originalTitle = '';
+  const displayTitle = $derived(chat?.title || chat?.title_or_default || 'New Chat');
 
   $effect(() => {
     if (titleEditing && titleInputRef) {
@@ -24,7 +25,7 @@
   function startEditingTitle() {
     if (!chat) return;
     originalTitle = chat.title || '';
-    titleEditValue = chat.title || 'New Chat';
+    titleEditValue = chat.title || '';
     titleEditing = true;
   }
 
@@ -60,6 +61,7 @@
   <input
     bind:this={titleInputRef}
     bind:value={titleEditValue}
+    placeholder={displayTitle}
     oninput={(event) => onDraftTitle(event.currentTarget.value)}
     onkeydown={handleTitleKeydown}
     onblur={saveTitle}
@@ -72,7 +74,7 @@
       class="text-lg font-semibold cursor-pointer hover:opacity-70 transition-opacity flex max-w-full items-center gap-2 min-w-0 text-left"
       onclick={startEditingTitle}
       title="Edit chat title">
-      <span class="truncate">{chat?.title || 'New Chat'}</span>
+      <span class="truncate">{displayTitle}</span>
       {#if titleIsLoading}
         <Spinner size={14} class="animate-spin text-muted-foreground flex-shrink-0" />
       {/if}

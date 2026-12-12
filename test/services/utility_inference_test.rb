@@ -2,6 +2,20 @@ require "test_helper"
 
 class UtilityInferenceTest < ActiveSupport::TestCase
 
+  test "the HTTP client can decode a successful title response" do
+    # Stubbing Client#chat would hide incompatibilities between Faraday and json.
+    connection = Faraday.new do |http|
+      http.response :json
+      http.adapter :test do |stub|
+        stub.post("/chat/completions") do
+          [ 200, { "Content-Type" => "application/json" }, '{"choices":[{"message":{"content":"Bread making"}}]}' ]
+        end
+      end
+    end
+    response = VCR.turned_off { connection.post("/chat/completions") }
+    assert_equal "Bread making", response.body.dig("choices", 0, "message", "content")
+  end
+
   test "titles use only the account OpenRouter credential and bounded output" do
     account = accounts(:personal_account)
     account.update!(use_system_ai_credentials: false, openrouter_api_key: "account-key")
