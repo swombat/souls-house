@@ -220,6 +220,11 @@ module Api
 
         post_as_lume content: "Mira's review caught it; Mira caught the other one too."
         assert_equal [], response.parsed_body["named_not_woken"]
+
+        @account.agents.create!(name: "Ember", system_prompt: "Test", runtime: "external")
+        post_as_lume content: "Ember, you are in this account but not in this room."
+        assert_response :created
+        assert_equal [], response.parsed_body["named_not_woken"]
       end
 
       test "named_not_woken leaves out a resident the post has a handoff for, in any state" do

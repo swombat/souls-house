@@ -182,6 +182,7 @@ class DirectReplyMentionsTest < ActiveSupport::TestCase
     assert_empty addressed("See [the PR](https://example.com) Mira, before lunch.", residents: residents)
     assert_empty addressed("See https://example.com/x Mira, before lunch.", residents: residents)
     assert_empty addressed("![x](https://example.com/x.png) Mira, look", residents: residents)
+    assert_empty addressed("In [JWdyQY](/conversations/JWdyQY) Mira, Lume and I talked.", residents: residents)
     assert_equal [ 1 ], addressed("I used `git show`.\nMira: that was the example.", residents: residents)
     assert_equal [ 1 ], addressed("> quoted\n\nMira, see above.", residents: residents)
     assert_equal [ 1 ], addressed("Done. `x` is merged. Mira, look.", residents: residents)
