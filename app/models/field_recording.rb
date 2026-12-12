@@ -21,6 +21,7 @@ class FieldRecording < ApplicationRecord
   include FieldSummarizable
 
   class NotRetryable < StandardError; end
+  class NotRetranscribable < StandardError; end
 
   MAX_BYTES = 2.gigabytes # Scribe's limit for a file fetched by URL
   MAX_BYTES_LABEL = "2 GB"
@@ -41,6 +42,8 @@ class FieldRecording < ApplicationRecord
   TRANSCRIPT_SOURCES = %w[vendor supplied].freeze
   TERMINAL_STATUSES = %w[ready rejected failed].freeze
   RETRYABLE_STATUSES = %w[failed rejected].freeze
+  # nil: the usual routing (the house's engine first when it can take it).
+  TRANSCRIBE_WITH = [ FieldRecordingDispatch::SCRIBE ].freeze
 
   belongs_to :account
   belongs_to :uploaded_by, polymorphic: true, optional: true
@@ -64,6 +67,7 @@ class FieldRecording < ApplicationRecord
   validates :status, inclusion: { in: STATUSES }
   validates :expected_speakers, numericality: { only_integer: true, in: 1..MAX_SPEAKERS }, allow_nil: true
   validates :transcript_source, inclusion: { in: TRANSCRIPT_SOURCES }
+  validates :transcribe_with, inclusion: { in: TRANSCRIBE_WITH }, allow_nil: true
   validates :source_path, length: { maximum: MAX_SOURCE_PATH_LENGTH }
   validates :import_key, length: { maximum: MAX_IMPORT_KEY_LENGTH }, allow_nil: true
   # Scribe's own codes are checked by Scribe; a supplied one is the caller's.
@@ -341,9 +345,36 @@ class FieldRecording < ApplicationRecord
 
       account.field_recordings.create!(
         title:, note:, notes:, expected_speakers:, uploaded_by: by, retried_from: self, audio: audio.blob,
-        playback: (playback.blob if playback.attached?)
+        playback: (playback.blob if playback.attached?),
+        # A Scribe copy that failed is tried again with Scribe: "Try again"
+        # retries the comparison that was asked for (Mira, #1312).
+        transcribe_with:
       )
     end
+  end
+
+  # "Re-transcribe with Scribe" (jMAQOj): a second recording from the same
+  # blob that goes straight to Scribe, so a transcript the house made itself
+  # can be compared with Scribe's. A copy rather than a re-run in place: the
+  # original keeps its named speakers, summary and transcript. The copy is
+  # probed and admitted like any upload, so it counts against the allowance
+  # and ElevenLabs is paid for it. Share links are not copied.
+  def retranscribe_with_scribe!(by:)
+    with_lock do
+      raise NotRetranscribable unless retranscribable_with_scribe?
+
+      account.field_recordings.create!(
+        title: "#{title.truncate(190, omission: '')} (Scribe)", note:, notes:, expected_speakers:,
+        recorded_at:, uploaded_by: by, retried_from: self, transcribe_with: FieldRecordingDispatch::SCRIBE,
+        audio: audio.blob, playback: (playback.blob if playback.attached?)
+      )
+    end
+  end
+
+  # Only a transcript some other engine made has anything to compare.
+  def retranscribable_with_scribe?
+    kept? && ready? && !supplied? && audio.attached? &&
+      transcript_engine.present? && transcript_engine != FieldRecordingDispatch::SCRIBE
   end
 
   def uploader_name

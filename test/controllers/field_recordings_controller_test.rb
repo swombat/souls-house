@@ -122,6 +122,49 @@ class FieldRecordingsControllerTest < ActionDispatch::IntegrationTest
     assert_equal recording, again.retried_from
   end
 
+  test "a site admin can re-transcribe a house transcript with Scribe, as a copy" do
+    @user.update!(is_site_admin: true)
+    recording = ready_recording(account: @account, user: @user)
+    recording.update_columns(transcript_engine: "phonon-2.5-en")
+
+    get account_field_recording_path(@account, recording)
+    assert inertia_props.dig("props", "recording", "retranscribable")
+
+    assert_enqueued_with(job: FieldRecordings::ProbeJob) do
+      post retranscribe_account_field_recording_path(@account, recording)
+    end
+    copy = @account.field_recordings.order(:id).last
+    assert_equal recording, copy.retried_from
+    assert_equal "scribe", copy.transcribe_with
+    assert recording.reload.ready?
+  end
+
+  test "re-transcribing with Scribe is for site admins only" do
+    recording = ready_recording(account: @account, user: @user)
+    recording.update_columns(transcript_engine: "phonon-2.5-en")
+
+    get account_field_recording_path(@account, recording)
+    assert_not inertia_props.dig("props", "recording", "retranscribable")
+
+    assert_no_difference -> { FieldRecording.count } do
+      post retranscribe_account_field_recording_path(@account, recording)
+    end
+    assert_response :not_found
+  end
+
+  test "a Scribe transcript has nothing to compare, so it isn't offered or copied" do
+    @user.update!(is_site_admin: true)
+    recording = ready_recording(account: @account, user: @user)
+
+    get account_field_recording_path(@account, recording)
+    assert_not inertia_props.dig("props", "recording", "retranscribable")
+
+    assert_no_difference -> { FieldRecording.count } do
+      post retranscribe_account_field_recording_path(@account, recording)
+    end
+    assert_redirected_to account_field_recording_path(@account, recording)
+  end
+
   test "the transcript page plays the seekable copy of an MP3 once it exists, and asks for one until then" do
     blob = pinned_blob(account: @account, user: @user, fixture: "test_playback.mp3", content_type: "audio/mpeg")
     recording = FieldRecording::Upload.claim!(account: @account, user: @user, signed_id: blob.signed_id, attributes: {})

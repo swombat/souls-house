@@ -188,4 +188,86 @@ class FieldRecordingTest < ActiveSupport::TestCase
     assert_raises(FieldRecording::NotRetryable) { r.retry!(by: @user) }
   end
 
+  def house_transcribed(**attributes)
+    r = ready_recording(account: @account, user: @user, **attributes)
+    r.update_columns(transcript_engine: "phonon-2.5-en")
+    r
+  end
+
+  test "re-transcribing with Scribe makes a copy from the same blob that skips the house's engine" do
+    original = house_transcribed(title: "Call with Bob", note: "the long call", expected_speakers: 3)
+    words = original.transcript_words
+
+    copy = original.retranscribe_with_scribe!(by: @user)
+
+    assert copy.probing?
+    assert_equal original.audio.blob, copy.audio.blob
+    assert_equal original, copy.retried_from
+    assert_equal "Call with Bob (Scribe)", copy.title
+    assert_equal "the long call", copy.note
+    assert_equal 3, copy.expected_speakers
+    assert_equal "scribe", copy.transcribe_with
+    assert_equal 0, copy.shares.count
+
+    copy.admit!(60_000)
+    copy.reload
+    assert copy.queued?
+    assert_not copy.local_transcription_candidate?, "a Scribe copy never goes to the house's engine"
+    assert copy.claim_dispatch!, "it is claimed as a Scribe dispatch"
+
+    original.reload
+    assert original.ready?
+    assert_equal "phonon-2.5-en", original.transcript_engine
+    assert_equal words, original.transcript_words
+  end
+
+  test "a fresh recording is still a local candidate; only the copy is steered to Scribe" do
+    assert queued_recording(account: @account, user: @user).local_transcription_candidate?
+  end
+
+  test "only a kept, ready transcript made by another engine can be re-transcribed with Scribe" do
+    scribe_made = ready_recording(account: @account, user: @user)
+    assert_not scribe_made.retranscribable_with_scribe?
+    assert_raises(FieldRecording::NotRetranscribable) { scribe_made.retranscribe_with_scribe!(by: @user) }
+
+    waiting = queued_recording(account: @account, user: @user)
+    assert_raises(FieldRecording::NotRetranscribable) { waiting.retranscribe_with_scribe!(by: @user) }
+
+    discarded = house_transcribed
+    discarded.discard_and_settle!
+    assert_raises(FieldRecording::NotRetranscribable) do
+      FieldRecording.find(discarded.id).retranscribe_with_scribe!(by: @user)
+    end
+  end
+
+  test "a long title still fits once the copy is marked" do
+    copy = house_transcribed(title: "x" * 200).retranscribe_with_scribe!(by: @user)
+    assert copy.title.end_with?(" (Scribe)")
+    assert_operator copy.title.length, :<=, 200
+  end
+
+  test "transcribe_with accepts only scribe or nothing" do
+    r = recording
+    r.transcribe_with = "phonon-2.5-en"
+    assert_not r.valid?
+    r.transcribe_with = nil
+    assert r.valid?
+  end
+
+  test "trying a failed Scribe copy again keeps it on Scribe" do
+    copy = house_transcribed.retranscribe_with_scribe!(by: @user)
+    copy.update_columns(status: "failed")
+
+    again = copy.retry!(by: @user)
+    assert_equal "scribe", again.transcribe_with
+    again.admit!(60_000)
+    assert_not again.reload.local_transcription_candidate?
+  end
+
+  test "trying an ordinary recording again leaves it free to go to the house's engine" do
+    r = recording
+    r.update_columns(status: "failed")
+    assert_nil r.retry!(by: @user).transcribe_with
+  end
+
 end
