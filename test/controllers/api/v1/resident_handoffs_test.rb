@@ -210,6 +210,37 @@ module Api
         assert_equal [ "blocked", "loop_cap" ], response.parsed_body["handoffs"].sole.values_at("state", "reason")
       end
 
+      test "a resident addressed by name with no handoff is reported as named_not_woken, and wakes no one" do
+        assert_no_enqueued_jobs(only: MessageHandoffJob) do
+          post_as_lume content: "Mira, can you look at the pinned head?"
+        end
+        assert_response :created
+        assert_equal [], response.parsed_body["handoffs"]
+        assert_equal [ { "id" => @mira.to_param, "name" => "Mira" } ], response.parsed_body["named_not_woken"]
+
+        post_as_lume content: "Mira's review caught it; Mira caught the other one too."
+        assert_equal [], response.parsed_body["named_not_woken"]
+      end
+
+      test "named_not_woken leaves out a resident the post has a handoff for, in any state" do
+        post_as_lume content: "Mira, @Mira can you look?"
+        assert_equal [ "queued" ], response.parsed_body["handoffs"].map { |r| r["state"] }
+        assert_equal [], response.parsed_body["named_not_woken"]
+
+        post_as_lume content: "Mira, can you look?", recipient_agent_ids: [ @mira.to_param ]
+        assert_equal [ "field" ], response.parsed_body["handoffs"].map { |r| r["source"] }
+        assert_equal [], response.parsed_body["named_not_woken"]
+
+        @account.update!(resident_handoff_cap: 0)
+        post_as_lume content: "Mira: one more look, please.", recipient_agent_ids: [ @mira.to_param ]
+        assert_response :created, response.body
+        assert_equal [ "blocked" ], response.parsed_body["handoffs"].map { |r| r["state"] }
+        assert_equal [], response.parsed_body["named_not_woken"]
+
+        post_as_lume content: "Lume, note to self."
+        assert_equal [], response.parsed_body["named_not_woken"]
+      end
+
       test "a resident opening a conversation with a tag hands off to the invited resident" do
         assert_enqueued_with(job: MessageHandoffJob) do
           post api_v1_conversations_url,

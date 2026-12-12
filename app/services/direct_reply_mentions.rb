@@ -27,6 +27,18 @@ class DirectReplyMentions
     AgentTags.new(ids: ids, ambiguous_ids: reader.ambiguous_agent_ids)
   end
 
+  # The residents of the room a message addresses by name without an @:
+  # "Mira, can you look" or "Reed: over to you", at the start of a line or
+  # sentence. The name as written (a capital, no case folding), so "will" or
+  # "echo" in ordinary prose never counts, and only in address position, so
+  # crediting someone ("Mira caught it", "Reed's review") stays silent. Read
+  # from the same visible text as tags: a name in a quote, code or a link
+  # addresses no one. A name two residents share picks neither; never the
+  # author. It wakes no one: the post receipt reports it (NamedNotWoken).
+  def self.addressed_agent_ids(message:)
+    new(message: message, users: []).addressed_agent_ids
+  end
+
   def initialize(message:, users:)
     @message = message
     @users = users
@@ -64,6 +76,26 @@ class DirectReplyMentions
     ids.uniq
   end
 
+  def addressed_agent_ids
+    aliases = Hash.new { |hash, name| hash[name] = [] }
+    @message.chat.agents.each do |agent|
+      [ agent.name, agent.name.to_s.split.first ].each do |name|
+        name = name.to_s.strip.unicode_normalize(:nfc)
+        aliases[name] |= [ agent.id ] unless name.empty? || name.include?("@")
+      end
+    end
+    return [] if aliases.empty?
+
+    names = aliases.keys.sort_by { |name| [ -name.length, name ] }
+    pattern = Regexp.new(
+      "(?:\\A|\\n|[.!?][\"'’”)]?[ \\t]+)[ \\t]*(#{names.map { |name| Regexp.escape(name) }.join("|")})[ \\t]*[,:]"
+    )
+    visible_text(fold: false).scan(pattern).filter_map do |match|
+      ids = aliases.fetch(match.first)
+      ids.first if ids.one? && ids.first != @message.agent_id
+    end.uniq
+  end
+
   private
 
   # A person's tag needs the name to be unique among people and residents.
@@ -91,7 +123,7 @@ class DirectReplyMentions
     text.unicode_normalize(:nfc).downcase(:fold)
   end
 
-  def visible_text
+  def visible_text(fold: true)
     # Markdown removes the escape before rendering. Neutralize escaped at signs
     # first, respecting even/odd runs of backslashes.
     source = @message.content.to_s.gsub(/(\\+)@/) do
@@ -109,7 +141,7 @@ class DirectReplyMentions
     document.css("blockquote, pre, code, a, img").each { |node| node.replace("\n") }
     document.css("br").each { |node| node.replace("\n") }
     text = document.text.gsub(%r{(?:https?://|www\.)\S+}i, "\n")
-    normalize(text)
+    fold ? normalize(text) : text.unicode_normalize(:nfc)
   end
 
 end

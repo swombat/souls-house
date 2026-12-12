@@ -148,7 +148,39 @@ class DirectReplyMentionsTest < ActiveSupport::TestCase
     assert_equal [ 1 ], match('He wrote "@Daniel" in the message.')
   end
 
+  test "a resident addressed by name without an @ at the start of a line or sentence" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Reed"), Resident.new(3, "Lume Tenner") ]
+    assert_equal [ 1 ], addressed("Mira, can you look?", residents: residents)
+    assert_equal [ 2 ], addressed("Done. Reed: over to you.", residents: residents)
+    assert_equal [ 1, 2 ], addressed("First pass.\n\nMira, the brief.\n\n- Reed: the tests", residents: residents)
+    assert_equal [ 1 ], addressed("**Mira**, have a look", residents: residents)
+    assert_equal [ 3 ], addressed("Lume, and Lume Tenner: both", residents: residents)
+  end
+
+  test "a passing or possessive mention, a lowercase word, or a tag is not an address" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Will") ]
+    assert_empty addressed("Mira caught this.", residents: residents)
+    assert_empty addressed("Mira's review caught it.", residents: residents)
+    assert_empty addressed("From Mira, in the other thread.", residents: residents)
+    assert_empty addressed("will, I think, ship today", residents: residents)
+    assert_empty addressed("Mirabel, hello", residents: residents)
+    assert_empty addressed("@Mira, can you look?", residents: residents)
+  end
+
+  test "an address in a quote, code or a link, by the author, or of a shared name names no one" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "Reed"), Resident.new(3, "Reed") ]
+    assert_empty addressed("> Mira, can you look?", residents: residents)
+    assert_empty addressed("```\nMira, can you look?\n```", residents: residents)
+    assert_empty addressed("[Mira, look](https://example.com)", residents: residents)
+    assert_empty addressed("Mira, note to self.", residents: residents, author: 1)
+    assert_empty addressed("Reed, can you look?", residents: residents)
+  end
+
   private
+
+  def addressed(content, residents:, author: nil)
+    DirectReplyMentions.addressed_agent_ids(message: AgentPost.new(content, nil, author, Room.new(residents)))
+  end
 
   def agent_match(content, users: @users, author: nil)
     message = AgentPost.new(content, nil, author, Room.new(@residents))
