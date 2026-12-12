@@ -1,0 +1,9 @@
+# PyPI SHA-256 hashes for the tested witness dependency set. Cryptodome wheels
+# cover the Rails image's linux/amd64 and linux/arm64 architectures.
+opentimestamps==0.4.5 \
+    --hash=sha256:a4912b3bd1b612a3ef5fac925b9137889e6c5cb91cc9e76c8202a2bf8abe26b5
+pycryptodomex==3.24.2 \
+    --hash=sha256:97dc6ea02ec1ed55dca0fbc98758ac23d0ca8ce9d7ea32d538c2851e23b8b27f \
+    --hash=sha256:e340408a601003f235b50117cd16f87b2a5b4760765aafe93340eeaadeb0414d
+python-bitcoinlib==0.12.2 \
+    --hash=sha256:2f29a9f475f21c12169b3a6cc8820f34f11362d7ff1200a5703dce3e4e903a44

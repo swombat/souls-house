@@ -501,6 +501,10 @@ Rails.application.routes.draw do
     end
 
     namespace :v1 do
+      scope "resident_witness", module: :resident_witness, as: :resident_witness do
+        post "entries", to: "entries#create"
+        post "proofs/lookup", to: "entries#lookup"
+      end
       resources :companion_enrollment_grants, only: :create do
         post :token, on: :member
       end

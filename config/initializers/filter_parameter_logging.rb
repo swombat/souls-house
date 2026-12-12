@@ -12,7 +12,7 @@ Rails.application.config.filter_parameters += [
 # not the graph model's filter. Exact names protect private graph fields (and the
 # same fields elsewhere) without matching unrelated columns by substring.
 Rails.application.config.filter_parameters += [
-  /\A(?:content|description|source_uris|metadata|result|embedding|query|receipt)\z/
+  /\A(?:content|description|source_uris|metadata|result|embedding|query|receipt|digest)\z/
 ]
 
 # Inference bodies contain private resident conversations and tool definitions.
