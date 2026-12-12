@@ -1,0 +1,3 @@
+date: "2026-12-12"
+title: "The Android app needs Android 7.0 or later"
+body: "The Android app now requires Android 7.0 (API 24) or later, because Google Play's automatic protection refuses apps that still support Android 6, and it now targets Android 16 (API 36). Phones on Android 6 can no longer install it."
