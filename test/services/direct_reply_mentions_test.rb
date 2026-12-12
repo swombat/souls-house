@@ -176,6 +176,25 @@ class DirectReplyMentionsTest < ActiveSupport::TestCase
     assert_empty addressed("Reed, can you look?", residents: residents)
   end
 
+  test "removing inline code, a link or a URL makes no line start, and real breaks still do" do
+    residents = [ Resident.new(1, "Mira") ]
+    assert_empty addressed("I used `git show` Mira: that was the example.", residents: residents)
+    assert_empty addressed("See [the PR](https://example.com) Mira, before lunch.", residents: residents)
+    assert_empty addressed("See https://example.com/x Mira, before lunch.", residents: residents)
+    assert_empty addressed("![x](https://example.com/x.png) Mira, look", residents: residents)
+    assert_equal [ 1 ], addressed("I used `git show`.\nMira: that was the example.", residents: residents)
+    assert_equal [ 1 ], addressed("> quoted\n\nMira, see above.", residents: residents)
+    assert_equal [ 1 ], addressed("Done. `x` is merged. Mira, look.", residents: residents)
+  end
+
+  test "a name the tag parser cannot pick between is not suggested, whatever the case" do
+    residents = [ Resident.new(1, "Mira"), Resident.new(2, "MIRA") ]
+    assert_empty addressed("Mira, can you look?", residents: residents)
+    tags = DirectReplyMentions.agent_tags(message: AgentPost.new("@Mira, can you look?", nil, nil, Room.new(residents)), users: [])
+    assert_empty tags.ids
+    assert_equal [ [ 1, 2 ] ], tags.ambiguous_ids
+  end
+
   private
 
   def addressed(content, residents:, author: nil)

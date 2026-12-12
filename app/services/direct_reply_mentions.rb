@@ -39,6 +39,9 @@ class DirectReplyMentions
     new(message: message, users: []).addressed_agent_ids
   end
 
+  INLINE_REMOVAL = " \u00B7 ".freeze
+  private_constant :INLINE_REMOVAL
+
   def initialize(message:, users:)
     @message = message
     @users = users
@@ -78,10 +81,17 @@ class DirectReplyMentions
 
   def addressed_agent_ids
     aliases = Hash.new { |hash, name| hash[name] = [] }
+    # The name as written picks the match; uniqueness is judged as a tag
+    # judges it, case folded, so the hint never suggests a tag that would
+    # be ambiguous ("Mira" and "MIRA" in one room).
+    folded = Hash.new { |hash, name| hash[name] = [] }
     @message.chat.agents.each do |agent|
       [ agent.name, agent.name.to_s.split.first ].each do |name|
         name = name.to_s.strip.unicode_normalize(:nfc)
-        aliases[name] |= [ agent.id ] unless name.empty? || name.include?("@")
+        next if name.empty? || name.include?("@")
+
+        aliases[name] |= [ agent.id ]
+        folded[normalize(name)] |= [ agent.id ]
       end
     end
     return [] if aliases.empty?
@@ -91,7 +101,7 @@ class DirectReplyMentions
       "(?:\\A|\\n|[.!?][\"'’”)]?[ \\t]+)[ \\t]*(#{names.map { |name| Regexp.escape(name) }.join("|")})[ \\t]*[,:]"
     )
     visible_text(fold: false).scan(pattern).filter_map do |match|
-      ids = aliases.fetch(match.first)
+      ids = folded.fetch(normalize(match.first))
       ids.first if ids.one? && ids.first != @message.agent_id
     end.uniq
   end
@@ -138,9 +148,15 @@ class DirectReplyMentions
       tables: true, strikethrough: true
     )
     document = Nokogiri::HTML.fragment(renderer.render(source))
-    document.css("blockquote, pre, code, a, img").each { |node| node.replace("\n") }
+    # Tags read every removal as a break. The address read needs to know
+    # where a line or sentence really starts, so an inline removal (code,
+    # a link, an image, a bare URL) leaves a mark that is no boundary:
+    # "I used `git show` Mira: that was it" addresses no one.
+    inline = fold ? "\n" : INLINE_REMOVAL
+    document.css("blockquote, pre").each { |node| node.replace("\n") }
+    document.css("code, a, img").each { |node| node.replace(inline) }
     document.css("br").each { |node| node.replace("\n") }
-    text = document.text.gsub(%r{(?:https?://|www\.)\S+}i, "\n")
+    text = document.text.gsub(%r{(?:https?://|www\.)\S+}i, inline)
     fold ? normalize(text) : text.unicode_normalize(:nfc)
   end
 
