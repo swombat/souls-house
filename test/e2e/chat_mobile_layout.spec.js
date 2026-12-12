@@ -32,6 +32,28 @@ test.describe('mobile chat layout', () => {
     return fixture;
   }
 
+  test('a narrower visual viewport keeps both composer edges in reach', async ({ page, request }) => {
+    await page.addInitScript(() => {
+      const viewport = Object.assign(new EventTarget(), {
+        width: 340, height: 690, offsetLeft: 0, offsetTop: 0, scale: 360 / 340,
+      });
+      Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
+    });
+    await openConversation(page, request);
+    const composer = page.getByTestId('message-composer');
+    await composer.locator('textarea').fill('Still here');
+    for (const [height, left] of [[690, 0], [370, 12], [690, 0]]) {
+      await page.evaluate(({ height, left }) => {
+        Object.assign(window.visualViewport, { height, offsetLeft: left });
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      }, { height, left });
+      await expect.poll(async () => {
+        const box = await composer.boundingBox();
+        return Math.max(left - box.x, box.x + box.width - left - 340, Math.abs(box.y + box.height - height));
+      }).toBeLessThanOrEqual(1);
+    }
+  });
+
   test('composer stays at the viewport bottom after history scroll and viewport changes', async ({
     page,
     request,
