@@ -24,7 +24,16 @@ class RichUiSpecTest < ActiveSupport::TestCase
     assert_includes summary, 'Results\nquoted'
     assert_not_includes summary, "\n"
     assert_not_includes summary, '"one"'
+    assert_includes summary, "soulshouse-share show CHAT_ID MESSAGE_ID"
     assert_operator summary.bytesize, :<, 400
+  end
+
+  test "summary embeds explicit chat and message IDs without rewriting titles" do
+    spec = table("title" => "CHAT_ID MESSAGE_ID guide")
+    summary = RichUiSpec.new(spec).summary(chat_id: "ChatId", message_id: "MsgId")
+    assert_includes summary, '"CHAT_ID MESSAGE_ID guide"'
+    assert_includes summary, "full data: soulshouse-share show ChatId MsgId]"
+    assert_not_includes summary, "soulshouse-share show CHAT_ID MESSAGE_ID"
   end
 
   test "rejects unsupported versions shapes props and dynamic features" do

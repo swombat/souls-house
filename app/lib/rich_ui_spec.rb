@@ -38,7 +38,7 @@ class RichUiSpec
 
   # Never expand the JSON into the wake prompt. Titles are escaped and shortened;
   # no table cell or arbitrary nested text is interpolated into this line.
-  def summary
+  def summary(chat_id: nil, message_id: nil)
     validate!
     counts = @elements.values.map { |element| element["type"] }.tally
     descriptions = @elements.values.filter_map do |element|
@@ -51,7 +51,8 @@ class RichUiSpec
     end.first(5)
     descriptions << "#{counts["Metric"]} metrics" if counts["Metric"]
     descriptions << "#{@elements.size} elements"
-    "[Rich UI: #{descriptions.join("; ")}; full data: soulshouse-share show CHAT_ID MESSAGE_ID]"
+    command_args = "#{chat_id.presence || "CHAT_ID"} #{message_id.presence || "MESSAGE_ID"}"
+    "[Rich UI: #{descriptions.join("; ")}; full data: soulshouse-share show #{command_args}]"
   rescue Invalid
     "[Rich UI unavailable; use the message's prose fallback]"
   end
