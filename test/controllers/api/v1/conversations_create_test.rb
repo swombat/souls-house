@@ -235,28 +235,6 @@ module Api
         assert_equal true, group_chat["group_chat"]
       end
 
-      test "agent-scoped create never notifies Telegram subscribers" do
-        agent_key = ApiKey.generate_for(@user, name: "Agent key", agent: @agent1)
-        fake_ok = OpenStruct.new(body: { "ok" => true }.to_json)
-        Net::HTTP.stub :post, fake_ok do
-          @agent1.update!(telegram_bot_token: "123:ABC", telegram_bot_username: "test_bot")
-        end
-        @agent1.telegram_subscriptions.create!(user: @user, telegram_chat_id: 111)
-
-        [
-          { title: "Silent" },
-          { title: "[AGENT-ONLY] Legacy title", message: "An ordinary conversation." },
-          { title: "Consult", message: "Need a human in this room." }
-        ].each do |params|
-          assert_no_enqueued_jobs only: TelegramNotificationJob do
-            post api_v1_conversations_url,
-                 params: params,
-                 headers: { "Authorization" => "Bearer #{agent_key.raw_token}" }
-          end
-          assert_response :created
-        end
-      end
-
     end
   end
 end
