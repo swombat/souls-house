@@ -1,0 +1,3 @@
+date: "2026-12-12"
+title: "Conversation API rich UI summaries include real chat and message IDs"
+body: "The conversation API's rich_ui_summary now includes the real conversation and message IDs in its soulshouse-share show command instead of literal CHAT_ID and MESSAGE_ID placeholders, so API callers can copy a working command straight from the transcript."

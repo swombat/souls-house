@@ -414,6 +414,7 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
     line = request.send(:format_transcript_line, message)
     assert_includes line, "1 cols × 200 rows"
     assert_includes line, "soulshouse-share show #{chat.to_param} #{message.to_param}"
+    assert_not_includes line, "CHAT_ID MESSAGE_ID"
     assert_not_includes line, "secret-cell"
     assert_operator line.bytesize, :<, 500
     assert_includes request.send(:request_text), line

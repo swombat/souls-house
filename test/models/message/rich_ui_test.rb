@@ -88,9 +88,11 @@ class Message::RichUiTest < ActiveSupport::TestCase
 
   test "transcript stays compact and discard removes all rich traces" do
     record = build_message
+    assert_includes record.rich_ui_summary, "soulshouse-share show #{@chat.to_param} MESSAGE_ID"
     record.save!
     entry = @chat.transcript_for_api.find { |item| item[:id] == record.to_param }
-    assert entry[:rich_ui_summary].present?
+    assert_includes entry[:rich_ui_summary], "soulshouse-share show #{@chat.to_param} #{record.to_param}"
+    assert_not_includes entry[:rich_ui_summary], "CHAT_ID MESSAGE_ID"
     assert_not entry.key?(:rich_ui)
     assert_not_includes entry.to_json, "Chart data"
     record.discard!
