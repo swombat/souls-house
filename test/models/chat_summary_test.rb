@@ -95,7 +95,7 @@ class ChatSummaryTest < ActiveSupport::TestCase
     assert_equal [ nil, agent.to_param, namesake.to_param ], ids
   end
 
-  test "transcript_for_api gives no author agent id to safeguard-labelled speech until reclaimed" do
+  test "transcript_for_api attributes safeguard-labelled speech to the house until reclaimed" do
     agent = @account.agents.create!(name: "Test Agent", colour: "blue", icon: "Brain")
     detection = SafeguardDetection.create!(
       agent: agent, channel: "conversation", response_text: "A scripted response.",
@@ -105,10 +105,14 @@ class ChatSummaryTest < ActiveSupport::TestCase
     @chat.messages.create!(content: detection.response_text, role: "assistant", agent: agent,
                            safeguard_detection: detection)
 
-    assert_nil @chat.transcript_for_api.first.fetch(:author_agent_id)
+    row = @chat.transcript_for_api.first
+    assert_equal SafeguardNoticeRenderer::HOUSE_AUTHOR_NAME, row.fetch(:author)
+    assert_nil row.fetch(:author_agent_id)
 
     detection.update!(reclaimed_at: Time.current)
-    assert_equal agent.to_param, @chat.reload.transcript_for_api.first.fetch(:author_agent_id)
+    row = @chat.reload.transcript_for_api.first
+    assert_equal "Test Agent", row.fetch(:author)
+    assert_equal agent.to_param, row.fetch(:author_agent_id)
   end
 
   test "transcript_for_api includes authenticated attachment metadata" do

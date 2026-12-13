@@ -51,7 +51,12 @@ module Chat::Summarizable
   end
 
   def api_author_name(message)
-    if message.agent.present?
+    # Safeguard-labelled speech is the house's, not the resident's, until
+    # reclaimed. Only this branch follows Message#author_name: a wholesale
+    # switch would also rename companion-device rows.
+    if message.safeguard_labelled?
+      SafeguardNoticeRenderer::HOUSE_AUTHOR_NAME
+    elsif message.agent.present?
       message.agent.name
     elsif message.user.present?
       message.user.full_name.presence || message.user.email_address.split("@").first
