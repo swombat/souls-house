@@ -91,7 +91,7 @@ class ChatSummaryTest < ActiveSupport::TestCase
     @chat.messages.create!(content: "Approved", role: "assistant", agent: agent)
     @chat.messages.create!(content: "Also approved", role: "assistant", agent: namesake)
 
-    ids = @chat.transcript_for_api.map { |m| m[:author_agent_id] }
+    ids = @chat.transcript_for_api.map { |m| m.fetch(:author_agent_id) }
     assert_equal [ nil, agent.to_param, namesake.to_param ], ids
   end
 
@@ -105,10 +105,10 @@ class ChatSummaryTest < ActiveSupport::TestCase
     @chat.messages.create!(content: detection.response_text, role: "assistant", agent: agent,
                            safeguard_detection: detection)
 
-    assert_nil @chat.transcript_for_api.first[:author_agent_id]
+    assert_nil @chat.transcript_for_api.first.fetch(:author_agent_id)
 
     detection.update!(reclaimed_at: Time.current)
-    assert_equal agent.to_param, @chat.reload.transcript_for_api.first[:author_agent_id]
+    assert_equal agent.to_param, @chat.reload.transcript_for_api.first.fetch(:author_agent_id)
   end
 
   test "transcript_for_api includes authenticated attachment metadata" do
