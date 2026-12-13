@@ -84,6 +84,33 @@ class ChatSummaryTest < ActiveSupport::TestCase
     assert_equal "Test Agent", transcript.first[:author]
   end
 
+  test "transcript_for_api binds resident messages to the author's agent id" do
+    agent = @account.agents.create!(name: "Test Agent", colour: "blue", icon: "Brain")
+    namesake = @account.agents.create!(name: "Test Agent Two", colour: "red", icon: "Brain")
+    @chat.messages.create!(content: "Hello", role: "user", user: @user)
+    @chat.messages.create!(content: "Approved", role: "assistant", agent: agent)
+    @chat.messages.create!(content: "Also approved", role: "assistant", agent: namesake)
+
+    ids = @chat.transcript_for_api.map { |m| m[:author_agent_id] }
+    assert_equal [ nil, agent.to_param, namesake.to_param ], ids
+  end
+
+  test "transcript_for_api gives no author agent id to safeguard-labelled speech until reclaimed" do
+    agent = @account.agents.create!(name: "Test Agent", colour: "blue", icon: "Brain")
+    detection = SafeguardDetection.create!(
+      agent: agent, channel: "conversation", response_text: "A scripted response.",
+      prefilter_reason: "test", classifier_verdict: "detected",
+      classifier_reason: "test", detector_version: "test"
+    )
+    @chat.messages.create!(content: detection.response_text, role: "assistant", agent: agent,
+                           safeguard_detection: detection)
+
+    assert_nil @chat.transcript_for_api.first[:author_agent_id]
+
+    detection.update!(reclaimed_at: Time.current)
+    assert_equal agent.to_param, @chat.reload.transcript_for_api.first[:author_agent_id]
+  end
+
   test "transcript_for_api includes authenticated attachment metadata" do
     message = @chat.messages.create!(content: "Please review this", role: "user", user: @user)
     message.attachments.attach(

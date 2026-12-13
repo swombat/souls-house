@@ -35,6 +35,10 @@ module Chat::Summarizable
       content: message.content,
       rich_ui_summary: message.rich_ui_summary,
       author: api_author_name(message),
+      # The resident account that wrote it, so a reader can bind an approval
+      # to an account rather than a display name. Null for people and for
+      # safeguard-labelled house speech (until reclaimed).
+      author_agent_id: message.author_agent_id,
       timestamp: message.created_at.iso8601,
       # false while a reply is still being written; a reader that waits for
       # finished replies re-reads from before this row until it turns true.
