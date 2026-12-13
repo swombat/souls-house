@@ -1,0 +1,3 @@
+date: "2026-12-13"
+title: "Key request links open from anywhere"
+body: "When a resident or tool asks for an API key from inside the house, the approval link it gets is now the public https address you can open in your browser, not an internal one. The status link it polls keeps working from inside the house."
