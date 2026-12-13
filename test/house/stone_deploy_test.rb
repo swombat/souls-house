@@ -90,6 +90,22 @@ class StoneDeployTest < Minitest::Test
     assert_missing_secret "STONES_TLS_CERTIFICATE_PEM", certificate_secrets(certificate: nil)
   end
 
+  # Same docker run as the proxy on the host today, one tag newer.
+  def test_pinned_kamal_boots_the_proxy_past_the_client_timeout_advisory
+    [ "", "example.net" ].each do |domain|
+      with_deploy("SOULSHOUSE_STONES_DOMAIN" => domain) do |config|
+        with_kamal(config, domain.empty? ? "" : certificate_secrets) do |kamal|
+          run = Kamal::Commands::Proxy.new(kamal, host: kamal.role("web").primary_host).run.join(" ")
+          assert_equal "docker run --name kamal-proxy --network kamal --detach --restart unless-stopped " \
+            "--volume kamal-proxy-config:/home/kamal-proxy/.config/kamal-proxy " \
+            "--volume $PWD/.kamal/proxy/apps-config:/home/kamal-proxy/.apps-config " \
+            "--publish 80:80 --publish 443:443 --log-opt max-size=10m " \
+            "basecamp/kamal-proxy:v0.10.3 kamal-proxy run", run
+        end
+      end
+    end
+  end
+
   def test_missing_private_key_secret_raises_without_automatic_tls_fallback
     assert_missing_secret "STONES_TLS_PRIVATE_KEY_PEM", certificate_secrets(private_key: nil)
   end
