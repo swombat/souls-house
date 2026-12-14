@@ -131,16 +131,12 @@ RUN groupmod --new-name agent node \
 # after a crash with feature flags unloaded (2.1.336), and less memory in long
 # `-p` runs. 2.1.333-336 refused launches whose --tools/--allowedTools held an
 # old tool name or a bare `*`; 2.1.337 fixes that, so skip straight to it.
-# 2.1.346 (14 Dec 2026): `claude -p` resumes no longer miss earlier messages
-# (2.1.341), conversations no longer stay stuck on "Prompt is too long" when
-# the MCP tool set is large (2.1.345; the clamp bridge offers many tools), and
-# an API refusal for another reason no longer reads as "run /login" (2.1.346).
-# 2.1.341 began rolling out a stop on `claude -p --resume` of a session that
-# another account or API key started. A resident whose owner signs in again
-# with a different Claude account would then fail every turn, so keep the
-# behaviour every earlier pin had and let the session continue.
-ARG CLAUDE_CODE_VERSION=2.1.346
-ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+# Held at 2.1.337 (14 Dec 2026): from 2.1.341 a `--resume` of a session that
+# another account or API key started can stop, and the only switches are
+# `--allow-account-switch` or CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also
+# silences the interactive cross-organization warning. Bump once clamp can
+# pass the exception to its own child only.
+ARG CLAUDE_CODE_VERSION=2.1.337
 RUN bun install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
