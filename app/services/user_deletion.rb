@@ -73,7 +73,7 @@ class UserDeletion
   private
 
   def owned_accounts
-    @owned_accounts ||= Account.where(id: user.memberships.owners.select(:account_id))
+    @owned_accounts ||= Account.where(id: user.memberships.owners.confirmed.select(:account_id))
       .select { |account| account.memberships.owners.confirmed.where.not(user_id: user.id).none? }
   end
 
@@ -99,7 +99,9 @@ class UserDeletion
   # ownership transfers they started cancelled.
   def leave_accounts!(orphaned)
     user.memberships.includes(:account).find_each do |membership|
-      membership.skip_owner_check = orphaned.include?(membership.account)
+      # A pending invitation (even as owner) is not ownership: it goes
+      # without the last-owner guard, and the inviter's account is untouched.
+      membership.skip_owner_check = membership.confirmed_at.nil? || orphaned.include?(membership.account)
       membership.destroy!
     end
   end

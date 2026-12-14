@@ -117,6 +117,19 @@ class UserDeletionTest < ActiveSupport::TestCase
     assert_empty @stripe.cancelled_subscriptions
   end
 
+  test "a pending owner invitation is dropped without touching the inviter's account" do
+    hand_over_team!
+    inviter_account = accounts(:site_admin_account)
+    invitation = Membership.new(account: inviter_account, user: @user, role: "owner", confirmed_at: nil)
+    invitation.save!(validate: false)
+
+    UserDeletion.new(@user).call!(password: "password123", confirmation: "DELETE")
+
+    refute Membership.exists?(invitation.id)
+    assert_nil inviter_account.reload.owner_deleted_at
+    assert inviter_account.memberships.owners.confirmed.exists?(user: users(:site_admin_user))
+  end
+
   private
 
   # Someone else owns the team account too, so it isn't left to this person.
