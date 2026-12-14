@@ -167,6 +167,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.boolean "show_chat_codes", default: false, null: false
     t.boolean "show_room_chat_counts", default: false, null: false
     t.string "chosen_plan"
+    t.boolean "guest_field_transcripts_enabled", default: true, null: false
     t.datetime "owner_deleted_at"
     t.index ["account_type"], name: "index_accounts_on_account_type"
     t.index ["disabled_at"], name: "index_accounts_on_disabled_at"
@@ -3290,6 +3291,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.string "eleven_labs_house_refusal_status", limit: 64
     t.jsonb "eleven_labs_house_refusal_alerted_user_ids", default: [], null: false
     t.boolean "local_transcription_enabled", default: true, null: false
+    t.string "contact_email"
   end
 
   create_table "speech_charges", force: :cascade do |t|

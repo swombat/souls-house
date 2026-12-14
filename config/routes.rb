@@ -454,6 +454,7 @@ Rails.application.routes.draw do
         patch :billing_required
         patch :granted_plan
         patch :field_swarm
+        patch :guest_field_transcripts
         patch :field_tweets_house_key
         patch :house_eleven_labs_key
         patch :x_posting_house_app
@@ -876,6 +877,9 @@ Rails.application.routes.draw do
   get "self-host/technical" => "pages#self_host_technical", as: :self_host_technical
   get "data-model(/:area)" => "pages#data_model", as: :data_model
   get "terms" => "pages#terms", as: :terms
+  resource :contact, only: %i[show create] do
+    get :thanks
+  end
   get "safeguard-responses" => "pages#safeguard_responses", as: :safeguard_responses
   # A transcript shared by link (FieldRecordingShare): no account needed. The
   # token travels in the URL's fragment, which no server or proxy ever sees,

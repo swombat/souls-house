@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import { useForm, router } from '@inertiajs/svelte';
 import { payForResident, payAgain, confirmAddToBill, openCheckout, trialOrderState } from '$lib/paid-birth';
 import NewResident from './new.svelte';
+import { enterPhoneApp, leavePhoneApp } from '../../test/phone-app.js';
 
 vi.mock('$lib/paid-birth', () => ({
   payForResident: vi.fn(),
@@ -99,6 +100,32 @@ test('an account that pays per resident gets a sixth step, Plan, and a draft reo
   );
 });
 
+describe('inside the phone app, before Begin', () => {
+  const billing = { can_pay: true, offers: [], payment_method: null, contact_email: 'hello@example.com' };
+  afterEach(() => leavePhoneApp());
+
+  test('an account that needs a plan is told at the start, and cannot begin a draft it could not finish', () => {
+    enterPhoneApp();
+    render(NewResident, { ...props, billing });
+    expect(screen.getByTestId('plan-on-web-only')).toHaveTextContent("can't be started in the app");
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent(/Plans are managed on the web at \S+\./);
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeDisabled();
+  });
+
+  test('an account that needs no plan begins as before', () => {
+    enterPhoneApp();
+    render(NewResident, props);
+    expect(screen.queryByTestId('plan-on-web-only')).toBeNull();
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeEnabled();
+  });
+
+  test('on the web the same account begins as before (control)', () => {
+    render(NewResident, { ...props, billing });
+    expect(screen.queryByTestId('plan-on-web-only')).toBeNull();
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeEnabled();
+  });
+});
+
 describe('the Plan step button', () => {
   const small = {
     id: 'conversation',
@@ -134,6 +161,26 @@ describe('the Plan step button', () => {
     await reachPlanStep({ billing, trial: { eligible: true, days: 14 } });
     const button = await screen.findByRole('button', { name: 'Start free' });
     expect(button).toBeEnabled();
+  });
+
+  test('inside the phone app a saved draft of a plan-required account reopens at Welcome, not at the Plan step', async () => {
+    enterPhoneApp();
+    try {
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({ name: 'Aria', system_prompt: 'Be curious.', key_path: 'house', step: 4 })
+      );
+      render(NewResident, { ...props, billing, trial: { eligible: true, days: 14 } });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Go to step 1: Welcome' })).toHaveAttribute('aria-current', 'step')
+      );
+      expect(screen.getByTestId('plan-on-web-only')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Begin/ })).toBeDisabled();
+      expect(screen.queryByText(/\$\d/)).toBeNull();
+      expect(payForResident).not.toHaveBeenCalled();
+    } finally {
+      leavePhoneApp();
+    }
   });
 
   test('without trial props it asks for a card and states the price', async () => {

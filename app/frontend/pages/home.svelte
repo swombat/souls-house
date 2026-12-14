@@ -8,8 +8,11 @@
   import ChangelogCarousel from '$lib/components/home/ChangelogCarousel.svelte';
   import { GithubLogo, HardDrives, UserPlus, SignIn, House, ArrowRight } from 'phosphor-svelte';
   import { signupPath, loginPath, accountAgentsPath } from '@/routes';
+  import { isNativeApp } from '$lib/native-app';
 
   let { changelog = [], from_usd: fromUsd = null } = $props();
+  // No prices, nor links to them, inside the phone app (NativeApp).
+  const showPrice = $derived(Boolean(fromUsd) && !isNativeApp($page.props));
 
   const currentUser = $derived($page.props?.user);
   const currentAccount = $derived($page.props?.account);
@@ -62,7 +65,7 @@
                   <UserPlus class="text-white dark:text-black" />
                   <span>Begin someone</span>
                 </a>
-                {#if fromUsd}
+                {#if showPrice}
                   <a href="/pricing" class="text-xs text-muted-foreground underline-offset-2 hover:underline" data-testid="home-from-price"
                     >from ${fromUsd}/m</a>
                 {/if}
@@ -209,7 +212,7 @@
           <UserPlus class="text-white dark:text-black" />
           <span>Begin someone</span>
         </a>
-        {#if fromUsd}
+        {#if showPrice}
           <a href="/pricing" class="text-xs text-muted-foreground underline-offset-2 hover:underline">from ${fromUsd}/m</a>
         {/if}
       </div>

@@ -37,6 +37,30 @@ class Admin::AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "admin/accounts", inertia_component
   end
 
+  test "a site admin can change guest transcript access for another account" do
+    account = accounts(:team_account)
+    post login_path, params: { email_address: @site_admin_user.email_address, password: "password123" }
+
+    patch guest_field_transcripts_admin_account_path(account),
+      params: { account: { guest_field_transcripts_enabled: false } }, as: :json
+    assert_redirected_to admin_accounts_path(account_id: account)
+    assert_not account.reload.guest_field_transcripts_enabled?
+    assert AuditLog.where(action: "admin_update_guest_field_transcripts", auditable: account).exists?
+
+    get admin_accounts_path(account_id: account)
+    assert_equal false, inertia_shared_props.dig("selected_account", "guest_field_transcripts_enabled")
+  end
+
+  test "even an account owner cannot change guest transcript access through Site Admin" do
+    account = accounts(:team_account)
+    post login_path, params: { email_address: @normal_user.email_address, password: "password123" }
+
+    patch guest_field_transcripts_admin_account_path(account),
+      params: { account: { guest_field_transcripts_enabled: false } }, as: :json
+    assert_redirected_to root_path
+    assert account.reload.guest_field_transcripts_enabled?
+  end
+
   # === Data and Props Tests ===
 
   test "should return all accounts with correct structure for site admin" do

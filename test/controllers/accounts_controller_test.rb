@@ -157,6 +157,29 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, @team_account.as_json["show_chat_codes"]
   end
 
+  test "an owner can turn guest transcript access off and on from Features" do
+    get account_features_path(@team_account)
+    assert_equal true, inertia_props.dig("props", "guest_field_transcripts_enabled")
+    assert_equal true, inertia_props.dig("props", "can_manage_guest_field_transcripts")
+
+    [ false, true ].each do |enabled|
+      patch account_path(@team_account), params: { account: { guest_field_transcripts_enabled: enabled } }, as: :json
+      assert_redirected_to account_features_path(@team_account)
+      assert_equal enabled, @team_account.reload.guest_field_transcripts_enabled?
+    end
+  end
+
+  test "an account admin who is not an owner cannot change guest transcript access" do
+    account = memberships(:team_admin).account
+    get account_features_path(account)
+    assert_equal true, inertia_props.dig("props", "can_manage")
+    assert_equal false, inertia_props.dig("props", "can_manage_guest_field_transcripts")
+
+    patch account_path(account), params: { account: { guest_field_transcripts_enabled: false } }, as: :json
+    assert_redirected_to account_path(account)
+    assert account.reload.guest_field_transcripts_enabled?
+  end
+
   test "conversations per room is off by default, a manager switches it on, and only then the menus get totals" do
     assert_not @team_account.show_room_chat_counts?
     get account_features_path(@team_account)

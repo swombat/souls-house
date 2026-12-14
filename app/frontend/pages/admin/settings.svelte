@@ -58,6 +58,7 @@
 
     const formData = new FormData();
     formData.append('setting[site_name]', form.site_name);
+    formData.append('setting[contact_email]', form.contact_email ?? '');
     formData.append('setting[allow_signups]', form.allow_signups);
     formData.append('setting[max_accounts]', form.max_accounts ?? 30);
     formData.append('setting[allow_chats]', form.allow_chats);

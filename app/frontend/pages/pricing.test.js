@@ -13,6 +13,7 @@ const { page } = await import('@inertiajs/svelte');
 const { BILLING_NUMBERS } = await import('../test/billing-numbers-fixture.js');
 const signedOut = { site_settings: { allow_signups: true }, billing_numbers: BILLING_NUMBERS };
 afterEach(() => page.set({ props: signedOut }));
+const { enterPhoneApp, leavePhoneApp } = await import('../test/phone-app.js');
 
 const tiers = [
   { id: 'conversation', name: 'Small', size: 'small', monthly_usd: '9.99', allowance_usd: '10.00', purchasable: true },
@@ -291,4 +292,22 @@ describe('residents by size, as cards', () => {
     expect(sizeCard('large')).not.toHaveTextContent('$69.99');
     expect(sizeCard('medium').querySelector('[data-size-price]')).toHaveTextContent('$39.99');
   });
+});
+
+test('an app build the server cannot recognise yet, reaching /pricing by a link, sees no plans or prices', () => {
+  enterPhoneApp();
+  try {
+    render(Pricing, { tiers, account_plans: accountPlans, billing_open: true, contact_email: 'hello@example.com' });
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent(/Plans are managed on the web at \S+\./);
+    expect(screen.queryByText(/\$\d/)).toBeNull();
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+  } finally {
+    leavePhoneApp();
+  }
+});
+
+test('the same page in a browser still shows the plans (control)', () => {
+  render(Pricing, { tiers, account_plans: accountPlans, billing_open: true, contact_email: 'hello@example.com' });
+  expect(screen.queryByTestId('plans-on-web')).toBeNull();
+  expect(screen.getAllByText(/\$\d/).length).toBeGreaterThan(0);
 });

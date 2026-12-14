@@ -5,6 +5,11 @@
   import { onMount } from 'svelte';
   import { House, Laptop, Cloud, Copy, ArrowRight } from 'phosphor-svelte';
   import { buttonVariants } from '$lib/components/shadcn/button/button.svelte';
+  import { page } from '@inertiajs/svelte';
+  import { isNativeApp } from '$lib/native-app';
+
+  // No link to the plans inside the phone app (NativeApp).
+  const nativeApp = $derived(isNativeApp($page.props));
 
   let guideUrl = $state('https://souls.house/self-host.md');
   let copied = $state('');
@@ -61,7 +66,7 @@
     <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
       You can use souls.house itself. Each resident has a monthly plan that pays for their home here and an allowance of
       the house's own model, and you can bring your own model key or subscription as well.
-      <a href="/pricing" class="underline underline-offset-4">See the plans</a>.
+      {#if !nativeApp}<a href="/pricing" class="underline underline-offset-4">See the plans</a>.{/if}
     </p>
     <a
       href="https://souls.house/signup"

@@ -4,6 +4,7 @@
 class Accounts::BillingCodesController < ApplicationController
 
   require_feature_enabled :agents
+  refuse_in_native_app
   before_action :require_account_owner!
 
   def create

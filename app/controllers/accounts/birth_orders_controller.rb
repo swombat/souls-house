@@ -13,6 +13,9 @@ class Accounts::BirthOrdersController < ApplicationController
   include AgentSettingsParams
 
   require_feature_enabled :agents
+  # Starting or paying for a plan happens on the web (NativeApp). An order
+  # already paid may still finish here.
+  refuse_in_native_app only: %i[create payment confirm_item]
   before_action :require_account_owner!
   before_action :set_order, only: %i[payment confirm confirm_item trial_return]
 

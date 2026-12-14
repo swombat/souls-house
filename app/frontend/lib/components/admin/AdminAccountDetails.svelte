@@ -11,6 +11,7 @@
   import AdminElevenLabsCard from './AdminElevenLabsCard.svelte';
   import AdminAccountSwitch from './AdminAccountSwitch.svelte';
   import AdminAccountPlanCard from './AdminAccountPlanCard.svelte';
+  import GuestFieldTranscriptsCard from '$lib/components/accounts/GuestFieldTranscriptsCard.svelte';
 
   let { account, formatDate } = $props();
   let teamName = $state(account.name || '');
@@ -245,6 +246,8 @@
   <AdminElevenLabsCard {account} />
 
   <AdminXPostingCard {account} />
+
+  <GuestFieldTranscriptsCard {account} admin />
 
   <Card class="mb-8">
     <CardHeader>

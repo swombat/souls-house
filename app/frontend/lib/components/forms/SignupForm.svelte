@@ -5,6 +5,7 @@
   import { Link, page } from '@inertiajs/svelte';
   import { signupPath, loginPath } from '@/routes';
   import { billingNumbers } from '$lib/billing-numbers';
+  import { isNativeApp } from '$lib/native-app';
   import { Info } from 'phosphor-svelte';
 
   let { onCancel, onSuccess, freeTrialOffered = false } = $props();
@@ -14,7 +15,8 @@
   });
 
   const trialDays = $derived(billingNumbers($page.props).trialDays);
-  const showTrial = $derived(Boolean(freeTrialOffered && trialDays));
+  // The free days start on the web, never inside the phone app (NativeApp).
+  const showTrial = $derived(Boolean(freeTrialOffered && trialDays) && !isNativeApp($page.props));
 </script>
 
 <Form
