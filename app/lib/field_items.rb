@@ -213,7 +213,7 @@ module FieldItems
 
   # content: false (the item grid) leaves the notes out; has_notes still says
   # whether there are any.
-  def recording_json(recording, tags = [], content: true)
+  def recording_json(recording, tags = [], content: true, viewer: Current.user)
     speakers = recording.ready? ? speakers_of(recording).to_a : []
     {
       key: "recording-#{recording.to_param}",
@@ -247,7 +247,7 @@ module FieldItems
       unnamed_speakers: speakers.count(&:unnamed?),
       # Deleting after this point doesn't give the minutes back (spec §5).
       dispatched: recording.dispatch_count.positive?,
-      retryable: recording.kept? && FieldRecording::RETRYABLE_STATUSES.include?(recording.status) && recording.audio.attached?,
+      retryable: recording.retryable_by?(viewer),
       show_url: Rails.application.routes.url_helpers.account_field_recording_path(recording.account, recording),
       created_at: recording.created_at.iso8601,
       tags: tags

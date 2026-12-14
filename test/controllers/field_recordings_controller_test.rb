@@ -152,6 +152,24 @@ class FieldRecordingsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "a failed Scribe copy is not offered to try again, nor tried, for someone who isn't a site admin" do
+    original = ready_recording(account: @account, user: @user)
+    original.update_columns(transcript_engine: "phonon-2.5-en")
+    copy = original.retranscribe_with_scribe!(by: users(:site_admin_user))
+    copy.update_columns(status: "failed")
+
+    get account_field_recording_path(@account, copy)
+    assert_not inertia_props.dig("props", "recording", "retryable")
+
+    assert_no_difference -> { FieldRecording.count } do
+      post retry_account_field_recording_path(@account, copy)
+    end
+
+    @user.update!(is_site_admin: true)
+    get account_field_recording_path(@account, copy)
+    assert inertia_props.dig("props", "recording", "retryable")
+  end
+
   test "a Scribe transcript has nothing to compare, so it isn't offered or copied" do
     @user.update!(is_site_admin: true)
     recording = ready_recording(account: @account, user: @user)

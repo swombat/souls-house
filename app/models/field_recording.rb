@@ -341,7 +341,7 @@ class FieldRecording < ApplicationRecord
   # The upload endpoint's "unattached blobs only" rule is not involved.
   def retry!(by:)
     with_lock do
-      raise NotRetryable unless kept? && RETRYABLE_STATUSES.include?(status) && audio.attached?
+      raise NotRetryable unless retryable_by?(by)
 
       account.field_recordings.create!(
         title:, note:, notes:, expected_speakers:, uploaded_by: by, retried_from: self, audio: audio.blob,
@@ -351,6 +351,15 @@ class FieldRecording < ApplicationRecord
         transcribe_with:
       )
     end
+  end
+
+  # Whether `user` may press "Try again". A Scribe copy that failed would be
+  # paid for again, so trying it again is a site admin's call, as making the
+  # copy was; anyone else in the Field still retries ordinary recordings
+  # (Mira, #1312).
+  def retryable_by?(user)
+    kept? && RETRYABLE_STATUSES.include?(status) && audio.attached? &&
+      (transcribe_with != FieldRecordingDispatch::SCRIBE || (user.is_a?(User) && user.site_admin))
   end
 
   # "Re-transcribe with Scribe" (jMAQOj): a second recording from the same

@@ -255,13 +255,33 @@ class FieldRecordingTest < ActiveSupport::TestCase
   end
 
   test "trying a failed Scribe copy again keeps it on Scribe" do
-    copy = house_transcribed.retranscribe_with_scribe!(by: @user)
+    admin = users(:site_admin_user)
+    copy = house_transcribed.retranscribe_with_scribe!(by: admin)
     copy.update_columns(status: "failed")
 
-    again = copy.retry!(by: @user)
+    again = copy.retry!(by: admin)
     assert_equal "scribe", again.transcribe_with
     again.admit!(60_000)
     assert_not again.reload.local_transcription_candidate?
+  end
+
+  test "only a site admin may try a failed Scribe copy again, since it is paid for again" do
+    copy = house_transcribed.retranscribe_with_scribe!(by: users(:site_admin_user))
+    copy.update_columns(status: "rejected")
+
+    assert_not copy.retryable_by?(@user)
+    assert_not copy.retryable_by?(nil)
+    assert_not copy.retryable_by?(agents(:research_assistant))
+    assert_no_difference -> { FieldRecording.count } do
+      assert_raises(FieldRecording::NotRetryable) { copy.retry!(by: @user) }
+    end
+    assert copy.retryable_by?(users(:site_admin_user))
+  end
+
+  test "anyone in the Field may still try an ordinary recording again" do
+    r = recording
+    r.update_columns(status: "failed")
+    assert r.retryable_by?(@user)
   end
 
   test "trying an ordinary recording again leaves it free to go to the house's engine" do

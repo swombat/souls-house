@@ -363,8 +363,7 @@ module Api
             filename: recording.filename,
             byte_size: recording.byte_size,
             dispatched: recording.dispatch_count.positive?,
-            retryable: recording.kept? && FieldRecording::RETRYABLE_STATUSES.include?(recording.status) &&
-              recording.audio.attached?,
+            retryable: recording.retryable_by?(current_api_user),
             audio_path: (audio_api_v1_field_recording_path(recording) if recording.audio.attached?),
             transcript_text: (recording.transcript_text if recording.ready?),
             words: recording.ready? ? recording.transcript_words : [],
