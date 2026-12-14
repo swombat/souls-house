@@ -268,6 +268,18 @@ class ProcessTelegramUpdateJobTest < ActiveSupport::TestCase
     assert_nil @agent.telegram_unlinked_last_received_at
   end
 
+  test "a person who deleted their account can't reach a resident over Telegram" do
+    subscription = @agent.telegram_subscriptions.create!(user: @user, telegram_chat_id: 456, blocked: true)
+    @user.update_columns(deleted_at: Time.current)
+
+    assert_no_difference "TelegramMessage.count" do
+      ProcessTelegramUpdateJob.perform_now(@agent, build_update("hello", username: "daniel_t"))
+    end
+
+    assert subscription.reload.blocked
+    assert_nil subscription.telegram_username
+  end
+
   test "stores a direct message from a subscribed user" do
     subscription = @agent.telegram_subscriptions.create!(user: @user, telegram_chat_id: 456)
 

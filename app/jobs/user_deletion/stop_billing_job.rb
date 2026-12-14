@@ -27,7 +27,10 @@ class UserDeletion
 
       ids = (ResidentSubscription.live.where(account: account).pluck(:stripe_subscription_id) +
         AccountSubscription.live.where(account: account).pluck(:stripe_subscription_id) +
-        Billing::FirstBill.unlinked(account).pluck(:stripe_subscription_id)).uniq
+        Billing::FirstBill.unlinked(account).pluck(:stripe_subscription_id) +
+        # Paid but not (yet) born: pending, or failed after payment.
+        ResidentBirthOrder.where(account: account, state: %w[pending failed]).where.not(kind: "item")
+          .where.not(stripe_subscription_id: nil).pluck(:stripe_subscription_id)).uniq
       return if ids.empty?
 
       client ||= Billing.client

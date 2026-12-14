@@ -50,6 +50,7 @@ class UserDeletion
     result = nil
     User.transaction do
       user.lock!
+      raise Refused, "This account has already been deleted." if user.deleted?
       # Every account they are in, locked in a stable order, before deciding
       # who remains: two co-owners deleting at once serialise here, and an
       # invitation accepted meanwhile (Membership#confirm! takes the same
@@ -127,11 +128,26 @@ class UserDeletion
     ServiceConnection.personal.where(connected_by_user_id: user.id).where.not(status: "revoked")
       .find_each(&:disable_for_member_departure!)
     ServiceConnection.personal.where(connected_by_user_id: user.id).update_all(credential_payload: nil)
+    # Direct Telegram threads: blocked and their username cleared, so no
+    # resident can send to them; ProcessTelegramUpdateJob ignores a deleted
+    # person's messages. The threads' history stays, like their messages.
+    TelegramSubscription.direct.where(user_id: user.id).find_each do |subscription|
+      subscription.update!(blocked: true, telegram_username: nil)
+    end
+    # Their paired phones and pockets (a desktop serves the account's
+    # residents and stays), and grants they made that nobody redeemed.
+    CompanionDevice.where(revoked_at: nil, companion_enrollment_grant: CompanionEnrollmentGrant.where(created_by_user_id: user.id, kind: %w[phone pocket]))
+      .find_each { |device| device.revoke!(actor: user) }
+    CompanionEnrollmentGrant.where(created_by_user_id: user.id, consumed_at: nil).where("expires_at > ?", Time.current)
+      .update_all(expires_at: Time.current)
     if (profile = user.profile)
-      profile.avatar.purge_later if profile.avatar.attached?
-      profile.retired_avatars.each(&:purge_later)
-      profile.update_columns(first_name: nil, last_name: nil, timezone: nil, chat_colour: nil, theme_hue: nil,
-        preferences: {}, updated_at: Time.current)
+      @profile_to_purge = profile.id # after commit, so a rollback purges nothing
+      # Through save, not update_columns: the name callbacks refresh the
+      # directory, voice and integration projections that cache it.
+      # (Unvalidated: a confirmed person's profile requires names.)
+      profile.assign_attributes(first_name: nil, last_name: nil, timezone: nil, chat_colour: nil, theme_hue: nil,
+        theme: "system", preferences: {})
+      profile.save!(validate: false)
     end
   end
 
@@ -144,6 +160,10 @@ class UserDeletion
   end
 
   def after_commit(result)
+    if @profile_to_purge && (profile = Profile.find_by(id: @profile_to_purge))
+      profile.avatar.purge_later if profile.avatar.attached?
+      profile.retired_avatars.each(&:purge_later)
+    end
     result.orphaned_account_ids.each { |account_id| StopBillingJob.perform_later(account_id) }
     User.site_admins.each { |admin| OperatorMailer.user_deleted(admin, result.to_h).deliver_later }
   end

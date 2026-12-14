@@ -172,6 +172,39 @@ class UserDeletionTest < ActiveSupport::TestCase
     assert_equal [ "sub_2" ], @stripe.cancelled_subscriptions
   end
 
+  test "their direct Telegram threads are blocked and their username cleared" do
+    hand_over_team!
+    subscription = @agent.telegram_subscriptions.create!(user: @user, telegram_chat_id: 456, telegram_username: "daniel_t", blocked: false)
+
+    UserDeletion.new(@user).call!(password: "password123", confirmation: "DELETE")
+
+    assert subscription.reload.blocked
+    assert_nil subscription.telegram_username
+    refute TelegramSubscription.active.exists?(subscription.id)
+  end
+
+  test "billing also stops for an order paid but failed at birth" do
+    BillingCustomer.create!(account: @personal, stripe_customer_id: "cus_1")
+    @stripe.put_subscription(id: "sub_3", agent: @agent, customer: "cus_1", price: CONVERSATION_PRICE, status: "active")
+    ResidentBirthOrder.create!(account: @personal, creator: @user, tier: "conversation", state: "failed",
+      stripe_subscription_id: "sub_3")
+
+    @personal.update_columns(owner_deleted_at: Time.current)
+    UserDeletion::StopBillingJob.perform_now(@personal.id, client: @stripe, follow_up: false)
+
+    assert_includes @stripe.cancelled_subscriptions, "sub_3"
+  end
+
+  test "a subscription that settles live on an orphaned account later sets the stop job going" do
+    BillingCustomer.create!(account: @personal, stripe_customer_id: "cus_1")
+    @stripe.put_subscription(id: "sub_4", agent: @agent, customer: "cus_1", price: CONVERSATION_PRICE, status: "active")
+    @personal.update_columns(owner_deleted_at: Time.current)
+
+    assert_enqueued_with(job: UserDeletion::StopBillingJob, args: [ @personal.id, { follow_up: false } ]) do
+      Billing::BillSync.new("sub_4", client: @stripe).call
+    end
+  end
+
   private
 
   # Someone else owns the team account too, so it isn't left to this person.
