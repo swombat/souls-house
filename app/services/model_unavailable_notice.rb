@@ -2,8 +2,9 @@
 # "model_unavailable": the provider's CLI refused the resident's model before
 # any request went out, because the model isn't offered to the subscription
 # it runs on (Gemini 4 Argon left Antigravity's Pro plan on 2026-10-23 and
-# Chris's runs failed silently for fourteen hours). The model named is the
-# run's own structured model field, never error text.
+# Chris's runs failed silently for fourteen hours; Claude Pro asks for paid
+# usage credits for Fable 5.2). Nothing here resets, so no wait is offered.
+# The model named is the run's own structured model field, never error text.
 class ModelUnavailableNotice
 
   def self.text(agent:, model:, link: true)
@@ -15,7 +16,7 @@ class ModelUnavailableNotice
       "the resident's settings"
     end
     "#{label} isn't available on #{agent.name}'s subscription right now, so this run never reached a model. " \
-      "Choose another model in #{where}, or wait for the provider to offer it again."
+      "Choose another model in #{where}, or change the plan with the provider."
   end
 
 end

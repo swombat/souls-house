@@ -3107,7 +3107,7 @@ def _window_blocks_model(provider, model, label):
     if provider != "anthropic":
         return True
     lower = label.lower()
-    scoped_models = ("opus", "sonnet", "haiku")
+    scoped_models = ("opus", "sonnet", "haiku", "fable")
     named_scope = next((name for name in scoped_models if name in lower), None)
     return named_scope is None or named_scope in (model or "").lower()
 
@@ -3275,7 +3275,12 @@ _AUTH_EXPIRED_PATTERN = re.compile(
 
 _MODEL_UNAVAILABLE_PATTERN = re.compile(
     r"invalid model selection|is not recognized as a known model|"
-    r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)",
+    r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)|"
+    # Claude Code on a plan that gates the model behind paid usage credits
+    # (Fable 5.2 on Pro, 14 Dec 2026, JdWvaj): "API error: 429 Usage credits
+    # are required for this model · model not changed". The 429 is a plan
+    # gate, not a limit window, so it must not reach subscription_limit.
+    r"usage credits are required for this model",
     re.IGNORECASE,
 )
 
