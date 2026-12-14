@@ -1664,6 +1664,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_140000) do
     t.datetime "import_held_at"
     t.string "transcript_engine", limit: 32
     t.jsonb "overlap_spans"
+    t.string "transcribe_with", limit: 32
     t.index ["account_id", "created_at"], name: "index_field_recordings_on_account_id_and_created_at"
     t.index ["account_id", "import_key"], name: "index_field_recordings_on_account_id_and_import_key", unique: true, where: "(import_key IS NOT NULL)"
     t.index ["account_id"], name: "index_field_recordings_on_account_id"

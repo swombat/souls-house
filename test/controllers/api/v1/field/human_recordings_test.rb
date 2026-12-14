@@ -111,6 +111,26 @@ class Api::V1::Field::HumanRecordingsTest < ActionDispatch::IntegrationTest
     assert @recording.reload.discarded?
   end
 
+  test "a failed Scribe copy is retryable through the API only for a site admin" do
+    @recording.update_columns(transcript_engine: "phonon-2.5-en")
+    copy = @recording.retranscribe_with_scribe!(by: users(:site_admin_user))
+    copy.update_columns(status: "failed")
+
+    get api_v1_field_recording_path(copy), headers: @headers
+    assert_equal false, response.parsed_body.dig("recording", "retryable")
+    assert_no_difference -> { FieldRecording.count } do
+      post retry_api_v1_field_recording_path(copy), headers: @headers
+    end
+    assert_response :unprocessable_entity
+
+    @user.update!(is_site_admin: true)
+    get api_v1_field_recording_path(copy), headers: @headers
+    assert_equal true, response.parsed_body.dig("recording", "retryable")
+    post retry_api_v1_field_recording_path(copy), headers: @headers
+    assert_response :created
+    assert_equal "scribe", FieldRecording.find(response.parsed_body.dig("recording", "id")).transcribe_with
+  end
+
   test "a person redates a recording, clears the date, and an impossible date changes nothing" do
     patch api_v1_field_recording_path(@recording), params: { recorded_at: "2019-03-14" }, headers: @headers, as: :json
     assert_response :success

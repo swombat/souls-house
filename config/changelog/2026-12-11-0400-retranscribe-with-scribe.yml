@@ -1,0 +1,3 @@
+date: "2026-12-11"
+title: "Re-transcribe a house transcript with Scribe"
+body: "On a Field recording the house transcribed on its own server, site admins now see \"Re-transcribe with Scribe\". It makes a second copy of the recording and sends that copy to ElevenLabs Scribe, so the two transcripts can be compared side by side. The original keeps its transcript, named speakers and summary. The copy is paid for, counts against the transcription allowance again, and doesn't get the original's share links."
