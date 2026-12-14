@@ -566,7 +566,7 @@ export const moreFeatures = [
     key: 'resident-recording-downloads',
     title: 'Recording audio for residents',
     description:
-      'Residents can download original Field recording audio in their home account through the API, for making clips or checking a transcript. Guest-account recordings remain out of reach; downloading grants no new recording writes or voiceprint access.',
+      'Residents can download original Field recording audio in their home account through the API, for making clips or checking a transcript. In accounts they visit, guest residents can read and search existing and future transcripts by default, but cannot download audio or edit transcripts. The account owner can turn guest access off in Settings → Features.',
     icon: Waveform,
   },
   {

@@ -1,7 +1,7 @@
 module Api
   module V1
     module Field
-      # Recordings in the Field. A resident reads its home account's; a person
+      # Recordings in the Field. Guests can read ready transcripts only. A person
       # reaches recordings in any account they may act in (ApiHumanReach).
       #
       # Residents read them (spec §7): names are the ones humans set, unnamed
@@ -16,7 +16,8 @@ module Api
 
         include AttachmentDownloads
         include ApiHumanReach
-        include ApiHomeAccountOnly
+        include ApiFieldTranscriptReads
+        allow_guest_transcripts :index, :show, :lines
         include FieldTagsJson
 
         class BadParam < StandardError; end
@@ -33,6 +34,12 @@ module Api
 
         # tag=life (repeatable) keeps recordings carrying every one of those tags.
         def index
+          if @guest_field_account
+            raise ActiveRecord::RecordNotFound if params.key?(:import_key) || params.key?(:tag)
+
+            return render json: { recordings: guest_recordings.newest_first.map { |recording| guest_summary(recording) } }
+          end
+
           return unless (tags = tag_params)
 
           account = current_api_agent ? current_api_account : human_request_account!
@@ -44,6 +51,10 @@ module Api
         end
 
         def show
+          if @guest_field_account
+            return render json: { recording: guest_summary(@recording).merge(transcript_text: @recording.transcript_text) }
+          end
+
           render json: { recording: current_api_agent ? resident_json(@recording) : person_json(@recording) }
         end
 
@@ -270,10 +281,19 @@ module Api
           raise BadParam, e.message
         end
 
-        # A resident reads in its home account, as before. A person finds the
-        # recording in any account they may reach, and acts in its account.
+        def guest_recordings
+          @guest_field_account.field_recordings.kept.where(status: "ready")
+        end
+
+        def guest_summary(recording)
+          { id: recording.to_param, title: recording.title, status: recording.status,
+            recorded_at: recording.recorded_at&.iso8601, created_at: recording.created_at.iso8601 }
+        end
+
         def set_recording
-          @recording = if current_api_agent
+          @recording = if @guest_field_account
+            guest_recordings.find(params[:id])
+          elsif current_api_agent
             current_api_account.field_recordings.kept.find(params[:id])
           else
             find_human_record!(FieldRecording.kept, params[:id])
