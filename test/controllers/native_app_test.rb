@@ -71,6 +71,8 @@ class NativeAppTest < ActionDispatch::IntegrationTest
       add_resident_account_billing_path(@account) => {},
       portal_account_billing_path(@account) => {},
       keep_plan_account_billing_path(@account) => {},
+      end_plan_account_billing_path(@account) => {},
+      confirm_end_plan_account_billing_path(@account) => {},
       account_billing_codes_path(@account) => { code: "ANY" }
     }.each do |path, params|
       assert_no_difference -> { AuditLog.count } do
@@ -94,6 +96,30 @@ class NativeAppTest < ActionDispatch::IntegrationTest
       assert_equal NativeApp::PLANS_ON_WEB, response.parsed_body["error"]
     end
     assert_not ResidentBirthOrder.exists?(account: @account)
+  end
+
+  test "the plain HTML served before the app's scripts run has no pricing link in the app, and keeps it on the web" do
+    [ root_path, features_path ].each do |path|
+      get path, headers: { "User-Agent" => IOS }
+      assert_response :success
+      assert_empty Nokogiri::HTML(response.body).css('a[href="/pricing"]'), "#{path} in the app"
+
+      get path, headers: { "User-Agent" => BROWSER }
+      assert_not_empty Nokogiri::HTML(response.body).css('a[href="/pricing"]'), "#{path} on the web"
+    end
+  end
+
+  test "the wizard in the app learns only that a plan is needed: no sizes, prices, payment details or trial" do
+    sign_in(@user)
+    Billing::BirthGate.stub(:requires_plan?, true) do
+      get new_account_agent_path(@account), headers: { "User-Agent" => IOS }
+      assert_response :success
+      assert_equal({ "plan_on_web" => true }, inertia_shared_props["billing"])
+      assert_nil inertia_shared_props["trial"]
+
+      get new_account_agent_path(@account), headers: { "User-Agent" => BROWSER }
+      assert_not_equal({ "plan_on_web" => true }, inertia_shared_props["billing"])
+    end
   end
 
 end

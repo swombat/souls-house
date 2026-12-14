@@ -133,16 +133,19 @@
       selectedModel &&
       ownKeyReady
   );
+  // A resident that needs a plan is paid for on the web, never in the phone
+  // app, so the app says so before Begin rather than after a draft it would
+  // keep only in this WebView. Accounts that need no plan are untouched.
+  let nativeApp = $derived(isNativeApp($page.props));
+  let planOnWebOnly = $derived(nativeApp && Boolean(billing));
   let canContinue = $derived(
-    step === 0 ||
+    (step === 0 && !planOnWebOnly) ||
       (step === 1 && $form.agent.name.trim().length > 0) ||
       (step === 2 && ($form.agent.system_prompt.trim().length > 0 || openBeginning)) ||
       (step === 3 && Boolean(selectedModel) && (!houseOffered || keyPath !== null) && ownKeyReady) ||
       (step === reviewStep && Boolean(billing) && formComplete && acknowledged)
   );
   let paying = $derived(pay.phase !== null);
-  // A resident that needs a plan is paid for on the web, never in the phone app.
-  let nativeApp = $derived(isNativeApp($page.props));
   let canCreate = $derived(
     step === lastStep &&
       formComplete &&
@@ -190,7 +193,8 @@
       openBeginning = draft.open_beginning === true;
       $form.agent.open_beginning = openBeginning;
       // A draft never reopens past Review: the seed is acknowledged afresh each visit.
-      step = Math.min(Math.max(draft.step || 0, 0), reviewStep);
+      // In the app a plan-required account never gets past Welcome (planOnWebOnly).
+      step = planOnWebOnly ? 0 : Math.min(Math.max(draft.step || 0, 0), reviewStep);
     }
     draftReady = true;
   });
@@ -384,6 +388,12 @@
       <div in:fly={{ y: 8, duration: 250 }}>
         {#if step === 0}
           <BeginningStep />
+          {#if planOnWebOnly}
+            <div class="px-6 pb-6" data-testid="plan-on-web-only">
+              <p class="text-sm">A new resident on this account needs a plan, so it can't be started in the app.</p>
+              <PlansOnWeb class="mt-1" />
+            </div>
+          {/if}
         {:else if step === 1}
           <AppearanceStep {form} {colour_options} {icon_options} />
         {:else if step === 2}

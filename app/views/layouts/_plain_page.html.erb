@@ -18,7 +18,7 @@
   <nav aria-label="Site">
     <a href="/"><%= Setting.instance.site_name %></a>
     <a href="/features">Features</a>
-    <a href="/pricing">Pricing</a>
+    <% unless native_app? %><a href="/pricing">Pricing</a><% end %>
     <a href="/changelog">Changelog</a>
     <a href="/self-host">Host your own</a>
   </nav>

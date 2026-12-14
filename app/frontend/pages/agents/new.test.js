@@ -100,6 +100,32 @@ test('an account that pays per resident gets a sixth step, Plan, and a draft reo
   );
 });
 
+describe('inside the phone app, before Begin', () => {
+  const billing = { can_pay: true, offers: [], payment_method: null, contact_email: 'hello@example.com' };
+  afterEach(() => leavePhoneApp());
+
+  test('an account that needs a plan is told at the start, and cannot begin a draft it could not finish', () => {
+    enterPhoneApp();
+    render(NewResident, { ...props, billing });
+    expect(screen.getByTestId('plan-on-web-only')).toHaveTextContent("can't be started in the app");
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent('Plans are managed on the web at souls.house.');
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeDisabled();
+  });
+
+  test('an account that needs no plan begins as before', () => {
+    enterPhoneApp();
+    render(NewResident, props);
+    expect(screen.queryByTestId('plan-on-web-only')).toBeNull();
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeEnabled();
+  });
+
+  test('on the web the same account begins as before (control)', () => {
+    render(NewResident, { ...props, billing });
+    expect(screen.queryByTestId('plan-on-web-only')).toBeNull();
+    expect(screen.getByRole('button', { name: /Begin/ })).toBeEnabled();
+  });
+});
+
 describe('the Plan step button', () => {
   const small = {
     id: 'conversation',
@@ -137,17 +163,20 @@ describe('the Plan step button', () => {
     expect(button).toBeEnabled();
   });
 
-  test('inside the phone app the step only says where plans are managed, and nothing can be bought', async () => {
+  test('inside the phone app a saved draft of a plan-required account reopens at Welcome, not at the Plan step', async () => {
     enterPhoneApp();
     try {
-      await reachPlanStep({ billing, trial: { eligible: true, days: 14 } });
-      expect(await screen.findByTestId('plans-on-web')).toHaveTextContent(
-        'Plans are managed on the web at souls.house.'
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({ name: 'Aria', system_prompt: 'Be curious.', key_path: 'house', step: 4 })
       );
-      expect(screen.queryByRole('button', { name: 'Start free' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Add a card' })).toBeNull();
+      render(NewResident, { ...props, billing, trial: { eligible: true, days: 14 } });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Go to step 1: Welcome' })).toHaveAttribute('aria-current', 'step')
+      );
+      expect(screen.getByTestId('plan-on-web-only')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Begin/ })).toBeDisabled();
       expect(screen.queryByText(/\$\d/)).toBeNull();
-      expect(screen.getByRole('button', { name: 'Create resident and commit this seed' })).toBeDisabled();
       expect(payForResident).not.toHaveBeenCalled();
     } finally {
       leavePhoneApp();
