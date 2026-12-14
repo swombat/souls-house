@@ -65,7 +65,7 @@ module Billing
       account = account_for(first)
       # Whenever it settles, a live subscription on an account whose last
       # owner deleted themselves is ended (UserDeletion::StopBillingJob).
-      UserDeletion::StopBillingJob.set(wait: 1.minute).perform_later(account.id, follow_up: false) if account.owner_deleted_at && first.status.in?(LIVE)
+      UserDeletion::StopBillingJob.set(wait: 1.minute).perform_later(account.id, follow_up: false, subscription_id: first.id) if account.owner_deleted_at && first.status.in?(LIVE)
       return PaidBirth.new(client: @client).complete!(unborn_order(first, account)) && nil if unborn?(first)
 
       drift = applied = nil

@@ -200,9 +200,31 @@ class UserDeletionTest < ActiveSupport::TestCase
     @stripe.put_subscription(id: "sub_4", agent: @agent, customer: "cus_1", price: CONVERSATION_PRICE, status: "active")
     @personal.update_columns(owner_deleted_at: Time.current)
 
-    assert_enqueued_with(job: UserDeletion::StopBillingJob, args: [ @personal.id, { follow_up: false } ]) do
+    assert_enqueued_with(job: UserDeletion::StopBillingJob, args: [ @personal.id, { follow_up: false, subscription_id: "sub_4" } ]) do
       Billing::BillSync.new("sub_4", client: @stripe).call
     end
+  end
+
+  test "the late-settlement job cancels a live bill that has no local row at all" do
+    BillingCustomer.create!(account: @personal, stripe_customer_id: "cus_1")
+    @stripe.put_subscription(id: "sub_5", agent: @agent, customer: "cus_1", price: CONVERSATION_PRICE, status: "active")
+    @personal.update_columns(owner_deleted_at: Time.current)
+    assert_not ResidentSubscription.exists?(stripe_subscription_id: "sub_5")
+    assert_not ResidentBirthOrder.exists?(stripe_subscription_id: "sub_5")
+
+    UserDeletion::StopBillingJob.perform_now(@personal.id, client: @stripe, follow_up: false, subscription_id: "sub_5")
+
+    assert_includes @stripe.cancelled_subscriptions, "sub_5"
+  end
+
+  test "the job never cancels a bill another account pays" do
+    BillingCustomer.create!(account: @team, stripe_customer_id: "cus_team")
+    @stripe.put_subscription(id: "sub_6", agent: @agent, customer: "cus_team", price: CONVERSATION_PRICE, status: "active")
+    @personal.update_columns(owner_deleted_at: Time.current)
+
+    UserDeletion::StopBillingJob.perform_now(@personal.id, client: @stripe, follow_up: false, subscription_id: "sub_6")
+
+    assert_not_includes @stripe.cancelled_subscriptions, "sub_6"
   end
 
   private

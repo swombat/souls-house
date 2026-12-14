@@ -19,7 +19,9 @@ class UserDeletion
     # sweep after that window to cancel anything born late.
     FOLLOW_UP = 25.hours
 
-    def perform(account_id, client: nil, follow_up: true)
+    # subscription_id: the live bill BillSync just saw (late settlement);
+    # it may have no local row at all, so it is carried here explicitly.
+    def perform(account_id, client: nil, follow_up: true, subscription_id: nil)
       account = Account.find_by(id: account_id)
       return unless account&.owner_deleted_at
 
@@ -30,12 +32,18 @@ class UserDeletion
         Billing::FirstBill.unlinked(account).pluck(:stripe_subscription_id) +
         # Paid but not (yet) born: pending, or failed after payment.
         ResidentBirthOrder.where(account: account, state: %w[pending failed]).where.not(kind: "item")
-          .where.not(stripe_subscription_id: nil).pluck(:stripe_subscription_id)).uniq
+          .where.not(stripe_subscription_id: nil).pluck(:stripe_subscription_id) +
+        [ subscription_id ]).compact.uniq
       return if ids.empty?
 
       client ||= Billing.client
       ids.each do |id|
         remote = client.v1.subscriptions.retrieve(id)
+        # Only a bill this account still pays: the customer decides the account.
+        payer = BillingCustomer.find_by(stripe_customer_id: Billing::Items.id(remote.customer))
+        next Rails.error.report(StandardError.new("subscription #{id} is not paid by account #{account.id}"), handled: true,
+          context: { subsystem: "user_deletion", account_id: account.id }) unless payer&.account_id == account.id
+
         client.v1.subscriptions.cancel(id) unless remote.status.in?(ResidentSubscription::ENDED_STATUSES)
         Billing::BillSync.new(id, client: client).call
       end
