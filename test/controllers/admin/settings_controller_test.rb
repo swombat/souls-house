@@ -31,6 +31,18 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert Setting.instance.show_usage_in_chat
   end
 
+  test "admin sets the contact form's address, and a bad one is refused" do
+    sign_in @admin
+    patch admin_settings_path, params: { setting: { contact_email: " operator@example.com " } }
+    assert_equal "operator@example.com", Setting.instance.reload.contact_email
+
+    patch admin_settings_path, params: { setting: { contact_email: "not an address" } }
+    assert_equal "operator@example.com", Setting.instance.reload.contact_email
+
+    patch admin_settings_path, params: { setting: { contact_email: "" } }
+    assert_nil Setting.instance.reload.contact_email
+  end
+
   test "admin switches new residents onto their own server and sets the cap" do
     sign_in @admin
     get admin_settings_path

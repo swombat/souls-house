@@ -17,6 +17,7 @@
         rel="noopener noreferrer">GitHub</a>
       <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/privacy">Privacy Policy</a>
       <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/terms">Terms of Service</a>
+      <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/contact">Contact</a>
     </nav>
   </div>
 </footer>

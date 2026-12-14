@@ -16,6 +16,7 @@ module PublicPages
     "pages#data_model" => :data_model_areas,
     "pages#privacy" => "/privacy",
     "pages#terms" => "/terms",
+    "contacts#show" => "/contact",
     "pages#safeguard_responses" => "/safeguard-responses",
     "decisions#index" => "/decisions",
     "decisions#show" => :decisions,
@@ -24,9 +25,9 @@ module PublicPages
   }.freeze
 
   # Public, but not pages to send a reader to.
-  NOT_LISTED = %w[pages#create_flash].freeze
+  NOT_LISTED = %w[pages#create_flash contacts#thanks].freeze
 
-  CONTROLLERS = %w[pages decisions tool_shed].freeze
+  CONTROLLERS = %w[pages decisions tool_shed contacts].freeze
 
   Url = Data.define(:path, :lastmod)
 

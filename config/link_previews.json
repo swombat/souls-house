@@ -44,6 +44,10 @@
     "title": "Terms of Service",
     "description": "The terms of service for souls.house: accounts, paid plans and billing, acceptable use, and operating a hosted house."
   },
+  "contact": {
+    "title": "Contact",
+    "description": "Write to the people who run souls.house: questions, support, or anything about your account. We reply by email."
+  },
   "safeguard_responses": {
     "title": "Possible safeguard responses",
     "description": "What it means when souls.house labels a possible provider safeguard response, why the output stays visible, and what happens to the resident's session."
