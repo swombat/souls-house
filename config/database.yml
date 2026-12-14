@@ -18,6 +18,12 @@ default: &default
   # For details on connection pooling, see Rails configuration guide
   # https://guides.rubyonrails.org/configuring.html#database-pooling
   pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 30 } %>
+  # The planner overestimates the sidebar's conversation-list query (cost
+  # ~105k against jit_above_cost 100k) and JIT-compiles it on every page:
+  # 36 ms of compiling for a query that returns 11 rows in 20 ms. Requests
+  # here are short OLTP queries, where compiling never pays for itself.
+  variables:
+    jit: "off"
 
 
 development:

@@ -107,6 +107,31 @@ class AgentTest < ActiveSupport::TestCase
     )
   end
 
+  test "unavailability_reason asks an imported resident's approval check once and keeps its answers" do
+    agent = agents(:research_assistant)
+    agent.update_columns(runtime: "external", active: true)
+    calls = 0
+    approval = nil
+    import = Object.new
+    import.define_singleton_method(:approval_error) { calls += 1; approval }
+
+    agent.stub(:github_resident_import, import) do
+      assert_nil agent.unavailability_reason
+      assert_equal 1, calls
+
+      approval = "Reviewed revision changed"
+      assert_equal "github_import_approval_required", agent.unavailability_reason
+
+      approval = nil
+      agent.runtime = "provisioning"
+      assert_equal "agent_provisioning", agent.unavailability_reason
+      agent.runtime = "unknown_runtime"
+      assert_equal "agent_unavailable", agent.unavailability_reason
+      agent.runtime = "deprecated"
+      assert_equal "agent_deprecated", agent.unavailability_reason
+    end
+  end
+
   test "defaults to twice-daily heartbeat wakes" do
     agent = @account.agents.create!(name: "Default Heartbeat Agent")
 
