@@ -130,6 +130,48 @@ class UserDeletionTest < ActiveSupport::TestCase
     assert inviter_account.memberships.owners.confirmed.exists?(user: users(:site_admin_user))
   end
 
+  test "a resident's outbound key survives its owner's deletion" do
+    hand_over_team!
+    key = ApiKey.generate_for(@user, agent: @agent, name: "Chaos Agent")
+    @agent.update!(outbound_api_key: key)
+    personal_key = ApiKey.generate_for(@user, name: "Laptop")
+
+    UserDeletion.new(@user).call!(password: "password123", confirmation: "DELETE")
+
+    assert ApiKey.exists?(key.id)
+    assert_equal key.id, @agent.reload.outbound_api_key_id
+    refute ApiKey.exists?(personal_key.id)
+  end
+
+  test "of two co-owners deleting one after the other, the second orphans the account" do
+    hand_over_team!
+    co_owner = users(:existing_user)
+    co_owner.update!(password: "password123", password_confirmation: "password123")
+    Membership.where(account: @team).where.not(user: [ @user, co_owner ]).delete_all
+
+    UserDeletion.new(@user).call!(password: "password123", confirmation: "DELETE")
+    assert_nil @team.reload.owner_deleted_at
+
+    result = UserDeletion.new(co_owner.reload).call!(password: "password123", confirmation: "DELETE")
+    assert_includes result.orphaned_account_ids, @team.id
+    assert @team.reload.owner_deleted_at
+  end
+
+  test "billing also stops for a paid birth the house never linked, and sweeps again after Checkout's window" do
+    BillingCustomer.create!(account: @personal, stripe_customer_id: "cus_1")
+    @stripe.put_subscription(id: "sub_2", agent: @agent, customer: "cus_1", price: CONVERSATION_PRICE, status: "active")
+    ResidentBirthOrder.create!(account: @personal, creator: @user, tier: "conversation", state: "born",
+      agent: @agent, stripe_subscription_id: "sub_2")
+    assert_equal [ "sub_2" ], Billing::FirstBill.unlinked(@personal).pluck(:stripe_subscription_id)
+
+    @personal.update_columns(owner_deleted_at: Time.current)
+    assert_enqueued_with(job: UserDeletion::StopBillingJob, args: [ @personal.id, { follow_up: false } ]) do
+      UserDeletion::StopBillingJob.perform_now(@personal.id, client: @stripe)
+    end
+
+    assert_equal [ "sub_2" ], @stripe.cancelled_subscriptions
+  end
+
   private
 
   # Someone else owns the team account too, so it isn't left to this person.

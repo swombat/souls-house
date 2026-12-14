@@ -14,12 +14,20 @@ class UserDeletion
 
     retry_on Stripe::APIConnectionError, Stripe::RateLimitError, wait: :polynomially_longer, attempts: 10
 
-    def perform(account_id, client: nil)
+    # A Checkout opened before the deletion can still settle afterwards (a
+    # Stripe session lives up to 24 hours), so the first run books one more
+    # sweep after that window to cancel anything born late.
+    FOLLOW_UP = 25.hours
+
+    def perform(account_id, client: nil, follow_up: true)
       account = Account.find_by(id: account_id)
       return unless account&.owner_deleted_at
 
+      self.class.set(wait: FOLLOW_UP).perform_later(account_id, follow_up: false) if follow_up
+
       ids = (ResidentSubscription.live.where(account: account).pluck(:stripe_subscription_id) +
-        AccountSubscription.live.where(account: account).pluck(:stripe_subscription_id)).uniq
+        AccountSubscription.live.where(account: account).pluck(:stripe_subscription_id) +
+        Billing::FirstBill.unlinked(account).pluck(:stripe_subscription_id)).uniq
       return if ids.empty?
 
       client ||= Billing.client

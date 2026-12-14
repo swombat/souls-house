@@ -50,6 +50,12 @@ class UserDeletion
     result = nil
     User.transaction do
       user.lock!
+      # Every account they are in, locked in a stable order, before deciding
+      # who remains: two co-owners deleting at once serialise here, and an
+      # invitation accepted meanwhile (Membership#confirm! takes the same
+      # lock) lands either before the decision or not at all.
+      Account.where(id: user.memberships.select(:account_id)).order(:id).lock.to_a
+      @owned_accounts = nil
       if (blocking = blocking_accounts).any?
         raise Refused, "You are the last owner of #{blocking.map(&:name).to_sentence}, which other people still use. " \
                        "Transfer ownership first, then delete your account."
@@ -109,7 +115,9 @@ class UserDeletion
   def remove_personal_data!
     user.end_sessions_after_password_change!(keep: nil)
     Doorkeeper::AccessToken.where(resource_owner_id: user.id, revoked_at: nil).update_all(revoked_at: Time.current)
-    user.api_keys.destroy_all
+    # Personal keys only: a hosted resident's outbound key is its own, and
+    # agents.outbound_api_key_id points at it.
+    user.api_keys.where(agent_id: nil).where.not(id: Agent.where.not(outbound_api_key_id: nil).select(:outbound_api_key_id)).destroy_all
     user.conversation_drafts.destroy_all
     user.oura_integration&.destroy!
     user.device_streams.destroy_all
