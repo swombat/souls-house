@@ -6,7 +6,7 @@
 
   let { open = $bindable(false), breakdown = {}, loading = false, contextTokens = 0 } = $props();
 
-  const estimate = $derived(breakdown?.estimated_cost || {});
+  const estimate = $derived(loading ? {} : breakdown?.estimated_cost || {});
 
   function dollars(value) {
     const amount = Number(value);
