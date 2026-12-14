@@ -874,6 +874,9 @@ Rails.application.routes.draw do
   get "self-host/technical" => "pages#self_host_technical", as: :self_host_technical
   get "data-model(/:area)" => "pages#data_model", as: :data_model
   get "terms" => "pages#terms", as: :terms
+  resource :contact, only: %i[show create] do
+    get :thanks
+  end
   get "safeguard-responses" => "pages#safeguard_responses", as: :safeguard_responses
   # A transcript shared by link (FieldRecordingShare): no account needed. The
   # token travels in the URL's fragment, which no server or proxy ever sees,

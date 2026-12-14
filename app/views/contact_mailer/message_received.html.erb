@@ -1,0 +1,5 @@
+<p><strong><%= @name %></strong> &lt;<%= @email %>&gt; wrote through the contact form:</p>
+
+<div><%= simple_format(h(@message), {}, sanitize: false) %></div>
+
+<p style="color: #666;">Reply to this email to answer them.</p>

@@ -16,6 +16,7 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
     data_model: "/data-model",
     privacy: "/privacy",
     terms: "/terms",
+    contact: "/contact",
     safeguard_responses: "/safeguard-responses"
   }.freeze
 
@@ -30,6 +31,7 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
     decisions: "app/frontend/pages/decisions/index.svelte",
     privacy: "app/frontend/pages/privacy.svelte",
     terms: "app/frontend/pages/terms.svelte",
+    contact: "app/frontend/pages/contact.svelte",
     safeguard_responses: "app/frontend/pages/safeguard-responses.svelte"
   }.freeze
 

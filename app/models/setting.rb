@@ -44,6 +44,9 @@ class Setting < ApplicationRecord
   validates :speech_engine_scope, inclusion: { in: SPEECH_ENGINE_SCOPES }
   validates :stalled_sweep_minutes, inclusion: { in: StalledThreadSweeper::INTERVALS }
   validates :site_name, presence: true, length: { maximum: 100 }
+  # Where /contact sends its messages (ContactMailer); blank closes the form.
+  normalizes :contact_email, with: ->(email) { email.strip.presence }
+  validates :contact_email, length: { maximum: 254 }, format: { with: URI::MailTo::EMAIL_REGEXP }, allow_nil: true
   # The Mac main download stays blank until a Developer ID-signed, notarised build
   # exists; https only. Each other download offered with a checksum beside it: address + sha256, both or neither.
   COMPANION_CHECKSUMMED_DOWNLOADS = %i[
