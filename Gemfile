@@ -126,7 +126,7 @@ gem "hashids"
 
 gem "ruby-openai"
 
-gem "pagy", "~> 43.8.5"
+gem "pagy", "~> 43.8.9"
 
 gem "active_storage_validations"
 
