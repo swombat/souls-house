@@ -510,9 +510,9 @@ GEM
     state_machines-activemodel (0.300.0)
       activemodel (>= 8.1)
       state_machines (>= 0.300.0)
-    state_machines-activerecord (0.304.0)
+    state_machines-activerecord (0.304.1)
       activerecord (>= 8.1)
-      state_machines (>= 0.304.0)
+      state_machines (>= 0.306.0)
       state_machines-activemodel (>= 0.300.0)
     state_machines-diagram (0.4.0)
       diagram (>= 0.4)
@@ -687,7 +687,7 @@ DEPENDENCIES
   solid_queue (~> 1.7.2)
   star_gates
   state_machines (~> 0.306.0)
-  state_machines-activerecord (~> 0.304.0)
+  state_machines-activerecord (~> 0.304.1)
   state_machines-mermaid (~> 0.4.0)
   stripe (~> 21.1)
   throttle_machines
