@@ -160,6 +160,38 @@ class PostingTest(CliTestCase):
             self.assertIn("account_id=A1", self.last()["query"])
 
 
+class FieldReadTest(CliTestCase):
+    def test_guest_recording_list_show_and_lines(self):
+        cases = (
+            (("recordings",), "recordings", {"recordings": [{"id": "r1"}]}),
+            (("recordings", "r1"), "recordings/r1", {"recording": {"transcript_text": "Hello."}}),
+            (("lines", "r1", "--json"), "recordings/r1/lines", {"revision": "rev", "lines": []}),
+        )
+        for argv, endpoint, payload in cases:
+            path = f"/api/v1/field/{endpoint}"
+            self.house.route("GET", path, body=payload)
+            for args in (("--account", "a /+", "field", *argv),
+                         ("field", *argv, "--account", "a /+")):
+                with self.subTest(args=args):
+                    code, out, err = self.run_cli(*args)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(json.loads(out), payload)
+                    self.assertEqual(self.last()["path"], path)
+                    self.assertEqual(urllib.parse.parse_qs(self.last()["query"]), {"account_id": ["a /+"]})
+
+    def test_field_search_passes_query_page_and_optional_guest_account(self):
+        payload = {"results": [], "next_page": None}
+        self.house.route("GET", "/api/v1/field/search", body=payload)
+        query = '"a phrase" -word + name'
+        for scope, expected in (((), {}), (("--account", "guest"), {"account_id": ["guest"]})):
+            with self.subTest(scope=scope):
+                code, out, err = self.run_cli("field", "search", query, "--page", "0", *scope)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out), payload)
+                self.assertEqual(urllib.parse.parse_qs(self.last()["query"]),
+                                 {"query": [query], "page": ["0"], **expected})
+
+
 class CredentialTest(CliTestCase):
     def test_souls_token_beats_the_resident_environment(self):
         self.house.route("GET", "/api/v1/session", body={"actor": {}})

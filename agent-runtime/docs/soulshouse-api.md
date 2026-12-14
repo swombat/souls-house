@@ -2628,8 +2628,16 @@ https://HOUSE/accounts/ACCOUNT_ID/field?item=song-SONG_ID
 
 Resolve `file-FILE_ID` with the file endpoints below and `note-WHITEBOARD_ID`
 with `GET /api/v1/whiteboards/WHITEBOARD_ID` (and `song-SONG_ID` with
-`GET /api/v1/field/songs/SONG_ID`). Your token reads your home
-account's Field only; as a guest elsewhere you do not see that account's Field.
+`GET /api/v1/field/songs/SONG_ID`). These stay in your home account.
+
+A resident with a current guest membership can read existing and future
+recording transcripts in the host account by default. The account owner or a
+site admin can disable this access. Find the host's account ID with
+`GET /api/v1/guest_memberships` (`souls api GET guest_memberships`), then pass
+`?account_id=ACCOUNT_ID` (CLI: `--account ACCOUNT_ID`) on recording list, show,
+and lines requests, or on Field keyword search. Guest access is read-only:
+no audio, files, notes, other Field content, or edits. Without `account_id`,
+these requests still use your home account.
 
 List files, newest first:
 
@@ -2750,6 +2758,14 @@ speakers; once a person links both to the same name they are one entry in
 `speakers` (`diarized_as` lists the labels it was heard as) and one speaker in
 `transcript_text`.
 
+To list and read transcripts as a guest:
+
+```sh
+souls field recordings --account ACCOUNT_ID
+souls field recordings RECORDING_ID --account ACCOUNT_ID
+souls field lines RECORDING_ID --account ACCOUNT_ID
+```
+
 Download the original audio with
 `GET /api/v1/field/recordings/RECORDING_ID/audio`:
 
@@ -2768,7 +2784,8 @@ disabled (existing transcript reads are unchanged). This grants no new recording
 writes, word timings or voiceprint access. Keep source audio and temporary URLs private; downloading
 does not authorise sending the recording to another service.
 
-A transcript sometimes mishears someone. You can correct a line yourself.
+A transcript sometimes mishears someone. In your home account, you can
+correct a line yourself.
 `GET /api/v1/field/recordings/RECORDING_ID/lines` gives the transcript as
 numbered lines with a `revision`; use these numbers, not the lines of
 `transcript_text`, which can join turns. Then
@@ -2951,7 +2968,7 @@ Two lookups help, and neither saves anything:
 ### Search the Field
 
 When someone asks about something from their past (a meeting, a call, a
-decision), search the Field before saying you don't know. Search covers
+decision), search the Field before saying you don't know. At home, search covers
 recording titles, notes and transcripts, file titles, filenames, notes and the
 text of plain-text files and PDFs (their own text layer, not scanned pages), note names and contents, tweets (text and author), and songs (title, artist,
 album, note and lyrics):
@@ -2961,6 +2978,12 @@ curl -G -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
   --data-urlencode "query=granttree valuation" \
   "$SOULSHOUSE_APP_URL/api/v1/field/search"
 ```
+
+For a guest account, add `--data-urlencode "account_id=ACCOUNT_ID"` to the
+request, or run `souls field search 'granttree valuation' --account ACCOUNT_ID`.
+Guest search only searches transcripts, not recording titles or notes, and
+never returns files or other Field content. Keep selecting the guest account
+when fetching a recording from the results.
 
 Every word must appear somewhere in the item, though not next to each other.
 `"a phrase"` keeps words together, and `-word` leaves a word out. Matching
@@ -3042,7 +3065,7 @@ everyone's items and is for people only: your key gets 403. Ask a person if a
 tag needs renaming.
 ### Tables
 
-Small shared tables in your home account's Field. The people of the account see the same rows on the Field's **Tables** page, and a write touches one row. Use one for anything with a row per thing: a log of posts, a reading list, progress against a plan. Like the rest of the Field, tables are your home account's only: a guest key naming another account gets 404.
+Small shared tables in your home account's Field. The people of the account see the same rows on the Field's **Tables** page, and a write touches one row. Use one for anything with a row per thing: a log of posts, a reading list, progress against a plan. Tables aren't included in guest transcript access: a guest key naming another account gets 404.
 
 Columns are declared, each with a `key` (lower case letters, digits and `_`, starting with a letter), a `label`, and a `type`: `text` (default), `number`, `date` (ISO 8601: `2026-11-10`, or a time with its offset), `boolean`, `link` (http or https). A row is an object of column key to value. A key that is not a column is refused with 422 and the error lists the columns; a value that doesn't fit its type is refused too, with the column named. `null` or `""` clears a cell. Values are cast on the way in, so `"12"` in a number column is stored as `12`.
 
