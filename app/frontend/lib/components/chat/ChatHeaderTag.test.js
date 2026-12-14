@@ -56,6 +56,14 @@ test('the View costs panel carries context and both dollar estimates', () => {
   expect(within(summary).getByText('≈$17.20')).toHaveClass('line-through');
 });
 
+test('while costs reload the panel keeps the context count but hides the old dollar figures', () => {
+  render(ConversationCostDrawer, { open: true, breakdown: costBreakdown, loading: true, contextTokens: 42000 });
+  const summary = screen.getByTestId('cost-summary');
+  expect(summary).toHaveTextContent('42');
+  expect(summary).not.toHaveTextContent('$');
+  expect(screen.getByTestId('cost-loading')).toHaveTextContent('Loading costs…');
+});
+
 const visualTags = [tag];
 const waiting = { due_at: '2026-11-17T08:00:00Z', resident_name: 'Lume', count: 1 };
 

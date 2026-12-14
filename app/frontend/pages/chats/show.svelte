@@ -2,7 +2,8 @@
   import { page } from '@inertiajs/svelte';
   import { mode } from 'mode-watcher';
   import { createDynamicSync } from '$lib/use-sync';
-  import { buildChatSubscriptions, chatSyncSignature } from '$lib/chat-sync-subscriptions';
+  import { buildChatSubscriptions, chatSyncSignature, createCostsLoader } from '$lib/chat-sync-subscriptions';
+  import { reloadProps } from '$lib/cable';
   import { tokenWarningLevel as getTokenWarningLevel } from '$lib/chat-utils';
   import { lastMessageIsHiddenThinking, visibleChatMessages } from '$lib/chat-message-state';
   import { createChatHistory } from '$lib/chat-history.svelte';
@@ -62,7 +63,12 @@
     oldestId: serverOldestId,
     setRecent: (messages) => (recentMessages = messages),
   }));
-  const activity = createChatRuntimeActivity(() => ({ account, chat, initial: initialRuntimeInteractions }));
+  const activity = createChatRuntimeActivity(() => ({
+    account,
+    chat,
+    initial: initialRuntimeInteractions,
+    costsOpen: showCosts,
+  }));
   const response = createChatResponse(() => ({ chat, messages: history.messages }));
   const actions = createChatActions(() => ({ account, chat }), history);
   const visibleMessages = $derived(visibleChatMessages(history.messages, showAllMessages));
@@ -83,8 +89,23 @@
     const signature = chatSyncSignature({ account, chat });
     if (signature !== syncSignature) {
       syncSignature = signature;
-      updateSync(buildChatSubscriptions({ account, chat }));
+      updateSync(buildChatSubscriptions({ account, chat, costsOpen: () => showCosts }));
     }
+  });
+  // Costs are not part of the first paint or of any refresh; opening the
+  // drawer loads them.
+  // The figures on screen when the drawer last asked; until new ones replace
+  // them the drawer says it is loading rather than showing stale numbers.
+  let costsAskedWith = $state.raw(null);
+  const syncCosts = createCostsLoader((props) => {
+    costsAskedWith = costBreakdown;
+    reloadProps(props);
+  });
+  const costsLoading = $derived(
+    !costBreakdown || Object.keys(costBreakdown).length === 0 || costBreakdown === costsAskedWith
+  );
+  $effect(() => {
+    syncCosts(showCosts);
   });
   $effect(() => {
     if (chat.id !== previousChatId) {
@@ -212,7 +233,7 @@
   </main>
 </div>
 
-<ConversationCostDrawer bind:open={showCosts} breakdown={costBreakdown} {contextTokens} />
+<ConversationCostDrawer bind:open={showCosts} breakdown={costBreakdown} loading={costsLoading} {contextTokens} />
 <ConversationCommitmentsDrawer bind:open={showCommitments} accountId={account?.id} chatId={chat?.id} />
 <ChatOverlays
   {chat}

@@ -105,6 +105,10 @@ export const reloadProps = debounce((props) => {
  */
 export function subscribeToModel(model, id, props) {
   if (!browser || !consumer) return () => {};
+  // An entry may be a function returning prop names, read on each catch-up or
+  // broadcast, for a prop that is wanted only while something is on screen
+  // (the costs drawer's cost_breakdown).
+  const currentProps = () => props.flatMap((prop) => (typeof prop === 'function' ? prop() : [prop]));
 
   const subscription = consumer.subscriptions.create(
     {
@@ -142,7 +146,7 @@ export function subscribeToModel(model, id, props) {
           // A FieldRecording that finished transcribing meanwhile would
           // otherwise sit on "Transcribing…" until a manual refresh, and a
           // room's spinner would keep turning for a run that has ended.
-          reloadProps(props);
+          reloadProps(currentProps());
           if (model === 'Chat') {
             window.dispatchEvent(new CustomEvent('runtime-activity-refresh'));
             // Older loaded history is not part of that reload (chat-history.svelte.js).
@@ -172,7 +176,7 @@ export function subscribeToModel(model, id, props) {
 
         // Use explicit prop from server or fallback to provided props
         // const propsToReload = data.prop ? [data.prop] : props;
-        reloadProps(props);
+        reloadProps(currentProps());
       },
 
       disconnected() {

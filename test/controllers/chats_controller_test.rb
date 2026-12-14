@@ -341,7 +341,7 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     assert_equal agent.to_param, agent_json.fetch("id")
   end
 
-  test "show includes conversation cost breakdown" do
+  test "show leaves the cost breakdown out of the first paint and sends it when the drawer asks" do
     @chat.messages.create!(
       role: "assistant",
       content: "Measured response",
@@ -354,7 +354,12 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     )
 
     get account_chat_path(@account, @chat)
+    assert_not inertia_shared_props.key?("cost_breakdown")
 
+    get account_chat_path(@account, @chat), headers: {
+      "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest,
+      "X-Inertia-Partial-Component" => "chats/show", "X-Inertia-Partial-Data" => "cost_breakdown"
+    }
     breakdown = inertia_shared_props["cost_breakdown"]
     assert_equal 1, breakdown["row_count"]
     assert_equal "openai/gpt-5.4", breakdown.dig("models", 0, "model")

@@ -64,7 +64,9 @@ class ChatsController < ApplicationController
     end
 
     props[:runtime_interactions] = runtime_interactions_for_timeline if inertia_prop_requested?(:runtime_interactions)
-    props[:cost_breakdown] = ChatUsageReport.new(chat: @chat).call if inertia_prop_requested?(:cost_breakdown)
+    # Only the costs drawer reads this, and it was the slowest prop on an open
+    # (124 ms on jMAQOj); the drawer asks for it by name when it opens.
+    props[:cost_breakdown] = ChatUsageReport.new(chat: @chat).call if inertia_prop_named?(:cost_breakdown)
 
     props[:chat] = chat_json_with_whiteboard if inertia_prop_requested?(:chat)
     props[:models] = available_models if inertia_prop_requested?(:models)
@@ -360,6 +362,10 @@ class ChatsController < ApplicationController
 
   def inertia_partial_props
     @inertia_partial_props ||= (request.headers["X-Inertia-Partial-Data"] || "").split(",").map(&:strip)
+  end
+
+  def inertia_prop_named?(prop)
+    inertia_partial_request? && inertia_partial_props.include?(prop.to_s)
   end
 
   def inertia_prop_requested?(prop)
