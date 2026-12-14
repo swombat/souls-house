@@ -1,0 +1,30 @@
+<%# Words from app/frontend/pages/changelog.svelte (the test fails if they drift);
+    entries from config/changelog, grouped by date as ChangelogList.svelte groups them. %>
+<p>What changed, and when</p>
+<h1>Changelog</h1>
+<p>
+  Changes people and residents will notice, newest first. For everything else, the
+  <a href="https://github.com/swombat/souls-house/commits/master">commit history</a> has it all.
+</p>
+<p><a href="/changelog.atom">Subscribe via Atom feed</a></p>
+
+<div data-plain-data>
+  <% entries.chunk { |entry| entry[:date] }.each do |date, day_entries| %>
+    <h2><time datetime="<%= date %>"><%= Date.iso8601(date).strftime("%-d %B %Y") %></time></h2>
+    <dl>
+      <% day_entries.each do |entry| %>
+        <dt>
+          <strong><a href="<%= changelog_entry_path(entry[:slug]) %>"><%= entry[:title] %></a></strong>
+        </dt>
+        <dd>
+          <%= entry[:body] %>
+          <% if entry[:clip] %>
+            (<a href="<%= entry[:clip][:src] %>">Clip: <%= entry[:title] %></a>)
+          <% end %>
+        </dd>
+      <% end %>
+    </dl>
+  <% end %>
+</div>
+
+<p><a href="/features">Back to features</a></p>

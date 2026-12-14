@@ -28,7 +28,9 @@ class PagesController < ApplicationController
     respond_to do |format|
       format.html do
         @link_preview = LinkPreview.for(:changelog)
-        render inertia: "changelog", props: { changelog: Changelog.entries }
+        entries = Changelog.entries
+        plain_page :changelog, entries: entries
+        render inertia: "changelog", props: { changelog: entries }
       end
 
       format.atom do
