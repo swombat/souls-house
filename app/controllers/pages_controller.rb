@@ -1,6 +1,8 @@
 class PagesController < ApplicationController
 
   allow_unauthenticated_access
+  # No pricing inside the phone app (NativeApp).
+  refuse_in_native_app only: :pricing
 
   HOME_CHANGELOG_SIZE = 10
 

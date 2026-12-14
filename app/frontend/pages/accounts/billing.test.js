@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { router } from '@inertiajs/svelte';
 import Billing from './billing.svelte';
+import { enterPhoneApp, leavePhoneApp } from '../../test/phone-app.js';
 
 const tiers = [
   { id: 'life', name: 'Medium', size: 'medium', monthly_usd: '39.99', purchasable: true, features: {} },
@@ -437,5 +438,30 @@ describe('ending a resident plan', () => {
     unmount();
     render(Billing, props({ pending_end, billing: { configured: true, can_pay: false } }));
     expect(screen.queryByTestId('billing-end-confirm')).not.toBeInTheDocument();
+  });
+});
+
+describe('inside the phone app', () => {
+  afterEach(leavePhoneApp);
+
+  it('shows one neutral line: no plans, prices, buttons, codes or portal', () => {
+    enterPhoneApp();
+    render(Billing, { account: { id: 'home', name: 'Home' } });
+
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent('Plans are managed on the web at souls.house.');
+    expect(screen.queryByRole('button', { name: /plan|pay|card|code|a month|\$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /pricing|plan|pay/i })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/pricing"]')).toBeNull();
+    expect(screen.queryByText(/\$\d/)).not.toBeInTheDocument();
+  });
+
+  it('shows the same line even when the full billing props arrive', () => {
+    enterPhoneApp();
+    render(Billing, props({ billing: { configured: true, can_pay: true, has_customer: true } }));
+
+    expect(screen.getByTestId('plans-on-web')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Manage billing' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /a month/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$\d/)).not.toBeInTheDocument();
   });
 });

@@ -9,12 +9,14 @@
   import BirthProgress from '$lib/components/agents/birth/birth-progress.svelte';
   import PaidPendingAlert from '$lib/components/agents/birth/paid-pending-alert.svelte';
   import CreateButtonLabel from '$lib/components/agents/birth/create-button-label.svelte';
+  import PlansOnWeb from '$lib/components/billing/PlansOnWeb.svelte';
+  import { isNativeApp } from '$lib/native-app';
   import { payForResident, payAgain, openCheckout, trialOrderState } from '$lib/paid-birth';
   import { WizardPay, draftFingerprint, isItemPayment, staleQuote } from '$lib/item-order.svelte.js';
   import { trialApplies } from '$lib/pricing';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
-  import { useForm, router } from '@inertiajs/svelte';
+  import { useForm, router, page } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
 
   import { Card, CardFooter } from '$lib/components/shadcn/card';
@@ -139,6 +141,8 @@
       (step === reviewStep && Boolean(billing) && formComplete && acknowledged)
   );
   let paying = $derived(pay.phase !== null);
+  // A resident that needs a plan is paid for on the web, never in the phone app.
+  let nativeApp = $derived(isNativeApp($page.props));
   let canCreate = $derived(
     step === lastStep &&
       formComplete &&
@@ -147,7 +151,12 @@
       !atCostNeedsOwnModel &&
       !pay.itemPayment &&
       (!billing ||
-        (billing.can_pay && Boolean(chosenTier) && (free || Boolean(paymentMethod)) && !paying && !paidPending))
+        (!nativeApp &&
+          billing.can_pay &&
+          Boolean(chosenTier) &&
+          (free || Boolean(paymentMethod)) &&
+          !paying &&
+          !paidPending))
   );
 
   onMount(async () => {
@@ -397,6 +406,8 @@
             {openBeginning}
             bind:acknowledged
             onedit={() => (step = 2)} />
+        {:else if nativeApp}
+          <PlansOnWeb class="p-6" />
         {:else}
           <PlanStep
             {billing}
@@ -443,7 +454,7 @@
           <CreateButtonLabel
             processing={$form.processing}
             phase={pay.phase}
-            {billing}
+            billing={nativeApp ? null : billing}
             {chosenTier}
             {free}
             name={$form.agent.name} />

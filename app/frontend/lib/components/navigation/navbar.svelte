@@ -24,6 +24,7 @@
   import { DEFAULT_SITE_NAME } from '$lib/branding';
   import { clearLocalDrafts } from '$lib/conversation-draft';
   import { createDynamicSync } from '$lib/use-sync';
+  import { isNativeApp } from '$lib/native-app';
 
   const updateAttentionSync = createDynamicSync();
   $effect(() => {
@@ -84,6 +85,7 @@
   const currentAccount = $derived($page.props?.account);
   const accounts = $derived($page.props?.accounts || []);
   const siteSettings = $derived($page.props?.site_settings);
+  const nativeApp = $derived(isNativeApp($page.props));
   const accountNameHref = $derived(
     currentAccount?.id && siteSettings?.allow_chats ? accountChatsPath(currentAccount.id) : '/'
   );
@@ -97,7 +99,7 @@
     {
       href: '/pricing',
       label: 'Pricing',
-      show: !currentUser,
+      show: !currentUser && !nativeApp,
     },
     {
       href: currentAccount?.id ? `/accounts/${currentAccount.id}/chats` : '#',

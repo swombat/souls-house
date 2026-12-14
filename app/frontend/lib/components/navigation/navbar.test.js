@@ -134,3 +134,17 @@ test('room navigation watches only the active account, even empty, without resub
   component.unmount();
   expect(finalCleanup).toHaveBeenCalledOnce();
 });
+
+test('signed out, the Pricing link shows on the web and not inside the phone app', async () => {
+  page.set({ props: {} });
+  const web = render(Navbar);
+  await tick();
+  expect(screen.getAllByRole('link', { name: 'Pricing' }).length).toBeGreaterThan(0);
+  web.unmount();
+
+  page.set({ props: { native_app: true } });
+  render(Navbar);
+  await tick();
+  expect(screen.queryByRole('link', { name: 'Pricing' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: 'Features' }).length).toBeGreaterThan(0);
+});

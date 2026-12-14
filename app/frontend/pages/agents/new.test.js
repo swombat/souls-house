@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import { useForm, router } from '@inertiajs/svelte';
 import { payForResident, payAgain, confirmAddToBill, openCheckout, trialOrderState } from '$lib/paid-birth';
 import NewResident from './new.svelte';
+import { enterPhoneApp, leavePhoneApp } from '../../test/phone-app.js';
 
 vi.mock('$lib/paid-birth', () => ({
   payForResident: vi.fn(),
@@ -134,6 +135,23 @@ describe('the Plan step button', () => {
     await reachPlanStep({ billing, trial: { eligible: true, days: 14 } });
     const button = await screen.findByRole('button', { name: 'Start free' });
     expect(button).toBeEnabled();
+  });
+
+  test('inside the phone app the step only says where plans are managed, and nothing can be bought', async () => {
+    enterPhoneApp();
+    try {
+      await reachPlanStep({ billing, trial: { eligible: true, days: 14 } });
+      expect(await screen.findByTestId('plans-on-web')).toHaveTextContent(
+        'Plans are managed on the web at souls.house.'
+      );
+      expect(screen.queryByRole('button', { name: 'Start free' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add a card' })).toBeNull();
+      expect(screen.queryByText(/\$\d/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Create resident and commit this seed' })).toBeDisabled();
+      expect(payForResident).not.toHaveBeenCalled();
+    } finally {
+      leavePhoneApp();
+    }
   });
 
   test('without trial props it asks for a card and states the price', async () => {

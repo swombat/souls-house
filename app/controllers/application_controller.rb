@@ -6,6 +6,7 @@ class ApplicationController < ActionController::Base
   include AccountScoping
   include FeatureToggleable
   include RoomSelection
+  include NativeApp
   # PaperTrail 17 no longer adds this callback itself.
   before_action :set_paper_trail_whodunnit
 
