@@ -85,7 +85,6 @@
   const currentAccount = $derived($page.props?.account);
   const accounts = $derived($page.props?.accounts || []);
   const siteSettings = $derived($page.props?.site_settings);
-  const nativeApp = $derived(isNativeApp($page.props));
   const accountNameHref = $derived(
     currentAccount?.id && siteSettings?.allow_chats ? accountChatsPath(currentAccount.id) : '/'
   );
@@ -96,11 +95,7 @@
       label: 'Features',
       show: !currentUser,
     },
-    {
-      href: '/pricing',
-      label: 'Pricing',
-      show: !currentUser && !nativeApp,
-    },
+    { href: '/pricing', label: 'Pricing', show: !currentUser && !isNativeApp($page.props) },
     {
       href: currentAccount?.id ? `/accounts/${currentAccount.id}/chats` : '#',
       label: 'Chats',

@@ -6,7 +6,8 @@
 // user agent are recognised by their verified phone bridge.
 import { isPhoneApp } from '$lib/phoneBridge';
 
-export const PLANS_ON_WEB = 'Plans are managed on the web at souls.house.';
+// The one neutral line, naming this house ($lib/branding siteName), never a link.
+export const plansOnWeb = (siteName) => `Plans are managed on the web at ${siteName}.`;
 
 export function isNativeApp(props, win = typeof window !== 'undefined' ? window : null) {
   return Boolean(props?.native_app) || isPhoneApp(win);

@@ -448,7 +448,7 @@ describe('inside the phone app', () => {
     enterPhoneApp();
     render(Billing, { account: { id: 'home', name: 'Home' } });
 
-    expect(screen.getByTestId('plans-on-web')).toHaveTextContent('Plans are managed on the web at souls.house.');
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent(/Plans are managed on the web at \S+\./);
     expect(screen.queryByRole('button', { name: /plan|pay|card|code|a month|\$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /pricing|plan|pay/i })).not.toBeInTheDocument();
     expect(document.querySelector('a[href="/pricing"]')).toBeNull();

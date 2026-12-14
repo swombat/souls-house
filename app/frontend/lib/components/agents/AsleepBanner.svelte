@@ -6,7 +6,8 @@
   import { Alert, AlertDescription, AlertTitle } from '$lib/components/shadcn/alert';
   import { Button } from '$lib/components/shadcn/button';
   import { Moon } from 'phosphor-svelte';
-  import { isNativeApp, PLANS_ON_WEB } from '$lib/native-app';
+  import { isNativeApp, plansOnWeb } from '$lib/native-app';
+  import { siteName } from '$lib/branding';
 
   let { name, billingUrl } = $props();
   const nativeApp = $derived(isNativeApp($page.props));
@@ -18,7 +19,7 @@
   <AlertDescription>
     <p>
       The payment for {name}'s plan has lapsed, so {name} starts no new conversations, heartbeats or work. Their home, memory
-      and backups are untouched. {nativeApp ? PLANS_ON_WEB : 'Paying wakes them.'}
+      and backups are untouched. {nativeApp ? plansOnWeb($siteName) : 'Paying wakes them.'}
     </p>
     {#if billingUrl && !nativeApp}
       <Button href={billingUrl} size="sm" class="mt-3">Pay to wake {name}</Button>

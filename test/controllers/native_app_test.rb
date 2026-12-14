@@ -41,7 +41,7 @@ class NativeAppTest < ActionDispatch::IntegrationTest
   test "pricing is not shown in the app, and still is on the web" do
     get pricing_path, headers: { "User-Agent" => IOS }
     assert_redirected_to root_path
-    assert_equal NativeApp::PLANS_ON_WEB, flash[:alert]
+    assert_equal NativeApp.plans_on_web, flash[:alert]
 
     get pricing_path, headers: { "User-Agent" => BROWSER }
     assert_response :success
@@ -79,7 +79,7 @@ class NativeAppTest < ActionDispatch::IntegrationTest
         post path, params: params, headers: { "User-Agent" => ANDROID }
       end
       assert_redirected_to root_path, path
-      assert_equal NativeApp::PLANS_ON_WEB, flash[:alert]
+      assert_equal NativeApp.plans_on_web, flash[:alert]
     end
     assert_not BillChange.exists?(account: @account)
   end
@@ -93,7 +93,7 @@ class NativeAppTest < ActionDispatch::IntegrationTest
     ].each do |path|
       post path, params: { tier: "conversation", trial: true }, headers: { "User-Agent" => IOS }, as: :json
       assert_response :forbidden
-      assert_equal NativeApp::PLANS_ON_WEB, response.parsed_body["error"]
+      assert_equal NativeApp.plans_on_web, response.parsed_body["error"]
     end
     assert_not ResidentBirthOrder.exists?(account: @account)
   end

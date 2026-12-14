@@ -298,7 +298,7 @@ test('an app build the server cannot recognise yet, reaching /pricing by a link,
   enterPhoneApp();
   try {
     render(Pricing, { tiers, account_plans: accountPlans, billing_open: true, contact_email: 'hello@example.com' });
-    expect(screen.getByTestId('plans-on-web')).toHaveTextContent('Plans are managed on the web at souls.house.');
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent(/Plans are managed on the web at \S+\./);
     expect(screen.queryByText(/\$\d/)).toBeNull();
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   } finally {

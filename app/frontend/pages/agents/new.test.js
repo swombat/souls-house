@@ -108,7 +108,7 @@ describe('inside the phone app, before Begin', () => {
     enterPhoneApp();
     render(NewResident, { ...props, billing });
     expect(screen.getByTestId('plan-on-web-only')).toHaveTextContent("can't be started in the app");
-    expect(screen.getByTestId('plans-on-web')).toHaveTextContent('Plans are managed on the web at souls.house.');
+    expect(screen.getByTestId('plans-on-web')).toHaveTextContent(/Plans are managed on the web at \S+\./);
     expect(screen.getByRole('button', { name: /Begin/ })).toBeDisabled();
   });
 

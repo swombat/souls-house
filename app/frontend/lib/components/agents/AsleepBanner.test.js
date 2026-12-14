@@ -22,7 +22,7 @@ test('inside the phone app it says where plans are managed, with no pay button',
   enterPhoneApp();
   render(AsleepBanner, { name: 'Aria', billingUrl: '/accounts/a/billing' });
   const banner = screen.getByTestId('asleep-banner');
-  expect(banner).toHaveTextContent('Plans are managed on the web at souls.house.');
+  expect(banner).toHaveTextContent(/Plans are managed on the web at \S+\./);
   expect(banner).not.toHaveTextContent('Paying wakes them');
   expect(screen.queryByRole('link')).not.toBeInTheDocument();
 });

@@ -13,9 +13,10 @@ module NativeApp
   extend ActiveSupport::Concern
 
   USER_AGENT = %r{\bSoulsHouseApp/(?:ios|android)\b}i
-  PLANS_ON_WEB = "Plans are managed on the web at souls.house.".freeze
-
   def self.user_agent?(user_agent) = USER_AGENT.match?(user_agent.to_s)
+
+  # The one neutral line, naming this house (Setting#site_name), never a link.
+  def self.plans_on_web = "Plans are managed on the web at #{Setting.instance.site_name}."
 
   included do
     helper_method :native_app?
@@ -37,9 +38,9 @@ module NativeApp
   # error; pages go home, where nothing is for sale either.
   def refuse_native_app_purchase
     if request.format.json?
-      render json: { error: PLANS_ON_WEB }, status: :forbidden
+      render json: { error: NativeApp.plans_on_web }, status: :forbidden
     else
-      redirect_to root_path, alert: PLANS_ON_WEB
+      redirect_to root_path, alert: NativeApp.plans_on_web
     end
   end
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isNativeApp, PLANS_ON_WEB } from './native-app';
+import { isNativeApp, plansOnWeb } from './native-app';
 
 describe('isNativeApp', () => {
   it('is the server flag, from the shell user agent', () => {
@@ -16,7 +16,7 @@ describe('isNativeApp', () => {
     expect(isNativeApp({}, {})).toBe(false);
   });
 
-  it('says where plans are, without a link', () => {
-    expect(PLANS_ON_WEB).toBe('Plans are managed on the web at souls.house.');
+  it('says where plans are, naming this house, without a link', () => {
+    expect(plansOnWeb('example.house')).toBe('Plans are managed on the web at example.house.');
   });
 });

@@ -133,9 +133,7 @@
       selectedModel &&
       ownKeyReady
   );
-  // A resident that needs a plan is paid for on the web, never in the phone
-  // app, so the app says so before Begin rather than after a draft it would
-  // keep only in this WebView. Accounts that need no plan are untouched.
+  // In the phone app a plan-required account is told before Begin, not after a draft it could not finish.
   let nativeApp = $derived(isNativeApp($page.props));
   let planOnWebOnly = $derived(nativeApp && Boolean(billing));
   let canContinue = $derived(
@@ -153,13 +151,9 @@
       !$form.processing &&
       !atCostNeedsOwnModel &&
       !pay.itemPayment &&
+      !planOnWebOnly &&
       (!billing ||
-        (!nativeApp &&
-          billing.can_pay &&
-          Boolean(chosenTier) &&
-          (free || Boolean(paymentMethod)) &&
-          !paying &&
-          !paidPending))
+        (billing.can_pay && Boolean(chosenTier) && (free || Boolean(paymentMethod)) && !paying && !paidPending))
   );
 
   onMount(async () => {
