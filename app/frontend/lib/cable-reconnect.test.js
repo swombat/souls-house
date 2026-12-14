@@ -262,3 +262,35 @@ test('a computer that reconnects while the Computers page is subscribed reloads 
   router.reload.mockReset();
   vi.useRealTimers();
 });
+
+test('a chat broadcast asks for costs only while their drawer is open', () => {
+  vi.useFakeTimers();
+  let open = false;
+  const unsubscribe = subscribeToModel('Chat', 'chat-costs', ['messages', () => (open ? ['cost_breakdown'] : [])]);
+  const callbacks = create.mock.calls.at(-1)[1];
+  const onlyOfLastReload = () => router.reload.mock.calls.at(-1)[0].only;
+
+  router.reload.mockClear();
+  callbacks.connected();
+  vi.advanceTimersByTime(300);
+  expect(onlyOfLastReload()).toEqual(['messages']);
+
+  router.reload.mockClear();
+  callbacks.received({ action: 'refresh' });
+  vi.advanceTimersByTime(300);
+  expect(onlyOfLastReload()).toEqual(['messages']);
+
+  open = true;
+  router.reload.mockClear();
+  callbacks.received({ action: 'refresh' });
+  vi.advanceTimersByTime(300);
+  expect(onlyOfLastReload()).toEqual(['messages', 'cost_breakdown']);
+
+  open = false;
+  router.reload.mockClear();
+  callbacks.received({ action: 'refresh' });
+  vi.advanceTimersByTime(300);
+  expect(onlyOfLastReload()).toEqual(['messages']);
+  unsubscribe();
+  vi.useRealTimers();
+});

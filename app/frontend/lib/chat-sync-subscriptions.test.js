@@ -13,7 +13,7 @@ describe('chat sync subscriptions', () => {
         chat: { id: 34, active_whiteboard: { id: 56 } },
       })
     ).toEqual({
-      'Chat:34': ['chat', 'messages', 'runtime_interactions', 'agents', 'addable_agents'],
+      'Chat:34': ['chat', 'messages', 'runtime_interactions', 'agents', 'addable_agents', expect.any(Function)],
       'Chat:34:messages': 'messages',
       'Account:12': ['voice_mode'],
       'GuestDirectory:12': ['agents', 'available_agents', 'addable_agents'],
@@ -43,11 +43,19 @@ describe('chat sync subscriptions', () => {
   });
 });
 
-test('no chat subscription asks for the cost breakdown', () => {
-  const subscriptions = buildChatSubscriptions({ account: { id: 'acct' }, chat: { id: 'chat' } });
-  for (const props of Object.values(subscriptions)) {
-    expect([].concat(props)).not.toContain('cost_breakdown');
-  }
+test('the chat subscription asks for costs only while their drawer is open', () => {
+  let open = false;
+  const subscriptions = buildChatSubscriptions({
+    account: { id: 'acct' },
+    chat: { id: 'chat' },
+    costsOpen: () => open,
+  });
+  const resolve = (props) => [].concat(props).flatMap((prop) => (typeof prop === 'function' ? prop() : [prop]));
+  for (const props of Object.values(subscriptions)) expect(resolve(props)).not.toContain('cost_breakdown');
+  open = true;
+  expect(resolve(subscriptions['Chat:chat'])).toContain('cost_breakdown');
+  open = false;
+  expect(resolve(subscriptions['Chat:chat'])).not.toContain('cost_breakdown');
 });
 
 test('the costs drawer loads its breakdown on each closed-to-open change and never while shut', () => {

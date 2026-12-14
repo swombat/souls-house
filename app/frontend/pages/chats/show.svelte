@@ -63,7 +63,12 @@
     oldestId: serverOldestId,
     setRecent: (messages) => (recentMessages = messages),
   }));
-  const activity = createChatRuntimeActivity(() => ({ account, chat, initial: initialRuntimeInteractions }));
+  const activity = createChatRuntimeActivity(() => ({
+    account,
+    chat,
+    initial: initialRuntimeInteractions,
+    costsOpen: showCosts,
+  }));
   const response = createChatResponse(() => ({ chat, messages: history.messages }));
   const actions = createChatActions(() => ({ account, chat }), history);
   const visibleMessages = $derived(visibleChatMessages(history.messages, showAllMessages));
@@ -84,12 +89,21 @@
     const signature = chatSyncSignature({ account, chat });
     if (signature !== syncSignature) {
       syncSignature = signature;
-      updateSync(buildChatSubscriptions({ account, chat }));
+      updateSync(buildChatSubscriptions({ account, chat, costsOpen: () => showCosts }));
     }
   });
   // Costs are not part of the first paint or of any refresh; opening the
   // drawer loads them.
-  const syncCosts = createCostsLoader(reloadProps);
+  // The figures on screen when the drawer last asked; until new ones replace
+  // them the drawer says it is loading rather than showing stale numbers.
+  let costsAskedWith = $state.raw(null);
+  const syncCosts = createCostsLoader((props) => {
+    costsAskedWith = costBreakdown;
+    reloadProps(props);
+  });
+  const costsLoading = $derived(
+    !costBreakdown || Object.keys(costBreakdown).length === 0 || costBreakdown === costsAskedWith
+  );
   $effect(() => {
     syncCosts(showCosts);
   });
@@ -219,11 +233,7 @@
   </main>
 </div>
 
-<ConversationCostDrawer
-  bind:open={showCosts}
-  breakdown={costBreakdown}
-  loading={!costBreakdown || Object.keys(costBreakdown).length === 0}
-  {contextTokens} />
+<ConversationCostDrawer bind:open={showCosts} breakdown={costBreakdown} loading={costsLoading} {contextTokens} />
 <ConversationCommitmentsDrawer bind:open={showCommitments} accountId={account?.id} chatId={chat?.id} />
 <ChatOverlays
   {chat}
