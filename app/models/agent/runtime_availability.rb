@@ -58,7 +58,10 @@ module Agent::RuntimeAvailability
     return "github_import_approval_required" if github_resident_import&.approval_error
     return "agent_provisioning" if provisioning?
     return "billing_hold" if billing_held?
-    "agent_unavailable" unless eligible_for_conversation?
+    # Everything else eligible_for_conversation? asks has passed above; asking it
+    # again would rerun the import's approval check (a connection reload and a
+    # token fingerprint) for every resident in every list.
+    "agent_unavailable" unless runtime.in?(CONVERSATION_RUNTIMES)
   end
 
   def require_conversation_runtime!

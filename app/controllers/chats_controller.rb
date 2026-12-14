@@ -294,19 +294,24 @@ class ChatsController < ApplicationController
     records = agents.to_a
     guest_ids = records.filter_map { |agent| agent.id if agent.account_id != current_account.id }
     guest_invites = guest_ids.any? ? current_account.guest_memberships.where(agent_id: guest_ids).pluck(:agent_id, :invite_to_new_conversations).to_h : {}
+    # One page asks for the room's residents and for the addable ones, and the
+    # same resident appears in both; build each one once per request.
+    @agents_json_memo ||= {}
 
     records.map do |agent|
-      json = as.present? ? agent.as_json(as: as) : agent.as_json
-      subscription = Agents::ProviderSubscriptionPresentation.call(agent)
-      json = json.merge("provider_subscription" => subscription) if subscription
-      # Which model this resident will run on here next, and what it may choose.
-      json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat).as_json) if @chat&.persisted?
-      guest = agent.account_id != current_account.id
-      json["guest"] = guest
-      json["invite_to_new_conversations"] = guest ? guest_invites.fetch(agent.id, false) : true
-      json["can_remove_from_chat"] = @chat&.persisted? &&
-        @chat.agents.exists?(agent.id) && @chat.participant_removable_by?(agent, Current.user)
-      json
+      @agents_json_memo[[ agent.id, as ]] ||= begin
+        json = as.present? ? agent.as_json(as: as) : agent.as_json
+        subscription = Agents::ProviderSubscriptionPresentation.call(agent)
+        json = json.merge("provider_subscription" => subscription) if subscription
+        # Which model this resident will run on here next, and what it may choose.
+        json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat).as_json) if @chat&.persisted?
+        guest = agent.account_id != current_account.id
+        json["guest"] = guest
+        json["invite_to_new_conversations"] = guest ? guest_invites.fetch(agent.id, false) : true
+        json["can_remove_from_chat"] = @chat&.persisted? &&
+          @chat.agents.exists?(agent.id) && @chat.participant_removable_by?(agent, Current.user)
+        json
+      end
     end
   end
 
