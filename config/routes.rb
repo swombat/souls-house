@@ -89,6 +89,7 @@ Rails.application.routes.draw do
     scope module: :users do
       resource :password, only: [ :edit, :update ]
       resource :avatar, only: %i[update destroy]
+      resource :deletion, only: %i[show create]
     end
   end
 
@@ -869,6 +870,7 @@ Rails.application.routes.draw do
   get "changelog" => "pages#changelog", as: :changelog
   get "changelog/:slug" => "pages#changelog_entry", as: :changelog_entry, constraints: { slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ }
   get "privacy" => "pages#privacy", as: :privacy
+  get "account-deletion" => "pages#account_deletion", as: :account_deletion
   get "self-host" => "pages#self_host", as: :self_host
   get "pricing" => "pages#pricing", as: :pricing
   get "self-host/technical" => "pages#self_host_technical", as: :self_host_technical

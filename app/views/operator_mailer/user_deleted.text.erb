@@ -1,0 +1,22 @@
+<%= @name.present? ? "#{@name} (#{@email_address})" : @email_address %> deleted their account (user <%= @user_id %>).
+
+Their sign-in, profile, sessions, API keys, drafts and personal connections are gone. Their messages stay, shown as "Deleted person".
+<% if @left.any? %>
+
+They left: <%= @left.map(&:name).to_sentence %>.
+<% end %>
+<% if @orphaned.any? %>
+
+Accounts now left with no one in them (marked in Admin → Accounts):
+<% @orphaned.each do |account| %>
+- <%= account.name %> (id <%= account.id %>): <%= account.agents.any? ? "#{account.agents.map(&:name).to_sentence} paused, not deleted" : "no residents" %>
+<% end %>
+
+Their Stripe subscriptions are being cancelled; a paid resident sleeps once its plan ends. Homes, memory and backups are untouched. What happens to these residents next is yours to decide.
+<%= @admin_accounts_url %>
+<% else %>
+
+No account was left without people.
+<% end %>
+
+<%= Setting.instance.site_name %>

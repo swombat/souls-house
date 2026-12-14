@@ -96,6 +96,7 @@
         {:else}
           <Badge variant="secondary">Enabled</Badge>
         {/if}
+        {#if account.owner_deleted_at}<Badge variant="destructive">Owner deleted their account</Badge>{/if}
       </div>
     </div>
 

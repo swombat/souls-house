@@ -69,7 +69,7 @@ module Authenticatable
   private :disconnect_browser_cable
 
   def can_login?
-    confirmed? && password_digest?
+    confirmed? && password_digest? && deleted_at.nil?
   end
 
   # Check if user was created via invitation and hasn't set up their account yet
