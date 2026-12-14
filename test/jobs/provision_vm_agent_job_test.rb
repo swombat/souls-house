@@ -608,6 +608,31 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
     end
   end
 
+  # YXDKkY: Miriam's import failed twice saying only "resource_limit_exceeded".
+  # What a person reads now names the limit, in the house's words, never Hetzner's.
+  test "a GitHub import refused for a limit says which limit, on the import and on the resident" do
+    with_house do
+      request = approved_import
+      assert_enqueued_with(job: ProvisionVmAgentJob) { run_import(request, reviewed_checkout) }
+      agent = request.agent
+      refusal = begin
+        HetznerCloudClient.new(token: "t", allowed_server_types: [], allowed_locations: []).send(:handle,
+          Struct.new(:code, :body).new("403", { error: { code: "resource_limit_exceeded", message: "Primary IP limit exceeded sentinel-7f3a",
+                                                         details: { limits: [ { name: "primary_ip_limit" } ] } } }.to_json), :post)
+      rescue HetznerCloudClient::Error => e
+        e
+      end
+      @client.on_create = ->(_) { raise refusal }
+
+      run_job(agent)
+
+      said = "Starting on its own server failed: Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)"
+      assert_equal [ "failed", said ], [ request.reload.status, request.last_error ]
+      assert_equal said, agent.reload.sandbox_last_error
+      [ request.last_error, agent.sandbox_last_error ].each { assert_not_includes _1, "sentinel-7f3a" }
+    end
+  end
+
   test "past the deadline a provisioned server is deleted, deletion confirmed, enrollment revoked" do
     with_house do
       agent = born!
@@ -922,7 +947,7 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
 
       # The choice skips only the switch: the server limit still refuses.
       @setting.update!(vm_resident_limit: 1)
-      second = import_request(connection: request.service_connection, placement: "own_server", portable_home_id: "another-portable-home")
+      second = import_request(connection: request.service_connection, name: "Second import", placement: "own_server", portable_home_id: "another-portable-home")
       approve_fixture(second)
       assert_no_difference("Agent.count") { run_import(second, reviewed_checkout) }
       assert_equal "failed", second.status
@@ -1120,6 +1145,110 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
     request.update!(status: "approved")
     assert_nil request.movable_to, "an approved import is on its way; it is not moved under the job"
     assert_raises(GithubResidentImport::MoveRefused) { request.move_to!("main_server", by: users(:site_admin_user)) }
+  end
+
+  # #1279: granting trust is a site operator's step and nothing said it was
+  # waiting; Miriam's first server was released after 46 minutes.
+  test "an import waiting for trust tells each site admin once per server, with its release time, and the owner nothing" do
+    with_house do
+      request, agent = github_import_seeded!
+      placement = agent.placement
+      run_job(agent)
+      answer_trust(placement, "untrusted")
+      admins = GithubImportTrustWaitAlertJob.recipients
+      assert admins.any?
+      ActionMailer::Base.deliveries.clear
+
+      assert_enqueued_with(job: GithubImportTrustWaitAlertJob, args: [ placement.id, 1 ]) { run_job(agent) }
+      perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+      mails = ActionMailer::Base.deliveries.dup
+      assert_equal admins.map(&:email_address).sort, mails.flat_map(&:to).sort
+      admin = admins.first
+      mail = mails.find { |m| m.to == [ admin.email_address ] }
+      assert_equal "#{agent.name} is waiting for a site operator to grant runtime trust", mail.subject
+      body = mail.text_part.body.to_s
+      assert_includes body, "a site operator's step, not the account owner's"
+      zone = ActiveSupport::TimeZone[admin.timezone.to_s] || ActiveSupport::TimeZone["UTC"]
+      assert_includes body, placement.reload.birth_deadline_at.in_time_zone(zone).strftime("%-d %B %Y, %H:%M %Z"),
+        "the placement's own deadline, not a fixed 45 minutes from the email"
+      owner = request.account.owner
+      assert_not_includes mails.flat_map(&:to), owner.email_address unless owner.site_admin
+
+      # Later sweeps, and a retry on the same server, are quiet.
+      ActionMailer::Base.deliveries.clear
+      assert_no_enqueued_jobs(only: GithubImportTrustWaitAlertJob) { run_job(agent) }
+      request.retry_activation!(@user)
+      run_import(request, reviewed_checkout)
+      answer_trust(placement, "untrusted")
+      run_job(agent)
+      assert_equal [ "needs_runtime_trust", 1 ], [ request.reload.status, placement.reload.generation ]
+      perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+      assert_empty ActionMailer::Base.deliveries
+
+      # A new server is a new generation, and is told again.
+      travel 46.minutes do
+        run_job(agent)
+        VmCleanupJob.perform_now(placement.id)
+        serve_creates_as(4343)
+        request.retry_activation!(@user)
+        run_import(request, reviewed_checkout)
+        run_job(agent)
+        boot_and_enroll!(agent)
+        trust_enrolled!(agent)
+        run_job(agent)
+        seed = RunnerCommand.where(agent_placement_id: placement.id, kind: "seed_home", generation: 2).sole
+        seed.deliver!(now: Time.current)
+        seed.record_result!({ "outcome" => "done" }, now: Time.current)
+        run_job(agent)
+        answer_trust(placement, "untrusted")
+        assert_enqueued_with(job: GithubImportTrustWaitAlertJob, args: [ placement.id, 2 ]) { run_job(agent) }
+        perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+        assert_equal admins.map(&:email_address).sort, ActionMailer::Base.deliveries.flat_map(&:to).sort
+      end
+    end
+  end
+
+  test "a trust-wait notice that fails to send is sent by a later sweep, to whoever was not told" do
+    with_house do
+      _request, agent = github_import_seeded!
+      placement = agent.placement
+      run_job(agent)
+      answer_trust(placement, "untrusted")
+      admins = GithubImportTrustWaitAlertJob.recipients
+      ActionMailer::Base.deliveries.clear
+      failing = admins.first
+      original = ResidentHealthMailer.method(:github_import_waiting_for_trust)
+      ResidentHealthMailer.stub(:github_import_waiting_for_trust, lambda { |p, user|
+        raise Net::SMTPServerBusy, "busy" if user == failing
+
+        original.call(p, user)
+      }) do
+        run_job(agent)
+        perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+      end
+      assert_not_includes ActionMailer::Base.deliveries.flat_map(&:to), failing.email_address
+      assert GithubImportTrustWaitAlertJob.owed?(placement)
+
+      ActionMailer::Base.deliveries.clear
+      assert_enqueued_with(job: GithubImportTrustWaitAlertJob) { run_job(agent) }
+      perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+      assert_equal [ failing.email_address ], ActionMailer::Base.deliveries.flat_map(&:to)
+      assert_not GithubImportTrustWaitAlertJob.owed?(placement)
+    end
+  end
+
+  test "trust granted before the notice is sent sends nothing" do
+    with_house do
+      request, agent = github_import_seeded!
+      placement = agent.placement
+      run_job(agent)
+      answer_trust(placement, "untrusted")
+      assert_enqueued_jobs(1, only: GithubImportTrustWaitAlertJob) { run_job(agent) }
+      request.update_column(:status, "provisioning")
+      ActionMailer::Base.deliveries.clear
+      perform_enqueued_jobs(only: GithubImportTrustWaitAlertJob)
+      assert_empty ActionMailer::Base.deliveries
+    end
   end
 
   test "waiting for trust past the deadline releases the server, keeps the home and the retry, and the retry buys one new server" do

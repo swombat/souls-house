@@ -8,7 +8,7 @@ import { postVoiceMessage, requestVoiceSession } from '$lib/voice-mode-api';
 import { createVoiceTrace } from '$lib/voice-mode-trace';
 import { watchDevices } from '$lib/voice-mode-devices';
 import { createEngineReader } from '$lib/voice-mode-reader';
-import { createTurnRecorder, turnContent } from '$lib/voice-mode-turn-audio';
+import { createTurnRecorder, discardTurnRecording, turnContent } from '$lib/voice-mode-turn-audio';
 import { resolveTurn, startCleanTurn } from '$lib/voice-mode-turn-flow';
 import { createHeldTurns, heldStorageKey, newTurnIdentity } from '$lib/voice-mode-held';
 import { createWakeLock, online, pageVisible, watchPage } from '$lib/voice-mode-lifecycle';
@@ -326,6 +326,11 @@ export function createVoiceModeSession(props) {
     meta.heldId = null;
   }
 
+  function discardUnusedRecording(signedId) {
+    if (!signedId) return;
+    discardTurnRecording({ accountId: props.accountId, chatId: props.chatId, signedId });
+  }
+
   const roughOf = (text) => turnContent({ clean: '', live: stripReleasePhrase(text).text }).text;
 
   // The clean (recording) text decides the turn; the live caption is shown as
@@ -372,6 +377,7 @@ export function createVoiceModeSession(props) {
       return;
     }
     if (!turn.text) {
+      discardUnusedRecording(turn.signedId);
       if (!ended) note = turn.note;
       settled(meta);
       afterTurn();
@@ -451,7 +457,10 @@ export function createVoiceModeSession(props) {
       // with no words lets the turn go (Mira, #797 review).
       if (recording.error) return { ok: false, error: recording.error, signedId };
       text = stripReleasePhrase(recording.text || '').text;
-      if (!text) return { ok: false, dropped: true, text: '', signedId };
+      if (!text) {
+        discardUnusedRecording(signedId);
+        return { ok: false, dropped: true, text: '', signedId };
+      }
     }
     // Sent or discarded by another panel of this chat meanwhile.
     if (queueOfHeld.finished(item.clientMessageId)) return { ok: false, dropped: true, text, signedId };

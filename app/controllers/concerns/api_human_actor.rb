@@ -53,7 +53,7 @@ module ApiHumanActor
       account: account,
       action: action,
       auditable: auditable,
-      data: data.merge(api_credential_audit_data),
+      data: data.stringify_keys.merge(api_credential_audit_data.stringify_keys),
       ip_address: request.remote_ip,
       user_agent: request.user_agent
     )

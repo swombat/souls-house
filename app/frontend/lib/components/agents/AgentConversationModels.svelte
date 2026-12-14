@@ -7,7 +7,15 @@
   import { findModel } from '$lib/agent-models';
   import { CaretDown } from 'phosphor-svelte';
 
-  let { form, groupedModels = {}, defaultModelId = null, agentName = 'this resident' } = $props();
+  // maxSwitchableModels is the server's limit (Agent::ModelSwitching), passed
+  // in so the form and the save agree on one number.
+  let {
+    form,
+    groupedModels = {},
+    defaultModelId = null,
+    agentName = 'this resident',
+    maxSwitchableModels = null,
+  } = $props();
 
   const HOUSE_GROUP = 'On the house';
 
@@ -53,6 +61,9 @@
   );
 
   const selectedCount = $derived(($form.agent.switchable_model_ids || []).filter((id) => id !== defaultModelId).length);
+  // At the limit only the unticked boxes are disabled, so an owner can untick
+  // one and tick its replacement before saving (#601).
+  const atLimit = $derived(maxSwitchableModels != null && selectedCount >= maxSwitchableModels);
   // Folded away by default; open when something here needs attention.
   let open = $state(
     Boolean($form.errors?.switchable_model_ids) ||
@@ -104,13 +115,25 @@
       {:else}
         <fieldset class="rounded border bg-muted/30 p-4">
           <legend class="sr-only">Models people can pick for {agentName} in a conversation</legend>
+          {#if maxSwitchableModels != null}
+            <p class="mb-3 text-sm text-muted-foreground" data-testid="conversation-models-count" aria-live="polite">
+              {selectedCount} of {maxSwitchableModels} chosen.{atLimit
+                ? ' That is the most a resident can have; untick one to choose another.'
+                : ''}
+            </p>
+          {/if}
           <div class="grid gap-2 sm:grid-cols-2">
             {#each candidates as model (model.model_id)}
-              <label class="flex items-center gap-2 text-sm cursor-pointer">
+              {@const checked = ($form.agent.switchable_model_ids || []).includes(model.model_id)}
+              <label
+                class="flex items-center gap-2 text-sm {atLimit && !checked
+                  ? 'cursor-not-allowed opacity-50'
+                  : 'cursor-pointer'}">
                 <input
                   type="checkbox"
                   class="size-4 accent-primary"
-                  checked={($form.agent.switchable_model_ids || []).includes(model.model_id)}
+                  {checked}
+                  disabled={atLimit && !checked}
                   onchange={(event) => toggle(model.model_id, event.currentTarget.checked)} />
                 <span>{model.label}</span>
               </label>

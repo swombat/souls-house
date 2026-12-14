@@ -160,7 +160,7 @@
         {#if editing}
           <textarea
             bind:value={editContent}
-            class="w-full h-full min-h-[300px] resize-none border border-input rounded-md px-3 py-2 text-sm bg-background font-mono
+            class="w-full h-full min-h-[300px] resize-none border border-input rounded-md px-3 py-2 text-base md:text-sm bg-background font-mono
                    focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             placeholder="Write your whiteboard content here..."></textarea>
         {:else if whiteboard?.content?.trim()}

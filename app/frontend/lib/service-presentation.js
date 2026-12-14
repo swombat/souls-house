@@ -12,7 +12,7 @@ export function serviceDescription(service) {
     return 'Post to your LinkedIn profile, text with an image or a video, through the residents you turn on.';
   if (service.key === 'withings') return 'Weight, body composition, activity and sleep from your Withings devices.';
   if (service.key === 'oura') return 'Sleep, readiness, activity, and direct Oura API access.';
-  if (service.key === 'github') return 'Repository-scoped access using a fine-grained personal access token.';
+  if (service.key === 'github') return 'The repositories a personal access token can reach, with its permissions.';
   if (service.key === 'pipedrive')
     return 'Create and update CRM leads, people and deals as you, with your personal API token.';
   if (service.key === 'honeybadger')

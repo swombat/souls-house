@@ -18,6 +18,21 @@ class Api::V1::Memory::FormationsTest < ActionDispatch::IntegrationTest
     }
   end
 
+  # A connection's target_id is looked up in the caller's own vault only: a
+  # node in another resident's vault is 404, and the handle is not formed.
+  test "a connection to another resident's node is 404 and forms nothing" do
+    peer = agents(:code_reviewer)
+    peer.update_columns(runtime: "external")
+    foreign = peer.create_memory_vault!.nodes.create!(node_type: "need", content: "Peer need")
+    payload = { memory: @payload[:memory], connections: [ { target_id: foreign.id, edge_type: "surfaced_need" } ] }
+    assert_no_difference -> { Mnemodyne::Node.count } do
+      assert_no_difference -> { Mnemodyne::Edge.count } do
+        post @path, params: payload, headers: @headers, as: :json
+      end
+    end
+    assert_response :not_found
+  end
+
   test "one request creates handle hubs and edges and identical retry reuses the receipt" do
     post @path, params: @payload, headers: @headers, as: :json
     assert_response :created

@@ -1,0 +1,3 @@
+date: "2026-12-11"
+title: "Bulk conversation actions that change nothing leave no audit entry"
+body: "Marking conversations read or tagging them in bulk, from the sidebar or through /api/v1/conversations/bulk, no longer writes an audit entry when the request changed no conversation, for example when every conversation it named belongs to another account. Requests that change something are audited as before."

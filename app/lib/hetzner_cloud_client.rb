@@ -31,16 +31,27 @@ class HetznerCloudClient
   PAGINATION_KEYS = %w[page per_page next_page last_page total_entries].freeze
   RETRYABLE_CODES = %w[rate_limit_exceeded locked conflict timeout unavailable].freeze
   CAPACITY_CODES = %w[resource_unavailable resource_limit_exceeded placement_error].freeze
+  # The limits a resource_limit_exceeded may name that the house can explain,
+  # each with the house's own sentence. Hetzner's text is never kept, whatever
+  # the code: an error message can quote what was sent, and a create carries
+  # an enrollment token. An unrecognised name is dropped (YXDKkY).
+  KNOWN_LIMITS = {
+    "primary_ip_limit" => "Primary IP limit exceeded"
+  }.freeze
   NETWORK_ERRORS = [SystemCallError, IOError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError].freeze
 
   class Error < StandardError
 
-    attr_reader :status, :code
+    # limit_names: the KNOWN_LIMITS a resource_limit_exceeded named, e.g.
+    # primary_ip_limit. Empty for anything else, including what this house
+    # raised itself.
+    attr_reader :status, :code, :limit_names
 
-    def initialize(message, status: nil, code: nil)
+    def initialize(message, status: nil, code: nil, limit_names: [])
       super(message)
       @status = status
       @code = code
+      @limit_names = limit_names
     end
 
     # Whether the same read or delete may reasonably be tried again later.
@@ -454,7 +465,8 @@ class HetznerCloudClient
   end
 
   # Error text carries only Hetzner's error code and the HTTP status, never the
-  # upstream message, which can echo request inputs.
+  # upstream message, which can echo request inputs. Only recognised limit
+  # names are read out of the details.
   def handle(response, method)
     status = response.code.to_i
     body = response.body.present? ? JSON.parse(response.body) : {}
@@ -470,7 +482,7 @@ class HetznerCloudClient
       raise CreateOutcomeUnknown.new(message, status:, code: "outcome_unknown")
     end
 
-    raise error_class(code, status).new(message, status:, code:)
+    raise error_class(code, status).new(message, status:, code:, limit_names: known_limits(code, status, error))
   rescue JSON::ParserError
     if method == :post
       raise CreateOutcomeUnknown.new("Hetzner Cloud create returned an unreadable response (HTTP #{status})", status:, code: "outcome_unknown")
@@ -488,6 +500,17 @@ class HetznerCloudClient
     return NameTaken if code == "uniqueness_error"
 
     Error
+  end
+
+  # The recognised limits a limit refusal names. Nothing else from the reply's
+  # details is read; a malformed or unknown list yields none. The status
+  # decides first, as in error_class: a server-side failure names no limit.
+  def known_limits(code, status, error)
+    return [] unless code == "resource_limit_exceeded" && error_class(code, status) == CapacityUnavailable
+
+    details = error["details"]
+    limits = details.is_a?(Hash) && details["limits"].is_a?(Array) ? details["limits"] : []
+    limits.filter_map { |limit| limit["name"] if limit.is_a?(Hash) && KNOWN_LIMITS.key?(limit["name"]) }.uniq
   end
 
 end

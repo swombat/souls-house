@@ -32,6 +32,28 @@ test.describe('mobile chat layout', () => {
     return fixture;
   }
 
+  test('a narrower visual viewport keeps both composer edges in reach', async ({ page, request }) => {
+    await page.addInitScript(() => {
+      const viewport = Object.assign(new EventTarget(), {
+        width: 340, height: 690, offsetLeft: 0, offsetTop: 0, scale: 360 / 340,
+      });
+      Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true });
+    });
+    await openConversation(page, request);
+    const composer = page.getByTestId('message-composer');
+    await composer.locator('textarea').fill('Still here');
+    for (const [height, left] of [[690, 0], [370, 12], [690, 0]]) {
+      await page.evaluate(({ height, left }) => {
+        Object.assign(window.visualViewport, { height, offsetLeft: left });
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      }, { height, left });
+      await expect.poll(async () => {
+        const box = await composer.boundingBox();
+        return Math.max(left - box.x, box.x + box.width - left - 340, Math.abs(box.y + box.height - height));
+      }).toBeLessThanOrEqual(1);
+    }
+  });
+
   test('composer stays at the viewport bottom after history scroll and viewport changes', async ({
     page,
     request,
@@ -215,4 +237,57 @@ test.describe('mobile chat layout', () => {
       await page.screenshot({ path: testInfo.outputPath(`inline-code-${theme}.png`) });
     }
   });
+
+  for (const viewport of [
+    { name: 'iphone-se-320', width: 320, height: 568 },
+    { name: 'iphone-mini-375', width: 375, height: 812 },
+  ]) {
+    for (const kind of ['existing', 'new']) {
+      test(`${kind} chat fits ${viewport.name} (${viewport.width}x${viewport.height}) without horizontal scroll or iOS input zoom`, async ({
+        page,
+        request,
+      }, testInfo) => {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        if (kind === 'existing') await openConversation(page, request);
+        else await page.goto(`/accounts/${setup.account_id}/chats`);
+
+        const composer = page.getByTestId('message-composer');
+        const input = composer.locator('textarea');
+        await expect(input).toBeVisible();
+
+        // iOS Safari and WKWebView auto-zoom inputs below 16px on focus, pushing
+        // the Send button and right-aligned message bubbles off-screen.
+        const fontSize = await input.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+        expect(fontSize).toBeGreaterThanOrEqual(16);
+
+        // Type text so the Send / Start conversation button is shown and enabled.
+        await input.fill('Checking small iPhone layout');
+        const sendButton = composer.getByRole('button', {
+          name: kind === 'existing' ? 'Send message' : 'Start conversation',
+        });
+        await expect(sendButton).toBeVisible();
+
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+
+        const buttons = composer.locator('button:visible');
+        const buttonCount = await buttons.count();
+        expect(buttonCount).toBeGreaterThanOrEqual(3);
+        for (let i = 0; i < buttonCount; i++) {
+          const box = await buttons.nth(i).boundingBox();
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
+        }
+
+        const inputBox = await input.boundingBox();
+        expect(inputBox.x).toBeGreaterThanOrEqual(0);
+        expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(viewport.width + 0.5);
+        expect(inputBox.width).toBeGreaterThanOrEqual(120);
+
+        const sendBox = await sendButton.boundingBox();
+        expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(viewport.width + 0.5);
+
+        await page.screenshot({ path: testInfo.outputPath(`${viewport.name}-${kind}.png`) });
+      });
+    }
+  }
 });

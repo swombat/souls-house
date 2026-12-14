@@ -39,7 +39,10 @@ class CommsMessage < ApplicationRecord
     update!(deleted_at: at, body: nil, caption: nil)
   end
 
-  def as_comms_json
+  # own_sender_id is the connection's own account as messages from it are
+  # stored (ServiceConnection#own_sender_id); pass it when serialising many
+  # messages of one connection so it is worked out once.
+  def as_comms_json(own_sender_id: service_connection.own_sender_id)
     json = {
       provider_message_id: provider_message_id,
       chat: comms_chat.provider_chat_id,
@@ -55,6 +58,10 @@ class CommsMessage < ApplicationRecord
     # An edit or deletion that arrived before the original: sent_at and the
     # sender are not known yet.
     json[:provisional] = true if placeholder?
+    # From the connection's own account: the owner's phone, a linked device,
+    # or a send through the house. Says nothing about who typed it; only
+    # sent_by says a resident sent it through the house.
+    json[:from_own_number] = true if own_sender_id.present? && sender_id == own_sender_id
     if comms_send
       json[:sent_by] = { resident_id: comms_send.agent.to_param, resident_name: comms_send.agent.name, send_id: comms_send.public_id }
     end

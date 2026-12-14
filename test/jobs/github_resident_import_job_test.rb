@@ -310,4 +310,134 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
     assert_nil second.agent
   end
 
+  test "a name taken before the job runs fails with the sentence, before the repository is fetched (#711)" do
+    request = import_request(name: "Already here")
+    approve_fixture(request)
+    holder_named("Already here", request.account)
+    Agents::GithubImportSource.stub(:new, ->(*) { flunk "refused before the repository is fetched" }) do
+      assert_no_difference "Agent.count" do
+        GithubResidentImportJob.perform_now(request.id)
+      end
+    end
+    request.reload
+    assert_equal "failed", request.status
+    assert_equal "This account already has a resident called Already here. Choose another name for this import.", request.last_error
+    assert_nil request.agent
+  end
+
+  test "a name taken between the check and the save still leaves the plain reason" do
+    request = import_request(name: "Raced name")
+    approve_fixture(request)
+    holder_named("Raced name", request.account)
+    request = racing_name_check(request)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, source_stub(request)) do
+        Agents::Volume.stub(:new, ->(*) { flunk "no home is seeded" }) do
+          refused = assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+          assert_equal [ :name ], refused.record.errors.details.keys
+        end
+      end
+    end
+    fresh = GithubResidentImport.find_by(id: request.id)
+    assert_equal "failed", fresh.status
+    assert_equal "This account already has a resident called Raced name. Choose another name for this import.", fresh.last_error
+    assert_nil fresh.agent
+  end
+
+  test "a resident refused for its name and something else keeps the general message" do
+    request = import_request(name: "Two problems")
+    approve_fixture(request)
+    # Holds both the name and the home: the save fails on two fields.
+    holder_named("Two problems", request.account, portable_home_id: request.portable_home_id)
+    request = racing_name_check(request)
+    request.define_singleton_method(:home_holder_error) { nil }
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, source_stub(request)) do
+        Agents::Volume.stub(:new, ->(*) { flunk "no home is seeded" }) do
+          refused = assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+          assert_equal %i[name portable_home_id], refused.record.errors.details.keys.sort
+        end
+      end
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, GithubResidentImport.find(request.id).last_error
+  end
+
+  test "an unrelated invalid record keeps the general message" do
+    request = import_request(name: "Unrelated")
+    approve_fixture(request)
+    invalid = GithubResidentImport.new
+    invalid.errors.add(:name, :taken)
+    Agents::GithubImportSource.stub(:new, ->(*) { raise ActiveRecord::RecordInvalid, invalid }) do
+      assert_raises(ActiveRecord::RecordInvalid) { GithubResidentImportJob.perform_now(request.id) }
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, request.reload.last_error
+  end
+
+  test "a name taken after the validation passed, caught by the name index, still leaves the plain reason" do
+    request = import_request(name: "Index raced")
+    approve_fixture(request)
+    holder_named("Index raced", request.account)
+    # A real violation of the name index, as the job's insert would raise it.
+    violation = unique_violation(name: "Index raced", account: request.account)
+    assert_equal "index_agents_on_account_id_and_name",
+      violation.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    # The insert is simulated at the checkout, so only the first check runs.
+    request = racing_name_check(request, misses: 1)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, ->(*) { raise violation }) do
+        assert_raises(ActiveRecord::RecordNotUnique) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    request = GithubResidentImport.find_by(id: request.id)
+    assert_equal "failed", request.status
+    assert_equal "This account already has a resident called Index raced. Choose another name for this import.", request.last_error
+  end
+
+  test "another unique index keeps the general message even when the name is also taken" do
+    request = import_request(name: "Home raced")
+    approve_fixture(request)
+    holder_named("Home raced", request.account, portable_home_id: "held-home")
+    violation = unique_violation(name: "Different name", account: request.account, portable_home_id: "held-home")
+    assert_equal "index_agents_on_portable_home_id",
+      violation.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    # The insert is simulated at the checkout, so only the first check runs.
+    request = racing_name_check(request, misses: 1)
+    GithubResidentImport.stub(:find, request) do
+      Agents::GithubImportSource.stub(:new, ->(*) { raise violation }) do
+        assert_raises(ActiveRecord::RecordNotUnique) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, GithubResidentImport.find_by(id: request.id).last_error
+  end
+
+  private
+
+  # A real unique violation from PostgreSQL, raised inside a savepoint so the
+  # test's transaction survives it.
+  def unique_violation(name:, account:, **attrs)
+    Agent.transaction(requires_new: true) { holder_named(name, account, **attrs) }
+    flunk "expected a unique violation"
+  rescue ActiveRecord::RecordNotUnique => violation
+    violation
+  end
+
+  def holder_named(name, account, **attrs)
+    account.agents.new({ name:, model_id: Chat::MODELS.first[:model_id], runtime: "offline",
+      active: false, paused: true }.merge(attrs)).tap { |agent| agent.save!(validate: false) }
+  end
+
+  # The race the checks can't close: the refusal checks (at the start and,
+  # when the checkout is reached, after it) miss the holder, as if it appeared just after them;
+  # the failure rescue then reads the name as it really is.
+  def racing_name_check(request, misses: 2)
+    request = GithubResidentImport.find(request.id)
+    checks = 0
+    real = GithubResidentImport.instance_method(:name_holder_error)
+    request.define_singleton_method(:name_holder_error) do
+      checks += 1
+      checks <= misses ? nil : real.bind_call(self)
+    end
+    request
+  end
+
 end

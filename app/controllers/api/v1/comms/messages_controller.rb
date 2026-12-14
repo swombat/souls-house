@@ -66,7 +66,9 @@ module Api
             scope.order(sent_at: :desc, id: :desc).limit(limit).to_a.reverse
           end
           next_cursor = (encode_cursor(messages.last) if messages.size == limit)
-          render json: { chat: chat.as_comms_json, messages: messages.map(&:as_comms_json), next_cursor: next_cursor }
+          own_sender_id = @connection.own_sender_id
+          render json: { chat: chat.as_comms_json, messages: messages.map { |message| message.as_comms_json(own_sender_id:) },
+                         next_cursor: next_cursor }
         end
 
         private

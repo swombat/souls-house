@@ -16,6 +16,7 @@ class Admin::SettingsController < ApplicationController
       spare_servers: -> { SpareServers.new.status },
       billing: -> { billing_status },
       field_ocr: -> { FieldOcr.status_json },
+      local_transcription: -> { { configured: LocalTranscription.configured? } },
       field_tweets: -> { FieldTweets.status_json }
     }
   end
@@ -110,6 +111,7 @@ class Admin::SettingsController < ApplicationController
       :free_trial_enabled,
       :paid_fallback_enabled,
       :field_ocr_enabled,
+      :local_transcription_enabled,
       :field_ocr_daily_usd_ceiling,
       :field_tweets_enabled,
       :field_tweets_site_monthly_usd_ceiling,

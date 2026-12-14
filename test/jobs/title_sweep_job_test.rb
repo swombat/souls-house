@@ -75,7 +75,15 @@ class TitleSweepJobTest < ActiveSupport::TestCase
     assert_equal 1, chat.title_sweep_attempts
   end
 
-  test "is scheduled every ten minutes in production" do
+  test "a title that lands while the sweep is asking is not overwritten" do
+    chat = untitled_chat(age: 1.hour)
+    UtilityInference.stub :house_chat, ->(**) { Chat.find(chat.id).update!(title: "Named by hand"); "Sweep title" } do
+      with_house_key { TitleSweepJob.perform_now }
+    end
+    assert_equal "Named by hand", chat.reload.title
+  end
+
+  test "is scheduled every five minutes in production" do
     entry = YAML.load_file(Rails.root.join("config/recurring.yml")).dig("production", "title_sweep")
     assert_equal "TitleSweepJob", entry["class"]
     assert_equal "every 5 minutes", entry["schedule"]

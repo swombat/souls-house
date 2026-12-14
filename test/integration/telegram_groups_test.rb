@@ -303,7 +303,7 @@ class TelegramGroupsTest < ActionDispatch::IntegrationTest
 
     posts = []
     Net::HTTP.stub :post, ->(*args) { posts << args; @fake_ok } do
-      PrepareTelegramMediaJob.new.send(:notify_media_failure, message, "too_large")
+      PrepareTelegramMediaJob.send(:notify_media_failure, message, "too_large")
     end
     assert_empty posts
   end

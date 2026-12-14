@@ -20,9 +20,7 @@ class GenerateTitleJobTest < ActiveSupport::TestCase
       GenerateTitleJob.perform_now(chat)
     end
 
-    assert chat.reload.title.present?, "Chat should have a generated title"
-    assert chat.title.downcase.include?("q4") || chat.title.downcase.include?("campaign") || chat.title.downcase.include?("marketing"),
-      "Title '#{chat.title}' should be related to the Q4 marketing campaign conversation"
+    assert_equal "Q4 marketing campaign", chat.reload.title
   end
 
   test "skips chat that already has a title" do
@@ -145,6 +143,19 @@ class GenerateTitleJobTest < ActiveSupport::TestCase
     end
 
     assert_equal "Q4 campaign plan", chat.reload.title
+  end
+
+  test "a house call that gives no title leaves the chat untitled, spends the attempt, and does not fail" do
+    @account.update!(use_system_ai_credentials: false, openrouter_api_key: nil)
+    chat = build_chat_with_conversation(model_id: "openai/gpt-5-mini")
+    UtilityInference.stub :house_chat, ->(**) { raise UtilityInference::InvalidResponse, "House utility request failed" } do
+      HouseInference::Offering.stub(:key, "sk-or-test") do
+        assert_nothing_raised { GenerateTitleJob.perform_now(chat) }
+      end
+    end
+
+    assert_nil chat.reload.title
+    assert_equal 1, chat.title_sweep_attempts
   end
 
   test "the house key is not used once the sweep's attempts are spent" do

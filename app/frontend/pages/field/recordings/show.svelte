@@ -89,6 +89,9 @@
       recording.duration_ms != null ? formatDuration(recording.duration_ms) : null,
       recording.recorded_at ? `Recorded ${formatWhen(recording.recorded_at)}` : null,
       supplied ? 'Transcript brought with it' : null,
+      !supplied && recording.transcript_engine && recording.transcript_engine !== 'scribe'
+        ? `Transcribed in the house (${recording.transcript_engine})`
+        : null,
       recording.uploader_name ? `Brought by ${recording.uploader_name}` : null,
       formatWhen(recording.created_at),
     ]

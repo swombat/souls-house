@@ -315,4 +315,107 @@ class GithubResidentImportTest < ActiveSupport::TestCase
     assert_includes request.errors[:base], "Submit a new request to change reviewed configuration"
   end
 
+  test "a name a resident in this account holds is refused with a sentence, retired or not (#711)" do
+    holder = name_holder_agent("Taken")
+    connection = import_connection
+    refused = assert_raises(ActiveRecord::RecordInvalid) { import_request(connection:, name: "Taken") }
+    assert_equal "This account already has a resident called Taken. Choose another name for this import.",
+      refused.record.errors[:name].first
+
+    holder.update_columns(deprecated_at: Time.current)
+    refused = assert_raises(ActiveRecord::RecordInvalid) { import_request(connection:, name: "Taken") }
+    assert_equal "A retired resident in this account is still called Taken. Choose another name for this import.",
+      refused.record.errors[:name].first
+
+    holder.update_columns(account_id: accounts(:team_account).id)
+    assert import_request(connection:, name: "Taken").persisted?, "a name is only unique within its account"
+  end
+
+  test "the resident a request made does not clash with that request's name" do
+    request = import_request(name: "Mine")
+    name_holder_agent("Mine", github_resident_import_id: request.id)
+    assert_nil request.reload.name_holder_error
+  end
+
+  test "the worker's status writes are never refused for a name taken later" do
+    request = import_request(name: "Later")
+    name_holder_agent("Later")
+    assert request.update(status: "failed", last_error: "anything"), request.errors.full_messages.to_sentence
+  end
+
+  test "approving after the name was taken is refused, leaves the request as it was and queues nothing" do
+    request = import_request(name: "Raced")
+    name_holder_agent("Raced")
+    revision = request.review_revision
+    Agents::GithubImportSource.stub(:new, source_stub(request)) do
+      assert_no_enqueued_jobs(only: GithubResidentImportJob) do
+        refused = assert_raises(GithubResidentImport::NameTaken) { request.approve!(users(:user_1), review_revision: revision) }
+        assert_equal "This account already has a resident called Raced. Choose another name for this import.", refused.message
+      end
+    end
+    request.reload
+    assert_equal "pending_review", request.status
+    assert_nil request.approved_at
+    assert_equal revision, request.review_revision
+  end
+
+  test "the owner renames a request with no resident, audited, and must approve again" do
+    request = import_request(name: "Clash")
+    request.update!(status: "failed", last_error: "A sentence")
+    old_revision = request.review_revision
+    assert_difference -> { AuditLog.where(action: "github_import_renamed").count }, 1 do
+      request.rename!("  Fresh  ", by: users(:user_1))
+    end
+    request.reload
+    assert_equal "Fresh", request.name
+    assert_equal "pending_review", request.status
+    assert_nil request.last_error
+    log = AuditLog.where(action: "github_import_renamed").last
+    assert_equal({ "from" => "Clash", "to" => "Fresh" }, log.data)
+    assert_equal users(:user_1), log.user
+
+    # A review opened before the rename can't approve the renamed request.
+    Agents::GithubImportSource.stub(:new, source_stub(request)) do
+      assert_raises(ArgumentError) { request.approve!(users(:user_1), review_revision: old_revision) }
+    end
+    assert_nil request.reload.approved_at
+  end
+
+  test "a rename is refused once a resident exists, while approved, to a taken name, or by someone who can't approve" do
+    request = import_request(name: "Start")
+    assert_raises(Account::NotAuthorized) { request.rename!("Other", by: users(:existing_user)) }
+
+    name_holder_agent("Occupied")
+    refused = assert_raises(ActiveRecord::RecordInvalid) { request.rename!("Occupied", by: users(:user_1)) }
+    assert_equal "This account already has a resident called Occupied. Choose another name for this import.",
+      refused.record.errors[:name].first
+    assert_equal "Start", request.reload.name
+
+    approve_fixture(request)
+    assert_not request.renamable?
+    assert_raises(GithubResidentImport::NameTaken) { request.rename!("Other", by: users(:user_1)) }
+
+    request.update!(status: "failed")
+    name_holder_agent("Start", github_resident_import_id: request.id)
+    assert_not request.reload.renamable?
+    assert_raises(GithubResidentImport::NameTaken) { request.rename!("Other", by: users(:user_1)) }
+    assert_equal "Start", request.reload.name
+    assert_not AuditLog.where(action: "github_import_renamed").exists?
+  end
+
+  test "the name still changes only through a rename" do
+    request = import_request
+    assert_not request.update(name: "Sideways")
+    assert_includes request.errors[:base], "Submit a new request to change reviewed configuration"
+  end
+
+  private
+
+  def name_holder_agent(name, account: accounts(:personal_account), **attrs)
+    agent = account.agents.new({ name:, model_id: Chat::MODELS.first[:model_id], runtime: "offline",
+      active: false, paused: true }.merge(attrs))
+    agent.save!(validate: false)
+    agent
+  end
+
 end

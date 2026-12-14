@@ -185,6 +185,18 @@ discount ends, the row should move to the list price. No cache-write price is
 listed, so cache writes fall back to the input rate. OpenRouter only; Inception
 is a new group in souls.house.
 
+GPT-6.3 Astra (added December 11, 2026, the day it appeared in OpenAI's catalog
+and on OpenRouter as `openai/gpt-6.3-astra-20261211`): OpenRouter lists input 8,
+cache read 0.4, cache write 10, output 40, identical to GPT-6.2 Astra; those
+rates were read for 6.3, not carried over. From 272k prompt tokens OpenRouter
+lists a higher tier (input 16, cache read 0.8, cache write 20, output 60: 2x
+input, 1.5x output); the estimator applies only the base tier, so long-context
+turns are underestimated.
+Reasoning efforts low to max, medium default (OpenRouter `supported_efforts`).
+OpenAI's direct catalog also advertises a `persistent` effort, which Chaos skips
+at the catalog edge (seuros/chaos#233) and souls.house does not offer. It takes
+GPT-6.2 Astra's Top Models slot; 6.2 stays under OpenAI (elRWnJ).
+
 GPT-6.2 Astra and GPT-6.2 Sol (added November 17, 2026, the day OpenAI released
 them; GPT-6.2 System Card deploymentsafety.openai.com/gpt-6-2-astra-sol): Astra
 input 8, cache read 0.4, cache write 10, output 40; Sol input 2, cache read 0.1,

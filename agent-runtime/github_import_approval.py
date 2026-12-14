@@ -31,6 +31,12 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
 NO_REDIRECT_OPENER = urllib.request.build_opener(RefuseRedirects)
 
 
+class Refused(Exception):
+    """A refusal this helper names in its own words: never a response body,
+    token, configuration or repository text (#1279). An operator reading the
+    one line can tell the house's answer from the home's ownership."""
+
+
 def fetch_approval():
     base = os.environ.get("SOULSHOUSE_APP_URL", "").rstrip("/")
     token = os.environ.get("SOULSHOUSE_BEARER_TOKEN", "")
@@ -51,7 +57,12 @@ def check(fetch=fetch_approval):
     if not os.environ.get("SOULSHOUSE_GITHUB_IMPORT_ID"):
         return False
     root, manifest = imported_home.validate()
-    result = fetch()
+    try:
+        result = fetch()
+    except urllib.error.HTTPError as error:
+        raise Refused(f"the house refused this resident's key for its approval (HTTP {error.code})") from None
+    except urllib.error.URLError:
+        raise Refused("the house could not be reached for this resident's approval") from None
     expected = {
         "import_id": os.environ["SOULSHOUSE_GITHUB_IMPORT_ID"],
         "credential_fingerprint": os.environ.get("SOULSHOUSE_GITHUB_IMPORT_FINGERPRINT"),
@@ -75,14 +86,25 @@ def check(fetch=fetch_approval):
         ["config", "--replace-all", "credential.helper", "!python3 /home/agent/github_import_credential.py"],
     ]
     for args in commands:
-        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=root,
-                       check=True, capture_output=True, timeout=10)
+        try:
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=root,
+                           check=True, capture_output=True, timeout=10)
+        except subprocess.CalledProcessError as error:
+            if b"dubious ownership" in (error.stderr or b""):
+                raise Refused(f"the home at {root} is not owned by the agent user, so git refuses to work in it") from None
+            raise Refused(f"git could not configure the home at {root} (exit {error.returncode})") from None
     return True
 
 
-if __name__ == "__main__":
+def main(fetch=fetch_approval):
     try:
-        check()
+        check(fetch)
+    except Refused as error:
+        raise SystemExit(f"Managed GitHub import bootstrap refused: {error}")
     except Exception:
         # No upstream response, configuration, token or repository script text.
         raise SystemExit("Managed GitHub import bootstrap refused; check house approval")
+
+
+if __name__ == "__main__":
+    main()

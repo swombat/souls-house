@@ -38,7 +38,8 @@ result =
   case mode
   when "inspect"
     image = Agents::RemoteRuntime.running?(a) ? running_image.call : nil
-    { result: "inspected", id: a.id, running: image.present?, image: image }
+    { result: "inspected", id: a.id, running: image.present?, image: image,
+      active: a.active, placement_state: placement.state }
   when "start"
     target = ENV.fetch("DEPLOY_RESIDENT_IMAGE")
     target_id = ENV.fetch("DEPLOY_RESIDENT_IMAGE_ID")

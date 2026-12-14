@@ -156,4 +156,25 @@ class GenerateVoiceJobTest < ActiveJob::TestCase
     assert_equal 0, SpeechCharge.count
   end
 
+  PAYMENT_ISSUE = { detail: { status: "payment_issue", message: "Complete the latest invoice to continue usage." } }.to_json
+
+  test "house-funded speech refused for billing opens the house episode, and its next success closes it (jNyvde)" do
+    @account.update!(eleven_labs_api_key: nil, house_eleven_labs_key: true)
+    stub_request(:post, URL).to_return(status: 401, body: PAYMENT_ISSUE)
+    SpeechEngine.stub(:house_eleven_labs_key, "house-eleven-key") do
+      GenerateVoiceJob.perform_now(@reply.reload)
+      assert_equal "payment_issue", Setting.instance.reload.eleven_labs_house_refusal_status
+
+      stub_request(:post, URL).to_return(status: 200, body: "ID3house")
+      AudioGain.stub(:apply, ->(audio, *, **) { audio }) { GenerateVoiceJob.perform_now(@reply.reload) }
+    end
+    assert_nil Setting.instance.reload.eleven_labs_house_refused_at
+  end
+
+  test "an account's own key refused for billing says nothing about the house's" do
+    stub_request(:post, URL).to_return(status: 401, body: PAYMENT_ISSUE)
+    GenerateVoiceJob.perform_now(@reply)
+    assert_nil Setting.instance.reload.eleven_labs_house_refused_at
+  end
+
 end

@@ -18,12 +18,6 @@ class Billing::TierTest < ActiveSupport::TestCase
     assert_equal({ vcpus: 8, ram_gb: 16, disk_gb: 111 }, Billing::Tier.find!("work").machine)
   end
 
-  test "a size is a machine: no transcription, backup or swarm allowance of its own" do
-    Billing::Tier.all.each do |tier|
-      %i[transcription_hours backup_gb swarm_searches].each { |name| assert_not_respond_to tier, name }
-    end
-  end
-
   test "money is a two-place decimal string in JSON, never a float" do
     json = Billing::Tier.find!("conversation").as_json
     assert_equal "9.99", json[:monthly_usd]

@@ -1,0 +1,14 @@
+Hello,
+
+<%= @agent.name %>, a GitHub import in <%= @account.name %>, is on its own server<% if @server_id %> (server <%= @server_id %>)<% end %> and waiting for runtime trust. The reviewed home is seeded; nothing of the repository's has run.
+
+Granting trust is a site operator's step, not the account owner's: open Chaos's trust screen for /home/agent/identity in this resident's runtime home on that server, as docs/features/github-resident-onboarding.md ("Operator trust step in the current runtime") describes, then Retry activation from the import's page.
+
+<% if @release_at %>If trust is not granted by <%= @release_at %>, the server is released. <% end %>The reviewed home is kept either way; a retry after a release orders a new server, where trust must be granted again.
+
+The import:
+<%= @import_url %>
+
+You are getting this as a site admin, once for this server. The account owner has not been sent anything about it.
+
+<%= Setting.instance.site_name %>

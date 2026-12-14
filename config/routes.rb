@@ -254,6 +254,7 @@ Rails.application.routes.draw do
       post :refresh, on: :member
       post :retry_activation, on: :member
       post :move, on: :member
+      post :rename, on: :member
     end
 
     resources :chats, except: :destroy do

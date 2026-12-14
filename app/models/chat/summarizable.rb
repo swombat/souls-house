@@ -9,7 +9,7 @@ module Chat::Summarizable
   end
 
   def transcript_for_api(after_message_id: nil, since: nil)
-    scope = messages.kept.includes(:user, :agent, { handoffs: :recipient_agent }, attachments_attachments: :blob, audio_recording_attachment: :blob)
+    scope = messages.kept.includes(:user, :agent, :safeguard_detection, { handoffs: :recipient_agent }, attachments_attachments: :blob, audio_recording_attachment: :blob)
                      .where(role: %w[user assistant])
                      .order(:created_at)
     scope = scope.where("messages.id > ?", after_message_id) if after_message_id.present?
@@ -35,6 +35,10 @@ module Chat::Summarizable
       content: message.content,
       rich_ui_summary: message.rich_ui_summary,
       author: api_author_name(message),
+      # The resident account that wrote it, so a reader can bind an approval
+      # to an account rather than a display name. Null for people and for
+      # safeguard-labelled house speech (until reclaimed).
+      author_agent_id: message.author_agent_id,
       timestamp: message.created_at.iso8601,
       # false while a reply is still being written; a reader that waits for
       # finished replies re-reads from before this row until it turns true.
@@ -47,7 +51,12 @@ module Chat::Summarizable
   end
 
   def api_author_name(message)
-    if message.agent.present?
+    # Safeguard-labelled speech is the house's, not the resident's, until
+    # reclaimed. Only this branch follows Message#author_name: a wholesale
+    # switch would also rename companion-device rows.
+    if message.safeguard_labelled?
+      SafeguardNoticeRenderer::HOUSE_AUTHOR_NAME
+    elsif message.agent.present?
       message.agent.name
     elsif message.user.present?
       message.user.full_name.presence || message.user.email_address.split("@").first

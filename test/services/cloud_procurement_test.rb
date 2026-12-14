@@ -279,6 +279,67 @@ class CloudProcurementTest < ActiveSupport::TestCase
     assert_equal [ "fsn1" ], @client.creates.map { _1[:location] }.uniq
   end
 
+  # The error a real HetznerCloudClient raises for this reply, through its
+  # own parsing, so these tests hold the shape Hetzner actually sends.
+  def hetzner_error(status, body)
+    client = HetznerCloudClient.new(token: "t", allowed_server_types: [], allowed_locations: [])
+    client.send(:handle, Struct.new(:code, :body).new(status.to_s, body.to_json), :get)
+  rescue HetznerCloudClient::Error => e
+    e
+  end
+
+  SENTINEL = "sentinel-7f3a".freeze
+
+  def primary_ip_refusal(message: "Primary IP limit exceeded")
+    hetzner_error(403, error: { code: "resource_limit_exceeded", message:,
+                                details: { limits: [ { name: "primary_ip_limit" } ] } })
+  end
+
+  test "a limit refusal keeps which limit on the purchase, in the house's words" do
+    operation = plan!
+    @client.on_create = ->(_) { raise primary_ip_refusal(message: "Primary IP limit exceeded #{SENTINEL}") }
+    service.submit!(operation)
+
+    operation.reload
+    assert_equal "refused", operation.state
+    assert_equal [ "resource_limit_exceeded", [ "primary_ip_limit" ] ], [ operation.last_error_code, operation.last_error_limits ]
+    assert_equal "Hetzner refused the server: Primary IP limit exceeded (primary_ip_limit)", operation.refusal_text
+    assert_not_includes operation.attributes.to_json, SENTINEL
+  end
+
+  test "a refusal naming no recognised limit says only its code" do
+    operation = plan!
+    @client.on_create = ->(_) { raise hetzner_error(412, error: { code: "resource_unavailable", message: "no cx23 #{SENTINEL}" }) }
+    service.submit!(operation)
+
+    assert_equal [ "resource_unavailable", [] ], [ operation.reload.last_error_code, operation.last_error_limits ]
+    assert_equal "the server order was refused (resource_unavailable)", operation.refusal_text
+  end
+
+  test "a later record of the purchase never inherits an earlier diagnosis" do
+    operation = plan!
+    @client.on_create = ->(_) { raise HetznerCloudClient::CreateOutcomeUnknown.new("timeout", code: "outcome_unknown") }
+    service.submit!(operation)
+    @client.on_list = ->(_) { raise primary_ip_refusal }
+    service.reconcile!(operation)
+    assert_equal [ "primary_ip_limit" ], operation.reload.last_error_limits
+
+    # A later code without limits replaces the limits, not just the code.
+    @client.on_list = ->(_) { raise HetznerCloudClient::Error.new("down", code: "unavailable") }
+    service.reconcile!(operation)
+    assert_equal [ "unavailable", [] ], [ operation.reload.last_error_code, operation.last_error_limits ]
+
+    @client.on_list = ->(_) { raise primary_ip_refusal }
+    service.reconcile!(operation)
+    @client.on_list = nil
+    @client.servers[4242] = server_for(operation.reload, status: "initializing")
+    service.reconcile!(operation)
+
+    operation.reload
+    assert_equal "reconciling", operation.state
+    assert_equal [ nil, [] ], [ operation.last_error_code, operation.last_error_limits ]
+  end
+
   test "a taken provider name needs review rather than a refusal" do
     operation = plan!
     @client.on_create = ->(_) { raise HetznerCloudClient::NameTaken.new("taken", status: 409, code: "uniqueness_error") }

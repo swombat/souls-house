@@ -18,9 +18,21 @@ module ApiV1CrossAccountSweep
   #          a lambda, called per request (a fresh Idempotency-Key each time).
   #          as: overrides the request encoding (JSON for writes by default;
   #          as: nil sends params, a file among them, as multipart).
+  #          around: a lambda given the request as a callable; it must call
+  #          it once (a stubbed outbound client around a proxying route).
+  #          outbound: a lambda returning the calls that stubbed client has
+  #          answered so far; a denied or refused request must leave it empty.
   #          A write case's effect is a lambda that is true once the owner's
   #          request has made its change.
-  Case = Struct.new(:route, :keys, :own, :refused, :build, keyword_init: true) do
+  # outsider: the outsider's exact status, :not_found unless the route skips
+  #          what another account names instead of refusing it (an empty
+  #          200). The no-writes and unchanged-tables checks hold either way,
+  #          and such a target names outsider_body: { field => value }, which
+  #          the outsider's response must match (conversation_ids: []). A
+  #          value may be a lambda given the field and the outsider's own
+  #          target (built the same way), true when it is right: a list
+  #          showing exactly the outsider's own fixture, by id.
+  Case = Struct.new(:route, :keys, :own, :refused, :outsider, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last
     def own_status(kind) = own.is_a?(Hash) ? own.fetch(kind) : own
@@ -29,7 +41,11 @@ module ApiV1CrossAccountSweep
   KINDS = %i[human resident].freeze
   CASES = {}
 
-  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, &build)
+  # The two single-kind shapes the case files share.
+  RESIDENT_ONLY = { keys: :resident, refused: { human: :forbidden } }.freeze
+  HUMAN_ONLY = { keys: :human, refused: { resident: :forbidden } }.freeze
+
+  def self.sweep(route, keys: KINDS, own: :ok, refused: {}, outsider: :not_found, &build)
     raise ArgumentError, "#{route} is swept twice" if CASES.key?(route)
 
     keys = Array(keys)
@@ -39,7 +55,42 @@ module ApiV1CrossAccountSweep
       raise ArgumentError, "#{route}: each key kind must be swept or refused, exactly once"
     end
 
-    CASES[route] = Case.new(route:, keys:, own:, refused:, build:)
+    CASES[route] = Case.new(route:, keys:, own:, refused:, outsider:, build:)
+  end
+
+  # A route that acts on the caller itself (/api/v1/agent/..., a person's own
+  # account list), not on a record an account owns, so there is no other
+  # account's target to 404 on (Mira, YbkLqe). The boundary it holds is that
+  # each caller reads and changes only its own. Two sides, each seeded:
+  #
+  # key:     the one kind the route serves; refused: { other kind => exact
+  #          status }, asserted on the caller's own state with nothing written.
+  # own:     the exact status of the caller's own request.
+  # named:   the exact status when the same request also names the other
+  #          side's account_id (own unless the route refuses a foreign one).
+  #          When it is own, the request must still act on the caller only.
+  # build:   build.(side) seeds side's own state and returns { path:, params:,
+  #          as:, seen:, read:, state:, effect: }:
+  #          seen:   for a read, the side's own value; the two sides' differ.
+  #          read:   a lambda body -> the value the body shows; its presence
+  #                  makes the case a read, whatever the verb.
+  #          state:  for a write, a lambda -> the side's persisted value; the
+  #                  other side's request must leave it as it was.
+  #          effect: for a write, a lambda true once the side's own request
+  #                  made its change.
+  SelfCase = Struct.new(:route, :key, :own, :named, :refused, :build, keyword_init: true) do
+    def verb = route.split(" ", 2).first.downcase.to_sym
+  end
+
+  SELF_CASES = {}
+
+  def self.sweep_self(route, key:, refused:, own: :ok, named: own, &build)
+    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route) || SELF_CASES.key?(route)
+    unless ([ key ] + refused.keys).sort == KINDS.sort
+      raise ArgumentError, "#{route}: the other key kind must be refused"
+    end
+
+    SELF_CASES[route] = SelfCase.new(route:, key:, own:, named:, refused:, build:)
   end
 
   # An account with one owner and one resident, and a key of each kind.

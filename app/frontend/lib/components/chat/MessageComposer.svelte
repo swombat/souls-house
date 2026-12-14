@@ -143,10 +143,9 @@
       }
 
       if (!data.draft) {
-        const reason =
-          data.duplicate
-            ? 'That matches the last message in this conversation; your draft has been kept'
-            : 'Message was not consumed; your draft has been kept';
+        const reason = data.duplicate
+          ? 'That matches the last message in this conversation; your draft has been kept'
+          : 'Message was not consumed; your draft has been kept';
         throw new Error(reason);
       }
       draft.sent(sent, data.draft);
@@ -216,7 +215,7 @@
 
 <!-- Message input -->
 <div
-  class="shrink-0 border-t border-border bg-muted/30 p-3 md:p-4 data-[file-drag]:bg-primary/10 data-[file-drag]:ring-2 data-[file-drag]:ring-inset data-[file-drag]:ring-primary"
+  class="shrink-0 border-t border-border bg-muted/30 p-2 sm:p-3 md:p-4 data-[file-drag]:bg-primary/10 data-[file-drag]:ring-2 data-[file-drag]:ring-inset data-[file-drag]:ring-primary"
   data-testid="message-composer"
   use:fileDropZone={{ onfiles: (files) => uploader?.addFiles(files), disabled: submitting || disabled }}>
   <TypingIndicator {chatId} {userId} content={draftState.content} dictating={micDictating} />
@@ -230,7 +229,7 @@
       onerror={(message) => onerror?.(message)}
       onend={() => (voiceOpen = false)} />
   {:else}
-    <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-2 md:gap-3 items-start">
+    <div class="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-1.5 sm:gap-2 md:gap-3 items-start">
       <FileUploadInput
         bind:this={uploader}
         bind:files={selectedFiles}
@@ -249,7 +248,7 @@
           }}
           {placeholder}
           disabled={disabled || draftState.locked}
-          class="w-full resize-none border border-input rounded-md px-3 py-2 text-sm bg-background
+          class="w-full resize-none border border-input rounded-md px-2.5 sm:px-3 py-2 text-base md:text-sm bg-background
                focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent
                min-h-[40px] max-h-[min(240px,35dvh)] overflow-y-auto disabled:opacity-50 disabled:cursor-not-allowed"
           style:max-height="min(240px, calc(var(--chat-viewport-height, 100dvh) * 0.35))"

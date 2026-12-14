@@ -68,6 +68,7 @@ class Chats::TranscriptionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Transcription has stopped for now", json["error"]
     assert json["saved"]
     assert json["audio_signed_id"].present?
+    assert_not json.key?("no_speech")
   end
 
   test "the room's account glossary goes to transcription" do
@@ -148,6 +149,7 @@ class Chats::TranscriptionsControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       json = JSON.parse(response.body)
       assert_equal "No speech detected", json["error"]
+      assert_equal true, json["no_speech"]
     end
   end
 
@@ -163,6 +165,7 @@ class Chats::TranscriptionsControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       json = JSON.parse(response.body)
       assert_includes json["error"], "Rate limit"
+      assert_not json.key?("no_speech")
     end
   end
 
@@ -226,6 +229,7 @@ class Chats::TranscriptionsControllerTest < ActionDispatch::IntegrationTest
     body = response.parsed_body
     assert body["retryable"]
     assert body["saved"]
+    assert_not body.key?("no_speech")
     blob = ActiveStorage::Blob.find_signed!(body["audio_signed_id"])
     assert_equal file_fixture("test_audio.webm").binread, blob.download, "the original bytes are kept"
     assert_equal({ "user_id" => @user.id, "account_id" => @account.id, "chat_id" => @chat.id }, blob.metadata["voice_note"])

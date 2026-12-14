@@ -41,7 +41,7 @@ module ApiAuthentication
     end
 
     token = request.headers["Authorization"]&.delete_prefix("Bearer ")
-    @current_api_key = ApiKey.authenticate(token)
+    @current_api_key = ApiKey.authenticate(token, **api_key_authentication_options)
 
     if @current_api_key
       @current_api_key.touch_usage!(request.remote_ip)
@@ -74,6 +74,12 @@ module ApiAuthentication
 
   def account_id_param_scalar?
     !params.key?(:account_id) || params[:account_id].is_a?(String) || params[:account_id].is_a?(Integer)
+  end
+
+  # Options for ApiKey.authenticate. Only Api::V1::GithubImportApprovalsController
+  # widens them, for a GitHub import waiting on runtime trust (#1279).
+  def api_key_authentication_options
+    {}
   end
 
   def current_api_user

@@ -1,0 +1,11 @@
+{
+  "phonon/config.json": "9e5dfcc4e49a6c169d53540f07f4115e591007759b835132c849166b235dac95",
+  "phonon/model.fermion": "c57119c0f04756932acc1d60d90506346e3708d69f00e654084acc7fe507fe27",
+  "phonon/packed_manifest.json": "9584d9ad34be1fd5fa1347310fc8c37cd7ee185e10036b2b3615c9f989759ae0",
+  "diar/pyannote-segmentation-3-0-int8.onnx": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d",
+  "diar/wespeaker_en_voxceleb_resnet34_LM.onnx": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+  "whisper-tiny/config.json": "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8",
+  "whisper-tiny/model.bin": "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1",
+  "whisper-tiny/tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+  "whisper-tiny/vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+}

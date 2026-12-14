@@ -135,6 +135,10 @@ CHAOS_HOME = Path(os.environ.get("CHAOS_HOME", str(Path.home() / ".chaos")))
 CLAUDE_CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", "/home/agent/state/claude"))
 CHAOS_AGY_HOME = Path(os.environ.get("CHAOS_AGY_HOME", "/home/agent/state/antigravity"))
 CHAOS_TIMEOUT_SECS = int(os.environ.get("CHAOS_TIMEOUT_SECS", "600"))
+# Per stored tool output, xAI routes only (#1351). Chaos allows function outputs
+# 1.2x this, so about 120 KB of text each: enough for a long file page. It bounds
+# one output; it does not guarantee a parallel batch fits under the window.
+XAI_TOOL_OUTPUT_TOKEN_LIMIT = 25_000
 CHAOS_ANTHROPIC_CACHE_TTL = os.environ.get("CHAOS_ANTHROPIC_CACHE_TTL")
 SESSION_MAP_DIR = CHAOS_HOME / "helixkit-sessions"
 # Subscription credentials only (CHAOS_AUTH_HOME, seuros/chaos#152). Sessions,
@@ -704,7 +708,14 @@ def persistent_trigger(
 
             events = parse_events(result.stdout)
             stale = events["process_id"] != record["chaos_process_id"]
-            if result.returncode == 0 and not stale:
+            # A resume reaped after its turn (runtime_activity) ran that turn to
+            # the end; a failed one may already have posted or acted. Report it
+            # as it is, failure included, and keep the session: a fresh run
+            # would replay the same wake (Mira, #1317).
+            reaped = getattr(result, "reaped_after_turn", False)
+            if reaped and result.returncode != 0 and not stale:
+                log.warning(f"resumed turn failed and was reaped; not re-running fresh session_id={session_id}")
+            if (result.returncode == 0 or reaped) and not stale:
                 usage = invocation_usage(record, events)
                 next_sequence = next_trigger_sequence(record)
                 update_session_record(
@@ -1104,6 +1115,17 @@ def _run_chaos_once(
         # K3.1 Pro/Highspeed, K3 and K2.8 Preview: 1M; the other two: 256K.
         context_window = 262144 if model in ("k3-256k", "kimi-for-coding-highspeed") else 1048576
         args += ["-c", f"model_context_window={context_window}"]
+    if selected_provider == "xai":
+        # #1351: Chaos decides compaction from the last reported usage, before a
+        # new tool output is counted, and xAI's catalog window (500k for
+        # grok-4.6) lets one tool output run to window x 4 bytes. In a loopback
+        # reproduction one 1.3 MB read_file went out whole and was carried into
+        # the compaction request it triggered. xAI's over-window refusal arrives
+        # as InvalidRequest, which Chaos's distiller does not trim and retry.
+        # Grok's wakes were refused at 643k of a 500k window; the loopback shows
+        # one way there, not which output caused those. Capping each stored
+        # tool output keeps one step small; the resident can still page.
+        args += ["-c", f"tool_output_token_limit={XAI_TOOL_OUTPUT_TOKEN_LIMIT}"]
     if reasoning_effort:
         args += ["-c", f'model_reasoning_effort="{reasoning_effort}"']
     if resume_id:

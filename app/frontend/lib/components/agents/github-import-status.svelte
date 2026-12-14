@@ -1,10 +1,31 @@
 <script>
   import { router } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button';
-  let { request, retryActivationUrl = null, runtimeTrustNotice = '', move = null } = $props();
+  let { request, retryActivationUrl = null, runtimeTrustNotice = '', move = null, rename = null } = $props();
   let retrying = $state(false);
   let moving = $state(false);
   let moveError = $state('');
+  let newName = $state('');
+  let renaming = $state(false);
+  let renameError = $state('');
+
+  function renameImport(event) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (renaming || !rename || !name) return;
+    renaming = true;
+    renameError = '';
+    router.post(
+      rename.url,
+      { name },
+      {
+        preserveScroll: true,
+        onSuccess: () => (newName = ''),
+        onError: () => (renameError = 'The name was not changed.'),
+        onFinish: () => (renaming = false),
+      }
+    );
+  }
 
   function moveImport() {
     if (moving || !move) return;
@@ -67,6 +88,8 @@
     <p class="mt-1 text-sm text-muted-foreground">{state[1]}</p>
   </div>
   <dl class="grid gap-2 text-sm sm:grid-cols-[auto_1fr]">
+    <dt class="text-muted-foreground">Name</dt>
+    <dd class="break-all">{request.name}</dd>
     <dt class="text-muted-foreground">Repository</dt>
     <dd class="break-all">{request.repository}</dd>
     <dt class="text-muted-foreground">Branch</dt>
@@ -78,6 +101,26 @@
   </dl>
   {#if request.last_error}
     <p role="alert" class="text-sm text-destructive">{request.last_error}</p>
+  {/if}
+  {#if rename}
+    <form class="flex flex-wrap items-center gap-2" onsubmit={renameImport} data-testid="github-import-rename">
+      <label class="sr-only" for="github-import-new-name">New name</label>
+      <input
+        id="github-import-new-name"
+        class="h-9 rounded-md border bg-background px-3 text-sm"
+        maxlength="100"
+        placeholder="New name"
+        bind:value={newName} />
+      <Button type="submit" variant="outline" disabled={renaming || !newName.trim()}>
+        {renaming ? 'Renaming…' : 'Change name'}
+      </Button>
+      <p class="w-full text-xs text-muted-foreground">
+        No resident has been made yet, so the name can still change. Approval is needed again after.
+      </p>
+      {#if renameError}
+        <p role="alert" class="text-sm text-destructive">{renameError}</p>
+      {/if}
+    </form>
   {/if}
   {#if request.status === 'needs_runtime_trust'}
     <p class="text-sm text-muted-foreground">{runtimeTrustNotice}</p>

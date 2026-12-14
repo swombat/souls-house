@@ -20,6 +20,15 @@ module FieldVoiceprints::Sample
       raise Refused, "This recording came with its own transcript, which has no word timings."
     end
 
+    # Local transcripts (jMAQOj, Mira's review in YwWgdr): their overlap mask
+    # only covers recognised words, so a quiet interjection the model missed
+    # can sit inside a "clean" turn, and nothing yet refuses a merged remote
+    # speaker. Until both have regression tests, their speakers are neither
+    # learned from nor matched.
+    if recording.transcript_engine.present? && recording.transcript_engine != FieldRecordingDispatch::SCRIBE
+      raise Refused, "This recording was transcribed in the house, and its speakers aren't used for voiceprints yet."
+    end
+
     words = recording.transcript_words || []
     if recording.expected_speakers && recording.speakers.active.size < recording.expected_speakers
       raise Refused, "Fewer voices were found than expected, so #{speaker.display_name} may be merged with someone."

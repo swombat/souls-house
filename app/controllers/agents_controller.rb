@@ -109,6 +109,7 @@ class AgentsController < ApplicationController
       telegram_groups: -> { TelegramGroupPresentation.list(@agent, account: current_account) },
       can_manage_telegram_groups: -> { current_account.owned_by?(Current.user) },
       grouped_models: -> { grouped_models },
+      max_switchable_models: Agent::ModelSwitching::MAX_SWITCHABLE_MODELS,
       colour_options: Agent::VALID_COLOURS,
       icon_options: Agent::VALID_ICONS,
       active_tab: params[:tab],

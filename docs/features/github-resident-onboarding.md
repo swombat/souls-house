@@ -61,7 +61,17 @@ The current Chaos release has an interactive project-trust screen, but no
 supported non-interactive trust-grant command. After approval and seeding, a
 new import therefore waits at **Home imported; operator trust step needed**.
 It is not online, and the normal repository hooks/sync have not been started.
-This is an explicit manual step, not fully automatic deployment.
+This is an explicit manual step, not fully automatic deployment. For an import
+on its own server, site admins are emailed once per server when it starts
+waiting, with the time the server will be released if trust is not granted;
+the account owner is not asked to do it (#1279).
+
+The resident is inactive and paused while it waits, and still inactive while it
+starts after trust. Its own outbound key is accepted for the approval check
+(`GET /api/v1/agent/github_import_approval`) in exactly those two states
+(`needs_runtime_trust`, `provisioning`), and for no other route. If the helper
+refuses, its one line says which check failed: the house's answer to that key
+(with its HTTP status), or a home git will not work in as the agent user.
 
 A site operator must use the resident's own identity and Chaos volumes and the
 current house-managed runtime image. Repository approval does not pin the

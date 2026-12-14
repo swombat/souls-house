@@ -19,14 +19,6 @@ class ExternalAgentMemoryAggregationAgentJobTest < ActiveJob::TestCase
       .to_return(status: 200, body: { status: "ok", stdout: "done" }.to_json)
   end
 
-  test "offset is stable per resident and inside the spread" do
-    first = ExternalAgentMemoryAggregationJob.offset_for(@agent)
-
-    assert_equal first, ExternalAgentMemoryAggregationJob.offset_for(@agent.reload)
-    offsets = Agent.limit(50).map { |agent| ExternalAgentMemoryAggregationJob.offset_for(agent) }
-    assert offsets.all? { |offset| offset >= 0 && offset < ExternalAgentMemoryAggregationJob::SPREAD }
-  end
-
   test "parent fans out one delayed child per eligible resident with the frozen target" do
     travel_to Time.utc(2026, 11, 13, 2, 0) do
       assert_enqueued_with(

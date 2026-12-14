@@ -37,7 +37,8 @@ class Chats::BulkActionsController < ApplicationController
     raw = params[:through_message_ids]
     cutoffs = ConversationBulk.decode_cutoffs(raw.is_a?(ActionController::Parameters) ? raw.to_unsafe_h : nil, max: MAX_CUTOFFS)
     acted = ConversationBulk.mark_read!(chats: account.chats.visible_to(Current.user).kept, user: Current.user, cutoffs: cutoffs)
-    audit("bulk_dismiss_reply_expectations", nil, conversation_ids: acted)
+    # Nothing dismissed, nothing to record.
+    audit("bulk_dismiss_reply_expectations", nil, conversation_ids: acted) if acted.any?
     render json: { conversation_ids: acted }
   end
 
@@ -59,7 +60,7 @@ class Chats::BulkActionsController < ApplicationController
     room = strict_room(params[:room])
     strict_filter_tag!
     changed = ConversationBulk.set_tag!(chats: sidebar_listing(room), tag: tag, by: Current.user)
-    audit("bulk_set_visual_tag", nil, conversation_ids: changed, visual_tag_id: tag&.to_param)
+    audit("bulk_set_visual_tag", nil, conversation_ids: changed, visual_tag_id: tag&.to_param) if changed.any?
     render json: { conversation_ids: changed, visual_tag: tag&.as_json }
   rescue ActiveRecord::InvalidForeignKey
     render json: { error: "This tag is no longer available. Refresh the palette and try again." }, status: :unprocessable_entity

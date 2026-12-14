@@ -93,4 +93,22 @@ class HetznerAvailabilityCheckJobTest < ActiveJob::TestCase
     assert_equal [ nil, nil, "not_listed" ], [ row.location, row.available, row.error ]
   end
 
+  test "spares are ordered from the answer, and a failure there keeps the sample and the job" do
+    respond(HetznerAvailabilitySample::TYPES.map { |name| type_json(name, name == "cx33" ? %w[nbg1] : []) })
+    asked = nil
+
+    SpareServers.stub(:replenish!, ->(availability) { asked = availability; raise "procurement down" }) { run_check }
+
+    assert_equal({ "fsn1" => false, "nbg1" => true, "hel1" => false }, asked["cx33"])
+    assert_equal 24, HetznerAvailabilitySample.count
+  end
+
+  test "a check that got no answer orders no spares" do
+    stub_request(:get, API).with(query: { per_page: "50" }).to_timeout
+
+    SpareServers.stub(:replenish!, ->(_) { flunk "no answer, no order" }) { run_check }
+
+    assert_equal HetznerAvailabilitySample::TYPES.size, HetznerAvailabilitySample.count
+  end
+
 end

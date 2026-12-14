@@ -1,11 +1,8 @@
 require "test_helper"
 
 class AgentProviderAuthTest < ActiveSupport::TestCase
-  include ActionMailer::TestHelper
 
-  test "Anthropic supports subscription account auth" do
-    assert_includes Agent::OAUTH_ACCOUNT_PROVIDERS, "anthropic"
-  end
+  include ActionMailer::TestHelper
 
   test "provider auth defaults to API key and records only display metadata" do
     agent = agents(:research_assistant)

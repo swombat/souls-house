@@ -16,10 +16,10 @@ module Chat::ModelSelection
   MODELS = [
     # Top Models - Flagship from each major provider
     {
-      model_id: "openai/gpt-6.2-astra",
-      label: "GPT-6.2 Astra",
+      model_id: "openai/gpt-6.3-astra",
+      label: "GPT-6.3 Astra",
       group: "Top Models",
-      provider_model_id: "gpt-6.2-astra",
+      provider_model_id: "gpt-6.3-astra",
       thinking: { supported: true }
     },
     {
@@ -66,6 +66,7 @@ module Chat::ModelSelection
     { model_id: "z-ai/glm-5.4", label: "GLM 5.4", group: "Top Models", thinking: { supported: true } },
 
     # OpenAI
+    { model_id: "openai/gpt-6.3-astra", label: "GPT-6.3 Astra", group: "OpenAI", provider_model_id: "gpt-6.3-astra", thinking: { supported: true } },
     { model_id: "openai/gpt-6.2-astra", label: "GPT-6.2 Astra", group: "OpenAI", provider_model_id: "gpt-6.2-astra", thinking: { supported: true } },
     { model_id: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol", group: "OpenAI", provider_model_id: "gpt-6.2-sol", thinking: { supported: true } },
     { model_id: "openai/gpt-6-astra", label: "GPT-6 Astra", group: "OpenAI", provider_model_id: "gpt-6-astra", thinking: { supported: true } },
@@ -746,7 +747,7 @@ module Chat::ModelSelection
         REASONING_PROFILES[:kimi_code_fixed]
       when "openai/gpt-6.1-sol", "openai/gpt-6.1-sol-pro", "openai/gpt-6.1-terra", "openai/gpt-6-sol", "openai/gpt-6-sol-pro", "openai/gpt-6-luna", "openai/gpt-6-luna-pro"
         REASONING_PROFILES[:openai_max].merge(options: %i[none low medium high xhigh max])
-      when "openai/gpt-6-astra-pro", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol"
+      when "openai/gpt-6-astra-pro", "openai/gpt-6.3-astra", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol"
         REASONING_PROFILES[:openai_max]
       when "anthropic/claude-fable-5.2", "anthropic/claude-fable-5.1"
         REASONING_PROFILES[:anthropic]

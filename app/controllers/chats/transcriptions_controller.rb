@@ -35,7 +35,7 @@ class Chats::TranscriptionsController < ApplicationController
     if text.present?
       render json: { text: text, audio_signed_id: blob.signed_id }
     else
-      render_failed(blob, NO_SPEECH)
+      render_failed(blob, NO_SPEECH, no_speech: true)
     end
   rescue ElevenLabsStt::Error, TranscriptionCharge::Refused => e
     render_failed(blob, e.message)
@@ -122,12 +122,14 @@ class Chats::TranscriptionsController < ApplicationController
 
   # Claims the recording is saved only if it still is: a discard or sweep that
   # ran while ElevenLabs was busy turns the failure into "no longer available".
-  def render_failed(blob, message)
+  def render_failed(blob, message, no_speech: false)
     return render_gone unless ActiveStorage::Blob.exists?(blob.id)
 
-    render json: { error: message, retryable: true, saved: true, audio_signed_id: blob.signed_id,
-                   expires_at: VoiceNote.expires_at(blob).iso8601 },
-      status: :unprocessable_entity
+    payload = { error: message, retryable: true, saved: true, audio_signed_id: blob.signed_id,
+                expires_at: VoiceNote.expires_at(blob).iso8601 }
+    payload[:no_speech] = true if no_speech
+
+    render json: payload, status: :unprocessable_entity
   end
 
 end

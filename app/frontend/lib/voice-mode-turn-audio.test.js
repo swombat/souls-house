@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { createTurnRecorder, transcribeTurn, turnContent } from './voice-mode-turn-audio';
+import { createTurnRecorder, discardTurnRecording, transcribeTurn, turnContent } from './voice-mode-turn-audio';
 
 test('the recorder keeps one turn from its pre-roll to its end, and nothing after a discard', () => {
   const recorder = createTurnRecorder({ sampleRate: 24000 });
@@ -19,7 +19,13 @@ const response = (status, body) => ({ ok: status < 300, status, text: async () =
 
 test('a turn goes to the voice-note transcription endpoint as a WAV upload', async () => {
   const request = vi.fn(async () => response(200, { text: 'Hello there.', audio_signed_id: 'sig' }));
-  const result = await transcribeTurn({ accountId: 'a', chatId: 'c', samples: new Float32Array(4), sampleRate: 24000, request });
+  const result = await transcribeTurn({
+    accountId: 'a',
+    chatId: 'c',
+    samples: new Float32Array(4),
+    sampleRate: 24000,
+    request,
+  });
   expect(result).toEqual({ text: 'Hello there.', signedId: 'sig', error: null });
   const [where, method, form] = request.mock.calls[0];
   expect([where, method]).toEqual([{ accountId: 'a', chatId: 'c' }, 'POST']);
@@ -29,17 +35,97 @@ test('a turn goes to the voice-note transcription endpoint as a WAV upload', asy
 
 test('a failed transcription keeps the recording only when the house says it saved it', async () => {
   const saved = vi.fn(async () =>
-    response(422, { error: 'No speech detected', saved: true, retryable: true, audio_signed_id: 'kept' }),
+    response(422, { error: 'Rate limit exceeded', saved: true, retryable: true, audio_signed_id: 'kept' })
   );
-  expect(await transcribeTurn({ accountId: 'a', chatId: 'c', samples: new Float32Array(2), sampleRate: 24000, request: saved })).toEqual({
+  expect(
+    await transcribeTurn({
+      accountId: 'a',
+      chatId: 'c',
+      samples: new Float32Array(2),
+      sampleRate: 24000,
+      request: saved,
+    })
+  ).toEqual({
     text: '',
     signedId: 'kept',
-    error: 'No speech detected',
+    error: 'Rate limit exceeded',
   });
   const unreachable = vi.fn(async () => null);
-  const result = await transcribeTurn({ accountId: 'a', chatId: 'c', samples: new Float32Array(2), sampleRate: 24000, request: unreachable });
+  const result = await transcribeTurn({
+    accountId: 'a',
+    chatId: 'c',
+    samples: new Float32Array(2),
+    sampleRate: 24000,
+    request: unreachable,
+  });
   expect(result.signedId).toBeNull();
   expect(result.text).toBe('');
+});
+
+test('422 no_speech is a clean empty transcript rather than a failed upload (#776)', async () => {
+  const noSpeech = vi.fn(async () =>
+    response(422, {
+      error: 'No speech detected',
+      no_speech: true,
+      saved: true,
+      retryable: true,
+      audio_signed_id: 'kept',
+    })
+  );
+  expect(
+    await transcribeTurn({
+      accountId: 'a',
+      chatId: 'c',
+      samples: new Float32Array(2),
+      sampleRate: 24000,
+      request: noSpeech,
+    })
+  ).toEqual({
+    text: '',
+    signedId: 'kept',
+    error: null,
+    noSpeech: true,
+  });
+});
+
+test('legacy 422 "No speech detected" without no_speech flag still resolves as clean silence (#776)', async () => {
+  const legacy = vi.fn(async () =>
+    response(422, { error: 'No speech detected', saved: true, retryable: true, audio_signed_id: 'kept-legacy' })
+  );
+  expect(
+    await transcribeTurn({
+      accountId: 'a',
+      chatId: 'c',
+      samples: new Float32Array(2),
+      sampleRate: 24000,
+      request: legacy,
+    })
+  ).toEqual({
+    text: '',
+    signedId: 'kept-legacy',
+    error: null,
+    noSpeech: true,
+  });
+});
+
+test('discardTurnRecording sends best-effort DELETE and never rejects (#776)', async () => {
+  const request = vi.fn(async () => response(204, null));
+  await discardTurnRecording({ accountId: 'a', chatId: 'c', signedId: 'sig-silent', request });
+  expect(request).toHaveBeenCalledTimes(1);
+  const [where, method, form] = request.mock.calls[0];
+  expect([where, method]).toEqual([{ accountId: 'a', chatId: 'c' }, 'DELETE']);
+  expect(form.get('audio_signed_id')).toBe('sig-silent');
+
+  const skipped = vi.fn();
+  await discardTurnRecording({ accountId: 'a', chatId: 'c', signedId: null, request: skipped });
+  expect(skipped).not.toHaveBeenCalled();
+
+  const broken = vi.fn(async () => {
+    throw new TypeError('network down');
+  });
+  await expect(
+    discardTurnRecording({ accountId: 'a', chatId: 'c', signedId: 'sig-err', request: broken })
+  ).resolves.toBeNull();
 });
 
 test('the clean transcript wins; the live text is the fallback, marked rough; neither means nothing', () => {

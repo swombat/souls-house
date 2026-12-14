@@ -31,6 +31,12 @@ class Agents::ModelSuccessionTest < ActiveSupport::TestCase
     assert_nil Agents::ModelSuccession.successor_for(@agent, "google/gemini-4-carbon"), "unrecorded lineage never guesses"
   end
 
+  test "GPT-6 Astra pins walk forward through 6.2 to 6.3 Astra" do
+    @agent.update!(model_id: "openai/gpt-6.3-astra", switchable_model_ids: [])
+    assert_equal "openai/gpt-6.3-astra", Agents::ModelSuccession.successor_for(@agent, "openai/gpt-6.2-astra")
+    assert_equal "openai/gpt-6.3-astra", Agents::ModelSuccession.successor_for(@agent, "openai/gpt-6-astra")
+  end
+
   test "a conversation pin off the list moves to its successor, once, with one house line" do
     pin!("anthropic/claude-fable-5.1")
     assert_not Agents::ModelSelection.for(@agent, chat: @chat).ok?

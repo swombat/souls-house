@@ -12,4 +12,13 @@ class Api::V1::GithubImportApprovalsController < Api::V1::BaseController
       commit_sha: request.approved_commit_sha }
   end
 
+  private
+
+  # The resident asks while it is still inactive: waiting for runtime trust
+  # (github-import-trust-setup) or starting after it (the entrypoint). The
+  # approval itself is still checked in full by require_approval!.
+  def api_key_authentication_options
+    { waiting_github_import: true }
+  end
+
 end

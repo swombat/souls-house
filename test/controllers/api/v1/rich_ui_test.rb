@@ -29,7 +29,9 @@ class Api::V1::RichUiTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers["Cache-Control"]
     get api_v1_conversation_url(@chat), headers: @headers
     entry = response.parsed_body.dig("conversation", "transcript").last
-    assert entry["rich_ui_summary"].present?
+    assert_includes entry["rich_ui_summary"], "soulshouse-share show #{@chat.to_param} #{record.to_param}"
+    assert_not_includes entry["rich_ui_summary"], "CHAT_ID MESSAGE_ID"
+    assert_not_includes entry["rich_ui_summary"], "1,234"
     assert_not entry.key?("rich_ui")
   end
 

@@ -1,0 +1,67 @@
+souls.house local-transcription service
+
+This service bundles and runs the following third-party software and model
+weights for private server-side transcription of split-channel call recordings.
+
+================================================================================
+1. fermion-research & FermionResearch/Phonon-2.5-English
+================================================================================
+
+fermion-research (v0.2.15)
+    Copyright 2026 Fermion Research
+    Licensed under the Apache License, Version 2.0.
+    https://github.com/fermionresearch/phonon
+
+FermionResearch/Phonon-2.5-English (weights)
+    Copyright 2026 Fermion Research
+    Licensed under the Creative Commons Attribution 4.0 International licence
+    (CC-BY-4.0). https://creativecommons.org/licenses/by/4.0/
+    https://huggingface.co/FermionResearch/Phonon-2.5-English
+
+    Base model: NVIDIA Parakeet TDT 0.6B v3 (nvidia/parakeet-tdt-0.6b-v3),
+    Copyright (c) NVIDIA Corporation, licensed under CC-BY-4.0.
+    Changes: weights re-trained for English and compressed by Fermion Research.
+
+    Upstream training-data note (from FermionResearch/Phonon-2.5-English NOTICE):
+    Training audio includes CHiME-6, distributed under the Creative Commons
+    Attribution-ShareAlike 4.0 International licence (CC-BY-SA-4.0,
+    https://chimechallenge.github.io/chime6/), and SPGISpeech, used under
+    Kensho's public terms (https://datasets.kensho.com/datasets/spgispeech).
+
+================================================================================
+2. Speaker Diarization (pyannote-segmentation-3.0, WeSpeaker, sherpa-onnx, ONNX Runtime)
+================================================================================
+
+pyannote/segmentation-3.0 (INT8 ONNX export via k2-fsa/sherpa-onnx)
+    Copyright (c) 2022 CNRS
+    Licensed under the MIT License.
+    https://huggingface.co/pyannote/segmentation-3.0
+
+WeSpeaker (wespeaker_en_voxceleb_resnet34_LM.onnx)
+    Code: Copyright WeNet / WeSpeaker authors, Apache License 2.0.
+    Weights: trained on VoxCeleb, Creative Commons Attribution 4.0 International
+    (CC-BY-4.0). https://github.com/wenet-e2e/wespeaker
+
+sherpa-onnx (v2.0.4)
+    Copyright k2-fsa / Next-gen Kaldi authors
+    Licensed under the Apache License, Version 2.0.
+    https://github.com/k2-fsa/sherpa-onnx
+
+onnxruntime (v1.32.0)
+    Copyright Microsoft Corporation
+    Licensed under the MIT License.
+    https://onnxruntime.ai
+
+================================================================================
+3. Language Identification (faster-whisper / Whisper tiny / CTranslate2)
+================================================================================
+
+Systran/faster-whisper-tiny (commit d90ca5fe260221311c53c58e660288d3deb8d356)
+    Derived from OpenAI Whisper tiny.
+    Licensed under the MIT License.
+    https://huggingface.co/Systran/faster-whisper-tiny
+
+faster-whisper (v1.2.1) & CTranslate2 (v4.9.2)
+    Licensed under the MIT License.
+    https://github.com/SYSTRAN/faster-whisper
+    https://github.com/OpenNMT/CTranslate2

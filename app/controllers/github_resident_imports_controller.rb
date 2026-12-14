@@ -4,7 +4,7 @@ class GithubResidentImportsController < ApplicationController
 
   require_feature_enabled :agents
   before_action :require_import_authority!
-  before_action :set_import, only: [ :show, :approve, :refresh, :retry_activation, :move ]
+  before_action :set_import, only: [ :show, :approve, :refresh, :retry_activation, :move, :rename ]
 
   def new
     render_import
@@ -48,9 +48,10 @@ class GithubResidentImportsController < ApplicationController
     # through (2026-11-01: a missing validator read as "check your manifest").
     import_request_failed("Import request failed: #{error.message}.")
   rescue ActiveRecord::RecordInvalid => error
-    # A home another resident already holds is the one refusal here a person
-    # can act on from its own sentence; the rest stay general.
-    held = error.record.is_a?(GithubResidentImport) && error.record.errors[:portable_home_id].first
+    # A home or a name another resident already holds are the refusals here
+    # a person can act on from their own sentence; the rest stay general.
+    held = error.record.is_a?(GithubResidentImport) &&
+      (error.record.errors[:portable_home_id].first || name_taken_error(error.record))
     import_request_failed(held ? "Import request failed. #{held}" : GENERAL_IMPORT_FAILURE)
   rescue ArgumentError, KeyError
     import_request_failed(GENERAL_IMPORT_FAILURE)
@@ -66,8 +67,27 @@ class GithubResidentImportsController < ApplicationController
     redirect_to account_github_resident_import_path(current_account, @import), notice: "Repository execution approved. Import queued."
   rescue Account::NotAuthorized
     head :forbidden
+  rescue GithubResidentImport::NameTaken => taken
+    redirect_to account_github_resident_import_path(current_account, @import), alert: "Approval failed. #{taken.message}"
   rescue ArgumentError, ActiveRecord::RecordInvalid, Agents::GithubImportSource::Error
     redirect_to account_github_resident_import_path(current_account, @import), alert: "Approval failed. Review the current request and credential."
+  end
+
+  # The owner changes the name of a request that hasn't made a resident
+  # (GithubResidentImport#rename!). It then waits for approval again.
+  def rename
+    return head :forbidden unless @import.approvable_by?(Current.user)
+    @import.rename!(params.require(:name).to_s, by: Current.user)
+    redirect_to account_github_resident_import_path(current_account, @import), notice: "Renamed. Approval is required again."
+  rescue Account::NotAuthorized
+    head :forbidden
+  rescue GithubResidentImport::NameTaken => refused
+    redirect_to account_github_resident_import_path(current_account, @import), alert: refused.message
+  rescue ActiveRecord::RecordInvalid => error
+    redirect_to account_github_resident_import_path(current_account, @import),
+      alert: name_taken_error(error.record) || "Rename failed. Choose a name of up to 100 characters."
+  rescue ActionController::ParameterMissing
+    redirect_to account_github_resident_import_path(current_account, @import), alert: "Choose a name."
   end
 
   def retry_activation
@@ -108,6 +128,11 @@ class GithubResidentImportsController < ApplicationController
 
   def import_request_failed(message)
     redirect_to new_account_github_resident_import_path(current_account), inertia: { errors: { base: [ message ] } }
+  end
+
+  # The name refusal's own sentence, never another validation's text.
+  def name_taken_error(record)
+    record.is_a?(GithubResidentImport) && record.name_holder_error
   end
 
   # Only a site admin chooses where an import goes; anyone else's request,
@@ -169,6 +194,7 @@ class GithubResidentImportsController < ApplicationController
       refresh_url: can_manage_import ? refresh_account_github_resident_import_path(current_account, @import) : nil,
       retry_activation_url: can_manage_import ? retry_activation_account_github_resident_import_path(current_account, @import) : nil,
       move: move_props,
+      rename: can_manage_import && @import.renamable? ? { url: rename_account_github_resident_import_path(current_account, @import) } : nil,
       can_approve: can_manage_import,
       future_branch_trust_notice: GithubResidentImport::FUTURE_BRANCH_TRUST_NOTICE,
       runtime_trust_notice: @import ? @import.runtime_trust_notice : GithubResidentImport::RUNTIME_TRUST_NOTICE

@@ -88,6 +88,13 @@ production:
     queue: default
     schedule: every 5 minutes
 
+  # Re-sends the house ElevenLabs billing alert to any site admin a send
+  # failed for; does nothing unless someone is owed.
+  eleven_labs_house_refusal_alert:
+    class: ElevenLabs::HouseRefusalAlertJob
+    queue: default
+    schedule: every 10 minutes
+
   field_summary_sweep:
     class: FieldItems::SummarySweepJob
     queue: default
@@ -131,6 +138,13 @@ production:
     class: MessageDispatchSweepJob
     queue: default
     schedule: every minute
+
+  # Fails Telegram media stuck in "pending" past 15 minutes so a crashed or lost
+  # PrepareTelegramMediaJob cannot hold back its thread forever (#1276).
+  telegram_media_sweep:
+    class: TelegramMediaSweepJob
+    queue: default
+    schedule: every 5 minutes
 
   visit_poll:
     class: Visits::PollJob

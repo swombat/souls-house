@@ -10,6 +10,12 @@ module FieldRecordings
     SOURCE_URL_TTL = 6.hours
 
     def perform(recording_id, client: ElevenLabsScribe.new, configured: ElevenLabsScribe.configured?)
+      # A recording nothing has been sent for yet goes to the house's own
+      # transcriber first when that's on (jMAQOj). It declines anything that
+      # isn't a split-channel English call, and every way it can fail brings
+      # the recording back here, where it then goes to Scribe.
+      return LocalTranscribeJob.perform_later(recording_id) if local?(recording_id)
+
       # Fail closed: without the key, webhook and secret, nothing is sent and
       # no attempt is used. The recording waits in `queued`; the sweep sends
       # it once configuration exists.
@@ -37,6 +43,13 @@ module FieldRecordings
     end
 
     private
+
+    def local?(recording_id)
+      return false unless LocalTranscription.enabled?
+
+      recording = FieldRecording.find_by(id: recording_id)
+      !!(recording&.kept? && recording.queued? && recording.local_transcription_candidate?)
+    end
 
     # S3 in production: Scribe fetches a short-lived signed URL. Local disk
     # storage (development) has no URL Scribe can reach, so the bytes are sent.

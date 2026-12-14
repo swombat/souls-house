@@ -28,10 +28,6 @@ gem "star_gates"
 gem "rails_app_version", "~> 1.5"
 # Use pg as the database for Active Record
 gem "pg", "~> 1.7"
-# json 3 raises on hashes holding the same key as a string and a symbol;
-# Telegram media metadata does that (NeKAEJ, 7 Dec). Stay on 2.x until
-# those hashes are found and normalised.
-gem "json", "~> 2.21"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 6.6.0"
 # Build JSON APIs with ease [https://github.com/rails/jbuilder]
@@ -62,7 +58,7 @@ gem "kamal", "~> 2.12.0", require: false
 gem "thruster", require: false
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-gem "image_processing", "~> 2.2.2"
+gem "image_processing", "~> 2.3.1"
 gem "ruby-vips", "~> 2.3.0"
 
 # Resource-limited PDF reads and page rendering in the native worker.
@@ -130,7 +126,7 @@ gem "hashids"
 
 gem "ruby-openai"
 
-gem "pagy", "~> 43.8.5"
+gem "pagy", "~> 43.8.9"
 
 gem "active_storage_validations"
 

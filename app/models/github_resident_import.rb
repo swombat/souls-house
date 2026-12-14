@@ -39,6 +39,9 @@ class GithubResidentImport < ApplicationRecord
   validate :connection_matches_account
   validate :reviewed_configuration_is_immutable, on: :update
   validate :home_not_already_held, on: :create
+  # On create and on rename only: the worker's own status writes must never
+  # be refused because a name was taken after the request was made (Mira, #711).
+  validate :name_not_already_held, if: -> { new_record? || @renaming }
 
   def self.requestable_by?(account, user)
     account.service_credentials_manageable_by?(user)
@@ -79,6 +82,48 @@ class GithubResidentImport < ApplicationRecord
   def home_held_elsewhere?
     holder = home_holder
     holder.present? && holder.account_id != account_id
+  end
+
+  class NameTaken < StandardError; end
+
+  # Why this request can't make a resident under its name: a resident in
+  # this account already has it (agents.name is unique per account, retired
+  # residents included, visiting ones too). A sentence a person can act on,
+  # or nil. The resident this request itself made is not a clash (#711).
+  def name_holder_error
+    holder = name_holder
+    return unless holder
+
+    if holder.deprecated_at
+      "A retired resident in this account is still called #{holder.name}. Choose another name for this import."
+    else
+      "This account already has a resident called #{holder.name}. Choose another name for this import."
+    end
+  end
+
+  # Whether the owner can still change the name: no resident made yet, and
+  # waiting for approval or failed, as for move_without_resident!.
+  def renamable?
+    agent.nil? && status.in?(%w[pending_review failed])
+  end
+
+  RENAME_REFUSED = "The name can only be changed before the import has made its resident.".freeze
+
+  # The owner changes the name of a request that never made a resident. The
+  # request goes back to waiting for approval, and the review revision moves,
+  # so a review opened before the rename can't approve the new name unseen.
+  def rename!(new_name, by:)
+    raise Account::NotAuthorized unless approvable_by?(by)
+
+    with_lock do
+      raise Account::NotAuthorized unless approvable_by?(by)
+      raise NameTaken, RENAME_REFUSED unless renamable?
+      from = name
+      renaming { update!(name: new_name.to_s.strip, status: "pending_review", last_error: nil) }
+      AuditLog.create!(action: "github_import_renamed", user: by, account:, auditable: self,
+        data: { "from" => from, "to" => name })
+    end
+    name
   end
 
   def approvable_by?(user)
@@ -177,6 +222,11 @@ class GithubResidentImport < ApplicationRecord
       raise Account::NotAuthorized unless approvable_by?(user)
       raise ArgumentError, "Review changed; reload before approving" unless self.review_revision == review_revision
       raise ArgumentError, "This import is already approved; use activation retry after operator trust" unless status.in?(%w[pending_review failed])
+      # Checked under the lock, before any state changes or anything is
+      # queued: a name taken since the request leaves it exactly as it was.
+      if agent.nil? && (taken = name_holder_error)
+        raise NameTaken, taken
+      end
       connection = service_connection.reload
       raise ArgumentError, "GitHub credential or repository changed; refresh this request" unless
         connection.status == "connected" && connection.credential_fingerprint == credential_fingerprint &&
@@ -291,6 +341,25 @@ class GithubResidentImport < ApplicationRecord
     yield
   ensure
     @moving_placement = false
+  end
+
+  def renaming
+    @renaming = true
+    yield
+  ensure
+    @renaming = false
+  end
+
+  def name_holder
+    return if name.blank? || account_id.blank?
+    scope = Agent.where(account_id: account_id, name: name)
+    scope = scope.where(github_resident_import_id: nil).or(scope.where.not(github_resident_import_id: id)) if persisted?
+    scope.first
+  end
+
+  def name_not_already_held
+    error = name_holder_error
+    errors.add(:name, error) if error
   end
 
   # Its own server, still waiting for its first start on its first
@@ -410,6 +479,8 @@ class GithubResidentImport < ApplicationRecord
     immutable += %w[commit_sha credential_fingerprint token_metadata sync_configuration] unless @refreshing_review
     # Where it goes changes only through move_to!, which checks the state first.
     immutable += %w[placement] unless @moving_placement
+    # The name changes only through rename!, which checks the state first.
+    immutable -= %w[name] if @renaming
     if (changes.keys & immutable).any?
       errors.add(:base, "Submit a new request to change reviewed configuration")
     end

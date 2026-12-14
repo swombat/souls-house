@@ -17,6 +17,7 @@
   import BillingSettingsCard from '$lib/components/admin/BillingSettingsCard.svelte';
   import PaidFallbackSettingsCard from '$lib/components/admin/PaidFallbackSettingsCard.svelte';
   import FieldOcrSettingsCard from '$lib/components/admin/FieldOcrSettingsCard.svelte';
+  import LocalTranscriptionSettingsCard from '$lib/components/admin/LocalTranscriptionSettingsCard.svelte';
   import FieldTweetsSettingsCard from '$lib/components/admin/FieldTweetsSettingsCard.svelte';
 
   let {
@@ -29,6 +30,7 @@
     spare_servers = {},
     billing = {},
     field_ocr = {},
+    local_transcription = {},
     field_tweets = {},
   } = $props();
 
@@ -92,6 +94,7 @@
     formData.append('setting[free_trial_enabled]', form.free_trial_enabled ?? true);
     formData.append('setting[paid_fallback_enabled]', form.paid_fallback_enabled ?? false);
     formData.append('setting[field_ocr_enabled]', form.field_ocr_enabled ?? false);
+    formData.append('setting[local_transcription_enabled]', form.local_transcription_enabled ?? true);
     formData.append('setting[field_ocr_daily_usd_ceiling]', form.field_ocr_daily_usd_ceiling ?? 1);
     formData.append('setting[field_tweets_enabled]', form.field_tweets_enabled ?? false);
     formData.append('setting[field_tweets_site_monthly_usd_ceiling]', form.field_tweets_site_monthly_usd_ceiling ?? 0);
@@ -187,6 +190,7 @@
       <PaidFallbackSettingsCard {form} />
 
       <FieldOcrSettingsCard {form} status={field_ocr} />
+      <LocalTranscriptionSettingsCard {form} status={local_transcription} />
 
       <FieldTweetsSettingsCard {form} status={field_tweets} />
 

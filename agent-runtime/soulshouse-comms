@@ -137,10 +137,13 @@ def main() -> int:
         connection = select_connection(manifest, arguments.connection)
         credentials = connection["credentials"]
         if arguments.command == "send":
-            if "send_endpoint" not in credentials:
-                raise ValueError("This connection does not let you send: its owner has not granted it, "
-                                 "or sending is not switched on")
-            return send_message(credentials["send_endpoint"], bearer_token, arguments.chat, text, arguments.request_id)
+            # The house decides, live, on every send: a grant made since this
+            # manifest was written (a remote runtime picks it up only at its
+            # next restart) still sends, and no grant is a 403 with the
+            # house's reason. send_endpoint and messages_endpoint are the same
+            # URL, so the manifest's copy is only a hint.
+            endpoint = credentials.get("send_endpoint") or credentials["messages_endpoint"]
+            return send_message(endpoint, bearer_token, arguments.chat, text, arguments.request_id)
         if arguments.command == "chats":
             url = with_query(credentials["chats_endpoint"], limit=arguments.limit)
         elif arguments.command == "search":

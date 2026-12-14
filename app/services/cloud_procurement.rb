@@ -139,7 +139,7 @@ class CloudProcurement
     operation.reload
     case operation.state
     when "planned"
-      settle!(operation, "planned", "refused", last_error_code: "cancelled_before_submit")
+      settle!(operation, "planned", "refused", **CloudProcurementOperation.error_columns("cancelled_before_submit"))
     when "create_in_flight", "unknown", "reconciling", "deleting"
       reconcile!(operation)
     when "provisioned", "needs_review"
@@ -154,7 +154,7 @@ class CloudProcurement
     end
     operation.reload
   rescue HetznerCloudClient::Error => e
-    operation.update_columns(last_error_code: e.code, last_reconciled_at: now)
+    operation.update_columns(**CloudProcurementOperation.error_columns(e.code, e), last_reconciled_at: now)
     operation
   end
 
@@ -254,20 +254,20 @@ class CloudProcurement
       )
     rescue HetznerCloudClient::NameTaken => e
       # Only this operation uses this name, and it only POSTs once.
-      settle!(operation, "create_in_flight", "needs_review", last_error_code: e.code, review_reason: "provider_name_taken")
+      settle!(operation, "create_in_flight", "needs_review", **CloudProcurementOperation.error_columns(e.code, e), review_reason: "provider_name_taken")
     rescue HetznerCloudClient::CreateOutcomeUnknown => e
-      settle!(operation, "create_in_flight", "unknown", last_error_code: e.code)
+      settle!(operation, "create_in_flight", "unknown", **CloudProcurementOperation.error_columns(e.code, e))
     rescue HetznerCloudClient::Refused, HetznerCloudClient::NotConfigured => e
       # Raised by the client before any request left this process.
-      refuse!(operation, enrollment, e.code)
+      refuse!(operation, enrollment, e)
     rescue HetznerCloudClient::Error => e
       if provider_refusal?(e)
-        refuse!(operation, enrollment, e.code)
+        refuse!(operation, enrollment, e)
       else
-        settle!(operation, "create_in_flight", "unknown", last_error_code: e.code)
+        settle!(operation, "create_in_flight", "unknown", **CloudProcurementOperation.error_columns(e.code, e))
       end
     rescue StandardError
-      settle!(operation, "create_in_flight", "unknown", last_error_code: "unexpected_error")
+      settle!(operation, "create_in_flight", "unknown", **CloudProcurementOperation.error_columns("unexpected_error"))
       raise
     else
       record_created!(operation, created)
@@ -287,7 +287,7 @@ class CloudProcurement
     operation.reload
   rescue HetznerCloudClient::Error => e
     # A failed or partial read proves nothing; try again later.
-    operation.update_columns(last_error_code: e.code, last_reconciled_at: now)
+    operation.update_columns(**CloudProcurementOperation.error_columns(e.code, e), last_reconciled_at: now)
     operation
   end
 
@@ -321,7 +321,7 @@ class CloudProcurement
     send_delete!(operation) if operation.reload.state == "deleting"
     operation.reload
   rescue HetznerCloudClient::Error => e
-    operation.update_columns(last_error_code: e.code, last_reconciled_at: now)
+    operation.update_columns(**CloudProcurementOperation.error_columns(e.code, e), last_reconciled_at: now)
     operation
   end
 
@@ -366,11 +366,11 @@ class CloudProcurement
     end
   end
 
-  def refuse!(operation, enrollment, code)
+  def refuse!(operation, enrollment, error)
     operation.with_lock do
       next unless operation.state == "create_in_flight"
 
-      operation.transition_to!("refused", last_error_code: code, last_reconciled_at: now)
+      operation.transition_to!("refused", **CloudProcurementOperation.error_columns(error.code, error), last_reconciled_at: now)
       enrollment&.revoke!(now:)
     end
   end
@@ -396,7 +396,7 @@ class CloudProcurement
       end
 
       operation.transition_to!("reconciling", provider_server_id: server.id, create_action_id: created.action_id,
-        ipv4: server.ipv4, ipv6: server.ipv6, last_error_code: nil, last_reconciled_at: now)
+        ipv4: server.ipv4, ipv6: server.ipv6, **CloudProcurementOperation.error_columns(nil), last_reconciled_at: now)
     end
   end
 
@@ -435,7 +435,7 @@ class CloudProcurement
     when "running"
       touch!(operation)
     when "error"
-      settle!(operation, "reconciling", "needs_review", review_reason: "create_action_failed", last_error_code: action.error_code)
+      settle!(operation, "reconciling", "needs_review", review_reason: "create_action_failed", **CloudProcurementOperation.error_columns(action.error_code))
     when nil
       settle!(operation, "reconciling", "needs_review", review_reason: "create_action_missing")
     else
@@ -488,10 +488,10 @@ class CloudProcurement
     end
     check_deletion!(operation, resend: false)
   rescue HetznerCloudClient::Refused => e
-    settle!(operation, "deleting", "needs_review", review_reason: "delete_refused", last_error_code: e.code)
+    settle!(operation, "deleting", "needs_review", review_reason: "delete_refused", **CloudProcurementOperation.error_columns(e.code, e))
   rescue HetznerCloudClient::Error => e
     # Lost or failed response: the server may or may not be going. Reconcile.
-    operation.update_columns(last_error_code: e.code, last_reconciled_at: now)
+    operation.update_columns(**CloudProcurementOperation.error_columns(e.code, e), last_reconciled_at: now)
   end
 
   # A lost or failed delete is sent again on a later pass, never in a loop.

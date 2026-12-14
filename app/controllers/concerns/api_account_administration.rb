@@ -71,12 +71,7 @@ module ApiAccountAdministration
 
   # The web's audit_with_changes: saved changes, filtered like request params.
   def audit_with_changes(action, record, **extra_data)
-    changes = record.saved_changes.except(:updated_at)
-    data = ActiveSupport::ParameterFilter
-      .new(Rails.application.config.filter_parameters)
-      .filter(extra_data.merge(changes))
-
-    audit(action, record, **data.symbolize_keys)
+    audit(action, record, **AuditLog.data_with_changes(record, **extra_data))
   end
 
 end
