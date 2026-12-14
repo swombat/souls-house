@@ -505,7 +505,7 @@ GEM
       probabilistic_machines (>= 0.6.1)
       state_machines (>= 0.301.1)
       zeitwerk (>= 2.7.3)
-    state_machines (0.305.0)
+    state_machines (0.306.0)
     state_machines-activemodel (0.300.0)
       activemodel (>= 8.1)
       state_machines (>= 0.300.0)
@@ -684,7 +684,7 @@ DEPENDENCIES
   solid_cache
   solid_queue (~> 1.7.2)
   star_gates
-  state_machines (~> 0.305.0)
+  state_machines (~> 0.306.0)
   state_machines-activerecord (~> 0.304.0)
   state_machines-mermaid (~> 0.4.0)
   stripe (~> 21.1)
