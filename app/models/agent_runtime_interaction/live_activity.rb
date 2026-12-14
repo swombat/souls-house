@@ -310,7 +310,7 @@ module AgentRuntimeInteraction::LiveActivity
   # (194 of 224 KB on jMAQOj), so the page marks it events_deferred instead
   # and the card fetches it on expand.
   def live_activity_json(events: true)
-    attempts = agent_runtime_attempts.order(:number).to_a
+    attempts = agent_runtime_attempts.loaded? ? agent_runtime_attempts.sort_by(&:number) : agent_runtime_attempts.order(:number).to_a
     latest = attempts.last
     stored_snapshot = latest&.snapshot || {}
     snapshot = stored_snapshot.slice("operations", "commentary", "plan", "plan_title", "plan_status", "narration_capability", "fallback", "phase")

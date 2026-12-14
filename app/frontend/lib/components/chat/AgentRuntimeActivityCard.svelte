@@ -84,6 +84,8 @@
 
   $effect(() => {
     if (expanded && interaction.events_deferred && accountId && deferredEvents.key !== eventsKey) loadEvents(eventsKey);
+    // A failed read is retried when the card is deliberately opened again.
+    else if (!expanded && deferredEvents.failed) deferredEvents = { key: null, events: null, failed: false };
   });
 
   async function loadEvents(key) {

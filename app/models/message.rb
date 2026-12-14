@@ -327,7 +327,7 @@ class Message < ApplicationRecord
   end
 
   def stones_json
-    stone_revisions.includes(:stone).map do |revision|
+    (stone_revisions.loaded? ? stone_revisions : stone_revisions.includes(:stone)).map do |revision|
       stone = revision.stone
       {
         id: revision.to_param, title: revision.title, number: revision.number,

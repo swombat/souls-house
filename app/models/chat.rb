@@ -477,8 +477,9 @@ class Chat < ApplicationRecord
   # Uses cursor-based pagination with before_id for efficient loading of older messages
   # Returns the most recent N messages that are older than before_id, in ascending order for display
   def messages_page(before_id: nil, limit: 30)
-    scope = messages.kept.includes(:user, :agent, :runtime_interaction, handoffs: :recipient_agent, message_tweet_embeds: :tweet_embed)
-      .with_attached_attachments.with_attached_audio_recording
+    scope = messages.kept.includes(:user, :agent, :runtime_interaction, :rhythm_occurrence, stone_revisions: :stone,
+      handoffs: :recipient_agent, message_tweet_embeds: :tweet_embed)
+      .with_attached_attachments.with_attached_audio_recording.with_attached_voice_audio
     scope = scope.where("messages.id < ?", Message.decode_id(before_id)) if before_id.present?
     # Use reorder to replace the association ordering,
     # get the most recent messages by ordering by ID DESC, limit, then reverse for display
@@ -681,9 +682,11 @@ class Chat < ApplicationRecord
   # in-flight live runs reconciled first so a lost run doesn't show as
   # working. Shared by the web activity panel and the app API.
   def activity_timeline(limit: 20)
-    scope = agent_runtime_interactions.includes(:agent)
+    scope = agent_runtime_interactions.includes(:agent_runtime_attempts, agent: { avatar_attachment: :blob })
     active = scope.where(finished_at: nil).where.not(run_id: nil).to_a
     active.each(&:reconcile_activity!)
+    # Reconciling can change a live run's attempts; read those fresh.
+    active.each { |interaction| interaction.association(:agent_runtime_attempts).reset }
     (active + scope.recent.limit(limit).to_a).uniq
       .sort_by { |interaction| [ interaction.created_at, interaction.id ] }
   end
