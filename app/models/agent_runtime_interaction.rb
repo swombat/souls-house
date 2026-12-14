@@ -546,7 +546,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     entry ? entry[:label] : model
   end
 
-  def as_chat_activity_json
+  def as_chat_activity_json(events: true)
     safe = {
       id: to_param,
       agent_id: agent.to_param,
@@ -571,7 +571,7 @@ class AgentRuntimeInteraction < ApplicationRecord
       quiet_reason: visible_quiet_reason,
       hook_warning: hook_warning
     }
-    live_activity? ? safe.merge(live_activity_json) : safe
+    live_activity? ? safe.merge(live_activity_json(events:)) : safe
   end
 
   def as_cost_json

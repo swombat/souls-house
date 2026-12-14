@@ -121,7 +121,7 @@
             onimagelightbox={openImageLightbox}
             onvoice={requestVoice} />
         {:else if item.type === 'runtime_interaction'}
-          <AgentRuntimeActivityCard interaction={item.interaction} />
+          <AgentRuntimeActivityCard interaction={item.interaction} {accountId} />
         {/if}
       {/each}
 
