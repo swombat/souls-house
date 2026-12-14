@@ -6,8 +6,20 @@
   import SubagentActivity from './SubagentActivity.svelte';
   import StatusCreature from './StatusCreature.svelte';
 
-  let { interaction } = $props();
+  let { interaction, accountId = null } = $props();
   let expanded = $state(false);
+  // A finished run's event history is left out of the conversation page
+  // (events_deferred) and read here the first time its card is opened.
+  let deferredEvents = $state({ key: null, events: null, failed: false });
+  const eventsKey = $derived(`${interaction.id}:${interaction.revision}`);
+  const events = $derived(
+    interaction.events_deferred
+      ? deferredEvents.key === eventsKey
+        ? deferredEvents.events
+        : null
+      : interaction.events || []
+  );
+  const eventsLoading = $derived(Boolean(interaction.events_deferred) && events == null && !deferredEvents.failed);
   let hadNarration = $state(false);
   let wasActive = $state(Boolean(interaction.active));
   const mountedAt = performance.now();
@@ -28,7 +40,7 @@
   let commandsExpanded = $state(false);
   const narrationReceived = $derived(
     Boolean(snapshot.commentary) ||
-      (interaction.events || []).some((event) => event.type === 'commentary.completed' && event.data?.text)
+      (events || []).some((event) => event.type === 'commentary.completed' && event.data?.text)
   );
   const duration = $derived(
     isActive && interaction.started_at && now != null
@@ -69,6 +81,25 @@
     wasActive = isActive;
     hadNarration = narrationReceived;
   });
+
+  $effect(() => {
+    if (expanded && interaction.events_deferred && accountId && deferredEvents.key !== eventsKey) loadEvents(eventsKey);
+  });
+
+  async function loadEvents(key) {
+    deferredEvents = { key, events: null, failed: false };
+    try {
+      const response = await fetch(
+        `/accounts/${accountId}/chats/${interaction.conversation_id}/activity?interaction=${encodeURIComponent(interaction.id)}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (!response.ok) throw new Error(`activity ${response.status}`);
+      const data = await response.json();
+      if (deferredEvents.key === key) deferredEvents = { key, events: data.runtime_interaction?.events || [], failed: false };
+    } catch {
+      if (deferredEvents.key === key) deferredEvents = { key, events: null, failed: true };
+    }
+  }
 
   onMount(() => {
     const timer = setInterval(() => {
@@ -187,6 +218,10 @@
         <p class="whitespace-pre-wrap">{snapshot.commentary}</p>
       {:else if interaction.narration_shared === false}
         <p class="text-xs text-muted-foreground">Working narration isn't shared.</p>
+      {:else if eventsLoading}
+        <p class="text-xs text-muted-foreground" data-testid="runtime-events-loading">Loading activity…</p>
+      {:else if interaction.events_deferred && deferredEvents.failed && deferredEvents.key === eventsKey}
+        <p class="text-xs text-muted-foreground">This run's activity couldn't be loaded.</p>
       {:else if snapshot.narration_capability === 'unsupported' && !narrationReceived}
         <p class="text-xs text-muted-foreground">Narration isn't available from this provider connection.</p>
       {:else if interaction.run_id && !narrationReceived}
@@ -202,7 +237,7 @@
         </ol>
       {/if}
       <ol class="space-y-1 text-xs text-muted-foreground" aria-label="Work so far">
-        {#each interaction.events || [] as event (event.id)}
+        {#each events || [] as event (event.id)}
           {#if event.type === 'commentary.completed' && event.data?.text}
             <li class="whitespace-pre-wrap">{event.data.text}</li>
           {:else if eventLabel(event) && (commandsExpanded || event.type === 'warning')}

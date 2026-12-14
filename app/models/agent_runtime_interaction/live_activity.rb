@@ -304,7 +304,12 @@ module AgentRuntimeInteraction::LiveActivity
     update!(execution_state: state, finished_at: Time.current, duration_ms: elapsed_ms)
   end
 
-  def live_activity_json
+  # events: true sends the run's stored event history; :ongoing sends it only
+  # while the run is still going. A finished run's history is only read when
+  # someone expands its card, and it was most of a conversation page's weight
+  # (194 of 224 KB on jMAQOj), so the page marks it events_deferred instead
+  # and the card fetches it on expand.
+  def live_activity_json(events: true)
     attempts = agent_runtime_attempts.order(:number).to_a
     latest = attempts.last
     stored_snapshot = latest&.snapshot || {}
@@ -343,6 +348,7 @@ module AgentRuntimeInteraction::LiveActivity
         "outcome_unknown" => "lost contact; outcome unconfirmed"
       }[state].then { |label| out_of_memory ? "ran out of memory" : label }
     end
+    include_events = events == true || (events == :ongoing && ongoing)
     stage = AgentRuntimeInteraction::StatusPresence.stage_for(
       state: state, waking: waking, health: health, exit_unconfirmed: exit_unconfirmed,
       out_of_memory: out_of_memory, fallback: stored_snapshot["fallback"].present?
@@ -361,19 +367,22 @@ module AgentRuntimeInteraction::LiveActivity
       last_report_at: latest&.last_report_at&.iso8601,
       reply_count: replies, reply_label: replies.positive? ? "#{replies} #{'reply'.pluralize(replies)} posted" : "No linked reply",
       detail_dropped: attempts.sum(&:dropped_count),
-      history_truncated: [ attempts.sum(&:detail_count) - 100, 0 ].max,
-      events: attempts.flat_map { |attempt|
-        attempt.agent_runtime_events.order(:seq).last(100).filter_map { |event|
-          data = event.data.except(RuntimeSubagents::KEY, "subagents", "subagents_overflow", "subagents_overflow_capped")
-          if event.event_type == "agent.status_changed"
-            next unless helpers_shared
-            data = RuntimeSubagents.public_child(event.data)
-            next unless data
-          end
-          { id: "#{attempt.attempt_id}:#{event.seq}", type: event.event_type, data: data }
-        }
-      }.last(100)
-    }
+      history_truncated: [ attempts.sum(&:detail_count) - 100, 0 ].max
+    }.merge(include_events ? { events: activity_events(attempts, helpers_shared) } : { events_deferred: true })
+  end
+
+  def activity_events(attempts, helpers_shared)
+    attempts.flat_map { |attempt|
+      attempt.agent_runtime_events.order(seq: :desc).limit(100).to_a.reverse.filter_map { |event|
+        data = event.data.except(RuntimeSubagents::KEY, "subagents", "subagents_overflow", "subagents_overflow_capped")
+        if event.event_type == "agent.status_changed"
+          next unless helpers_shared
+          data = RuntimeSubagents.public_child(event.data)
+          next unless data
+        end
+        { id: "#{attempt.attempt_id}:#{event.seq}", type: event.event_type, data: data }
+      }
+    }.last(100)
   end
 
   private

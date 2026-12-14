@@ -78,7 +78,12 @@ class ChatsController < ApplicationController
   end
 
   def activity
-    render json: { runtime_interactions: runtime_interactions_for_timeline }
+    if params[:interaction].present?
+      interaction = @chat.agent_runtime_interactions.find(params[:interaction])
+      render json: { runtime_interaction: interaction.as_chat_activity_json }
+    else
+      render json: { runtime_interactions: runtime_interactions_for_timeline }
+    end
   end
 
   # The conversation menu's "Show commitments" (Daniel, jMaDAj): every
@@ -304,7 +309,7 @@ class ChatsController < ApplicationController
   end
 
   def runtime_interactions_for_timeline
-    @chat.activity_timeline.map(&:as_chat_activity_json)
+    @chat.activity_timeline.map { |interaction| interaction.as_chat_activity_json(events: :ongoing) }
   end
 
   def message_json(message, interaction_cost = nil)
