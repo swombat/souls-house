@@ -1,18 +1,22 @@
 <script>
   import { router } from '@inertiajs/svelte';
-  import { Check } from 'phosphor-svelte';
+  import { CaretDown, Check } from 'phosphor-svelte';
   import { accountChatsPath } from '@/routes';
   import ReplyAttentionBadge from './ReplyAttentionBadge.svelte';
   import ExpiredSubscriptionsBadge from './ExpiredSubscriptionsBadge.svelte';
 
   // Wraps the account name beside the logo. On a computer, resting the mouse on
-  // it shows the other accounts you belong to, no click needed. Touch keeps the
-  // name as a plain link; switching there stays in the user account menu.
+  // it shows the other accounts you belong to, no click needed. The name itself
+  // stays a link to this account's chats; the caret beside it opens the same list
+  // with a tap, for phones and the app, where there is no hover.
   let { currentAccount, accounts = [], replyAttention = {}, expiredSubscriptions = {}, children } = $props();
 
   const CLOSE_DELAY_MS = 200;
   let open = $state(false);
+  // Opened by a tap or a click on the caret: leaving with the mouse does not close it.
+  let pinned = $state(false);
   let closeTimer = null;
+  let container;
 
   const switchable = $derived(accounts.length > 1);
 
@@ -28,7 +32,7 @@
   }
 
   function hide(event) {
-    if (event.pointerType !== 'mouse') return;
+    if (event.pointerType !== 'mouse' || pinned) return;
     cancelClose();
     closeTimer = setTimeout(() => (open = false), CLOSE_DELAY_MS);
   }
@@ -36,6 +40,22 @@
   function closeNow() {
     cancelClose();
     open = false;
+    pinned = false;
+  }
+
+  function toggle(event) {
+    cancelClose();
+    // The mouse already opened it by resting there; a click keeps it open.
+    if (open && !pinned && event.pointerType === 'mouse') {
+      pinned = true;
+      return;
+    }
+    open = !open;
+    pinned = open;
+  }
+
+  function closeIfOutside(event) {
+    if (open && container && !container.contains(event.target)) closeNow();
   }
 
   // Plain anchors so middle-click and cmd-click still open a new tab; an ordinary
@@ -50,18 +70,31 @@
   $effect(() => () => clearTimeout(closeTimer));
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && closeNow()} />
+<svelte:window onkeydown={(event) => event.key === 'Escape' && closeNow()} onpointerdown={closeIfOutside} />
 
 <div
-  class="relative min-w-0"
+  bind:this={container}
+  class="relative flex min-w-0 items-center gap-0.5"
   role="presentation"
   data-testid="nav-account-switcher"
   onpointerenter={show}
   onpointerleave={hide}>
   {@render children()}
+  {#if switchable}
+    <button
+      type="button"
+      onclick={toggle}
+      aria-label="Switch account"
+      aria-expanded={open}
+      aria-haspopup="true"
+      data-testid="nav-account-switcher-toggle"
+      class="-my-2 shrink-0 rounded p-2 text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 md:p-1">
+      <CaretDown size={14} weight="bold" class="transition-transform {open ? 'rotate-180' : ''}" />
+    </button>
+  {/if}
   {#if open && switchable}
     <!-- pt-2 bridges the gap under the name so the pointer can travel into the list without it closing. -->
-    <div class="absolute left-0 top-full z-50 hidden pt-2 md:block" data-testid="nav-account-switcher-panel">
+    <div class="absolute left-0 top-full z-50 pt-2" data-testid="nav-account-switcher-panel">
       <div class="w-64 max-w-[80vw] rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
         <div class="px-2 py-1.5 text-xs text-muted-foreground">Switch account</div>
         {#each accounts as account (account.id)}
