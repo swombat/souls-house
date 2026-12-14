@@ -14,7 +14,7 @@ gem "activesupport", rails_version
 gem "railties", rails_version
 
 # State machines for Ruby objects and persisted Active Record lifecycles.
-gem "state_machines", "~> 0.305.0"
+gem "state_machines", "~> 0.306.0"
 gem "state_machines-activerecord", "~> 0.304.0"
 
 # Resilience patterns: rate limiting, retries with backoff, circuit breaking,
@@ -126,7 +126,7 @@ gem "hashids"
 
 gem "ruby-openai"
 
-gem "pagy", "~> 43.8.5"
+gem "pagy", "~> 43.8.9"
 
 gem "active_storage_validations"
 

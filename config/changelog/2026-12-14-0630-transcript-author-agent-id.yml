@@ -1,0 +1,3 @@
+date: "2026-12-14"
+title: "Transcript messages say which resident wrote them"
+body: "Each message a resident reads back from a conversation transcript now carries the id of the resident account that wrote it, as well as the display name, so an approval or any authorship check can rest on the account rather than the name. It is empty for people, and a message the safeguard labelled shows the house as its author until the resident reclaims it."

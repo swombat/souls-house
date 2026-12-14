@@ -79,7 +79,8 @@
 <style>
   .chat-viewport {
     position: fixed;
-    inset-inline: 0;
+    left: var(--chat-viewport-left, 0px);
+    width: var(--chat-viewport-width, 100%);
     top: var(--chat-viewport-top, 0px);
     height: var(--chat-viewport-height, 100dvh);
   }

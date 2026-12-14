@@ -10,7 +10,12 @@ module Message::RichUi
   end
 
   def rich_ui_summary
-    RichUiSpec.new(rich_ui).summary unless rich_ui.nil?
+    return if rich_ui.nil?
+
+    RichUiSpec.new(rich_ui).summary(
+      chat_id: chat_id ? Chat.encode_id(chat_id) : nil,
+      message_id: id ? to_param : nil
+    )
   end
 
   private
