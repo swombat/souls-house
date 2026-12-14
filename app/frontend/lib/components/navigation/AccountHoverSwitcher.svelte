@@ -95,7 +95,8 @@
   {#if open && switchable}
     <!-- pt-2 bridges the gap under the name so the pointer can travel into the list without it closing. -->
     <div class="absolute left-0 top-full z-50 pt-2" data-testid="nav-account-switcher-panel">
-      <div class="max-h-[calc(100dvh-5rem)] w-64 max-w-[80vw] overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+      <div
+        class="max-h-[calc(100dvh-5rem)] w-64 max-w-[80vw] overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
         <div class="px-2 py-1.5 text-xs text-muted-foreground">Switch account</div>
         {#each accounts as account (account.id)}
           {@const current = account.id === currentAccount?.id}
