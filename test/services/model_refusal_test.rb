@@ -7,6 +7,10 @@ class ModelRefusalTest < ActiveSupport::TestCase
     assert ModelRefusal.evidenced?(shown)
     assert_equal "model_unavailable", ModelRefusal.error_kind(shown)
 
+    # Claude Pro's Fable 5.2 refusal (Miriam, 14 Dec 2026): a 429 that is a plan gate.
+    credits = { "error_kind" => "model_unavailable", "runtime_failure" => { "message" => "control request failed: API error: 429 Usage credits are required for this model · model not changed" } }
+    assert ModelRefusal.evidenced?(credits)
+
     [
       { "error_kind" => "model_unavailable" },
       { "error_kind" => "model_unavailable", "runtime_failure" => { "message" => "tool call exceeded its deadline" } },
