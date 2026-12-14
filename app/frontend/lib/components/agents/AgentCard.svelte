@@ -29,6 +29,8 @@
   import ResidentActivity from './ResidentActivity.svelte';
   import ResidentSessionsSpinner from './ResidentSessionsSpinner.svelte';
   import { diskNote, diskSize, diskTitle } from '$lib/disk-usage.js';
+  import { page } from '@inertiajs/svelte';
+  import { isNativeApp } from '$lib/native-app';
   import { journalTitle } from '$lib/journal-stats.js';
   const integrationIcons = {
     telegram: TelegramLogo,
@@ -50,6 +52,9 @@
     admin = false,
     canManageProviderSubscription = false,
   } = $props();
+
+  // Inside the phone app nothing is paid for, so nothing offers to be (NativeApp).
+  const nativeApp = $derived(isNativeApp($page?.props));
   let heartbeatEnabled = $derived(agent.scheduled_wakes_enabled && agent.active && !agent.paused && !agent.deprecated);
   let failedRuns = $derived(agent.failed_runs);
   // Only the site admin's grid sends these.
@@ -149,8 +154,11 @@
               <Badge variant="secondary">Disabled</Badge>
             {/if}
             {#if agent.unavailability_reason === 'billing_hold'}
-              <Badge variant="outline" title="The payment for this resident's plan has lapsed. Paying wakes them."
-                >Asleep</Badge>
+              <Badge
+                variant="outline"
+                title={nativeApp
+                  ? "The payment for this resident's plan has lapsed."
+                  : "The payment for this resident's plan has lapsed. Paying wakes them."}>Asleep</Badge>
             {/if}
             {#if agent.paused && !agent.deprecated}
               <Badge variant="outline" title="Excluded from cron sweeps. Manual triggers still work.">Paused</Badge>

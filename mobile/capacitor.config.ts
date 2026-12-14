@@ -18,9 +18,14 @@ const config: CapacitorConfig = {
   ios: {
     contentInset: 'automatic',
     limitsNavigationsToAppBoundDomains: false,
+    // Tells the house it is inside the app, which then sells nothing there
+    // (App Store 3.1.3(f); app/controllers/concerns/native_app.rb).
+    appendUserAgent: 'SoulsHouseApp/ios',
   },
   android: {
     allowMixedContent: false,
+    // As on iOS: the house hides pricing and payment inside the app.
+    appendUserAgent: 'SoulsHouseApp/android',
     // Keep the standard Chromium WebView InputConnection so Android keyboards
     // (e.g. Gboard) provide autocorrect, suggestions, and normal text layouts
     // instead of Capacitor's raw BaseInputConnection(this, false) fallback.
