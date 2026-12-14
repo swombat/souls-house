@@ -2,8 +2,8 @@
   import { page } from '@inertiajs/svelte';
   import { mode } from 'mode-watcher';
   import { createDynamicSync } from '$lib/use-sync';
+  import { buildChatSubscriptions, chatSyncSignature, createCostsLoader } from '$lib/chat-sync-subscriptions';
   import { reloadProps } from '$lib/cable';
-  import { buildChatSubscriptions, chatSyncSignature } from '$lib/chat-sync-subscriptions';
   import { tokenWarningLevel as getTokenWarningLevel } from '$lib/chat-utils';
   import { lastMessageIsHiddenThinking, visibleChatMessages } from '$lib/chat-message-state';
   import { createChatHistory } from '$lib/chat-history.svelte';
@@ -45,10 +45,6 @@
   let showAllMessages = $state(false);
   let debugMode = $state(false);
   let showCosts = $state(false);
-  // Costs are not part of the first paint; opening the drawer asks for them.
-  $effect(() => {
-    if (showCosts) reloadProps(['cost_breakdown']);
-  });
   let showCommitments = $state(false);
   let showMessageTelemetry = $state(false);
   let sidebarOpen = $state(false);
@@ -90,6 +86,12 @@
       syncSignature = signature;
       updateSync(buildChatSubscriptions({ account, chat }));
     }
+  });
+  // Costs are not part of the first paint or of any refresh; opening the
+  // drawer loads them.
+  const syncCosts = createCostsLoader(reloadProps);
+  $effect(() => {
+    syncCosts(showCosts);
   });
   $effect(() => {
     if (chat.id !== previousChatId) {

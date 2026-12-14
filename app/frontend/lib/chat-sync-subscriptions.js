@@ -2,14 +2,7 @@ export function buildChatSubscriptions({ account, chat }) {
   const subscriptions = {};
 
   if (chat) {
-    subscriptions[`Chat:${chat.id}`] = [
-      'chat',
-      'messages',
-      'runtime_interactions',
-      'cost_breakdown',
-      'agents',
-      'addable_agents',
-    ];
+    subscriptions[`Chat:${chat.id}`] = ['chat', 'messages', 'runtime_interactions', 'agents', 'addable_agents'];
     subscriptions[`Chat:${chat.id}:messages`] = 'messages';
     // The account's voice engine or voice mode switch changing reaches an open
     // conversation, so the voice panel stops reading with the old engine
@@ -34,4 +27,15 @@ export function chatSyncSignature({ account, chat }) {
   // Only channel identity changes require resubscription. Reconnecting after
   // every message also causes a catch-up reload for each new subscription.
   return `${account.id}|${chat?.id ?? 'none'}|${chat?.active_whiteboard?.id ?? 'none'}`;
+}
+
+// cost_breakdown is the slowest prop on a conversation and only the costs
+// drawer reads it, so no subscription or refresh asks for it. The drawer loads
+// it each time it goes from closed to open, and never while it stays shut.
+export function createCostsLoader(reload) {
+  let wasOpen = false;
+  return (open) => {
+    if (open && !wasOpen) reload(['cost_breakdown']);
+    wasOpen = Boolean(open);
+  };
 }
