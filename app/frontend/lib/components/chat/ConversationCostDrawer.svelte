@@ -4,7 +4,7 @@
   import { X } from 'phosphor-svelte';
   import { formatTokenCount } from '$lib/chat-utils';
 
-  let { open = $bindable(false), breakdown = {}, contextTokens = 0 } = $props();
+  let { open = $bindable(false), breakdown = {}, loading = false, contextTokens = 0 } = $props();
 
   const estimate = $derived(breakdown?.estimated_cost || {});
 
@@ -81,66 +81,70 @@
           {/if}
         </dl>
 
-        <div
-          class={`mb-4 rounded border p-3 text-sm ${
-            breakdown.instrumentation_complete
-              ? 'border-green-300 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200'
-              : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'
-          }`}>
-          {breakdown.instrumentation_note || 'Instrumentation status is unavailable.'}
-          {#if breakdown.row_count}
-            <span class="block text-xs opacity-80">
-              {breakdown.complete_rows || 0} complete · {breakdown.incomplete_rows || 0} incomplete recorded rows
-            </span>
-          {/if}
-        </div>
-
-        {#if !breakdown.models?.length}
-          <p class="py-8 text-center text-sm text-muted-foreground">No model usage has been recorded yet.</p>
+        {#if loading}
+          <p class="mb-4 text-sm text-muted-foreground" data-testid="cost-loading">Loading costs…</p>
         {:else}
-          <div class="overflow-x-auto rounded border">
-            <table class="w-full min-w-[900px] text-left text-sm">
-              <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th class="px-3 py-2">Model</th>
-                  {#each tokenColumns as [, label]}
-                    <th class="px-3 py-2 text-right">{label}</th>
-                  {/each}
-                  <th class="px-3 py-2 text-right">Coverage</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each breakdown.models as model}
-                  <tr class="border-b last:border-0">
-                    <td class="px-3 py-3">
-                      <div class="font-medium">{model.model}</div>
-                      <div class="text-xs text-muted-foreground">
-                        {model.provider || 'Unknown provider'} · {model.sources?.join(' + ') || 'unknown source'}
-                      </div>
-                    </td>
-                    {#each tokenColumns as [key]}
-                      <td class="px-3 py-3 text-right font-mono text-xs">{tokens(model.tokens?.[key])}</td>
-                    {/each}
-                    <td class="px-3 py-3 text-right text-xs">
-                      <div>{model.complete_rows || 0} complete</div>
-                      {#if model.incomplete_rows}
-                        <div class="text-amber-700 dark:text-amber-400">{model.incomplete_rows} incomplete</div>
-                      {/if}
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-              <tfoot class="border-t bg-muted/30 font-medium">
-                <tr>
-                  <td class="px-3 py-3">Known totals</td>
-                  {#each tokenColumns as [key]}
-                    <td class="px-3 py-3 text-right font-mono text-xs">{tokens(breakdown.totals?.[key])}</td>
-                  {/each}
-                  <td class="px-3 py-3 text-right text-xs">{breakdown.row_count || 0} rows</td>
-                </tr>
-              </tfoot>
-            </table>
+          <div
+            class={`mb-4 rounded border p-3 text-sm ${
+              breakdown.instrumentation_complete
+                ? 'border-green-300 bg-green-50 text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-200'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'
+            }`}>
+            {breakdown.instrumentation_note || 'Instrumentation status is unavailable.'}
+            {#if breakdown.row_count}
+              <span class="block text-xs opacity-80">
+                {breakdown.complete_rows || 0} complete · {breakdown.incomplete_rows || 0} incomplete recorded rows
+              </span>
+            {/if}
           </div>
+
+          {#if !breakdown.models?.length}
+            <p class="py-8 text-center text-sm text-muted-foreground">No model usage has been recorded yet.</p>
+          {:else}
+            <div class="overflow-x-auto rounded border">
+              <table class="w-full min-w-[900px] text-left text-sm">
+                <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th class="px-3 py-2">Model</th>
+                    {#each tokenColumns as [, label]}
+                      <th class="px-3 py-2 text-right">{label}</th>
+                    {/each}
+                    <th class="px-3 py-2 text-right">Coverage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each breakdown.models as model}
+                    <tr class="border-b last:border-0">
+                      <td class="px-3 py-3">
+                        <div class="font-medium">{model.model}</div>
+                        <div class="text-xs text-muted-foreground">
+                          {model.provider || 'Unknown provider'} · {model.sources?.join(' + ') || 'unknown source'}
+                        </div>
+                      </td>
+                      {#each tokenColumns as [key]}
+                        <td class="px-3 py-3 text-right font-mono text-xs">{tokens(model.tokens?.[key])}</td>
+                      {/each}
+                      <td class="px-3 py-3 text-right text-xs">
+                        <div>{model.complete_rows || 0} complete</div>
+                        {#if model.incomplete_rows}
+                          <div class="text-amber-700 dark:text-amber-400">{model.incomplete_rows} incomplete</div>
+                        {/if}
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+                <tfoot class="border-t bg-muted/30 font-medium">
+                  <tr>
+                    <td class="px-3 py-3">Known totals</td>
+                    {#each tokenColumns as [key]}
+                      <td class="px-3 py-3 text-right font-mono text-xs">{tokens(breakdown.totals?.[key])}</td>
+                    {/each}
+                    <td class="px-3 py-3 text-right text-xs">{breakdown.row_count || 0} rows</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          {/if}
         {/if}
       </div>
     </div>

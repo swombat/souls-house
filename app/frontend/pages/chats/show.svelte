@@ -2,6 +2,7 @@
   import { page } from '@inertiajs/svelte';
   import { mode } from 'mode-watcher';
   import { createDynamicSync } from '$lib/use-sync';
+  import { reloadProps } from '$lib/cable';
   import { buildChatSubscriptions, chatSyncSignature } from '$lib/chat-sync-subscriptions';
   import { tokenWarningLevel as getTokenWarningLevel } from '$lib/chat-utils';
   import { lastMessageIsHiddenThinking, visibleChatMessages } from '$lib/chat-message-state';
@@ -44,6 +45,10 @@
   let showAllMessages = $state(false);
   let debugMode = $state(false);
   let showCosts = $state(false);
+  // Costs are not part of the first paint; opening the drawer asks for them.
+  $effect(() => {
+    if (showCosts) reloadProps(['cost_breakdown']);
+  });
   let showCommitments = $state(false);
   let showMessageTelemetry = $state(false);
   let sidebarOpen = $state(false);
@@ -212,7 +217,11 @@
   </main>
 </div>
 
-<ConversationCostDrawer bind:open={showCosts} breakdown={costBreakdown} {contextTokens} />
+<ConversationCostDrawer
+  bind:open={showCosts}
+  breakdown={costBreakdown}
+  loading={!costBreakdown || Object.keys(costBreakdown).length === 0}
+  {contextTokens} />
 <ConversationCommitmentsDrawer bind:open={showCommitments} accountId={account?.id} chatId={chat?.id} />
 <ChatOverlays
   {chat}
