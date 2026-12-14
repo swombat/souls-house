@@ -135,6 +135,10 @@ CHAOS_HOME = Path(os.environ.get("CHAOS_HOME", str(Path.home() / ".chaos")))
 CLAUDE_CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", "/home/agent/state/claude"))
 CHAOS_AGY_HOME = Path(os.environ.get("CHAOS_AGY_HOME", "/home/agent/state/antigravity"))
 CHAOS_TIMEOUT_SECS = int(os.environ.get("CHAOS_TIMEOUT_SECS", "600"))
+# Per stored tool output, xAI routes only (#1351). About 100 KB of text: enough
+# for a long file page, small enough that three in one step still fit inside
+# the gap between the 400k compaction limit and grok-4.6's 500k window.
+XAI_TOOL_OUTPUT_TOKEN_LIMIT = 25_000
 CHAOS_ANTHROPIC_CACHE_TTL = os.environ.get("CHAOS_ANTHROPIC_CACHE_TTL")
 SESSION_MAP_DIR = CHAOS_HOME / "helixkit-sessions"
 # Subscription credentials only (CHAOS_AUTH_HOME, seuros/chaos#152). Sessions,
@@ -1111,6 +1115,17 @@ def _run_chaos_once(
         # K3.1 Pro/Highspeed, K3 and K2.8 Preview: 1M; the other two: 256K.
         context_window = 262144 if model in ("k3-256k", "kimi-for-coding-highspeed") else 1048576
         args += ["-c", f"model_context_window={context_window}"]
+    if selected_provider == "xai":
+        # #1351: Chaos decides compaction from the last reported usage, before a
+        # new tool output is counted, and xAI's catalog window (500k for
+        # grok-4.6) lets one tool output run to window x 4 bytes. In a loopback
+        # reproduction one 1.3 MB read_file went out whole, and the compaction
+        # it triggered carried the same history, so xAI would refuse both; the
+        # refusal arrives as InvalidRequest, which Chaos's distiller does not
+        # trim and retry. Grok's wakes were refused at 643k of a 500k window.
+        # Capping each stored tool output keeps one step small; the resident
+        # can still page through a file.
+        args += ["-c", f"tool_output_token_limit={XAI_TOOL_OUTPUT_TOKEN_LIMIT}"]
     if reasoning_effort:
         args += ["-c", f'model_reasoning_effort="{reasoning_effort}"']
     if resume_id:
