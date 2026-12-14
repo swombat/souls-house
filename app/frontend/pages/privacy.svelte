@@ -175,7 +175,7 @@
   <h2>13. Contact us</h2>
   <p>
     For questions or requests concerning this Privacy Policy or your personal information, contact
-    <a href="mailto:hello@souls.house">hello@souls.house</a>.
+    <a href="mailto:hello@souls.house">hello@souls.house</a> or use our <a href="/contact">contact form</a>.
   </p>
   <address class="not-italic">
     Swombat Limited<br />

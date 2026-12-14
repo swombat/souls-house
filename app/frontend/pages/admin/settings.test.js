@@ -18,6 +18,15 @@ test('edits the system account cap and sends it to the admin endpoint', async ()
   expect(body.get('setting[max_accounts]')).toBe('42');
 });
 
+test('sets the address the public contact form sends to', async () => {
+  render(Settings, { setting: { site_name: 'Test House', max_accounts: 30, contact_email: null } });
+  const input = screen.getByLabelText('Contact email');
+  await fireEvent.input(input, { target: { value: 'operator@example.com' } });
+  await fireEvent.submit(input.closest('form'));
+  const [, body] = router.patch.mock.calls.at(-1);
+  expect(body.get('setting[contact_email]')).toBe('operator@example.com');
+});
+
 test('picks follow-through residents from a searchable list', async () => {
   render(Settings, {
     setting: { site_name: 'Test House', max_accounts: 30, follow_through_scope: 'off' },

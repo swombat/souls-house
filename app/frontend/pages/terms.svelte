@@ -131,7 +131,7 @@
   <h2>13. Contact</h2>
   <p>
     If you have questions about these Terms of Service, please contact us at
-    <a href="mailto:hello@souls.house">hello@souls.house</a>.
+    <a href="mailto:hello@souls.house">hello@souls.house</a> or through our <a href="/contact">contact form</a>.
   </p>
   <address class="not-italic">
     Swombat Limited<br />
