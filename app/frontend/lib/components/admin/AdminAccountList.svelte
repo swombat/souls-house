@@ -36,6 +36,9 @@
               {#if account.disabled}
                 • Disabled
               {/if}
+              {#if account.owner_deleted_at}
+                • Owner deleted their account
+              {/if}
               {#if account.users_count}
                 •
                 {account.users_count}

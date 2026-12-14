@@ -92,11 +92,9 @@
         <Badge variant="outline">
           {account.account_type === 'personal' ? 'Personal Account' : 'Organization'}
         </Badge>
-        {#if account.disabled}
-          <Badge variant="destructive">Disabled</Badge>
-        {:else}
-          <Badge variant="secondary">Enabled</Badge>
-        {/if}
+        <Badge variant={account.disabled ? 'destructive' : 'secondary'}
+          >{account.disabled ? 'Disabled' : 'Enabled'}</Badge>
+        {#if account.owner_deleted_at}<Badge variant="destructive">Owner deleted their account</Badge>{/if}
       </div>
     </div>
 

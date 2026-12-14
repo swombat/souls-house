@@ -15,6 +15,7 @@ module PublicPages
     "pages#self_host_technical" => "/self-host/technical",
     "pages#data_model" => :data_model_areas,
     "pages#privacy" => "/privacy",
+    "pages#account_deletion" => "/account-deletion",
     "pages#terms" => "/terms",
     "contacts#show" => "/contact",
     "pages#safeguard_responses" => "/safeguard-responses",

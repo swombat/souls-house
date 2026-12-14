@@ -3760,6 +3760,16 @@ export const previewApiV1RhythmsPath: ((
 
 /**
  * Generates rails route to
+ * /account-deletion(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const accountDeletionPath: ((
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
  * /privacy(.:format)
  * @param {object | undefined} options
  * @returns {string} route path
@@ -4423,6 +4433,16 @@ export const transcriptionAccountChatsPath: ((
  */
 export const updateRailsDiskServicePath: ((
   encodedToken: RequiredRouteParameter,
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
+ * /user/deletion(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userDeletionPath: ((
   options?: {format?: OptionalRouteParameter} & RouteOptions
 ) => string) & RouteHelperExtras;
 

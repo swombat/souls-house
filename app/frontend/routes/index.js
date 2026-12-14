@@ -3350,6 +3350,14 @@ export const previewApiV1RhythmsPath = /*#__PURE__*/ __route({"format":{}}, [2,[
 
 /**
  * Generates rails route to
+ * /account-deletion(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const accountDeletionPath = /*#__PURE__*/ __route({"format":{}}, [2,[7,"/"],[2,[6,"account-deletion"],[1,[2,[8,"."],[3,"format"]]]]]);
+
+/**
+ * Generates rails route to
  * /privacy(.:format)
  * @param {object | undefined} options
  * @returns {string} route path
@@ -3849,6 +3857,14 @@ export const transcriptionAccountChatsPath = /*#__PURE__*/ __route({"account_id"
  * @returns {string} route path
  */
 export const updateRailsDiskServicePath = /*#__PURE__*/ __route({"encoded_token":{"r":true},"format":{}}, [2,[7,"/"],[2,[6,"rails"],[2,[7,"/"],[2,[6,"active_storage"],[2,[7,"/"],[2,[6,"disk"],[2,[7,"/"],[2,[3,"encoded_token"],[1,[2,[8,"."],[3,"format"]]]]]]]]]]]);
+
+/**
+ * Generates rails route to
+ * /user/deletion(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userDeletionPath = /*#__PURE__*/ __route({"format":{}}, [2,[7,"/"],[2,[6,"user"],[2,[7,"/"],[2,[6,"deletion"],[1,[2,[8,"."],[3,"format"]]]]]]]);
 
 /**
  * Generates rails route to

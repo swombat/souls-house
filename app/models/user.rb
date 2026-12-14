@@ -8,7 +8,7 @@ class User < ApplicationRecord
   # Profile delegation
   has_one :profile, dependent: :destroy
   accepts_nested_attributes_for :profile, update_only: false
-  delegate :full_name, :avatar, :avatar_url, :timezone,
+  delegate :avatar, :avatar_url, :timezone,
            :first_name, :last_name, :chat_colour, :theme_hue, to: :profile, allow_nil: true
 
   # Account associations through memberships
@@ -82,6 +82,29 @@ class User < ApplicationRecord
   private :refresh_connection_owner_name
 
   json_attributes :first_name, :last_name, :timezone, :full_name, :site_admin, :avatar_url, :initials, :preferences, :chat_colour, :theme_hue, except: [ :password_digest, :password_reset_token, :password_reset_sent_at, :default_account_id ]
+
+  # Shown wherever a person who deleted their account (UserDeletion) wrote
+  # something; their name went with the rest of their profile.
+  DELETED_NAME = "Deleted person".freeze
+
+  scope :not_deleted, -> { where(deleted_at: nil) }
+
+  def deleted?
+    deleted_at.present?
+  end
+
+  def full_name
+    return DELETED_NAME if deleted?
+
+    profile&.full_name
+  end
+
+  # The same people User#site_admin answers true for: the flag on the user,
+  # or a confirmed membership of an enabled site-admin account.
+  def self.site_admins
+    by_account = Membership.confirmed.joins(:account).merge(Account.enabled).where(accounts: { is_site_admin: true }).select(:user_id)
+    not_deleted.where(is_site_admin: true).or(not_deleted.where(id: by_account)).to_a
+  end
 
   # A person's email stays verified even if they later leave their last account.
   def confirmed?

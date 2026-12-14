@@ -63,6 +63,13 @@ class PagesController < ApplicationController
     render inertia: "privacy"
   end
 
+  # Public: how to delete an account and what happens when you do. App
+  # stores ask for this address (Google Play's data deletion link).
+  def account_deletion
+    @link_preview = LinkPreview.for(:account_deletion)
+    render inertia: "account-deletion"
+  end
+
   def self_host
     @link_preview = LinkPreview.for(:self_host)
     render inertia: "self-host"

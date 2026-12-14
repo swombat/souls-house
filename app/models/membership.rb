@@ -166,6 +166,22 @@ class Membership < ApplicationRecord
     membership
   end
 
+  # Accepting takes the account's lock, the same one UserDeletion holds while
+  # it decides whether anyone remains, so an acceptance can't slip between
+  # that decision and the account being orphaned. An invitation the deletion
+  # dropped is gone when the lock is granted.
+  def confirm!
+    return true if confirmed?
+
+    Membership.transaction do
+      account.lock!
+      reload
+      return true if confirmed?
+
+      super
+    end
+  end
+
   # Instance Methods
   def owner?
     role == "owner"

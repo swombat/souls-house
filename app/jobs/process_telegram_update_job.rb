@@ -40,6 +40,7 @@ class ProcessTelegramUpdateJob < ApplicationJob
     chat_id = callback_query.dig("message", "chat", "id")
     subscription = TelegramSubscription.where(agent: agent).find_by(id: TelegramSubscription.decode_id(thread_id))
     return unless subscription && subscription.telegram_chat_id == chat_id
+    return if subscription.user&.deleted?
     return if subscription.group? && !subscription.deliverable?
 
     reset_subscription(agent, subscription)
@@ -72,6 +73,7 @@ class ProcessTelegramUpdateJob < ApplicationJob
   def process_reset(agent, chat_id)
     subscription = agent.telegram_subscriptions.find_by(telegram_chat_id: chat_id)
     return unless subscription
+    return if subscription.user&.deleted?
 
     reset_subscription(agent, subscription)
   end
@@ -97,6 +99,7 @@ class ProcessTelegramUpdateJob < ApplicationJob
   def process_direct_message(agent, message, content, chat_id)
     subscription = agent.telegram_subscriptions.find_by(telegram_chat_id: chat_id)
     return unless subscription
+    return if subscription.user&.deleted?
 
     subscription.update!(
       telegram_username: message.dig("from", "username"),
