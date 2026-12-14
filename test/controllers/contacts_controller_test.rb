@@ -26,7 +26,7 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
     mail = ActionMailer::Base.deliveries.last
     assert_equal [ "operator@example.com" ], mail.to
     assert_equal [ "ada@example.com" ], mail.reply_to
-    assert_equal "Contact form: Ada Lovelace", mail.subject
+    assert_equal "New message from the contact form", mail.subject
     assert_includes mail.text_part.body.to_s, "Does the app work offline?"
 
     follow_redirect!
@@ -45,6 +45,13 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
       post contact_path, params: contact_params.merge(website: "http://spam.example")
     end
     assert_redirected_to thanks_contact_path
+  end
+
+  test "a scalar contact param from a bot gets the form errors, not a 500" do
+    assert_no_emails do
+      post contact_path, params: { contact: "spam" }
+    end
+    assert_redirected_to contact_path
   end
 
   test "an invalid message goes back to the form with its errors" do

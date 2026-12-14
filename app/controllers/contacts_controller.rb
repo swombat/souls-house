@@ -24,7 +24,7 @@ class ContactsController < ApplicationController
     return redirect_to thanks_contact_path if params[HONEYPOT].present?
     return redirect_to contact_path, alert: "The contact form isn't set up yet." if recipient.blank?
 
-    contact = ContactMessage.new(params.fetch(:contact, {}).permit(:name, :email, :message))
+    contact = ContactMessage.new(contact_params)
     if contact.valid?
       send_message(contact)
     else
@@ -45,6 +45,14 @@ class ContactsController < ApplicationController
   rescue StandardError => e
     Rails.error.report(e, context: { controller: "contacts" })
     redirect_to contact_path, alert: "Your message couldn't be sent just now. Please try again in a few minutes."
+  end
+
+  # A scalar `contact=...` from a bot gets the validation errors, not a 500.
+  def contact_params
+    submitted = params[:contact]
+    return {} unless submitted.is_a?(ActionController::Parameters)
+
+    submitted.permit(:name, :email, :message)
   end
 
   def recipient
