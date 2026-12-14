@@ -131,6 +131,11 @@ RUN groupmod --new-name agent node \
 # after a crash with feature flags unloaded (2.1.336), and less memory in long
 # `-p` runs. 2.1.333-336 refused launches whose --tools/--allowedTools held an
 # old tool name or a bare `*`; 2.1.337 fixes that, so skip straight to it.
+# Held at 2.1.337 (14 Dec 2026): from 2.1.341 a `--resume` of a session that
+# another account or API key started can stop, and the only switches are
+# `--allow-account-switch` or CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also
+# silences the interactive cross-organization warning. Bump once clamp can
+# pass the exception to its own child only.
 ARG CLAUDE_CODE_VERSION=2.1.337
 RUN bun install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
@@ -175,11 +180,16 @@ RUN case "${TARGETARCH}" in \
 # model switch (1.5.21), and json/stream-json no longer replaces a run error
 # such as --print-timeout with an earlier one (1.5.22). 1.5.25 makes hooks.json
 # PreToolUse hooks fail open; we install none.
+# 1.5.30 (14 Dec 2026): headless `-p` streaming no longer leaks partial
+# `<thought>` tags or drops the rest of a reply when a chunk ends mid-tag
+# (1.5.29), a resumed conversation whose model left the catalog falls back to
+# an available model instead of failing (1.5.28), and a non-retryable quota
+# error fails at once instead of being retried as a rate limit (1.5.28).
 # Build ids come from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/releases
-ARG ANTIGRAVITY_VERSION=1.5.25
-ARG ANTIGRAVITY_BUILD=4542227695927296
-ARG ANTIGRAVITY_AMD64_SHA512=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
-ARG ANTIGRAVITY_ARM64_SHA512=dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446
+ARG ANTIGRAVITY_VERSION=1.5.30
+ARG ANTIGRAVITY_BUILD=6546581994995712
+ARG ANTIGRAVITY_AMD64_SHA512=de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868
+ARG ANTIGRAVITY_ARM64_SHA512=9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83
 RUN case "${TARGETARCH}" in \
       amd64) artifact=cli_linux_x64.tar.gz; platform=linux-x64; checksum="${ANTIGRAVITY_AMD64_SHA512}" ;; \
       arm64) artifact=cli_linux_arm64.tar.gz; platform=linux-arm; checksum="${ANTIGRAVITY_ARM64_SHA512}" ;; \
