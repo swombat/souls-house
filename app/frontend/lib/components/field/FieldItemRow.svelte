@@ -4,7 +4,7 @@
   // list holds more than a handful of items. On a phone, where there's no
   // hover, the gist and the date take a second line under the title.
   import { formatWhen } from '$lib/field';
-  import { recordingStatusLine } from '$lib/field-recordings';
+  import { nameSpeakersPath, recordingStatusLine } from '$lib/field-recordings';
   import { tweetBadge } from '$lib/field-tweets';
   import { songAttribution } from '$lib/field-songs';
   import { File, Microphone, MusicNotes, Notepad, XLogo } from 'phosphor-svelte';
@@ -38,56 +38,71 @@
   );
 </script>
 
-<button
-  onclick={() => onSelect(item.key)}
+<!-- The row selects the item through a button laid under its content; the
+     content lets clicks through to it, except the "to name" badge, which is
+     its own link (a link can't sit inside a button). -->
+<div
   title={hint}
-  aria-current={selected ? 'true' : undefined}
-  class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-muted/60 sm:py-1.5 {selected
+  class="relative flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-muted/60 sm:py-1.5 {selected
     ? 'bg-primary/10 font-medium'
     : ''}"
   data-testid="field-item">
-  {#if item.kind === 'file'}
-    <File class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.file} />
-  {:else if item.kind === 'recording'}
-    <Microphone class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.recording} />
-  {:else if item.kind === 'tweet'}
-    <XLogo class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.tweet} />
-  {:else if item.kind === 'song'}
-    <MusicNotes class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.song} />
-  {:else}
-    <Notepad class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.note} />
-  {/if}
-  <span class="flex-1 min-w-0">
-    <span class="block truncate">{item.title}</span>
-    {#if item.summary_freshness === 'stale'}
-      <span class="block truncate text-xs font-normal text-muted-foreground" data-testid="field-item-summary-freshness">
-        Summary out of date
-      </span>
+  <button
+    onclick={() => onSelect(item.key)}
+    aria-label={item.title}
+    aria-current={selected ? 'true' : undefined}
+    class="absolute inset-0 z-0 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+  ></button>
+  <span class="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2">
+    {#if item.kind === 'file'}
+      <File class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.file} />
+    {:else if item.kind === 'recording'}
+      <Microphone class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.recording} />
+    {:else if item.kind === 'tweet'}
+      <XLogo class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.tweet} />
+    {:else if item.kind === 'song'}
+      <MusicNotes class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.song} />
+    {:else}
+      <Notepad class="size-4 text-muted-foreground shrink-0" weight="duotone" aria-label={kindLabel.note} />
     {/if}
-    <span class="block truncate text-xs font-normal text-muted-foreground sm:hidden">
-      {[
-        item.kind === 'tweet' ? item.text : item.kind === 'song' ? item.artist : item.summary_short,
-        formatWhen(item.dated_at || item.recorded_at || item.created_at),
-      ]
-        .filter(Boolean)
-        .join(' · ')}
+    <span class="flex-1 min-w-0">
+      <span class="block truncate">{item.title}</span>
+      {#if item.summary_freshness === 'stale'}
+        <span
+          class="block truncate text-xs font-normal text-muted-foreground"
+          data-testid="field-item-summary-freshness">
+          Summary out of date
+        </span>
+      {/if}
+      <span class="block truncate text-xs font-normal text-muted-foreground sm:hidden">
+        {[
+          item.kind === 'tweet' ? item.text : item.kind === 'song' ? item.artist : item.summary_short,
+          formatWhen(item.dated_at || item.recorded_at || item.created_at),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
     </span>
+    {#if pending}
+      <span
+        class="shrink-0 text-xs {broken ? 'text-destructive' : 'text-muted-foreground'}"
+        data-testid="field-recording-line">
+        {broken ? 'Failed' : recordingStatusLine(item)}
+      </span>
+    {:else if item.kind === 'recording'}
+      <UnnamedSpeakersBadge
+        count={item.unnamed_speakers}
+        href={nameSpeakersPath(item.show_url)}
+        class="pointer-events-auto" />
+    {/if}
+    {#if item.kind === 'song' && item.lyrics_state === 'missing'}
+      <span class="shrink-0 text-xs text-muted-foreground" data-testid="field-song-no-lyrics">No lyrics yet</span>
+    {/if}
+    {#if item.kind === 'tweet' && tweetBadge(item.kinds)}
+      <span class="shrink-0 text-xs text-muted-foreground" data-testid="field-tweet-badge"
+        >{tweetBadge(item.kinds)}</span>
+    {/if}
+    <span class="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline"
+      >{formatWhen(item.dated_at || item.recorded_at || item.created_at)}</span>
   </span>
-  {#if pending}
-    <span
-      class="shrink-0 text-xs {broken ? 'text-destructive' : 'text-muted-foreground'}"
-      data-testid="field-recording-line">
-      {broken ? 'Failed' : recordingStatusLine(item)}
-    </span>
-  {:else if item.kind === 'recording'}
-    <UnnamedSpeakersBadge count={item.unnamed_speakers} />
-  {/if}
-  {#if item.kind === 'song' && item.lyrics_state === 'missing'}
-    <span class="shrink-0 text-xs text-muted-foreground" data-testid="field-song-no-lyrics">No lyrics yet</span>
-  {/if}
-  {#if item.kind === 'tweet' && tweetBadge(item.kinds)}
-    <span class="shrink-0 text-xs text-muted-foreground" data-testid="field-tweet-badge">{tweetBadge(item.kinds)}</span>
-  {/if}
-  <span class="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline"
-    >{formatWhen(item.dated_at || item.recorded_at || item.created_at)}</span>
-</button>
+</div>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   groupSpeakers,
+  nameArrival,
+  nameSpeakersPath,
   automaticParts,
   speakerKeys,
   activeWordIndex,
@@ -110,7 +112,9 @@ describe('recording wording', () => {
 
   it('warns before uploading something longer than what is left', () => {
     const allowance = { limit_ms: 6_000_000, used_ms: 0 };
-    expect(preflightProblem(7_500_000, allowance)).toBe('This recording is 2 h 05 m; 1 h 40 m left in this 30-day window.');
+    expect(preflightProblem(7_500_000, allowance)).toBe(
+      'This recording is 2 h 05 m; 1 h 40 m left in this 30-day window.'
+    );
     expect(preflightProblem(60_000, allowance)).toBe('');
     expect(preflightProblem(Infinity, allowance)).toBe('');
   });
@@ -298,5 +302,30 @@ describe('speakerQueryMatches', () => {
     expect(speakerQueryMatches('José Martín', 'mart')).toBe(true);
     expect(speakerQueryMatches('José Martín', 'JOSE')).toBe(true);
     expect(speakerQueryMatches('Anna', 'bob')).toBe(false);
+  });
+});
+
+describe('arriving to name speakers', () => {
+  const group = (key, speaker = {}) => ({ key, parts: [], speaker: { named: false, ignored: false, ...speaker } });
+
+  test('the badge goes to the recording at its Speakers, asking to name', () => {
+    expect(nameSpeakersPath('/accounts/a/field/recordings/r')).toBe('/accounts/a/field/recordings/r?name=1#speakers');
+    expect(nameSpeakersPath(undefined)).toBeNull();
+  });
+
+  test('one person in the recording, unnamed: open their picker', () => {
+    expect(nameArrival([group('a')])).toEqual({ kind: 'open', key: 'a' });
+  });
+
+  test('several people: only focus the first one still waiting', () => {
+    expect(nameArrival([group('a', { named: true }), group('b', { ignored: true }), group('c'), group('d')])).toEqual({
+      kind: 'focus',
+      key: 'c',
+    });
+  });
+
+  test('nobody waiting: nothing to do', () => {
+    expect(nameArrival([group('a', { named: true })])).toEqual({ kind: 'none' });
+    expect(nameArrival([])).toEqual({ kind: 'none' });
   });
 });

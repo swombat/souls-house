@@ -1,6 +1,8 @@
 <script>
+  import { onMount } from 'svelte';
   import { Link, page, router } from '@inertiajs/svelte';
   import { createDynamicSync } from '$lib/use-sync';
+  import { arriveToName } from '$lib/field-name-arrival';
   import { reloadProps } from '$lib/cable';
   import * as Card from '$lib/components/shadcn/card/index.js';
   import { Button } from '$lib/components/shadcn/button/index.js';
@@ -75,6 +77,10 @@
   const turns = $derived(supplied ? suppliedTurns(recording.turns) : buildTurns(words, speakerKeys(speakers)));
   // One card per person: diarized speakers linked to one voice share a card.
   const groups = $derived(groupSpeakers(speakers));
+
+  // Arriving from the Field list's "to name" badge: see arriveToName.
+  let namePicker = $state(null);
+  onMount(() => arriveToName({ ready, groups: () => groups, open: (key) => (namePicker = key) }));
   const speakerUrl = (speaker) => `/accounts/${account.id}/field/recordings/${recording.id}/speakers/${speaker.id}`;
   const wordList = $derived(supplied ? [] : timedWords(turns));
   const names = $derived(speakerNames(speakers));
@@ -389,7 +395,7 @@
       </Card.Content>
     </Card.Root>
   {:else}
-    <section class="space-y-3">
+    <section id="speakers" class="scroll-mt-4 space-y-3">
       {#if show_you_hint && !hintDismissed}
         <div class="flex items-center gap-2 text-sm rounded-md bg-muted px-3 py-2" data-testid="you-hint">
           <p class="flex-1">Is one of these you? Tap <em>You</em> on their card.</p>
@@ -441,7 +447,9 @@
             members={members_without_voice}
             myVoiceId={my_voice_id}
             myUserId={me?.id}
-            {myName} />
+            {myName}
+            autoOpen={namePicker === group.key}
+            onAutoOpened={() => (namePicker = null)} />
         {/each}
       </div>
     </section>
