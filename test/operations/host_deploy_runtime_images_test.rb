@@ -56,4 +56,23 @@ class HostDeployRuntimeImagesTest < ActiveSupport::TestCase
     assert_equal [ RAN, RAN_BEFORE, SENT, TRUST ].sort, result.fetch("image_ids")
   end
 
+  test "an outstanding command it cannot read fails the whole answer, naming nothing from it" do
+    answer(command("start_resident", RAN), "done", RAN)
+    # Three that decrypt but don't parse to an image ID, and one that doesn't
+    # decrypt (written past the encryption).
+    [ "{not json", { "image" => "latest" }.to_json, { "other" => 1 }.to_json, :raw ].each do |payload|
+      sent = command("start_resident", SENT)
+      if payload == :raw
+        sent.update_columns(payload_json: "not ciphertext")
+      else
+        sent.payload_json = payload
+        sent.save!(validate: false)
+        assert_equal payload, sent.reload.payload_json
+      end
+      error = assert_raises(RuntimeError) { named }
+      assert_equal "Unreadable outstanding runner command", error.message
+      sent.destroy!
+    end
+  end
+
 end

@@ -931,7 +931,8 @@ class WorkerTest(unittest.TestCase):
 
     def test_a_queue_of_an_unexpected_shape_keeps_every_image(self):
         for queue in ([], "x", {"residents": ["missing"]}, {"residents": [{"id": 1}]},
-                      {"vm_approved_images": ["sha"]}, {"stock_image": 7}):
+                      {"vm_approved_images": ["sha"]}, {"vm_approved_images": []}, {"stock_image": 7},
+                      {"stock_image": ""}, {"residents": [{"image": ""}]}, {"vm_approved_images": {"45": ""}}):
             with self.subTest(queue=queue):
                 gate.atomic(self.root / "pending-rolls.json", queue)
                 self.assertIsNone(worker.queued_images())
@@ -1022,6 +1023,10 @@ class WorkerTest(unittest.TestCase):
             outcome = REAL_TRIM({})
         self.assertEqual({"images": {"kept": "unknown"}, "caches": {"default": "ran", "kamal": "ran"},
                           "freed_bytes": 0}, outcome)
+        failed = subprocess.CompletedProcess([], 1, "", "boom")
+        with patch.object(worker.subprocess, "run", return_value=failed), \
+             patch.object(worker.shutil, "disk_usage", side_effect=AssertionError("guessed a filesystem")):
+            self.assertIsNone(worker.docker_free_bytes())
         with patch.object(worker, "docker_free_bytes", side_effect=[None, 5]), \
              patch.object(worker, "named_runtime_images", return_value=None), \
              patch.object(worker, "prune_build_caches", return_value={}):

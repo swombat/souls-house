@@ -287,15 +287,16 @@ def queued_images():
     if not isinstance(queue, dict):
         return None
     residents = queue.get("residents", [])
-    approved = queue.get("vm_approved_images") or {}
+    approved = queue.get("vm_approved_images", {})
     stock = queue.get("stock_image")
+    def named(value):
+        return isinstance(value, str) and value != ""
     if (not isinstance(residents, list) or not isinstance(approved, dict)
-            or not all(isinstance(r, dict) and isinstance(r.get("image"), str) for r in residents)
-            or not all(isinstance(i, str) for i in approved.values())
-            or (stock is not None and not isinstance(stock, str))):
+            or not all(isinstance(r, dict) and named(r.get("image")) for r in residents)
+            or not all(named(i) for i in approved.values())
+            or (stock is not None and not named(stock))):
         return None
-    images = {stock} | {r["image"] for r in residents} | set(approved.values())
-    return {i for i in images if i}
+    return ({stock} - {None}) | {r["image"] for r in residents} | set(approved.values())
 
 
 def working_runs(kept=2):
@@ -380,8 +381,10 @@ def retired_runtime_tags(settings, named, kept=RUNTIME_IMAGES_KEPT):
 def docker_free_bytes():
     """Free bytes on the filesystem holding Docker's data, or None."""
     root = docker_lines(["docker", "info", "--format", "{{.DockerRootDir}}"])
+    if not root:
+        return None
     try:
-        return shutil.disk_usage(root[0] if root else "/").free
+        return shutil.disk_usage(root[0]).free
     except OSError:
         return None
 
