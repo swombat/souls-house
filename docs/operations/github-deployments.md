@@ -194,12 +194,31 @@ daemon's default builder (runtime images, `docker builder prune
 `buildx_buildkit_kamal-local-docker-container0` (Rails images, `buildctl prune
 --keep-storage`). BuildKit drops least recently used records first, and the
 registry cache in `config/deploy.yml` still holds every Rails layer, so a trim
-costs build time, never a build. The outcome is in the run's private log; a
-run that ends partial, failed or deferred leaves the trim to the next one.
+costs build time, never a build. A run that ends partial, failed or deferred
+leaves the trim to the next one; most runtime runs end partial (a busy
+resident), so in practice the next Rails run trims.
 `sudo /opt/house-deploy/worker.py prune-caches` does the same by hand, when no
-deploy or sweep holds the lock. Images are not touched: Kamal already keeps
-only the last few `souls-house` app tags, and the runtime's `deploy-<run>`
-tags are named by residents, VMs and the sweep queue.
+deploy or sweep holds the lock.
+
+Before the caches, runtime images (#1352). Each runtime run tags
+`<stock_repository>:deploy-<run>` and, with a custom resident,
+`<development_repository>:deploy-<run>`. Nothing untagged them until #1352,
+and their layers are build cache records shared with the image, which no
+cache prune may drop: on 15 Dec 2026 the cache said 138.8 GB with 9.8 GB
+reclaimable while 115 runtime tags held 105 GB. A `deploy-<run>` tag is now
+untagged (`docker image rm`, never forced) unless its image is used by any
+container on the host, named by the sweep queue or a stock alias, named by a
+resident's `container_image`, last confirmed started by a VM runner (a VM runs
+an image built here and handed over by ID, and the next roll inspects that ID
+here; `runtime-images.rb` reads these, ignoring VM health), or among the three
+newest in its repository (no code rolls back to an older tag; these are for an
+operator). If any of those answers is missing, every image is kept. Kamal
+already keeps only the last few `souls-house` app tags.
+
+The private log line reads `build caches: {"caches": {...}, "freed_bytes": N,
+"images": {"untagged": n, "refused": m}}`. `freed_bytes` is the change in free
+space on Docker's filesystem across the whole trim; a cache outcome of `ran`
+means only that the prune exited 0.
 
 ## Authority and installation
 
