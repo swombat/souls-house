@@ -63,7 +63,9 @@ class HostDeployRuntimeImagesTest < ActiveSupport::TestCase
     [ "{not json", { "image" => "latest" }.to_json, { "other" => 1 }.to_json, :raw ].each do |payload|
       sent = command("start_resident", SENT)
       if payload == :raw
-        sent.update_columns(payload_json: "not ciphertext")
+        # update_columns would still encrypt; go under the attribute.
+        RunnerCommand.where(id: sent.id).update_all(Arel.sql("payload_json = 'not ciphertext'"))
+        assert_raises(ActiveRecord::Encryption::Errors::Decryption) { RunnerCommand.find(sent.id).payload_json }
       else
         sent.payload_json = payload
         sent.save!(validate: false)
