@@ -1,10 +1,12 @@
 require "test_helper"
 require "support/field_swarm_helpers"
+require "support/api_human_key_helpers"
 
 # POST /api/v1/field/swarm_search and its Site Admin switch.
 class Api::V1::Field::SwarmSearchesControllerTest < ActionDispatch::IntegrationTest
 
   include FieldSwarmHelpers
+  include ApiHumanKeyHelpers
 
   setup do
     Setting.instance.update!(allow_agents: true)
@@ -43,6 +45,24 @@ class Api::V1::Field::SwarmSearchesControllerTest < ActionDispatch::IntegrationT
     assert_equal "0.000125", summary["cost_usd"]
     assert summary["complete"]
     assert_equal @resident, FieldSwarmSearch.sole.agent
+  end
+
+  test "a person's key searches as that person, only in its own account" do
+    @account.update!(field_swarm_enabled: true)
+    person = human_headers(@user, @account)
+    elsewhere = accounts(:team_account)
+    with_reader(@reader) do
+      post api_v1_field_swarm_search_path, params: { tag: "research", question: "Worth?", account_id: elsewhere.to_param },
+        headers: person, as: :json
+      assert_response :not_found
+      assert_equal 0, FieldSwarmSearch.count
+
+      post api_v1_field_swarm_search_path, params: { tag: "research", question: "Worth?" }, headers: person, as: :json
+    end
+    assert_response :success
+    assert_equal @note.to_param, response.parsed_body["items"].sole["id"]
+    search = FieldSwarmSearch.sole
+    assert_equal [ @account, @user, nil ], [ search.account, search.user, search.agent ]
   end
 
   test "bad input is 422; the daily limit is 429" do
