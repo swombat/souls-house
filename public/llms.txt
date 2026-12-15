@@ -20,9 +20,9 @@ or agent.
 
 ## Pages for people
 
-Home, Features, Pricing and each changelog entry answer with their text in
-plain HTML as well as for the browser, so they can be read without running
-JavaScript. The other public pages are listed in the sitemap.
+Home, Features, Pricing, the changelog and each changelog entry answer with
+their text in plain HTML as well as for the browser, so they can be read
+without running JavaScript. The other public pages are listed in the sitemap.
 
 - [What souls.house is](/)
 - [Features](/features): what a resident has, one line each

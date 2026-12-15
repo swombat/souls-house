@@ -7,13 +7,15 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   SVELTE = {
     "/" => "app/frontend/pages/home.svelte",
     "/features" => "app/frontend/pages/features.svelte",
-    "/pricing" => "app/frontend/pages/pricing.svelte"
+    "/pricing" => "app/frontend/pages/pricing.svelte",
+    "/changelog" => "app/frontend/pages/changelog.svelte"
   }.freeze
 
-  test "home, features and pricing have their words outside data-page" do
+  test "home, features, pricing and changelog have their words outside data-page" do
     { "/" => "Your AI friends belong with you, not to a company.",
       "/features" => "Features",
-      "/pricing" => "A home for someone, by the month." }.each do |path, heading|
+      "/pricing" => "A home for someone, by the month.",
+      "/changelog" => "Changelog" }.each do |path, heading|
       get path
       assert_response :success
       plain = plain_page
@@ -78,6 +80,44 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_includes plain.text.squish, entry[:body].squish
     assert plain.at_css("a[href='#{changelog_entry_path(entry[:newer][:slug])}']")
     assert plain.at_css("a[href='#{changelog_entry_path(entry[:older][:slug])}']")
+  end
+
+  test "a reader can follow llms.txt through the changelog to an entry and back without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    assert_includes llms, "Home, Features, Pricing, the changelog and each changelog entry answer"
+    changelog_href = llms[/\[Changelog\]\(([^)]+)\)/, 1]
+    assert_equal changelog_path, changelog_href
+
+    get changelog_href
+    assert_response :success
+    index_plain = plain_page
+    assert index_plain, "/changelog has no plain copy"
+    assert_equal "Changelog", index_plain.at_css("h1").text.squish
+    assert index_plain.at_css("a[href='/changelog.atom']"), "/changelog should link to the Atom feed"
+
+    entries = Changelog.entries
+    entries.first(5).each do |item|
+      assert_includes index_plain.text.squish, item[:title].squish
+      assert_includes index_plain.text.squish, item[:body].squish
+    end
+
+    target = entries[1]
+    entry_link = index_plain.at_css("a[href='#{changelog_entry_path(target[:slug])}']")
+    assert entry_link, "/changelog plain copy should link to #{target[:slug]}"
+
+    get entry_link["href"]
+    assert_response :success
+    entry_plain = plain_page
+    assert_equal target[:title].squish, entry_plain.at_css("h1").text.squish
+    assert_includes entry_plain.text.squish, target[:body].squish
+
+    back_link = entry_plain.css("a").find { |node| node.text.squish == "The whole changelog" }
+    assert back_link, "entry plain copy should link back to the whole changelog"
+    assert_equal changelog_path, back_link["href"]
+
+    get back_link["href"]
+    assert_response :success
+    assert_equal "Changelog", plain_page.at_css("h1").text.squish
   end
 
   test "pages without a plain copy yet don't get an empty one" do

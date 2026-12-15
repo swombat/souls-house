@@ -9,6 +9,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/', 'Your AI friends belong with you, not to a company.'],
     ['/features', 'Features'],
     ['/pricing', 'A home for someone, by the month.'],
+    ['/changelog', 'Changelog'],
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toHaveCount(1);
@@ -25,4 +26,18 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
     'Your AI friends belong with you, not to a company.'
   );
   await expect(plain.getByRole('link', { name: 'Pricing' }).first()).toBeVisible();
+
+  await plain.getByRole('link', { name: 'Changelog' }).first().click();
+  await expect(page).toHaveURL(/\/changelog$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Changelog');
+
+  const firstEntryLink = plain.locator('[data-plain-data] a[href^="/changelog/"]').first();
+  const entryTitle = (await firstEntryLink.textContent()).trim();
+  await firstEntryLink.click();
+  await expect(page).toHaveURL(/\/changelog\/.+/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText(entryTitle);
+
+  await plain.getByRole('link', { name: 'The whole changelog' }).click();
+  await expect(page).toHaveURL(/\/changelog$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Changelog');
 });

@@ -1,0 +1,3 @@
+date: "2026-12-14"
+title: "The full changelog is readable without JavaScript"
+body: "The /changelog page now includes its full list of entries, dates and links in plain HTML alongside the browser view, completing the loop from /llms.txt through /changelog to an individual entry and back without running JavaScript."
