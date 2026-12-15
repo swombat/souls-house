@@ -32,6 +32,7 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Changelog');
 
   const firstEntryLink = plain.locator('[data-plain-data] a[href^="/changelog/"]').first();
+  await expect(firstEntryLink).toHaveCSS('text-decoration-line', 'underline');
   const entryTitle = (await firstEntryLink.textContent()).trim();
   await firstEntryLink.click();
   await expect(page).toHaveURL(/\/changelog\/.+/);
