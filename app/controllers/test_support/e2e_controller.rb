@@ -440,7 +440,7 @@ module TestSupport
         # (default 2); `named`: how many of the first ones carry a name.
         count = params[:solo] ? 1 : params.fetch(:speakers, 2).to_i.clamp(1, 8)
         recording.store_supplied_transcript!(count.times.map { |i|
-          { "spk" => "speaker_#{i}", "s" => nil, "t" => i.zero? ? "A local speaker's first words." : "Another local speaker replies (#{i})." }
+          { "spk" => "speaker_#{i}", "s" => nil, "t" => i.zero? ? "A local speaker's first words." : (i == 1 ? "Another local speaker replies." : "Another local speaker replies (#{i}).") }
         })
         recording.speakers.order(:position).first(params[:named].to_i).each_with_index do |speaker, i|
           speaker.name_as!(account.field_voices.create!(name: "Named person #{i + 1}"), by: account.users.first!)

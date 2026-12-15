@@ -1,7 +1,8 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { Link, page, router } from '@inertiajs/svelte';
   import { createDynamicSync } from '$lib/use-sync';
+  import { arriveToName } from '$lib/field-name-arrival';
   import { reloadProps } from '$lib/cable';
   import * as Card from '$lib/components/shadcn/card/index.js';
   import { Button } from '$lib/components/shadcn/button/index.js';
@@ -17,8 +18,6 @@
     buildTurns,
     formatDuration,
     groupSpeakers,
-    nameArrival,
-    NAME_SPEAKERS_PARAM,
     recordingStatusLine,
     recordingsTabPath,
     speakerKeys,
@@ -79,42 +78,9 @@
   // One card per person: diarized speakers linked to one voice share a card.
   const groups = $derived(groupSpeakers(speakers));
 
-  // Arriving from the Field list's "to name" badge (?name=1): go to Speakers
-  // and, when the recording has one person in it and they're unnamed, open
-  // their picker. Once: the param leaves the URL straight away, and the
-  // picker key is cleared as soon as it opens, so a refresh of the recording
-  // (or closing the picker to listen first) never brings it back.
+  // Arriving from the Field list's "to name" badge: see arriveToName.
   let namePicker = $state(null);
-  onMount(async () => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get(NAME_SPEAKERS_PARAM) !== '1') return;
-    url.searchParams.delete(NAME_SPEAKERS_PARAM);
-    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    if (!ready) return;
-    await tick();
-    const section = document.getElementById('speakers');
-    // Instantly, not smoothly: the picker anchors to its button, which has
-    // to be where it will stay before the popover measures it.
-    section?.scrollIntoView({ block: 'start' });
-    const arrival = nameArrival(groups);
-    if (arrival.kind === 'none') return;
-    const index = groups.findIndex((group) => group.key === arrival.key);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (arrival.kind === 'open') {
-          namePicker = arrival.key;
-        } else {
-          // On a phone the grid is one column: named cards above can push
-          // this one below the fold, so bring it in before focusing it.
-          const chip = section
-            ?.querySelectorAll('[data-testid="speaker-card"]')
-            [index]?.querySelector('[data-testid="speaker-chip"]');
-          chip?.scrollIntoView({ block: 'nearest' });
-          chip?.focus({ preventScroll: true });
-        }
-      })
-    );
-  });
+  onMount(() => arriveToName({ ready, groups: () => groups, open: (key) => (namePicker = key) }));
   const speakerUrl = (speaker) => `/accounts/${account.id}/field/recordings/${recording.id}/speakers/${speaker.id}`;
   const wordList = $derived(supplied ? [] : timedWords(turns));
   const names = $derived(speakerNames(speakers));

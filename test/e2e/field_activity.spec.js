@@ -68,7 +68,7 @@ test('an open Field gets arrivals, deletion and reconnect catch-up without chat 
     expect(fieldReloads.length - beforeArrival).toBeLessThanOrEqual(2);
     expect(fieldReloads.at(-1).split(',')).not.toContain('search');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.getByText('Live arrival', { exact: true }).click();
+    await page.getByRole('button', { name: 'Live arrival', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`item=note-${note}`));
     const selectedUrl = page.url();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
