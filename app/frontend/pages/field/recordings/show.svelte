@@ -104,10 +104,13 @@
         if (arrival.kind === 'open') {
           namePicker = arrival.key;
         } else {
-          section
+          // On a phone the grid is one column: named cards above can push
+          // this one below the fold, so bring it in before focusing it.
+          const chip = section
             ?.querySelectorAll('[data-testid="speaker-card"]')
-            [index]?.querySelector('[data-testid="speaker-chip"]')
-            ?.focus({ preventScroll: true });
+            [index]?.querySelector('[data-testid="speaker-chip"]');
+          chip?.scrollIntoView({ block: 'nearest' });
+          chip?.focus({ preventScroll: true });
         }
       })
     );

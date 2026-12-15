@@ -310,6 +310,7 @@ describe('arriving to name speakers', () => {
 
   test('the badge goes to the recording at its Speakers, asking to name', () => {
     expect(nameSpeakersPath('/accounts/a/field/recordings/r')).toBe('/accounts/a/field/recordings/r?name=1#speakers');
+    expect(nameSpeakersPath(undefined)).toBeNull();
   });
 
   test('one person in the recording, unnamed: open their picker', () => {

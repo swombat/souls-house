@@ -238,7 +238,7 @@ export function recordingsTabPath(accountId, recordingId = null) {
 // Speakers, asking to name (Pepe, eLmbMj: "one less click").
 export const NAME_SPEAKERS_PARAM = 'name';
 export function nameSpeakersPath(showUrl) {
-  return `${showUrl}?${NAME_SPEAKERS_PARAM}=1#speakers`;
+  return showUrl ? `${showUrl}?${NAME_SPEAKERS_PARAM}=1#speakers` : null;
 }
 
 // What arriving from that badge does, given the page's speaker groups (one

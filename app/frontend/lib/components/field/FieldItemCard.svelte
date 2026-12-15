@@ -20,7 +20,10 @@
 <!-- The whole card selects the item through a button laid under its content;
      the content lets clicks through to it, except the "to name" badge, which
      is its own link (a link can't sit inside a button). -->
-<div class="group relative" data-testid="field-item">
+<div
+  class="group relative"
+  title={item.summary_short ? item.summary_long || item.summary_short : undefined}
+  data-testid="field-item">
   <button
     onclick={() => onSelect(item.key)}
     aria-label={item.title}
@@ -62,10 +65,7 @@
           </div>
           {#if item.summary_short}
             <!-- The house's few-word gist; the sentence is on hover until the layout is reworked. -->
-            <p
-              class="text-sm truncate"
-              title={item.summary_long || item.summary_short}
-              data-testid="field-item-summary">
+            <p class="text-sm truncate" data-testid="field-item-summary">
               {item.summary_short}
             </p>
             {#if item.summary_freshness === 'stale'}
