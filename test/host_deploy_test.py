@@ -902,6 +902,61 @@ class WorkerTest(unittest.TestCase):
         # non-run tags are never candidates.
         self.assertEqual([self.run_tag("rt", 6), self.run_tag("rt", 7)], retired)
 
+    def write_run(self, run, operation, state, mtime):
+        directory = self.root / "runs" / run
+        directory.mkdir(parents=True, exist_ok=True)
+        gate.atomic(directory / "status.json", dict(id=run, operation=operation, state=state))
+        os.utime(directory / "status.json", (mtime, mtime))
+
+    def test_the_last_working_runtime_image_stays_however_many_builds_failed_after_it(self):
+        # Mira on #1373: A then B succeed, C D E build but fail. A goes; B
+        # (now running) and A's successor stay whatever the cushion says.
+        settings = {"stock_repository": "rt", "development_repository": "dev"}
+        runs = {n: f"{n:x}".rjust(32, "0") for n in range(1, 6)}
+        tags = {}
+        for n in range(1, 6):
+            tags[self.run_tag("rt", n)] = (self.image(n), f"2026-12-{n:02d}T00:00:00Z")
+            tags[self.run_tag("dev", n)] = (self.image(100 + n), f"2026-12-{n:02d}T00:00:00Z")
+        self.write_run(runs[1], "runtime", "success", 1000)
+        self.write_run(runs[2], "chaos", "success", 2000)
+        for n in (3, 4, 5):
+            self.write_run(runs[n], "runtime", "failed", 2000 + n)
+        self.write_run("f" * 32, "rails", "success", 9000)
+        _, run = self.fake_docker(tags, containers=[])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            retired = worker.retired_runtime_tags(settings, {"tags": [], "image_ids": []}, kept=1)
+        # Cushion of one keeps 5; the two newest successful runs pin 1 and 2.
+        self.assertEqual(sorted([self.run_tag("rt", 3), self.run_tag("rt", 4),
+                                 self.run_tag("dev", 3), self.run_tag("dev", 4)]), retired)
+
+    def test_a_queue_of_an_unexpected_shape_keeps_every_image(self):
+        for queue in ([], "x", {"residents": ["missing"]}, {"residents": [{"id": 1}]},
+                      {"vm_approved_images": ["sha"]}, {"stock_image": 7}):
+            with self.subTest(queue=queue):
+                gate.atomic(self.root / "pending-rolls.json", queue)
+                self.assertIsNone(worker.queued_images())
+
+    def test_bare_references_are_read_as_latest(self):
+        settings = {"stock_repository": "rt", "development_repository": "dev", "stock_aliases": ["dtenner/rt"]}
+        tags = {self.run_tag("rt", n): (self.image(n), f"2026-12-{n:02d}T00:00:00Z") for n in range(1, 6)}
+        tags["dtenner/rt:latest"] = (self.image(1), "2026-12-01T00:00:00Z")
+        _, run = self.fake_docker(tags, containers=[])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            retired = worker.retired_runtime_tags(settings, {"tags": ["rt"], "image_ids": []}, kept=1)
+        self.assertEqual([self.run_tag("rt", n) for n in (2, 3, 4)], retired)
+        self.assertEqual("registry:5000/rt:latest", worker.image_ref("registry:5000/rt"))
+        self.assertEqual(self.image(1), worker.image_ref(self.image(1)))
+
+    def test_a_trim_bug_is_logged_and_never_fails_a_verified_deploy(self):
+        with patch.object(worker, "trim", side_effect=AttributeError("SECRET")), \
+             patch.object(self.w, "checkout", side_effect=self.clone), \
+             patch.object(self.w, "deploy_rails"), patch.object(self.w, "update_chaos"):
+            self.w.execute()
+        self.assertEqual("success", self.w.data["state"])
+        log = (self.w.directory / "private.log").read_text()
+        self.assertIn('build caches: {"error": "AttributeError"}', log)
+        self.assertNotIn("SECRET", log)
+
     def test_runtime_tags_are_all_kept_when_any_answer_is_missing(self):
         settings = {"stock_repository": "rt", "development_repository": "dev"}
         tags = {self.run_tag("rt", n): (self.image(n), f"2026-12-{n:02d}T00:00:00Z") for n in range(1, 8)}

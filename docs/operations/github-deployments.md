@@ -208,11 +208,17 @@ cache prune may drop: on 15 Dec 2026 the cache said 138.8 GB with 9.8 GB
 reclaimable while 115 runtime tags held 105 GB. A `deploy-<run>` tag is now
 untagged (`docker image rm`, never forced) unless its image is used by any
 container on the host, named by the sweep queue or a stock alias, named by a
-resident's `container_image`, last confirmed started by a VM runner (a VM runs
-an image built here and handed over by ID, and the next roll inspects that ID
-here; `runtime-images.rb` reads these, ignoring VM health), or among the three
-newest in its repository (no code rolls back to an older tag; these are for an
-operator). If any of those answers is missing, every image is kept. Kamal
+resident's `container_image`, sent to a runner in a queued or delivered
+`start_resident`/`check_runtime_trust` or among its last two confirmed starts
+(a VM runs an image built here and handed over by ID, and the next roll
+inspects that ID here; `runtime-images.rb` reads these for every enrollment,
+ignoring health), tagged by one of the two newest runtime runs that ended
+success (what residents run now and the last working image before it, which
+failed builds after it can't push out), or among the three newest in its
+repository (no code rolls back to an older tag; these are for an operator).
+If any of those answers is missing, or the sweep queue isn't the shape the
+worker writes, every image is kept. A trim that raises is logged as
+`{"error": ...}` and never fails a deploy that has already verified. Kamal
 already keeps only the last few `souls-house` app tags.
 
 The private log line reads `build caches: {"caches": {...}, "freed_bytes": N,

@@ -275,7 +275,8 @@ def named_runtime_images():
 
 
 def queued_images():
-    """Every image the sweep queue may still start, or None if it can't be read."""
+    """Every image the sweep queue may still start, or None if the queue can't
+    be read or isn't the shape the worker writes (then nothing goes)."""
     path = pending_rolls()
     if not path.exists():
         return set()
@@ -283,10 +284,43 @@ def queued_images():
         queue = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    images = {queue.get("stock_image")}
-    images |= {r.get("image") for r in queue.get("residents", []) if isinstance(r, dict)}
-    images |= set((queue.get("vm_approved_images") or {}).values())
-    return {i for i in images if isinstance(i, str) and i}
+    if not isinstance(queue, dict):
+        return None
+    residents = queue.get("residents", [])
+    approved = queue.get("vm_approved_images") or {}
+    stock = queue.get("stock_image")
+    if (not isinstance(residents, list) or not isinstance(approved, dict)
+            or not all(isinstance(r, dict) and isinstance(r.get("image"), str) for r in residents)
+            or not all(isinstance(i, str) for i in approved.values())
+            or (stock is not None and not isinstance(stock, str))):
+        return None
+    images = {stock} | {r["image"] for r in residents} | set(approved.values())
+    return {i for i in images if i}
+
+
+def working_runs(kept=2):
+    """The ids of the newest `kept` runtime-building runs that ended success
+    (the sweep rewrites a partial run once its residents roll), newest first:
+    the image residents run now and the last working one before it, which a
+    run of failed builds must never push out of the cushion (Daniel, via Mira
+    on #1373). None when a status can't be read."""
+    found = []
+    for status in (ROOT / "runs").glob("*/status.json"):
+        try:
+            data = json.loads(status.read_text())
+            mtime = status.stat().st_mtime
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("operation") in ("runtime", "chaos", "both") and data.get("state") == "success":
+            found.append((mtime, status.parent.name))
+    return [run for _, run in sorted(found, reverse=True)[:kept]]
+
+
+def image_ref(tag):
+    """Docker lists an untagged reference as :latest."""
+    return tag if ":" in tag.rsplit("/", 1)[-1] or IMAGE_ID.fullmatch(tag) else f"{tag}:latest"
 
 
 def retired_runtime_tags(settings, named, kept=RUNTIME_IMAGES_KEPT):
@@ -295,12 +329,14 @@ def retired_runtime_tags(settings, named, kept=RUNTIME_IMAGES_KEPT):
 
     An image is kept when a container on this host (running or stopped) was
     made from it, when the sweep queue, a stock alias or a resident row names
-    it by tag, when a VM runner last confirmed starting it (by ID), or when it
-    is one of the `kept` newest images in its repository."""
+    it by tag, when a runner was sent it or last confirmed starting it (by
+    ID), when one of the two newest successful runtime runs tagged it, or
+    when it is one of the `kept` newest images in its repository."""
     if named is None:
         return None
     queued = queued_images()
-    if queued is None:
+    working = working_runs()
+    if queued is None or working is None:
         return None
     repositories = {settings.get("stock_repository"), settings.get("development_repository")} - {None, ""}
     listed = docker_lines(["docker", "image", "ls", "--no-trunc", "--format",
@@ -316,7 +352,9 @@ def retired_runtime_tags(settings, named, kept=RUNTIME_IMAGES_KEPT):
             return None
         used |= set(images)
     used |= set(named["image_ids"])
-    for tag in list(named["tags"]) + list(queued) + list(settings.get("stock_aliases", [])):
+    pinned = [f"{repository}:deploy-{run}" for repository in repositories for run in working]
+    for tag in list(named["tags"]) + list(queued) + list(settings.get("stock_aliases", [])) + pinned:
+        tag = image_ref(tag)
         if tag in tag_ids:
             used.add(tag_ids[tag])
         elif IMAGE_ID.fullmatch(tag):
@@ -1283,7 +1321,9 @@ class Worker:
         the disk freed go to the private log only."""
         try:
             outcomes = trim(self.settings)
-        except (TypeError, ValueError) as error:
+        except Exception as error:
+            # The run has already done its work: a trim bug is logged and
+            # never turns a verified deploy into a failed one (Reed, #1373).
             outcomes = {"error": type(error).__name__}
         self.log.write("\nbuild caches: " + json.dumps(outcomes, sort_keys=True) + "\n")
 
