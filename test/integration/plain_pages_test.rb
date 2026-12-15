@@ -8,14 +8,20 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/" => "app/frontend/pages/home.svelte",
     "/features" => "app/frontend/pages/features.svelte",
     "/pricing" => "app/frontend/pages/pricing.svelte",
-    "/changelog" => "app/frontend/pages/changelog.svelte"
+    "/changelog" => "app/frontend/pages/changelog.svelte",
+    "/privacy" => "app/frontend/pages/privacy.svelte",
+    "/terms" => "app/frontend/pages/terms.svelte",
+    "/account-deletion" => "app/frontend/pages/account-deletion.svelte"
   }.freeze
 
-  test "home, features, pricing and changelog have their words outside data-page" do
+  test "the public plain pages have their words outside data-page" do
     { "/" => "Your AI friends belong with you, not to a company.",
       "/features" => "Features",
       "/pricing" => "A home for someone, by the month.",
-      "/changelog" => "Changelog" }.each do |path, heading|
+      "/changelog" => "Changelog",
+      "/privacy" => "Privacy Policy",
+      "/terms" => "Terms of Service",
+      "/account-deletion" => "Deleting your account" }.each do |path, heading|
       get path
       assert_response :success
       plain = plain_page
@@ -33,12 +39,21 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     SVELTE.each do |path, file|
       get path
       source = svelte_text(Rails.root.join(file).read)
-      blocks = plain_page.css("main h1, main h2, main h3, main p").reject { |node| node.ancestors("[data-plain-data]").any? }
+      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address").reject { |node| node.ancestors("[data-plain-data]").any? }
       assert_operator blocks.size, :>, 3, path
       blocks.each do |node|
         text = node.text.squish.gsub(/ ([.,;:])/, '\1')
         assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{file}"
       end
+    end
+  end
+
+  test "privacy, terms and account deletion match their Svelte pages word for word" do
+    %w[/privacy /terms /account-deletion].each do |path|
+      get path
+      expected = svelte_text(Rails.root.join(SVELTE.fetch(path)).read)
+      actual = plain_page.at_css("main").text.squish.gsub(/ ([.,;:])/, '\1')
+      assert_equal expected, actual, "#{path} plain copy drifted from #{SVELTE.fetch(path)}"
     end
   end
 
@@ -84,7 +99,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   test "a reader can follow llms.txt through the changelog to an entry and back without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
-    assert_includes llms, "Home, Features, Pricing, the changelog and each changelog entry answer"
+    assert_includes llms.squish, "Home, Features, Pricing, the changelog and each changelog entry"
     changelog_href = llms[/\[Changelog\]\(([^)]+)\)/, 1]
     assert_equal changelog_path, changelog_href
 
@@ -120,6 +135,41 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_equal "Changelog", plain_page.at_css("h1").text.squish
   end
 
+  test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    assert_includes llms.squish,
+      "Home, Features, Pricing, the changelog and each changelog entry, Privacy Policy, Terms of Service and Deleting your account answer"
+
+    deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
+    assert_equal account_deletion_path, deletion_href
+    get deletion_href
+    assert_response :success
+    deletion_plain = plain_page
+    assert deletion_plain, "/account-deletion has no plain copy"
+    assert_equal "Deleting your account", deletion_plain.at_css("h1").text.squish
+    assert deletion_plain.at_css("a[href='#{user_deletion_path}']"), "/account-deletion should link to Delete my account"
+
+    privacy_link = deletion_plain.at_css("a[href='#{privacy_path}']")
+    assert privacy_link, "/account-deletion should link to /privacy"
+    assert_equal llms[/\[Privacy Policy\]\(([^)]+)\)/, 1], privacy_link["href"]
+    get privacy_link["href"]
+    assert_response :success
+    privacy_plain = plain_page
+    assert privacy_plain, "/privacy has no plain copy"
+    assert_equal "Privacy Policy", privacy_plain.at_css("h1").text.squish
+    assert privacy_plain.at_css("a[href='/contact']"), "/privacy should link to /contact"
+
+    terms_href = llms[/\[Terms of Service\]\(([^)]+)\)/, 1]
+    assert_equal terms_path, terms_href
+    get terms_href
+    assert_response :success
+    terms_plain = plain_page
+    assert terms_plain, "/terms has no plain copy"
+    assert_equal "Terms of Service", terms_plain.at_css("h1").text.squish
+    assert_includes terms_plain.text.squish, "You must be 18 or over to create an account or to use the Service."
+    assert terms_plain.at_css("a[href='/contact']"), "/terms should link to /contact"
+  end
+
   test "pages without a plain copy yet don't get an empty one" do
     get companion_path
     assert_response :success
@@ -141,7 +191,11 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
   def svelte_text(source)
-    markup = source.gsub(%r{<script\b[^>]*>.*?</script>}m, "").gsub(%r{<style\b[^>]*>.*?</style>}m, "")
+    markup = source
+      .gsub(%r{<script\b[^>]*>.*?</script>}m, "")
+      .gsub(%r{<svelte:head\b[^>]*>.*?</svelte:head>}m, "")
+      .gsub(%r{<style\b[^>]*>.*?</style>}m, "")
+      .gsub("{$siteName}", Setting.instance.site_name)
     CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1'))
   end
 
