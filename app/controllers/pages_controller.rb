@@ -62,6 +62,7 @@ class PagesController < ApplicationController
 
   def privacy
     @link_preview = LinkPreview.for(:privacy)
+    plain_page :privacy
     render inertia: "privacy"
   end
 
@@ -69,6 +70,7 @@ class PagesController < ApplicationController
   # stores ask for this address (Google Play's data deletion link).
   def account_deletion
     @link_preview = LinkPreview.for(:account_deletion)
+    plain_page :account_deletion
     render inertia: "account-deletion"
   end
 
@@ -120,6 +122,7 @@ class PagesController < ApplicationController
 
   def terms
     @link_preview = LinkPreview.for(:terms)
+    plain_page :terms
     render inertia: "terms"
   end
 

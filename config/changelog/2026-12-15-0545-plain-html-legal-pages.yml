@@ -1,0 +1,3 @@
+date: "2026-12-15"
+title: "Privacy Policy, Terms and Account Deletion are readable without JavaScript"
+body: "The /privacy, /terms and /account-deletion pages now serve their full text and links in plain HTML alongside the browser view, so store policy crawlers, plain-HTTP readers and visitors whose scripts fail to load can read them."

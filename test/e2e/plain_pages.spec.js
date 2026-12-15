@@ -10,6 +10,9 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/features', 'Features'],
     ['/pricing', 'A home for someone, by the month.'],
     ['/changelog', 'Changelog'],
+    ['/privacy', 'Privacy Policy'],
+    ['/terms', 'Terms of Service'],
+    ['/account-deletion', 'Deleting your account'],
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toHaveCount(1);
@@ -41,4 +44,19 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   await plain.getByRole('link', { name: 'The whole changelog' }).click();
   await expect(page).toHaveURL(/\/changelog$/);
   await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Changelog');
+
+  await page.goto('/account-deletion');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Deleting your account');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveCSS('font-weight', '600');
+  await expect(plain.locator('ol').first()).toHaveCSS('list-style-type', 'decimal');
+  await expect(plain.locator('ul').first()).toHaveCSS('list-style-type', 'disc');
+  const privacyLink = plain.getByRole('link', { name: 'Privacy Policy' }).first();
+  await expect(privacyLink).toHaveCSS('text-decoration-line', 'underline');
+  await privacyLink.click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Privacy Policy');
+
+  await page.goto('/terms');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Terms of Service');
+  await expect(plain).toContainText('You must be 18 or over to create an account or to use the Service.');
 });
