@@ -189,13 +189,25 @@ BUILD_CACHE_KEEP_GB = 30
 # the first one (by hand: `worker.py prune-caches`), each prune drops about
 # one build's worth.
 PRUNE_TIMEOUT = 600
+# Runtime images (#1352). Every runtime run tags a stock image and, while a
+# custom resident exists, a development image `deploy-<run id>`. Until #1352
+# nothing untagged them: on 15 Dec 2026 there were 59 stock and 56
+# development tags, 105 GB of images, and nearly all of the "138.8 GB of
+# build cache" was the same bytes counted again as records shared with those
+# images, which a cache prune may not drop while an image still holds them.
+# No code rolls back to an older tag; an operator rolling back by hand wants
+# the last few, so the newest RUNTIME_IMAGES_KEPT per repository stay.
+RUNTIME_TAG = re.compile(r"deploy-[0-9a-f]{32}")
+RUNTIME_IMAGES_KEPT = 3
+LIST_TIMEOUT = 120
 
 
 def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
     """Trim both caches to keep_gb each. Only under the deployment lock, so
     no deploy is building. Returns {"default": outcome, "kamal": outcome},
-    each "pruned", "failed", or for Kamal's builder "absent" (never created
-    on this host, or removed) or "stopped" (BuildKit isn't running to ask)."""
+    each "ran" (the prune exited 0, which says nothing about what it freed:
+    see trim), "failed", or for Kamal's builder "absent" (never created on
+    this host, or removed) or "stopped" (BuildKit isn't running to ask)."""
     keep_gb = int(keep_gb)
     if keep_gb < 1:
         raise ValueError("build cache limit must be at least 1 GB")
@@ -207,8 +219,8 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
         except (OSError, subprocess.SubprocessError):
             return False
 
-    outcomes = {"default": "pruned" if ok(["docker", "builder", "prune", "--force",
-                                           "--max-used-space", f"{keep_gb}g"]) else "failed"}
+    outcomes = {"default": "ran" if ok(["docker", "builder", "prune", "--force",
+                                        "--max-used-space", f"{keep_gb}g"]) else "failed"}
     try:
         state = subprocess.run(["docker", "container", "inspect", "--format", "{{.State.Running}}",
                                 KAMAL_BUILDER], capture_output=True, text=True, timeout=60)
@@ -221,9 +233,187 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
         outcomes["kamal"] = "stopped"
     else:
         # buildctl's limit is in MB.
-        outcomes["kamal"] = "pruned" if ok(["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
-                                            "--keep-storage", str(keep_gb * 1000)]) else "failed"
+        outcomes["kamal"] = "ran" if ok(["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
+                                         "--keep-storage", str(keep_gb * 1000)]) else "failed"
     return outcomes
+
+
+def docker_lines(args):
+    """stdout lines of a Docker CLI call, or None when it doesn't answer cleanly."""
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=LIST_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode:
+        return None
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def named_runtime_images():
+    """What the house's own rows name (runtime-images.rb, run in the live web
+    container): {"tags": [...], "image_ids": [...]}, or None when it can't say."""
+    names = docker_lines(["docker", "ps", "--filter", "label=service=souls-house",
+                          "--filter", "label=role=web", "--format", "{{.Names}}"])
+    if not names or len(names) != 1:
+        return None
+    try:
+        script = (CODE / "runtime-images.rb").read_text()
+        result = subprocess.run(["docker", "exec", "-i", names[0], "bin/rails", "runner", "-"],
+                                input=script, capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+        if result.returncode:
+            return None
+        line = next(line for line in reversed(result.stdout.splitlines()) if line.startswith("{"))
+        named = json.loads(line)
+    except (OSError, subprocess.SubprocessError, StopIteration, ValueError):
+        return None
+    tags, ids = named.get("tags"), named.get("image_ids")
+    if not isinstance(tags, list) or not isinstance(ids, list):
+        return None
+    if not all(isinstance(i, str) and IMAGE_ID.fullmatch(i) for i in ids):
+        return None
+    return {"tags": [t for t in tags if isinstance(t, str)], "image_ids": ids}
+
+
+def queued_images():
+    """Every image the sweep queue may still start, or None if the queue can't
+    be read or isn't the shape the worker writes (then nothing goes)."""
+    path = pending_rolls()
+    if not path.exists():
+        return set()
+    try:
+        queue = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(queue, dict):
+        return None
+    residents = queue.get("residents", [])
+    approved = queue.get("vm_approved_images", {})
+    stock = queue.get("stock_image")
+    def named(value):
+        return isinstance(value, str) and value != ""
+    if (not isinstance(residents, list) or not isinstance(approved, dict)
+            or not all(isinstance(r, dict) and named(r.get("image")) for r in residents)
+            or not all(named(i) for i in approved.values())
+            or (stock is not None and not named(stock))):
+        return None
+    return ({stock} - {None}) | {r["image"] for r in residents} | set(approved.values())
+
+
+def working_runs(kept=2):
+    """The ids of the newest `kept` runtime-building runs that ended success
+    (the sweep rewrites a partial run once its residents roll), newest first:
+    the image residents run now and the last working one before it, which a
+    run of failed builds must never push out of the cushion (Daniel, via Mira
+    on #1373). None when a status can't be read."""
+    found = []
+    for status in (ROOT / "runs").glob("*/status.json"):
+        try:
+            data = json.loads(status.read_text())
+            mtime = status.stat().st_mtime
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if data.get("operation") in ("runtime", "chaos", "both") and data.get("state") == "success":
+            found.append((mtime, status.parent.name))
+    return [run for _, run in sorted(found, reverse=True)[:kept]]
+
+
+def image_ref(tag):
+    """Docker lists an untagged reference as :latest."""
+    return tag if ":" in tag.rsplit("/", 1)[-1] or IMAGE_ID.fullmatch(tag) else f"{tag}:latest"
+
+
+def retired_runtime_tags(settings, named, kept=RUNTIME_IMAGES_KEPT):
+    """The `deploy-<run>` tags in the stock and development repositories that
+    nothing names, or None when any answer is missing (then nothing goes).
+
+    An image is kept when a container on this host (running or stopped) was
+    made from it, when the sweep queue, a stock alias or a resident row names
+    it by tag, when a runner was sent it or last confirmed starting it (by
+    ID), when one of the two newest successful runtime runs tagged it, or
+    when it is one of the `kept` newest images in its repository."""
+    if named is None:
+        return None
+    queued = queued_images()
+    working = working_runs()
+    if queued is None or working is None:
+        return None
+    repositories = {settings.get("stock_repository"), settings.get("development_repository")} - {None, ""}
+    listed = docker_lines(["docker", "image", "ls", "--no-trunc", "--format",
+                           "{{.Repository}}:{{.Tag}} {{.ID}}"])
+    containers = docker_lines(["docker", "ps", "-aq", "--no-trunc"])
+    if listed is None or containers is None:
+        return None
+    tag_ids = dict(line.split(" ", 1) for line in listed if " " in line)
+    used = set()
+    if containers:
+        images = docker_lines(["docker", "container", "inspect", "--format", "{{.Image}}", *containers])
+        if images is None:
+            return None
+        used |= set(images)
+    used |= set(named["image_ids"])
+    pinned = [f"{repository}:deploy-{run}" for repository in repositories for run in working]
+    for tag in list(named["tags"]) + list(queued) + list(settings.get("stock_aliases", [])) + pinned:
+        tag = image_ref(tag)
+        if tag in tag_ids:
+            used.add(tag_ids[tag])
+        elif IMAGE_ID.fullmatch(tag):
+            used.add(tag)
+    candidates = {}
+    for tag, image in tag_ids.items():
+        repository, _, name = tag.rpartition(":")
+        if repository in repositories and RUNTIME_TAG.fullmatch(name):
+            candidates.setdefault(repository, {}).setdefault(image, []).append(tag)
+    retired = []
+    for repository, images in candidates.items():
+        created = docker_lines(["docker", "image", "inspect", "--format", "{{.Id}} {{.Created}}", *images])
+        if created is None:
+            return None
+        newest = [i for i, _ in sorted((line.split(" ", 1) for line in created),
+                                       key=lambda pair: pair[1], reverse=True)][:kept]
+        for image, tags in images.items():
+            if image not in used and image not in newest:
+                retired += tags
+    return sorted(retired)
+
+
+def docker_free_bytes():
+    """Free bytes on the filesystem holding Docker's data, or None."""
+    root = docker_lines(["docker", "info", "--format", "{{.DockerRootDir}}"])
+    if not root:
+        return None
+    try:
+        return shutil.disk_usage(root[0]).free
+    except OSError:
+        return None
+
+
+def trim(settings):
+    """Under the deployment lock: untag runtime images nothing names, then
+    trim both build caches (an image's layers are cache records shared with
+    it, so the order matters). Reports what the disk says was freed, not
+    what the commands said: until #1352 "pruned" meant exit 0, and forty
+    runs reported it while freeing nothing."""
+    keep_gb = settings.get("build_cache_keep_gb", BUILD_CACHE_KEEP_GB)
+    keep_gb = int(keep_gb)
+    if keep_gb < 1:
+        raise ValueError("build cache limit must be at least 1 GB")
+    before = docker_free_bytes()
+    retired = retired_runtime_tags(settings, named_runtime_images())
+    if retired is None:
+        images = {"kept": "unknown"}
+    else:
+        removed = 0
+        for tag in retired:
+            # Never forced: Docker also refuses an image a container uses.
+            if docker_lines(["docker", "image", "rm", tag]) is not None:
+                removed += 1
+        images = {"untagged": removed, "refused": len(retired) - removed}
+    outcome = {"images": images, "caches": prune_build_caches(keep_gb)}
+    after = docker_free_bytes()
+    outcome["freed_bytes"] = after - before if before is not None and after is not None else None
+    return outcome
 
 
 def github(path):
@@ -1130,10 +1320,13 @@ class Worker:
 
     def trim_build_caches(self):
         """Under the deployment lock, before the run's terminal report
-        (#1133). What each cache did goes to the private log only."""
+        (#1133, #1352). What was untagged, what each cache did and the bytes
+        the disk freed go to the private log only."""
         try:
-            outcomes = prune_build_caches(self.settings.get("build_cache_keep_gb", BUILD_CACHE_KEEP_GB))
-        except (TypeError, ValueError) as error:
+            outcomes = trim(self.settings)
+        except Exception as error:
+            # The run has already done its work: a trim bug is logged and
+            # never turns a verified deploy into a failed one (Reed, #1373).
             outcomes = {"error": type(error).__name__}
         self.log.write("\nbuild caches: " + json.dumps(outcomes, sort_keys=True) + "\n")
 
@@ -1511,16 +1704,16 @@ if __name__ == "__main__":
             print(json.dumps({"removed": len(prune_checkouts())}))
         sys.exit(0)
     if sys.argv[1:] == ["prune-caches"]:
-        # Host root, by hand: the first trim of the caches left before #1133.
-        # Afterwards every run does it in its cleanup. Never alongside a
-        # deploy or a sweep pass.
+        # Host root, by hand: the first trim of the caches and runtime images
+        # left before #1133 and #1352. Afterwards every successful run does it.
+        # Never alongside a deploy or a sweep pass.
         settings = json.loads((CONFIG / "settings.json").read_text())
         with (ROOT / "deployment.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 sys.exit("A deploy or sweep holds the deployment lock; try again")
-            print(json.dumps(prune_build_caches(settings.get("build_cache_keep_gb", BUILD_CACHE_KEEP_GB))))
+            print(json.dumps(trim(settings)))
         sys.exit(0)
     if len(sys.argv) != 2 or sys.argv[1] not in OPERATIONS:
         sys.exit(2)
