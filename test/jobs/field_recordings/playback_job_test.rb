@@ -29,6 +29,26 @@ class FieldRecordings::PlaybackJobTest < ActiveJob::TestCase
     assert_not recording.reload.playback.attached?
   end
 
+  # A browser's Record now streams WebM with no duration in the container:
+  # the player reports Infinity and its scrubber has nothing to map onto.
+  test "a streamed WebM with no duration gets a copy that has one" do
+    assert_nil FieldRecording::Probe.duration_ms(file_fixture("streamed_audio.webm").to_s)
+
+    recording = FieldRecording::Upload.claim!(
+      account: @account, user: @user, attributes: {},
+      signed_id: pinned_blob(account: @account, user: @user, fixture: "streamed_audio.webm").signed_id
+    )
+    FieldRecordings::PlaybackJob.perform_now(recording.id)
+
+    recording.reload
+    assert recording.playback.attached?
+    assert_equal "streamed_audio.m4a", recording.playback.filename.to_s
+    recording.playback.blob.open do |file|
+      assert_equal "aac", FieldRecording::Playback.codec(file.path)
+      assert FieldRecording::Probe.duration_ms(file.path).to_i.positive?
+    end
+  end
+
   test "a copy already made is kept, and a discarded recording gets none" do
     recording = mp3_recording
     FieldRecordings::PlaybackJob.perform_now(recording.id)

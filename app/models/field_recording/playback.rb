@@ -9,8 +9,11 @@
 # carries a sample table, so seeks into an AAC .m4a land within a frame.
 #
 # The original stays as uploaded: transcription, voice samples and their
-# digests all read it. Only MP3 originals get a copy; other formats seek
-# well enough as they are.
+# digests all read it. MP3 originals get a copy, and so does audio whose
+# container carries no duration: a browser's MediaRecorder streams WebM
+# without one, the player reports Infinity, and its scrubber has no total to
+# map a drag onto (Pepe's Record now entry, 2026-12-15, #1375). Other
+# formats seek well enough as they are.
 module FieldRecording::Playback
 
   # ffmpeg transcodes at roughly fifty times real time on the house; the
@@ -21,9 +24,13 @@ module FieldRecording::Playback
 
   module_function
 
-  # Whether the player needs a copy of the file at `path`: true for MP3.
+  # Whether the player needs a copy of the file at `path`: true for MP3, and
+  # for any audio whose container doesn't say how long it is.
   def needed?(path)
-    codec(path) == "mp3"
+    codec = codec(path)
+    return false if codec.nil?
+
+    codec == "mp3" || FieldRecording::Probe.duration_ms(path).nil?
   end
 
   # The codec of the first audio stream, as ffprobe names it, or nil.
