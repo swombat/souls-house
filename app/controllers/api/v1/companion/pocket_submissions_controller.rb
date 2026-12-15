@@ -81,7 +81,7 @@ module Api
 
         def clip_ms(file)
           path = file.tempfile.path
-          FieldRecording::Probe.duration_ms(path) || FieldRecording::Probe.packet_duration_ms(path)
+          FieldRecording::Probe.readable_duration_ms(path)
         end
 
         # The stored clip is removed on every path that doesn't end in an

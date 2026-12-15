@@ -45,7 +45,7 @@ class TranscriptionCharge < ApplicationRecord
 
   # The audio's length in milliseconds, measured; nil when it can't be read.
   def self.measure(path)
-    FieldRecording::Probe.duration_ms(path) || FieldRecording::Probe.packet_duration_ms(path)
+    FieldRecording::Probe.readable_duration_ms(path)
   end
 
   # Admit one send of this audio, or raise Refused with words for the person.

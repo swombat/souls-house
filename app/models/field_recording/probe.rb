@@ -6,6 +6,13 @@ module FieldRecording::Probe
 
   module_function
 
+  # The length to admit a recording by: the container's duration, or, when a
+  # browser's streamed WebM (Record now, MediaRecorder) carries none, the last
+  # audio packet's timestamp. nil only when neither can be read.
+  def readable_duration_ms(path)
+    duration_ms(path) || packet_duration_ms(path)
+  end
+
   def duration_ms(path)
     stdout, _stderr, status = Open3.capture3(
       "timeout", TIMEOUT.to_s,
