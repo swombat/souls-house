@@ -205,7 +205,7 @@ GEM
     fiber-local (1.1.0)
       fiber-storage
     fiber-storage (1.0.1)
-    fiddle (1.1.8)
+    fiddle (1.1.9)
     fugit (1.13.0)
       et-orbi (~> 1.4)
       raabro (~> 1.4)
