@@ -229,6 +229,16 @@ requests no service tier, so the standard rate applies. No cache-write price is
 listed, so cache writes fall back to the input rate. OpenRouter only, like Kimi
 K3, which it replaces in Top Models as Moonshot's flagship.
 
+DeepSeek V4.1 Flash 1214 (added December 15, 2026, the day after DeepSeek
+released the snapshot): input 0.15, cache read 0.003, output 0.6, from the
+OpenRouter endpoint for `deepseek/deepseek-v4.1-flash-1214` (DeepSeek provider,
+canonical `deepseek/deepseek-v4.1-flash-20261214`) and DeepSeek's pricing page
+on 2026-12-15. The same off-peak rates as 1017; peak is double (01:00-04:00 and
+06:00-10:00 UTC on weekdays) and the estimate does not model the time of day.
+DeepSeek's direct `deepseek-flash` name is now served by this snapshot, but the
+dated id stays OpenRouter only, like 1017. No cache-write price is listed, so
+cache writes fall back to the input rate.
+
 DeepSeek V4.1 Flash 1017 (added October 19, 2026, two days after DeepSeek
 released the snapshot): input 0.15, cache read 0.003, output 0.6, from the
 OpenRouter endpoint for `deepseek/deepseek-v4.1-flash-1017` (DeepSeek provider)
