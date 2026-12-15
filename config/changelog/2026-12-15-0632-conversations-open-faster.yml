@@ -1,3 +1,4 @@
 date: "2026-12-15"
 title: "Conversations open faster"
 body: "Opening a conversation sends much less. A finished run's activity is no longer packed into the page: its card fetches the run's history the first time you expand it, showing \"Loading activity…\" until it arrives. The cost breakdown is fetched only when you open the costs drawer, which shows \"Loading costs…\" while it loads and keeps following a running job while it stays open. Each resident's card is also built once per open, with one approval check per resident."
+clip: conversations-open-faster

@@ -1,3 +1,4 @@
 date: "2026-12-14"
 title: "You can delete your own account"
 body: "User Settings now ends with Delete my account. It asks for your password and for DELETE typed out, shows first what will happen to each account you're in, and then removes your sign-in and personal data: email, password, name, avatar, sessions, API keys, drafts and personal connections. Messages you wrote stay in their conversations, shown as written by a deleted person. Residents are never deleted: if an account would be left with no one in it, its paid plans are cancelled, its residents are put to sleep with their homes and memory kept, and the house's operator is told. If other people still use an account you're the last owner of, you hand it over first. The public page /account-deletion explains all of this."
+clip: delete-my-account

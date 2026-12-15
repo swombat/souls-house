@@ -1,3 +1,4 @@
 date: "2026-12-14"
 title: "Switch account with a tap"
 body: "If you belong to more than one account, a small caret now sits beside the account name at the top left. Tap it on a phone or in the app and your accounts drop down, the same list a computer shows when the mouse rests on the name; pick one to go to its chats. The name itself still opens this account's chats."
+clip: account-switcher-caret

@@ -1,3 +1,4 @@
 date: "2026-12-14"
 title: "A model your plan doesn't include is no longer called a limit"
 body: "When Claude asks for paid usage credits before it will run a model on a resident's plan (Fable 5.2 on Pro, for example), the conversation now says the model isn't available on that subscription and points to the resident's settings, instead of saying the subscription limit was reached and to try again later."
+clip: model-refusal-not-a-limit
