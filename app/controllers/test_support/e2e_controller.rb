@@ -436,10 +436,10 @@ module TestSupport
         uploaded_by: account.users.first!, audio: audio)
       if params[:speakers_ready]
         # Synthetic supplied transcript: no transcriber, recognition or remote jobs.
-        recording.store_supplied_transcript!([
-          { "spk" => "speaker_0", "s" => nil, "t" => "A local speaker's first words." },
-          { "spk" => "speaker_1", "s" => nil, "t" => "Another local speaker replies." }
-        ])
+        # `solo`: one speaker only, like a journal entry.
+        turns = [{ "spk" => "speaker_0", "s" => nil, "t" => "A local speaker's first words." }]
+        turns << { "spk" => "speaker_1", "s" => nil, "t" => "Another local speaker replies." } unless params[:solo]
+        recording.store_supplied_transcript!(turns)
       else
         recording.update_columns(status: "failed", failure_reason: "The transcriber couldn't read this file.")
       end

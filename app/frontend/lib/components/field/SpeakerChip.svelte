@@ -17,9 +17,17 @@
     myVoiceId = null,
     myUserId = null,
     myName = '',
+    // Open once on arrival (the Field list's badge); the page clears it.
+    autoOpen = false,
+    onAutoOpened = null,
   } = $props();
 
   let open = $state(false);
+  $effect(() => {
+    if (!autoOpen) return;
+    open = true;
+    onAutoOpened?.();
+  });
   let typed = $state('');
   let match = $state(null);
   let error = $state('');

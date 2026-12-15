@@ -234,6 +234,25 @@ export function recordingsTabPath(accountId, recordingId = null) {
   return recordingId ? `${base}&item=${encodeURIComponent(`recording-${recordingId}`)}` : base;
 }
 
+// Where the list's "speakers to name" badge goes: the recording, at its
+// Speakers, asking to name (Pepe, eLmbMj: "one less click").
+export const NAME_SPEAKERS_PARAM = 'name';
+export function nameSpeakersPath(showUrl) {
+  return `${showUrl}?${NAME_SPEAKERS_PARAM}=1#speakers`;
+}
+
+// What arriving from that badge does, given the page's speaker groups (one
+// per person). With one person in the whole recording, still unnamed, there
+// is no question whose voice is left, so the picker opens on them. Otherwise
+// the page only focuses the first unnamed "Who's this?": "1 speaker to name"
+// out of three doesn't say which one.
+export function nameArrival(groups) {
+  const waiting = groups.filter((group) => !group.speaker.named && !group.speaker.ignored);
+  if (!waiting.length) return { kind: 'none' };
+  if (groups.length === 1) return { kind: 'open', key: waiting[0].key };
+  return { kind: 'focus', key: waiting[0].key };
+}
+
 // The server asks "same Priya?" with errors.name_match as a JSON string.
 export function parseNameMatch(value) {
   if (!value) return null;

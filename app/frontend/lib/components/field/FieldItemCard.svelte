@@ -2,7 +2,7 @@
   // One item in the Field list: what it is, who brought it, when, its tags.
   import * as Card from '$lib/components/shadcn/card/index.js';
   import { formatWhen } from '$lib/field';
-  import { formatDuration, recordingStatusLine } from '$lib/field-recordings';
+  import { formatDuration, nameSpeakersPath, recordingStatusLine } from '$lib/field-recordings';
   import { tweetBadge } from '$lib/field-tweets';
   import { File, Microphone, MusicNotes, Notepad, XLogo } from 'phosphor-svelte';
   import { LYRICS_LABELS, songAttribution } from '$lib/field-songs';
@@ -17,8 +17,20 @@
   );
 </script>
 
-<button onclick={() => onSelect(item.key)} class="w-full text-left" data-testid="field-item">
-  <Card.Root class="hover:border-primary/50 transition-colors {selected ? 'border-primary ring-1 ring-primary' : ''}">
+<!-- The whole card selects the item through a button laid under its content;
+     the content lets clicks through to it, except the "to name" badge, which
+     is its own link (a link can't sit inside a button). -->
+<div class="group relative" data-testid="field-item">
+  <button
+    onclick={() => onSelect(item.key)}
+    aria-label={item.title}
+    aria-current={selected ? 'true' : undefined}
+    class="absolute inset-0 z-0 w-full rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+  ></button>
+  <Card.Root
+    class="pointer-events-none relative transition-colors group-hover:border-primary/50 {selected
+      ? 'border-primary ring-1 ring-primary'
+      : ''}">
     <Card.Content class="p-4">
       <div class="flex items-start gap-3">
         {#if item.kind === 'file'}
@@ -36,7 +48,11 @@
           <div class="flex items-center gap-2">
             <h3 class="font-semibold truncate flex-1 min-w-0">{item.title}</h3>
             {#if item.kind === 'recording' && item.status === 'ready'}
-              <UnnamedSpeakersBadge count={item.unnamed_speakers} size="md" />
+              <UnnamedSpeakersBadge
+                count={item.unnamed_speakers}
+                size="md"
+                href={nameSpeakersPath(item.show_url)}
+                class="pointer-events-auto" />
             {/if}
             {#if item.kind === 'song' && item.lyrics_state === 'missing'}
               <span
@@ -102,4 +118,4 @@
       </div>
     </Card.Content>
   </Card.Root>
-</button>
+</div>
