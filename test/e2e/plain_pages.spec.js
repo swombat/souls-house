@@ -13,6 +13,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],
+    ['/contact', 'Contact us'],
   ]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toHaveCount(1);
