@@ -622,8 +622,11 @@ before the first message whose `completed` is `false`, even when finished
 messages come after it. A person's message can finish while an earlier reply
 is still being written; if the cursor jumps to the later one, the rest of that
 reply falls behind it and is never read. The
-result is not paged, so the first read of a long conversation is still whole,
-and a value that is not a message id is ignored (you get the whole transcript).
+result is not paged, so the first read of a long conversation is still whole.
+The cursor is a position, not a lookup: you get the messages created after that
+id, and it isn't checked against this conversation. A value with characters
+other than letters (such as `abc!`) answers 404 `{"error":"Not found"}`; letters
+that don't decode to any id are ignored, and you get the whole transcript.
 
 Transcript messages include attachment metadata:
 
