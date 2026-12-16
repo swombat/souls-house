@@ -820,9 +820,22 @@ class WorkerTest(unittest.TestCase):
     def test_prune_build_caches_limits_both_builders(self):
         done = subprocess.CompletedProcess([], 0, "", "")
         running = subprocess.CompletedProcess([], 0, "true\n", "")
-        with patch.object(worker.subprocess, "run", side_effect=[done, running, done]) as run:
-            self.assertEqual({"default": "ran", "kamal": "ran"}, REAL_PRUNE_BUILD_CACHES(30))
-        default, inspect, kamal = (c.args[0] for c in run.call_args_list)
+        default_du = subprocess.CompletedProcess([], 0, b'{"BuildCache":[{"Size":32000000001},'
+                                                       b'{"Size":17810000000,"Shared":true}]}')
+        before = subprocess.CompletedProcess([], 0, b'[{"size":12},{"size":5}]')
+        after = subprocess.CompletedProcess([], 0, b'[]')
+        answers = [default_du, done, default_du, running, before, done, after]
+        with patch.object(worker.subprocess, "run", side_effect=answers) as run:
+            self.assertEqual({"default": "ran", "kamal": "ran",
+                              "default_bytes": {"before": 49810000001, "after": 49810000001},
+                              "kamal_bytes": {"before": 17, "after": 0}}, REAL_PRUNE_BUILD_CACHES(30))
+        first, default, second, inspect, third, kamal, fourth = (c.args[0] for c in run.call_args_list)
+        self.assertEqual(first, second)
+        self.assertIn("/var/run/docker.sock", first)
+        self.assertTrue(first[-1].endswith("/system/df?type=build-cache"))
+        self.assertEqual(third, fourth)
+        self.assertEqual(["docker", "exec", worker.KAMAL_BUILDER, "buildctl", "du",
+                          "--format", "{{json .}}"], third)
         self.assertEqual(["docker", "builder", "prune", "--force", "--max-used-space", "30g"], default)
         self.assertNotIn("--all", default)
         self.assertEqual(worker.KAMAL_BUILDER, inspect[-1])
@@ -830,6 +843,26 @@ class WorkerTest(unittest.TestCase):
                           "--keep-storage", "30000"], kamal)
         for c in run.call_args_list:
             self.assertLessEqual(c.kwargs["timeout"], worker.PRUNE_TIMEOUT)
+
+    def test_cache_read_failures_neither_skip_prunes_nor_turn_into_zero(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        running = subprocess.CompletedProcess([], 0, "true\n", "")
+        bad = subprocess.CompletedProcess([], 0, b'{"BuildCache":[{"Size":7},{"Size":true}]}')
+        good = subprocess.CompletedProcess([], 0, b'[{"size":8}]')
+        answers = [bad, done, subprocess.TimeoutExpired("curl", 15), running,
+                   subprocess.CalledProcessError(1, "docker"), done, good]
+        with patch.object(worker.subprocess, "run", side_effect=answers) as run:
+            self.assertEqual({"default": "ran", "kamal": "ran",
+                              "default_bytes": {"before": None, "after": None},
+                              "kamal_bytes": {"before": None, "after": 8}}, REAL_PRUNE_BUILD_CACHES())
+        self.assertEqual(2, sum("prune" in c.args[0] for c in run.call_args_list))
+
+    def test_unreadable_or_incomplete_cache_totals_are_unknown(self):
+        for data in (b"", b"\xff", b"{}", b'{"BuildCache":null}', b'{"BuildCache":[{}]}',
+                     b'{"BuildCache":[{"Size":-1}]}', b'{"BuildCache":[{"Size":"12GB"}]}'):
+            with self.subTest(data=data), patch.object(worker.subprocess, "run",
+                                                       return_value=subprocess.CompletedProcess([], 0, data)):
+                self.assertIsNone(worker.build_cache_bytes("default"))
 
     def test_prune_build_caches_reports_a_missing_stopped_or_failing_builder(self):
         done = subprocess.CompletedProcess([], 0, "", "")
@@ -844,8 +877,13 @@ class WorkerTest(unittest.TestCase):
                   {"default": "failed", "kamal": "failed"}))
         for answers, expected in cases:
             with self.subTest(expected=expected), \
+                 patch.object(worker, "build_cache_bytes", return_value=None) as read, \
                  patch.object(worker.subprocess, "run", side_effect=answers):
+                expected["default_bytes"] = {"before": None, "after": None}
+                if running in answers:
+                    expected["kamal_bytes"] = {"before": None, "after": None}
                 self.assertEqual(expected, REAL_PRUNE_BUILD_CACHES(30))
+                self.assertEqual(4 if running in answers else 2, read.call_count)
         with self.assertRaises(ValueError), patch.object(worker.subprocess, "run") as run:
             REAL_PRUNE_BUILD_CACHES(0)
         run.assert_not_called()

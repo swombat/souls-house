@@ -202,9 +202,38 @@ RUNTIME_IMAGES_KEPT = 3
 LIST_TIMEOUT = 120
 
 
+def build_cache_bytes(builder):
+    """Include shared records, as in du's Total. Buildx rounds even JSON sizes,
+    so ask the local engine and Kamal's running BuildKit for raw bytes (#1380)."""
+    if builder == "default":
+        args = ["curl", "-q", "--fail", "--silent", "--noproxy", "*",
+                "--unix-socket", "/var/run/docker.sock",
+                "http://localhost/v1.47/system/df?type=build-cache"]
+        key = "Size"
+    else:
+        args = ["docker", "exec", KAMAL_BUILDER, "buildctl", "du", "--format", "{{json .}}"]
+        key = "size"
+    try:
+        result = subprocess.run(args, capture_output=True, timeout=15, check=True)
+        records = json.loads(result.stdout)
+        if builder == "default":
+            records = records["BuildCache"]
+        if not isinstance(records, list):
+            return None
+        total = 0
+        for record in records:
+            size = record[key]
+            if type(size) is not int or size < 0:
+                return None
+            total += size
+        return total
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
 def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
-    """Trim both caches to keep_gb each. Only under the deployment lock, so
-    no deploy is building. Returns {"default": outcome, "kamal": outcome},
+    """Request keep_gb per cache. Only under the deployment lock, so
+    no deploy is building. Report before/after bytes alongside the outcomes,
     each "ran" (the prune exited 0, which says nothing about what it freed:
     see trim), "failed", or for Kamal's builder "absent" (never created on
     this host, or removed) or "stopped" (BuildKit isn't running to ask)."""
@@ -212,15 +241,19 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
     if keep_gb < 1:
         raise ValueError("build cache limit must be at least 1 GB")
 
-    def ok(args):
-        try:
-            return subprocess.run(args, capture_output=True, text=True,
-                                  timeout=PRUNE_TIMEOUT).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+    outcomes = {}
 
-    outcomes = {"default": "ran" if ok(["docker", "builder", "prune", "--force",
-                                        "--max-used-space", f"{keep_gb}g"]) else "failed"}
+    def prune(builder, args):
+        before = build_cache_bytes(builder)
+        try:
+            ok = subprocess.run(args, capture_output=True, text=True,
+                                timeout=PRUNE_TIMEOUT).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        outcomes[builder] = "ran" if ok else "failed"
+        outcomes[builder + "_bytes"] = {"before": before, "after": build_cache_bytes(builder)}
+
+    prune("default", ["docker", "builder", "prune", "--force", "--max-used-space", f"{keep_gb}g"])
     try:
         state = subprocess.run(["docker", "container", "inspect", "--format", "{{.State.Running}}",
                                 KAMAL_BUILDER], capture_output=True, text=True, timeout=60)
@@ -233,8 +266,8 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
         outcomes["kamal"] = "stopped"
     else:
         # buildctl's limit is in MB.
-        outcomes["kamal"] = "ran" if ok(["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
-                                         "--keep-storage", str(keep_gb * 1000)]) else "failed"
+        prune("kamal", ["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
+                        "--keep-storage", str(keep_gb * 1000)])
     return outcomes
 
 
