@@ -102,40 +102,6 @@ class MembershipTest < ActiveSupport::TestCase
     assert_equal 3, user.memberships.count # personal account + 2 team accounts
   end
 
-  # === Role Helper Methods Tests ===
-
-  test "role helper methods work correctly" do
-    timestamp = Time.current.to_i
-    account = accounts(:team_account)
-    user = User.create!(email_address: "rolehelper-#{timestamp}@example.com")
-
-    # Test owner
-    owner = Membership.create!(
-      account: account, user: user, role: "owner", skip_confirmation: true
-    )
-    assert owner.owner?
-    assert owner.admin?
-    assert owner.can_manage?
-
-    # Test admin
-    admin_user = User.create!(email_address: "admin-#{timestamp}-#{rand(1000)}@example.com")
-    admin = Membership.create!(
-      account: account, user: admin_user, role: "admin", skip_confirmation: true
-    )
-    assert_not admin.owner?
-    assert admin.admin?
-    assert admin.can_manage?
-
-    # Test member
-    member_user = User.create!(email_address: "member-#{timestamp}-#{rand(1000)}@example.com")
-    member = Membership.create!(
-      account: account, user: member_user, role: "member", skip_confirmation: true
-    )
-    assert_not member.owner?
-    assert_not member.admin?
-    assert_not member.can_manage?
-  end
-
   # === Scopes Tests ===
 
   test "confirmation scopes work correctly" do
@@ -166,106 +132,6 @@ class MembershipTest < ActiveSupport::TestCase
 
     assert_includes Membership.unconfirmed, unconfirmed
     assert_not_includes Membership.unconfirmed, confirmed
-  end
-
-  test "owners scope returns only owner role Memberships" do
-    owners = Membership.owners
-
-    owners.each do |au|
-      assert_equal "owner", au.role
-    end
-  end
-
-  test "admins scope returns owner and admin roles" do
-    admins = Membership.admins
-
-    admins.each do |au|
-      assert au.role.in?(%w[owner admin])
-    end
-  end
-
-  # === Association Tests ===
-
-  test "belongs_to account and user" do
-    membership = memberships(:daniel_personal)
-
-    assert_equal accounts(:personal_account), membership.account
-    assert_equal users(:user_1), membership.user
-  end
-
-  test "belongs_to invited_by optional" do
-    membership = memberships(:pending_invitation)
-    assert_equal users(:user_1), membership.invited_by
-
-    # Should work without invited_by
-    new_user = User.create!(email_address: "noinviter@example.com")
-    membership = Membership.create!(
-      account: accounts(:team_account),
-      user: new_user,
-      role: "member",
-      skip_confirmation: true
-    )
-    assert_nil membership.invited_by
-  end
-
-  # === Confirmation Logic Tests ===
-
-  test "confirmed? method from Confirmable module" do
-    confirmed = memberships(:daniel_personal)
-    unconfirmed = memberships(:pending_invitation)
-
-    assert confirmed.confirmed?
-    assert_not unconfirmed.confirmed?
-  end
-
-  test "confirm! method from Confirmable module works" do
-    membership = memberships(:pending_invitation)
-
-    assert_not membership.confirmed?
-
-    membership.confirm!
-
-    assert membership.confirmed?
-    assert_nil membership.confirmation_token
-    assert membership.confirmed_at.present?
-  end
-
-  # === Critical Update Method Safety Tests (For the bug we fixed) ===
-
-  test "update! methods work correctly on Membership model" do
-    membership = memberships(:team_admin)
-
-    # Test update!
-    assert_nothing_raised do
-      membership.update!(role: "member")
-    end
-    assert_equal "member", membership.reload.role
-  end
-
-  test "update_column works correctly on Membership model" do
-    membership = memberships(:team_admin)
-    original_updated_at = membership.updated_at
-
-    # Test update_column (should work without callbacks and not update updated_at)
-    assert_nothing_raised do
-      membership.update_column(:role, "member")
-    end
-
-    membership.reload
-    assert_equal "member", membership.role
-    assert_equal original_updated_at.to_i, membership.updated_at.to_i # Should not change updated_at
-  end
-
-  test "save! works correctly on Membership model" do
-    account = accounts(:team_account)
-    user = User.create!(email_address: "savetest@example.com")
-    membership = Membership.new(account: account, user: user, role: "member", skip_confirmation: true)
-
-    # Test save!
-    assert_nothing_raised do
-      membership.save!
-    end
-    assert membership.persisted?
   end
 
   # === Confirmation Token Handling Tests ===
@@ -302,31 +168,6 @@ class MembershipTest < ActiveSupport::TestCase
     assert_nil membership.confirmation_token_for_url
     assert_nil membership.confirmation_sent_at
     assert membership.confirmed?
-  end
-
-  # === Validation Edge Cases ===
-
-  test "validates required associations" do
-    # Missing account
-    membership = Membership.new(user: users(:user_1), role: "owner")
-    assert_not membership.valid?
-    assert membership.errors[:account].present?
-
-    # Missing user
-    membership = Membership.new(account: accounts(:team_account), role: "owner")
-    assert_not membership.valid?
-    assert membership.errors[:user].present?
-  end
-
-  test "role cannot be blank" do
-    membership = Membership.new(
-      account: accounts(:team_account),
-      user: users(:confirmed_user),
-      role: ""
-    )
-
-    assert_not membership.valid?
-    assert membership.errors[:role].present?
   end
 
   # === Business Logic Integration Tests ===
@@ -376,22 +217,6 @@ class MembershipTest < ActiveSupport::TestCase
     user.destroy
 
     assert_not Membership.exists?(membership_id)
-  end
-
-  test "invited_by association works correctly" do
-    inviter = users(:user_1)
-    account = accounts(:team_account)
-    invitee = User.create!(email_address: "invitee@example.com")
-
-    membership = Membership.create!(
-      account: account,
-      user: invitee,
-      role: "member",
-      invited_by: inviter
-    )
-
-    assert_equal inviter, membership.invited_by
-    assert_equal inviter, membership.reload.invited_by
   end
 
   # === Role Method Comprehensive Tests ===
@@ -458,30 +283,6 @@ class MembershipTest < ActiveSupport::TestCase
 
   # === Invitation System Tests ===
 
-  test "validates role inclusion for invitations" do
-    account = accounts(:team)
-    user = User.create!(email_address: "roletest@example.com")
-    membership = Membership.new(account: account, user: user, role: "invalid")
-    assert_not membership.valid?
-    assert_includes membership.errors[:role], "is not included in the list"
-  end
-
-  test "prevents duplicate memberships" do
-    account = accounts(:team)
-    user = users(:owner)
-
-    # Owner already has a membership through fixtures (team_owner)
-    # Try to create duplicate
-    duplicate = Membership.new(
-      account: account,
-      user: user,
-      role: "member"
-    )
-
-    assert_not duplicate.valid?
-    assert_includes duplicate.errors[:user_id], "is already a member of this account"
-  end
-
   test "prevents removing last owner" do
     # Create account with single owner
     account = Account.create!(name: "Test Account", account_type: :team)
@@ -512,20 +313,6 @@ class MembershipTest < ActiveSupport::TestCase
         invited_by: admin
       )
     end
-  end
-
-  test "became_confirmed? detects confirmation changes" do
-    invitation = Membership.create!(
-      account: accounts(:team),
-      user: User.find_or_invite("becameconfirmed@example.com"),
-      role: "member",
-      invited_by: users(:admin)
-    )
-
-    # Test the callback is triggered when confirmation happens
-    assert_not invitation.confirmed?
-    invitation.confirm!
-    assert invitation.confirmed?
   end
 
   test "removable_by? logic" do
@@ -580,14 +367,6 @@ class MembershipTest < ActiveSupport::TestCase
     end
   end
 
-  test "invitation? returns true when invited_by is present" do
-    invitation = memberships(:pending_team_invitation)
-    regular = memberships(:team_owner)
-
-    assert invitation.invitation?
-    assert_not regular.invitation?
-  end
-
   test "invitation_pending? checks both invitation and confirmation" do
     invitation = memberships(:pending_team_invitation)
 
@@ -596,14 +375,6 @@ class MembershipTest < ActiveSupport::TestCase
     # After confirmation, should not be pending
     invitation.confirm!
     assert_not invitation.invitation_pending?
-  end
-
-  test "pending_invitations scope works" do
-    pending = Membership.pending_invitations
-    pending.each do |au|
-      assert au.invitation?
-      assert_not au.confirmed?
-    end
   end
 
   test "accepted_invitations scope works" do

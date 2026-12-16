@@ -1549,6 +1549,24 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_equal "max", result["preview"]
   end
 
+  test "xAI runs cap each stored tool output and no other provider does (#1351)" do
+    out = run_shim_python(<<~PY)
+      captured = []
+      def fake_run(args, **kwargs):
+          captured.append(args)
+          return mod.subprocess.CompletedProcess(args, 0, "", "")
+      mod.subprocess.run = fake_run
+      mod.run_chaos("grok-4.6", 30, "REQUEST", True, provider="xai")
+      mod.run_chaos("gpt-5.2", 30, "REQUEST", True, provider="openai")
+      mod.run_chaos("k3-256k", 30, "REQUEST", True, provider="kimi")
+      print(json.dumps(captured))
+    PY
+    xai, openai, kimi = JSON.parse(out)
+    assert_includes xai, "tool_output_token_limit=25000"
+    assert_equal "-c", xai[xai.index("tool_output_token_limit=25000") - 1]
+    [ openai, kimi ].each { |args| assert_empty args.grep(/tool_output_token_limit/) }
+  end
+
   test "the tool shell keeps OPENROUTER_API_KEY and drops every other key" do
     out = run_shim_python(<<~PY)
       env = {

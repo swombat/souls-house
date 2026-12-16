@@ -135,6 +135,10 @@ CHAOS_HOME = Path(os.environ.get("CHAOS_HOME", str(Path.home() / ".chaos")))
 CLAUDE_CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", "/home/agent/state/claude"))
 CHAOS_AGY_HOME = Path(os.environ.get("CHAOS_AGY_HOME", "/home/agent/state/antigravity"))
 CHAOS_TIMEOUT_SECS = int(os.environ.get("CHAOS_TIMEOUT_SECS", "600"))
+# Per stored tool output, xAI routes only (#1351). Chaos allows function outputs
+# 1.2x this, so about 120 KB of text each: enough for a long file page. It bounds
+# one output; it does not guarantee a parallel batch fits under the window.
+XAI_TOOL_OUTPUT_TOKEN_LIMIT = 25_000
 CHAOS_ANTHROPIC_CACHE_TTL = os.environ.get("CHAOS_ANTHROPIC_CACHE_TTL")
 SESSION_MAP_DIR = CHAOS_HOME / "helixkit-sessions"
 # Subscription credentials only (CHAOS_AUTH_HOME, seuros/chaos#152). Sessions,
@@ -1111,6 +1115,17 @@ def _run_chaos_once(
         # K3.1 Pro/Highspeed, K3 and K2.8 Preview: 1M; the other two: 256K.
         context_window = 262144 if model in ("k3-256k", "kimi-for-coding-highspeed") else 1048576
         args += ["-c", f"model_context_window={context_window}"]
+    if selected_provider == "xai":
+        # #1351: Chaos decides compaction from the last reported usage, before a
+        # new tool output is counted, and xAI's catalog window (500k for
+        # grok-4.6) lets one tool output run to window x 4 bytes. In a loopback
+        # reproduction one 1.3 MB read_file went out whole and was carried into
+        # the compaction request it triggered. xAI's over-window refusal arrives
+        # as InvalidRequest, which Chaos's distiller does not trim and retry.
+        # Grok's wakes were refused at 643k of a 500k window; the loopback shows
+        # one way there, not which output caused those. Capping each stored
+        # tool output keeps one step small; the resident can still page.
+        args += ["-c", f"tool_output_token_limit={XAI_TOOL_OUTPUT_TOKEN_LIMIT}"]
     if reasoning_effort:
         args += ["-c", f'model_reasoning_effort="{reasoning_effort}"']
     if resume_id:
@@ -3092,7 +3107,7 @@ def _window_blocks_model(provider, model, label):
     if provider != "anthropic":
         return True
     lower = label.lower()
-    scoped_models = ("opus", "sonnet", "haiku")
+    scoped_models = ("opus", "sonnet", "haiku", "fable")
     named_scope = next((name for name in scoped_models if name in lower), None)
     return named_scope is None or named_scope in (model or "").lower()
 
@@ -3260,7 +3275,12 @@ _AUTH_EXPIRED_PATTERN = re.compile(
 
 _MODEL_UNAVAILABLE_PATTERN = re.compile(
     r"invalid model selection|is not recognized as a known model|"
-    r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)",
+    r"model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)|"
+    # Claude Code on a plan that gates the model behind paid usage credits
+    # (Fable 5.2 on Pro, 14 Dec 2026, JdWvaj): "API error: 429 Usage credits
+    # are required for this model · model not changed". The 429 is a plan
+    # gate, not a limit window, so it must not reach subscription_limit.
+    r"usage credits are required for this model",
     re.IGNORECASE,
 )
 

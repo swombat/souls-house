@@ -410,17 +410,19 @@ module Services
       credential_fields: [
         {
           key: "repository",
-          label: "Repository",
+          label: "Repository to check",
           type: "text",
           placeholder: "owner/repository",
-          help: "The single repository this token is intended to manage."
+          help: "Any repository this token can read. It is used to check that the token works and to name the " \
+                "connection; it does not limit what the token can reach."
         },
         {
           key: "token",
-          label: "Fine-grained personal access token",
+          label: "Personal access token",
           type: "password",
-          placeholder: "github_pat_…",
-          help: "Create it with access only to this repository and the minimum required permissions."
+          placeholder: "github_pat_… or ghp_…",
+          help: "Fine-grained or classic. Residents can do whatever this token's GitHub permissions allow. A classic " \
+                "token cannot be limited to chosen repositories; a fine-grained one can."
         }
       ],
       runtime_notes: [

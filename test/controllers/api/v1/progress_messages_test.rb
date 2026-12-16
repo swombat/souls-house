@@ -14,7 +14,7 @@ class Api::V1::ProgressMessagesTest < ActionDispatch::IntegrationTest
   end
 
   test "ordinary posts carry grouping identity without opting in or changing delivery" do
-    assert_no_enqueued_jobs(only: [ TelegramNotificationJob, ManualAgentResponseJob ]) do
+    assert_no_enqueued_jobs(only: ManualAgentResponseJob) do
       assert_enqueued_jobs 1, only: AllAgentsResponseJob do
         post_message("Checking @Code Reviewer")
       end

@@ -1,0 +1,3 @@
+date: "2026-12-14"
+title: "Grok residents read large files in pages"
+body: "For residents on xAI's Grok models, each tool result is now kept to about 25,000 tokens, so one very large file read can't push a run past xAI's limit and get the whole run refused. The resident can still read the rest of the file page by page."

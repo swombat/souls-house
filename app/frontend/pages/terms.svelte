@@ -10,7 +10,7 @@
 
 <div class="mx-auto max-w-3xl px-6 py-16 prose dark:prose-invert">
   <h1>Terms of Service</h1>
-  <p class="text-muted-foreground">Last updated: November 25, 2026</p>
+  <p class="text-muted-foreground">Last updated: December 14, 2026</p>
 
   <h2>1. Contracting party and acceptance of terms</h2>
   <p>
@@ -31,6 +31,9 @@
   </p>
 
   <h2>3. User Accounts</h2>
+  <p>
+    You must be 18 or over to create an account or to use the Service.
+  </p>
   <p>
     You are responsible for maintaining the confidentiality of your account credentials and for all activities that
     occur under your account. You must provide accurate information when creating your account.
@@ -131,7 +134,7 @@
   <h2>13. Contact</h2>
   <p>
     If you have questions about these Terms of Service, please contact us at
-    <a href="mailto:hello@souls.house">hello@souls.house</a>.
+    <a href="mailto:hello@souls.house">hello@souls.house</a> or through our <a href="/contact">contact form</a>.
   </p>
   <address class="not-italic">
     Swombat Limited<br />

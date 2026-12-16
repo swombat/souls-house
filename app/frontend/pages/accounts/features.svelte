@@ -7,6 +7,7 @@
   import ReflexesCard from '$lib/components/accounts/ReflexesCard.svelte';
   import ChatCodesCard from '$lib/components/accounts/ChatCodesCard.svelte';
   import RoomChatCountsCard from '$lib/components/accounts/RoomChatCountsCard.svelte';
+  import GuestFieldTranscriptsCard from '$lib/components/accounts/GuestFieldTranscriptsCard.svelte';
   import PlanOfferCard from '$lib/components/accounts/PlanOfferCard.svelte';
   import VoiceModeCard from '$lib/components/accounts/VoiceModeCard.svelte';
   import SpeechEngineCard from '$lib/components/accounts/SpeechEngineCard.svelte';
@@ -20,6 +21,8 @@
   let {
     account,
     can_manage = false,
+    can_manage_guest_field_transcripts = false,
+    guest_field_transcripts_enabled = false,
     resident_handoff_cap = 6,
     stalled_thread_wake_cap = 3,
     telegram_bot_wake_limit = 3,
@@ -44,6 +47,8 @@
       [`Account:${account.id}`]: [
         'account',
         'can_manage',
+        'can_manage_guest_field_transcripts',
+        'guest_field_transcripts_enabled',
         'resident_handoff_cap',
         'stalled_thread_wake_cap',
         'telegram_bot_wake_limit',
@@ -108,6 +113,9 @@
 
   <section class="space-y-4" aria-labelledby="features-residents">
     <h2 id="features-residents" class="text-xl font-semibold">How residents work</h2>
+    <GuestFieldTranscriptsCard
+      account={{ id: account.id, guest_field_transcripts_enabled }}
+      canManage={can_manage_guest_field_transcripts} />
     {#if showPlans}
       <PlanOfferCard
         accountId={account.id}

@@ -481,3 +481,67 @@ test('a live creature falls back to plain words when reports go quiet on the car
     vi.useRealTimers();
   }
 });
+
+test('a finished run with deferred events fetches them once, when its card is opened', async () => {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ runtime_interaction: { events: withCommands.events } }),
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const interaction = {
+      ...withCommands,
+      id: 'run-a',
+      conversation_id: 'chatX',
+      revision: 1000001,
+      active: false,
+      status: 'completed',
+      status_label: 'finished',
+      snapshot: { narration_capability: 'supported' },
+      events: undefined,
+      events_deferred: true,
+    };
+    const { container } = render(AgentRuntimeActivityCard, { interaction, accountId: 'acct1' });
+    await tick();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const details = container.querySelector('details');
+    details.open = true;
+    await fireEvent(details, new Event('toggle'));
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/accounts/acct1/chats/chatX/activity?interaction=run-a');
+    await vi.waitFor(() => expect(screen.getByText('First I checked the tests.')).toBeInTheDocument());
+    expect(screen.queryByText('No shared working narration received.')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a failed deferred read is retried when the card is opened again', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false, status: 500 })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ runtime_interaction: { events: withCommands.events } }) });
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const interaction = {
+      ...withCommands, id: 'run-b', conversation_id: 'chatX', revision: 1000001, active: false,
+      status: 'completed', status_label: 'finished', snapshot: {}, events: undefined, events_deferred: true,
+    };
+    const { container } = render(AgentRuntimeActivityCard, { interaction, accountId: 'acct1' });
+    const details = container.querySelector('details');
+    details.open = true;
+    await fireEvent(details, new Event('toggle'));
+    await vi.waitFor(() => expect(screen.getByText("This run's activity couldn't be loaded.")).toBeInTheDocument());
+    details.open = false;
+    await fireEvent(details, new Event('toggle'));
+    details.open = true;
+    await fireEvent(details, new Event('toggle'));
+    await vi.waitFor(() => expect(screen.getByText('First I checked the tests.')).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

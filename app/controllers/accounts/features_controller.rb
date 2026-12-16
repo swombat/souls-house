@@ -9,6 +9,8 @@ class Accounts::FeaturesController < ApplicationController
     render inertia: "accounts/features", props: {
       account: account,
       can_manage: account.manageable_by?(Current.user),
+      can_manage_guest_field_transcripts: account.owned_by?(Current.user),
+      guest_field_transcripts_enabled: account.guest_field_transcripts_enabled?,
       resident_handoff_cap: account.resident_handoff_cap,
       stalled_thread_wake_cap: account.stalled_thread_wake_cap,
       telegram_bot_wake_limit: account.telegram_bot_wake_limit,

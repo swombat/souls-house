@@ -1,6 +1,8 @@
 <script>
+  import { onMount } from 'svelte';
   import { Link, page, router } from '@inertiajs/svelte';
   import { createDynamicSync } from '$lib/use-sync';
+  import { arriveToName } from '$lib/field-name-arrival';
   import { reloadProps } from '$lib/cable';
   import * as Card from '$lib/components/shadcn/card/index.js';
   import { Button } from '$lib/components/shadcn/button/index.js';
@@ -75,6 +77,10 @@
   const turns = $derived(supplied ? suppliedTurns(recording.turns) : buildTurns(words, speakerKeys(speakers)));
   // One card per person: diarized speakers linked to one voice share a card.
   const groups = $derived(groupSpeakers(speakers));
+
+  // Arriving from the Field list's "to name" badge: see arriveToName.
+  let namePicker = $state(null);
+  onMount(() => arriveToName({ ready, groups: () => groups, open: (key) => (namePicker = key) }));
   const speakerUrl = (speaker) => `/accounts/${account.id}/field/recordings/${recording.id}/speakers/${speaker.id}`;
   const wordList = $derived(supplied ? [] : timedWords(turns));
   const names = $derived(speakerNames(speakers));
@@ -196,6 +202,17 @@
 
   function retry() {
     router.post(`${recording.show_url}/retry`);
+  }
+
+  // Site admins only (jMAQOj): a copy of this recording, sent to Scribe, so
+  // the house's transcript and Scribe's can be compared side by side.
+  function retranscribe() {
+    const message =
+      'Make a second copy of this recording and send it to ElevenLabs Scribe? ' +
+      'This one keeps its transcript, named speakers and summary. The copy is paid for, ' +
+      "counts against this Field's transcription allowance again, and doesn't get this one's share links.";
+    if (!confirm(message)) return;
+    router.post(`${recording.show_url}/retranscribe`);
   }
 
   // The passes that ran when the transcript landed, run again: voices this
@@ -326,6 +343,17 @@
       </Button>
     </div>
     <p class="text-muted-foreground mt-1">{meta}</p>
+    {#if recording.retranscribable}
+      <Button
+        variant="ghost"
+        size="sm"
+        class="mt-1 -ml-3 text-muted-foreground"
+        onclick={retranscribe}
+        title="A copy of this recording, transcribed by ElevenLabs Scribe, to compare with this one"
+        data-testid="retranscribe-scribe">
+        <ArrowClockwise class="size-4" /> Re-transcribe with Scribe
+      </Button>
+    {/if}
     {#if recording.note}
       <p class="mt-3 whitespace-pre-wrap">{recording.note}</p>
     {/if}
@@ -367,7 +395,7 @@
       </Card.Content>
     </Card.Root>
   {:else}
-    <section class="space-y-3">
+    <section id="speakers" class="scroll-mt-4 space-y-3">
       {#if show_you_hint && !hintDismissed}
         <div class="flex items-center gap-2 text-sm rounded-md bg-muted px-3 py-2" data-testid="you-hint">
           <p class="flex-1">Is one of these you? Tap <em>You</em> on their card.</p>
@@ -419,7 +447,9 @@
             members={members_without_voice}
             myVoiceId={my_voice_id}
             myUserId={me?.id}
-            {myName} />
+            {myName}
+            autoOpen={namePicker === group.key}
+            onAutoOpened={() => (namePicker = null)} />
         {/each}
       </div>
     </section>

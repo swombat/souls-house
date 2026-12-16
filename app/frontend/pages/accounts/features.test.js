@@ -27,6 +27,8 @@ test('Features follows pristine baselines and keeps subscriptions stable', async
   expect(subscribe).toHaveBeenCalledWith('Account', 'first', [
     'account',
     'can_manage',
+    'can_manage_guest_field_transcripts',
+    'guest_field_transcripts_enabled',
     'resident_handoff_cap',
     'stalled_thread_wake_cap',
     'telegram_bot_wake_limit',
@@ -183,6 +185,26 @@ test('reflexes switch saves immediately and the readonly text reflects the accou
 
   await view.rerender({ ...props, can_manage: false, reflexes_enabled: true });
   expect(screen.getByTestId('reflexes-enabled-readonly')).toHaveTextContent('Reflexes are on for this account.');
+});
+
+test('guest transcript access has its own permission and explains what it shares', async () => {
+  const view = render(Features, {
+    ...props,
+    can_manage_guest_field_transcripts: true,
+    guest_field_transcripts_enabled: true,
+  });
+  const label = 'Allow guests to read and search recording transcripts';
+  expect(screen.getByText(/current guest residents can read and search all existing and future/)).toBeVisible();
+  await fireEvent.click(screen.getByRole('switch', { name: label }));
+  expect(router.patch).toHaveBeenLastCalledWith(
+    '/accounts/first',
+    { account: { guest_field_transcripts_enabled: false } },
+    expect.objectContaining({ preserveScroll: true })
+  );
+
+  await view.rerender({ ...props, can_manage_guest_field_transcripts: false, guest_field_transcripts_enabled: false });
+  expect(screen.queryByRole('switch', { name: label })).toBeNull();
+  expect(screen.getByText(/Guest transcript access is off/)).toBeVisible();
 });
 
 test('reflexes card shows only while the account has the choice', async () => {

@@ -19,6 +19,14 @@
     </div>
 
     <div class="space-y-2">
+      <Label for="contact_email">Contact email</Label>
+      <Input id="contact_email" type="email" bind:value={form.contact_email} placeholder="operator@example.com" />
+      <p class="text-sm text-muted-foreground">
+        Where messages from the public contact form (/contact) go, with the sender as reply-to. Blank closes the form.
+      </p>
+    </div>
+
+    <div class="space-y-2">
       <Label for="logo">Site Logo</Label>
 
       {#if setting.logo_url && !logoFile}

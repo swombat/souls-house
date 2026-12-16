@@ -14,7 +14,7 @@ module FieldRecordings
       return record_duration(recording) if recording&.supplied?
       return unless recording&.kept? && recording.probing?
 
-      duration_ms = recording.audio.blob.open { |file| FieldRecording::Probe.duration_ms(file.path) }
+      duration_ms = recording.audio.blob.open { |file| FieldRecording::Probe.readable_duration_ms(file.path) }
       if duration_ms
         if recording.admit!(duration_ms) == :admitted
           TranscribeJob.perform_later(recording.id)
@@ -35,7 +35,7 @@ module FieldRecordings
     def record_duration(recording)
       return unless recording.kept? && recording.duration_ms.nil?
 
-      duration_ms = recording.audio.blob.open { |file| FieldRecording::Probe.duration_ms(file.path) }
+      duration_ms = recording.audio.blob.open { |file| FieldRecording::Probe.readable_duration_ms(file.path) }
       PlaybackJob.perform_later(recording.id) if recording.record_duration!(duration_ms)
     rescue ActiveStorage::FileNotFoundError, ActiveStorage::IntegrityError
       nil

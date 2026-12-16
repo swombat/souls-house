@@ -107,7 +107,11 @@ class AccountsController < ApplicationController
   # an ignored Features field from a non-manager doesn't pick the page.
   def settings_return_path
     submitted = params[:account]
-    return account_path(@account) unless submitted.respond_to?(:keys) && @account.manageable_by?(Current.user)
+    return account_path(@account) unless submitted.respond_to?(:keys)
+    if submitted.key?(:guest_field_transcripts_enabled) && @account.owned_by?(Current.user)
+      return account_features_path(@account)
+    end
+    return account_path(@account) unless @account.manageable_by?(Current.user)
 
     submitted.keys.map(&:to_s).intersect?(FEATURE_SETTINGS) ? account_features_path(@account) : account_path(@account)
   end
@@ -144,6 +148,7 @@ class AccountsController < ApplicationController
     if @account.manageable_by?(Current.user)
       permitted.push(*FEATURE_SETTINGS.map(&:to_sym))
     end
+    permitted << :guest_field_transcripts_enabled if @account.owned_by?(Current.user)
     params.require(:account).permit(permitted)
   end
 

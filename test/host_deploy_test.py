@@ -20,6 +20,7 @@ import worker
 
 REAL_MOUNTED_SOURCES = worker.mounted_sources
 REAL_PRUNE_BUILD_CACHES = worker.prune_build_caches
+REAL_TRIM = worker.trim
 
 
 class WorkflowAuthorityTest(unittest.TestCase):
@@ -617,7 +618,7 @@ class WorkerTest(unittest.TestCase):
                         # anything, and every latched unit has exited.
                         patch.object(worker, "mounted_sources", return_value=set()),
                         patch.object(worker, "unit_exited", return_value=True),
-                        patch.object(worker, "prune_build_caches", return_value={"default": "pruned"})]
+                        patch.object(worker, "trim", return_value={"caches": {"default": "ran"}})]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
@@ -763,18 +764,18 @@ class WorkerTest(unittest.TestCase):
         # pruning. The settings' limit; the outcome goes to the private log only.
         self.w.settings["build_cache_keep_gb"] = 12
         seen = []
-        def prune(limit):
-            seen.append((limit, self.w.data["state"], self.w.data["step"]))
-            return {"default": "pruned", "kamal": "absent"}
-        with patch.object(worker, "prune_build_caches", side_effect=prune), \
+        def prune(settings):
+            seen.append((settings["build_cache_keep_gb"], self.w.data["state"], self.w.data["step"]))
+            return {"caches": {"default": "ran", "kamal": "absent"}, "freed_bytes": 7}
+        with patch.object(worker, "trim", side_effect=prune), \
              patch.object(self.w, "checkout", side_effect=self.clone), \
              patch.object(self.w, "deploy_rails"), patch.object(self.w, "update_chaos"):
             self.w.execute()
         self.assertEqual([(12, "starting", "trimming build caches")], seen)
         self.assertEqual("success", self.w.data["state"])
         log = (self.w.directory / "private.log").read_text()
-        self.assertIn('build caches: {"default": "pruned", "kamal": "absent"}', log)
-        self.assertNotIn("pruned", json.dumps(self.w.data))
+        self.assertIn('build caches: {"caches": {"default": "ran", "kamal": "absent"}, "freed_bytes": 7}', log)
+        self.assertNotIn("freed_bytes", json.dumps(self.w.data))
 
     def test_a_failed_partial_or_deferred_run_leaves_the_trim_to_the_next(self):
         def partial():
@@ -785,7 +786,7 @@ class WorkerTest(unittest.TestCase):
                            ("partial", dict(update_chaos=partial)),
                            ("deferred", dict(deploy_rails=deferred))):
             with self.subTest(name), \
-                 patch.object(worker, "prune_build_caches",
+                 patch.object(worker, "trim",
                               side_effect=AssertionError("trimmed after a terminal state")), \
                  patch.object(self.w, "checkout"), \
                  patch.object(self.w, "deploy_rails", side_effect=step.get("deploy_rails")), \
@@ -799,7 +800,7 @@ class WorkerTest(unittest.TestCase):
         for limit in (None, "lots", 0):
             with self.subTest(limit=limit):
                 self.w.settings["build_cache_keep_gb"] = limit
-                with patch.object(worker, "prune_build_caches", side_effect=REAL_PRUNE_BUILD_CACHES), \
+                with patch.object(worker, "trim", side_effect=REAL_TRIM), \
                      patch.object(worker.subprocess, "run") as run:
                     self.w.trim_build_caches()
                 run.assert_not_called()
@@ -811,7 +812,7 @@ class WorkerTest(unittest.TestCase):
         self.w.settings["sweep_lock_wait_seconds"] = 0
         with (self.root / "deployment.lock").open("a") as holder:
             fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with patch.object(worker, "prune_build_caches",
+            with patch.object(worker, "trim",
                               side_effect=AssertionError("prune without the lock")):
                 self.w.execute()
         self.assertEqual("failed", self.w.data["state"])
@@ -820,7 +821,7 @@ class WorkerTest(unittest.TestCase):
         done = subprocess.CompletedProcess([], 0, "", "")
         running = subprocess.CompletedProcess([], 0, "true\n", "")
         with patch.object(worker.subprocess, "run", side_effect=[done, running, done]) as run:
-            self.assertEqual({"default": "pruned", "kamal": "pruned"}, REAL_PRUNE_BUILD_CACHES(30))
+            self.assertEqual({"default": "ran", "kamal": "ran"}, REAL_PRUNE_BUILD_CACHES(30))
         default, inspect, kamal = (c.args[0] for c in run.call_args_list)
         self.assertEqual(["docker", "builder", "prune", "--force", "--max-used-space", "30g"], default)
         self.assertNotIn("--all", default)
@@ -836,9 +837,9 @@ class WorkerTest(unittest.TestCase):
         missing = subprocess.CompletedProcess([], 1, "", "Error: No such container: x")
         stopped = subprocess.CompletedProcess([], 0, "false\n", "")
         running = subprocess.CompletedProcess([], 0, "true\n", "")
-        cases = (([done, missing], {"default": "pruned", "kamal": "absent"}),
+        cases = (([done, missing], {"default": "ran", "kamal": "absent"}),
                  ([failed, stopped], {"default": "failed", "kamal": "stopped"}),
-                 ([done, failed], {"default": "pruned", "kamal": "failed"}),
+                 ([done, failed], {"default": "ran", "kamal": "failed"}),
                  ([subprocess.TimeoutExpired("docker", 600), running, failed],
                   {"default": "failed", "kamal": "failed"}))
         for answers, expected in cases:
@@ -848,6 +849,188 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaises(ValueError), patch.object(worker.subprocess, "run") as run:
             REAL_PRUNE_BUILD_CACHES(0)
         run.assert_not_called()
+
+    # #1352: a fake Docker for the image trim. Each tag maps to (image id,
+    # created); containers lists the image ids containers were made from.
+    def fake_docker(self, tags, containers, fail=()):
+        calls = []
+        def run(args, **kwargs):
+            calls.append(list(args))
+            def answer(out, code=0):
+                return subprocess.CompletedProcess(args, code, out, "")
+            for prefix in fail:
+                if args[:len(prefix)] == list(prefix):
+                    return answer("", 1)
+            if args[:3] == ["docker", "image", "ls"]:
+                return answer("".join(f"{t} {i}\n" for t, (i, _) in tags.items()))
+            if args[:3] == ["docker", "ps", "-aq"]:
+                return answer("".join(f"c{n}\n" for n in range(len(containers))))
+            if args[:3] == ["docker", "container", "inspect"]:
+                return answer("".join(f"{i}\n" for i in containers))
+            if args[:3] == ["docker", "image", "inspect"]:
+                created = {i: c for i, c in tags.values()}
+                return answer("".join(f"{i} {created[i]}\n" for i in args[5:]))
+            if args[:3] == ["docker", "image", "rm"]:
+                return answer("Untagged\n")
+            return answer("")
+        return calls, run
+
+    def image(self, n):
+        return "sha256:" + f"{n:x}".rjust(64, "0")
+
+    def run_tag(self, repo, n):
+        return f"{repo}:deploy-" + f"{n:x}".rjust(32, "0")
+
+    def test_runtime_tags_nothing_names_are_retired_and_the_rest_kept(self):
+        settings = {"stock_repository": "rt", "development_repository": "dev",
+                    "stock_aliases": ["rt:latest"]}
+        tags = {self.run_tag("rt", n): (self.image(n), f"2026-12-{n:02d}T00:00:00Z") for n in range(1, 11)}
+        tags["rt:latest"] = (self.image(10), "2026-12-10T00:00:00Z")
+        tags[self.run_tag("dev", 1)] = (self.image(101), "2026-12-01T00:00:00Z")
+        tags["other:deploy-" + "0" * 32] = (self.image(200), "2026-01-01T00:00:00Z")
+        tags["rt:not-a-run"] = (self.image(201), "2026-01-01T00:00:00Z")
+        gate.atomic(self.root / "pending-rolls.json",
+                    {"stock_image": self.run_tag("rt", 4), "residents": [{"image": self.run_tag("rt", 4)}],
+                     "vm_approved_images": {"45": self.image(3)}})
+        named = {"tags": [self.run_tag("rt", 2)], "image_ids": [self.image(1)]}
+        calls, run = self.fake_docker(tags, containers=[self.image(5)])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            retired = worker.retired_runtime_tags(settings, named)
+        # 1: a VM runner confirmed it. 2: a resident row names it. 3: the
+        # queue's VM approval. 4: the queue. 5: a container. 8-10: newest
+        # three. dev:1 is its repository's newest. Other repositories and
+        # non-run tags are never candidates.
+        self.assertEqual([self.run_tag("rt", 6), self.run_tag("rt", 7)], retired)
+
+    def write_run(self, run, operation, state, mtime):
+        directory = self.root / "runs" / run
+        directory.mkdir(parents=True, exist_ok=True)
+        gate.atomic(directory / "status.json", dict(id=run, operation=operation, state=state))
+        os.utime(directory / "status.json", (mtime, mtime))
+
+    def test_the_last_working_runtime_image_stays_however_many_builds_failed_after_it(self):
+        # Mira on #1373: A then B succeed, C D E build but fail. A goes; B
+        # (now running) and A's successor stay whatever the cushion says.
+        settings = {"stock_repository": "rt", "development_repository": "dev"}
+        runs = {n: f"{n:x}".rjust(32, "0") for n in range(1, 6)}
+        tags = {}
+        for n in range(1, 6):
+            tags[self.run_tag("rt", n)] = (self.image(n), f"2026-12-{n:02d}T00:00:00Z")
+            tags[self.run_tag("dev", n)] = (self.image(100 + n), f"2026-12-{n:02d}T00:00:00Z")
+        self.write_run(runs[1], "runtime", "success", 1000)
+        self.write_run(runs[2], "chaos", "success", 2000)
+        for n in (3, 4, 5):
+            self.write_run(runs[n], "runtime", "failed", 2000 + n)
+        self.write_run("f" * 32, "rails", "success", 9000)
+        _, run = self.fake_docker(tags, containers=[])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            retired = worker.retired_runtime_tags(settings, {"tags": [], "image_ids": []}, kept=1)
+        # Cushion of one keeps 5; the two newest successful runs pin 1 and 2.
+        self.assertEqual(sorted([self.run_tag("rt", 3), self.run_tag("rt", 4),
+                                 self.run_tag("dev", 3), self.run_tag("dev", 4)]), retired)
+
+    def test_a_queue_of_an_unexpected_shape_keeps_every_image(self):
+        for queue in ([], "x", {"residents": ["missing"]}, {"residents": [{"id": 1}]},
+                      {"vm_approved_images": ["sha"]}, {"vm_approved_images": []}, {"stock_image": 7},
+                      {"stock_image": ""}, {"residents": [{"image": ""}]}, {"vm_approved_images": {"45": ""}}):
+            with self.subTest(queue=queue):
+                gate.atomic(self.root / "pending-rolls.json", queue)
+                self.assertIsNone(worker.queued_images())
+
+    def test_bare_references_are_read_as_latest(self):
+        settings = {"stock_repository": "rt", "development_repository": "dev", "stock_aliases": ["dtenner/rt"]}
+        tags = {self.run_tag("rt", n): (self.image(n), f"2026-12-{n:02d}T00:00:00Z") for n in range(1, 6)}
+        tags["dtenner/rt:latest"] = (self.image(1), "2026-12-01T00:00:00Z")
+        _, run = self.fake_docker(tags, containers=[])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            retired = worker.retired_runtime_tags(settings, {"tags": ["rt"], "image_ids": []}, kept=1)
+        self.assertEqual([self.run_tag("rt", n) for n in (2, 3, 4)], retired)
+        self.assertEqual("registry:5000/rt:latest", worker.image_ref("registry:5000/rt"))
+        self.assertEqual(self.image(1), worker.image_ref(self.image(1)))
+
+    def test_a_trim_bug_is_logged_and_never_fails_a_verified_deploy(self):
+        with patch.object(worker, "trim", side_effect=AttributeError("SECRET")), \
+             patch.object(self.w, "checkout", side_effect=self.clone), \
+             patch.object(self.w, "deploy_rails"), patch.object(self.w, "update_chaos"):
+            self.w.execute()
+        self.assertEqual("success", self.w.data["state"])
+        log = (self.w.directory / "private.log").read_text()
+        self.assertIn('build caches: {"error": "AttributeError"}', log)
+        self.assertNotIn("SECRET", log)
+
+    def test_runtime_tags_are_all_kept_when_any_answer_is_missing(self):
+        settings = {"stock_repository": "rt", "development_repository": "dev"}
+        tags = {self.run_tag("rt", n): (self.image(n), f"2026-12-{n:02d}T00:00:00Z") for n in range(1, 8)}
+        named = {"tags": [], "image_ids": []}
+        self.assertIsNone(worker.retired_runtime_tags(settings, None))
+        for prefix in (("docker", "image", "ls"), ("docker", "ps"), ("docker", "container", "inspect"),
+                       ("docker", "image", "inspect")):
+            with self.subTest(prefix=prefix):
+                _, run = self.fake_docker(tags, containers=[self.image(1)], fail=[prefix])
+                with patch.object(worker.subprocess, "run", side_effect=run):
+                    self.assertIsNone(worker.retired_runtime_tags(settings, named))
+        (self.root / "pending-rolls.json").write_text("{not json")
+        _, run = self.fake_docker(tags, containers=[])
+        with patch.object(worker.subprocess, "run", side_effect=run):
+            self.assertIsNone(worker.retired_runtime_tags(settings, named))
+
+    def test_named_runtime_images_fails_closed(self):
+        web = subprocess.CompletedProcess([], 0, "souls-house-web-1\n", "")
+        good = '{"tags":["rt:x"],"image_ids":["' + self.image(1) + '"]}'
+        cases = ((["", "x"], None), ([web, subprocess.CompletedProcess([], 1, "", "boom")], None),
+                 ([web, subprocess.CompletedProcess([], 0, "noise\n", "")], None),
+                 ([web, subprocess.CompletedProcess([], 0, '{"tags":[],"image_ids":["latest"]}', "")], None),
+                 ([web, subprocess.CompletedProcess([], 0, "warning\n" + good + "\n", "")],
+                  {"tags": ["rt:x"], "image_ids": [self.image(1)]}))
+        code = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, code)
+        (code / "runtime-images.rb").write_text("puts 1")
+        for answers, expected in cases:
+            answers = [subprocess.CompletedProcess([], 0, a, "") if isinstance(a, str) else a for a in answers]
+            with self.subTest(expected=expected), patch.object(worker, "CODE", code), \
+                 patch.object(worker.subprocess, "run", side_effect=answers):
+                self.assertEqual(expected, worker.named_runtime_images())
+
+    def test_trim_reports_the_bytes_the_disk_freed_and_untags_before_pruning(self):
+        order = []
+        usage = iter([shutil._ntuple_diskusage(900, 700, 200), shutil._ntuple_diskusage(900, 400, 500)])
+        def rm(args, **kwargs):
+            order.append(args[:3])
+            if args[:3] == ["docker", "info", "--format"]:
+                return subprocess.CompletedProcess(args, 0, "/var/lib/docker\n", "")
+            return subprocess.CompletedProcess(args, 1 if args[-1] == "rt:refused" else 0, "", "")
+        def prune(limit):
+            order.append(["prune", limit])
+            return {"default": "ran", "kamal": "absent"}
+        with patch.object(worker, "named_runtime_images", return_value={"tags": [], "image_ids": []}), \
+             patch.object(worker, "retired_runtime_tags", return_value=["rt:a", "rt:refused"]), \
+             patch.object(worker, "prune_build_caches", side_effect=prune), \
+             patch.object(worker.shutil, "disk_usage", side_effect=lambda path: next(usage)) as disk, \
+             patch.object(worker.subprocess, "run", side_effect=rm):
+            outcome = REAL_TRIM({"build_cache_keep_gb": 12})
+        self.assertEqual({"images": {"untagged": 1, "refused": 1},
+                          "caches": {"default": "ran", "kamal": "absent"}, "freed_bytes": 300}, outcome)
+        self.assertEqual("/var/lib/docker", disk.call_args.args[0])
+        rms = [i for i, step in enumerate(order) if step == ["docker", "image", "rm"]]
+        self.assertEqual(2, len(rms))
+        self.assertLess(max(rms), order.index(["prune", 12]))
+
+    def test_trim_keeps_every_image_when_it_cannot_tell_what_is_named(self):
+        with patch.object(worker, "named_runtime_images", return_value=None), \
+             patch.object(worker, "prune_build_caches", return_value={"default": "ran", "kamal": "ran"}), \
+             patch.object(worker, "docker_free_bytes", side_effect=[100, 100]), \
+             patch.object(worker.subprocess, "run", side_effect=AssertionError("no docker call")):
+            outcome = REAL_TRIM({})
+        self.assertEqual({"images": {"kept": "unknown"}, "caches": {"default": "ran", "kamal": "ran"},
+                          "freed_bytes": 0}, outcome)
+        failed = subprocess.CompletedProcess([], 1, "", "boom")
+        with patch.object(worker.subprocess, "run", return_value=failed), \
+             patch.object(worker.shutil, "disk_usage", side_effect=AssertionError("guessed a filesystem")):
+            self.assertIsNone(worker.docker_free_bytes())
+        with patch.object(worker, "docker_free_bytes", side_effect=[None, 5]), \
+             patch.object(worker, "named_runtime_images", return_value=None), \
+             patch.object(worker, "prune_build_caches", return_value={}):
+            self.assertIsNone(REAL_TRIM({})["freed_bytes"])
 
     def test_mounted_sources_reads_every_container_and_fails_closed(self):
         listed = subprocess.CompletedProcess([], 0, "c1\nc2\n", "")
@@ -1330,15 +1513,17 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("success", self.w.data["state"])
 
     def pinned_fixture(self, refs, running="chaos 47.11.0.1", missing=(), inactive=(), on_vm=(),
-                       vm=None):
+                       vm=None, vm_states=None):
         """vm maps a VM resident's id to the answers its Rails script gives:
         "image" (what its runner last confirmed, None when unreachable), and
         lists of "start" and "status" results consumed in order."""
         self.w.settings.update(custom_residents={}, stock_repositories=["stock"],
                                stock_repository="stock", stock_aliases=["stock:latest"],
                                development_repository="dev", idle_wait_seconds=0)
+        vm_states = vm_states or {}
         residents = [dict(id=i, container_name=f"r{i}", container_image=f"stock:{i}",
-                          active=i not in inactive, on_vm=i in on_vm)
+                          active=i not in inactive, on_vm=i in on_vm,
+                          vm_placement_state=vm_states.get(i, "ready" if i in on_vm else None))
                      for i in range(len(refs))]
         labels = {f"stock:{i}": ref for i, ref in enumerate(refs)}
         vm = {i: dict(answers) for i, answers in (vm or {}).items()}
@@ -1488,6 +1673,43 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([], self.vm_calls)
         rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
         self.assertEqual(["0"], rolled)
+
+    def test_active_vm_residents_with_no_live_server_are_left_alone(self):
+        # #1292: staged, failed, and retired VM placements have no live server
+        # to roll even when the resident row is still active.
+        commands = self.pinned_fixture(
+            ["c" * 40] * 4, missing=(1, 2, 3), on_vm=(1, 2, 3),
+            vm_states={1: "staged", 2: "failed", 3: "retired"})
+        steps = []
+        report = self.w.report
+        with patch.object(self.w, "report", side_effect=lambda step, **fields: (steps.append(step), report(step, **fields))):
+            self.w.rebuild_residents()
+        self.assertEqual("all residents healthy", self.w.data["step"])
+        self.assertNotEqual("partial", self.w.data["state"])
+        self.assertEqual([1, 2, 3], self.w.data["vm_without_server"])
+        self.assertIn("vm_without_server", gate.FIELDS)
+        self.assertNotIn("on_vm", self.w.data)
+        self.assertNotIn("skipped", self.w.data)
+        self.assertIn("active VM residents without a live server left alone", steps)
+        self.assertEqual([], self.vm_calls)
+        for name in ("r1", "r2", "r3"):
+            self.assertNotIn(call(name), self.w.container_exists.call_args_list)
+        self.assertFalse(any(c[:2] == ["docker", "exec"] and any(f"r{i}" in c for i in (1, 2, 3))
+                             for c in commands))
+        rolled = [c.args[1]["DEPLOY_RESIDENT_ID"] for c in self.w.rails.call_args_list if c.args[1:]]
+        self.assertEqual(["0"], rolled)
+        self.assertIsNone(self.queue())
+
+    def test_active_pending_vm_placement_stays_in_scope_and_marks_run_partial(self):
+        # An active pending birth can still start on the old stock alias
+        # mid-build, so it must remain in scope rather than looking green.
+        self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,), on_vm=(1,),
+                            vm_states={1: "pending"}, vm={1: dict(image=None)})
+        self.w.rebuild_residents()
+        self.assertEqual("partial", self.w.data["state"])
+        self.assertEqual([1], self.w.data["skipped"])
+        self.assertEqual(["inspect"], [env["DEPLOY_VM_MODE"] for env in self.vm_calls])
+        self.assertEqual([1], self.queue()["external_skipped"])
 
     def vm_fixture(self, start, status=(), image=None, ref=None, refs=("c" * 40, "c" * 40)):
         answers = dict(image=image or self.RUNNING, start=list(start), status=list(status))
@@ -1908,7 +2130,8 @@ class WorkerTest(unittest.TestCase):
 
     # #1029: a VM resident skipped by a run stays owed until it has the image.
 
-    def vm_sweep(self, host=None, vm=(), confirmed=RUNNING, running_version="chaos 47.11.0.1"):
+    def vm_sweep(self, host=None, vm=(), confirmed=RUNNING, running_version="chaos 47.11.0.1",
+                 active=True, placement_state="ready"):
         """One minute-sweep tick. host: the answer every host resident gives;
         vm: the VM script's start/status answers, consumed in order. An
         inspect answers with confirmed (the image the VM's runner last
@@ -1917,14 +2140,21 @@ class WorkerTest(unittest.TestCase):
         answers = list(vm)
         modes = []
 
+        def for_id(value, resident_id):
+            return value[resident_id] if isinstance(value, dict) else value
+
         def rails(code, env=None):
             if "DEPLOY_VM_MODE" in env:
                 modes.append(env["DEPLOY_VM_MODE"])
+                resident_id = int(env["DEPLOY_RESIDENT_ID"])
                 if env["DEPLOY_VM_MODE"] == "inspect":
-                    return {"result": "inspected", "running": confirmed is not None, "image": confirmed}
+                    seen_image = for_id(confirmed, resident_id)
+                    return {"result": "inspected", "running": seen_image is not None, "image": seen_image,
+                            "active": for_id(active, resident_id),
+                            "placement_state": for_id(placement_state, resident_id)}
                 if env["DEPLOY_VM_MODE"] == "start":
                     # The approved image goes to the start, compared under its locks.
-                    self.assertEqual(confirmed, env.get("DEPLOY_RESIDENT_EXPECTED_IMAGE_ID"))
+                    self.assertEqual(for_id(confirmed, resident_id), env.get("DEPLOY_RESIDENT_EXPECTED_IMAGE_ID"))
                 self.assertEqual(self.BUILT, env["DEPLOY_RESIDENT_IMAGE_ID"])
                 return answers.pop(0)
             return {"result": host}
@@ -2125,6 +2355,30 @@ class WorkerTest(unittest.TestCase):
         # Readable and not newer: it starts.
         self.assertEqual(["inspect", "start"], self.vm_sweep(vm=[{"result": "busy"}]))
 
+    def test_sweep_settles_retired_vm_without_proving_image_or_moving_births(self):
+        # #1292: clearing a retired entry removes the rollout debt, but never
+        # proves an unproven image or moves the births alias.
+        self.owe([1, 2], canary_proven=False, births_image_moved=False, births_allowed=True)
+        modes = self.vm_sweep(
+            confirmed={1: None, 2: None},
+            placement_state={1: "retired", 2: "ready"})
+        self.assertEqual(["inspect", "inspect"], modes)
+        queue = self.queue()
+        self.assertEqual([2], queue["external_skipped"])
+        self.assertEqual([], queue["held"])
+        self.assertFalse(queue["canary_proven"])
+        self.assertFalse(queue["births_image_moved"])
+
+        for case in ({"placement_state": "retired"}, {"placement_state": "failed"},
+                     {"placement_state": "staged"}, {"active": False, "placement_state": "ready"}):
+            self.owe([1], canary_proven=False, births_image_moved=False, births_allowed=True)
+            self.assertEqual(["inspect"], self.vm_sweep(confirmed=None, **case))
+            self.assertIsNone(self.queue())
+            last = json.loads((self.root / "last-sweep.json").read_text())
+            self.assertEqual([], last["external_skipped"])
+            self.assertFalse(last["canary_proven"])
+            self.assertFalse(last["births_image_moved"])
+
     def test_failing_vm_blocks_births_and_records_no_phantom_tag(self):
         commands = self.pinned_fixture(
             ["c" * 40, "c" * 40, "c" * 40], missing=(2,), on_vm=(2,),
@@ -2177,6 +2431,7 @@ class WorkerTest(unittest.TestCase):
     def test_rails_query_marks_residents_on_their_own_vm(self):
         source = (OPS / "worker.py").read_text()
         self.assertIn("'on_vm'=>a.placement&.backend=='hetzner_cloud'", source)
+        self.assertIn("'vm_placement_state'=>a.placement&.state", source)
 
     def test_active_resident_without_container_stops_before_building(self):
         commands = self.pinned_fixture(["c" * 40, "c" * 40], missing=(1,))

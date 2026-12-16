@@ -54,6 +54,7 @@ class AgentRuntimeInteractionCost
     [ /(?:anthropic\/)?claude-opus-4(?:-\d{8})?\z/, "anthropic/claude-opus-4", 15, 75 ],
     [ /(?:anthropic\/)?claude-sonnet-4(?:-\d{8})?\z/, "anthropic/claude-sonnet-4", 3, 15 ],
 
+    [ /\A(?:openai\/)?gpt-6\.3-astra\z/, "openai/gpt-6.3-astra", 8, 40 ],
     [ /\A(?:openai\/)?gpt-6\.2-astra\z/, "openai/gpt-6.2-astra", 8, 40 ],
     [ /\A(?:openai\/)?gpt-6\.2-sol\z/, "openai/gpt-6.2-sol", 2, 10 ],
     [ /\A(?:openai\/)?gpt-6-astra\z/, "openai/gpt-6-astra", 10, 50 ],
@@ -102,6 +103,7 @@ class AgentRuntimeInteractionCost
     [ /(?:x-ai\/)?grok-4\.3\z/, "x-ai/grok-4.3", 1.25, 2.5 ],
 
     [ /deepseek\/deepseek-v4-pro\z/, "deepseek/deepseek-v4-pro", 0.435, 0.87 ],
+    [ /\A(?:deepseek\/)?deepseek-v4\.1-flash-1214\z/, "deepseek/deepseek-v4.1-flash-1214", 0.15, 0.6 ],
     [ /\A(?:deepseek\/)?deepseek-v4\.1-flash-1017\z/, "deepseek/deepseek-v4.1-flash-1017", 0.15, 0.6 ],
     [ /mistralai\/mistral-large-2512\z/, "mistralai/mistral-large-2512", 0.5, 1.5 ],
     [ /\A(?:meta\/)?muse-wonder\z/, "meta/muse-wonder", 4, 20 ],
@@ -137,6 +139,7 @@ class AgentRuntimeInteractionCost
   end.freeze
 
   CACHE_READ_RATES = {
+    "openai/gpt-6.3-astra" => 0.4,
     "openai/gpt-6.2-astra" => 0.4,
     "openai/gpt-6.2-sol" => 0.1,
     "openai/gpt-6.1-terra" => 0.05,
@@ -161,6 +164,7 @@ class AgentRuntimeInteractionCost
     "google/gemini-2.5-flash" => 0.03,
     "google/gemini-2.5-flash-lite" => 0.01,
     "deepseek/deepseek-v4-pro" => 0.003625,
+    "deepseek/deepseek-v4.1-flash-1214" => 0.003,
     "deepseek/deepseek-v4.1-flash-1017" => 0.003,
     "mistralai/mistral-large-2512" => 0.05,
     "meta/muse-wonder" => 0.2,
@@ -189,6 +193,7 @@ class AgentRuntimeInteractionCost
   }.transform_values { |rate| BigDecimal(rate.to_s) }.freeze
 
   CACHE_WRITE_RATES = {
+    "openai/gpt-6.3-astra" => 10,
     "openai/gpt-6.2-astra" => 10,
     "openai/gpt-6.2-sol" => 2.5,
     "openai/gpt-6.1-terra" => 1.25,

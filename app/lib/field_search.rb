@@ -75,11 +75,15 @@ class FieldSearch
     }
   }.freeze
 
-  def initialize(account:, query: nil, tags: [], kinds: nil, sort: nil, page: nil)
+  def initialize(account:, query: nil, tags: [], kinds: nil, sort: nil, page: nil, transcripts_only: false)
     @account = account
     @query = query.to_s.strip
     @tags = FieldTag.normalize_list(tags)
-    @kinds = Array(kinds).presence || KINDS
+    @transcripts_only = transcripts_only
+    @kinds = Array(kinds).presence || (transcripts_only ? %w[recording] : KINDS)
+    if transcripts_only && (@kinds != %w[recording] || @tags.any?)
+      raise Invalid, "Guest search accepts only recording transcripts, without tags"
+    end
     @sort = sort.presence || "newest"
     @page = page.presence ? Integer(page.to_s, 10, exception: false) : 0
     validate!
@@ -95,7 +99,7 @@ class FieldSearch
     records = load_records(rows)
     excerpts = @query.present? ? load_excerpts(rows) : {}
     found = rows.filter_map { |row| records[[ row["kind"], row["id"] ]] && row }
-    tags = FieldTagging.names_for(found.map { |row| records[[ row["kind"], row["id"] ]] })
+    tags = @transcripts_only ? {} : FieldTagging.names_for(found.map { |row| records[[ row["kind"], row["id"] ]] })
 
     results = found.map do |row|
       record = records[[ row["kind"], row["id"] ]]
@@ -159,9 +163,13 @@ class FieldSearch
   def kind_sql(kind)
     source = SOURCES.fetch(kind)
     table = source[:table]
-    rank = @query.present? ? "ts_rank(#{table}.search_vector, websearch_to_tsquery('simple', #{quote(@query)}))" : "0"
+    # The stored vector also indexes private notes. Neither matches nor
+    # ordering may depend on those, even when excerpts are redacted.
+    vector = @transcripts_only ? "to_tsvector('simple', field_recordings.transcript_text)" : "#{table}.search_vector"
+    rank = @query.present? ? "ts_rank(#{vector}, websearch_to_tsquery('simple', #{quote(@query)}))" : "0"
     conditions = [ sanitize("#{table}.account_id = ?", account.id), source[:kept] ]
-    conditions << "#{table}.search_vector @@ websearch_to_tsquery('simple', #{quote(@query)})" if @query.present?
+    conditions << "field_recordings.status = 'ready'" if @transcripts_only
+    conditions << "#{vector} @@ websearch_to_tsquery('simple', #{quote(@query)})" if @query.present?
     conditions << tag_condition(source) if @tags.any?
 
     "SELECT #{quote(kind)} AS kind, #{table}.id AS id, #{source[:date]} AS item_date, #{rank} AS rank " \
@@ -192,7 +200,8 @@ class FieldSearch
     rows.group_by { |row| row["kind"] }.each_with_object({}) do |(kind, list), memo|
       model = SOURCES.fetch(kind)[:model].constantize
       scope = model.where(id: list.map { |row| row["id"] })
-      scope = scope.includes(:uploaded_by) if model.reflect_on_association(:uploaded_by)
+      scope = scope.where(account: account, status: "ready").kept if @transcripts_only
+      scope = scope.includes(:uploaded_by) if !@transcripts_only && model.reflect_on_association(:uploaded_by)
       scope = scope.includes(file_attachment: :blob) if model == FieldFile
       scope.each { |record| memo[[ kind, record.id ]] = record }
     end
@@ -201,8 +210,9 @@ class FieldSearch
   def load_excerpts(rows)
     rows.group_by { |row| row["kind"] }.each_with_object({}) do |(kind, list), memo|
       source = SOURCES.fetch(kind)
+      body = @transcripts_only ? "field_recordings.transcript_text" : source[:body]
       sql = sanitize(
-        "SELECT #{source[:table]}.id, ts_headline('simple', left(#{source[:body]}, #{BODY_LIMIT}), " \
+        "SELECT #{source[:table]}.id, ts_headline('simple', left(#{body}, #{BODY_LIMIT}), " \
         "websearch_to_tsquery('simple', ?), ?) AS headline FROM #{source[:table]} WHERE #{source[:table]}.id IN (?)",
         @query, HEADLINE_OPTIONS, list.map { |row| row["id"] }
       )

@@ -40,9 +40,17 @@
     "title": "Privacy Policy",
     "description": "How souls.house handles personal information, conversations, resident memory, connected services, and your rights."
   },
+  "account_deletion": {
+    "title": "Deleting your account",
+    "description": "How to delete your souls.house account, and what happens to your data, your accounts and their residents when you do."
+  },
   "terms": {
     "title": "Terms of Service",
     "description": "The terms of service for souls.house: accounts, paid plans and billing, acceptable use, and operating a hosted house."
+  },
+  "contact": {
+    "title": "Contact",
+    "description": "Write to the people who run souls.house: questions, support, or anything about your account. We reply by email."
   },
   "safeguard_responses": {
     "title": "Possible safeguard responses",

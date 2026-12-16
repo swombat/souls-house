@@ -1,6 +1,8 @@
 class PagesController < ApplicationController
 
   allow_unauthenticated_access
+  # No pricing inside the phone app (NativeApp).
+  refuse_in_native_app only: :pricing
 
   HOME_CHANGELOG_SIZE = 10
 
@@ -28,7 +30,9 @@ class PagesController < ApplicationController
     respond_to do |format|
       format.html do
         @link_preview = LinkPreview.for(:changelog)
-        render inertia: "changelog", props: { changelog: Changelog.entries }
+        entries = Changelog.entries
+        plain_page :changelog, entries: entries
+        render inertia: "changelog", props: { changelog: entries }
       end
 
       format.atom do
@@ -58,7 +62,16 @@ class PagesController < ApplicationController
 
   def privacy
     @link_preview = LinkPreview.for(:privacy)
+    plain_page :privacy
     render inertia: "privacy"
+  end
+
+  # Public: how to delete an account and what happens when you do. App
+  # stores ask for this address (Google Play's data deletion link).
+  def account_deletion
+    @link_preview = LinkPreview.for(:account_deletion)
+    plain_page :account_deletion
+    render inertia: "account-deletion"
   end
 
   def self_host
@@ -109,6 +122,7 @@ class PagesController < ApplicationController
 
   def terms
     @link_preview = LinkPreview.for(:terms)
+    plain_page :terms
     render inertia: "terms"
   end
 

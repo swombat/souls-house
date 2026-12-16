@@ -253,6 +253,51 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "PRIVATE-CANARY"
   end
 
+  test "the timeline defers a finished run's events until its card asks for them" do
+    agent = agents(:research_assistant)
+    finished = @chat.agent_runtime_interactions.create!(
+      agent: agent, trigger_kind: "conversation", run_id: SecureRandom.uuid,
+      started_at: 2.minutes.ago, finished_at: 1.minute.ago, execution_state: "completed"
+    )
+    running = @chat.agent_runtime_interactions.create!(
+      agent: agent, trigger_kind: "conversation", run_id: SecureRandom.uuid,
+      started_at: 1.minute.ago, execution_state: "running"
+    )
+    [ finished, running ].each do |interaction|
+      attempt = interaction.agent_runtime_attempts.create!(
+        attempt_id: SecureRandom.uuid, number: 1, last_report_at: Time.current, snapshot: {}
+      )
+      105.times do |i|
+        attempt.agent_runtime_events.create!(
+          seq: i + 1, event_type: "commentary.completed", data: { "text" => "step #{i + 1}" }, payload_digest: "d#{i}"
+        )
+      end
+    end
+    path = "/accounts/#{@account.to_param}/chats/#{@chat.to_param}/activity"
+
+    get path, as: :json
+    rows = response.parsed_body["runtime_interactions"].index_by { |row| row["id"] }
+    assert rows[finished.to_param]["events_deferred"]
+    assert_nil rows[finished.to_param]["events"]
+    assert_equal 100, rows[running.to_param]["events"].size
+    assert_nil rows[running.to_param]["events_deferred"]
+
+    get account_chat_path(@account, @chat)
+    page_row = inertia_shared_props.fetch("runtime_interactions").find { |row| row["id"] == finished.to_param }
+    assert page_row["events_deferred"]
+
+    get path, params: { interaction: finished.to_param }, as: :json
+    events = response.parsed_body.dig("runtime_interaction", "events")
+    assert_equal 100, events.size
+    assert_equal "step 6", events.first.dig("data", "text"), "keeps the latest 100, oldest first"
+    assert_equal "step 105", events.last.dig("data", "text")
+
+    other_chat = @account.chats.create!(title: "Elsewhere", manual_responses: true, agents: [ agent ])
+    get "/accounts/#{@account.to_param}/chats/#{other_chat.to_param}/activity",
+      params: { interaction: finished.to_param }, as: :json
+    assert_response :not_found
+  end
+
   test "old unfinished legacy runs do not bypass the bounded history slice" do
     agent = agents(:research_assistant)
     old = @chat.agent_runtime_interactions.create!(
@@ -296,7 +341,7 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     assert_equal agent.to_param, agent_json.fetch("id")
   end
 
-  test "show includes conversation cost breakdown" do
+  test "show leaves the cost breakdown out of the first paint and sends it when the drawer asks" do
     @chat.messages.create!(
       role: "assistant",
       content: "Measured response",
@@ -309,7 +354,12 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     )
 
     get account_chat_path(@account, @chat)
+    assert_not inertia_shared_props.key?("cost_breakdown")
 
+    get account_chat_path(@account, @chat), headers: {
+      "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest,
+      "X-Inertia-Partial-Component" => "chats/show", "X-Inertia-Partial-Data" => "cost_breakdown"
+    }
     breakdown = inertia_shared_props["cost_breakdown"]
     assert_equal 1, breakdown["row_count"]
     assert_equal "openai/gpt-5.4", breakdown.dig("models", 0, "model")

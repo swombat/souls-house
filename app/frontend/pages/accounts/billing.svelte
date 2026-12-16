@@ -7,8 +7,10 @@
   import AccountPlanCard from '$lib/components/billing/AccountPlanCard.svelte';
   import ResidentBillingNote from '$lib/components/billing/ResidentBillingNote.svelte';
   import EndPlanPanel from '$lib/components/billing/EndPlanPanel.svelte';
+  import PlansOnWeb from '$lib/components/billing/PlansOnWeb.svelte';
   import { sizeLines, sizeOf, usd } from '$lib/pricing';
   import { billingNumbers } from '$lib/billing-numbers';
+  import { isNativeApp } from '$lib/native-app';
 
   let {
     account,
@@ -31,6 +33,8 @@
 
   let busy = $state(null);
   let code = $state('');
+  // In the phone app the tab is one neutral line (NativeApp).
+  let nativeApp = $derived(isNativeApp($page.props));
 
   // The server owns eligibility and availability. An empty offers list means
   // nothing is available; only older props without offers fall back to tiers.
@@ -190,16 +194,20 @@
   {account}
   active="billing"
   title="Billing"
-  description="The account's plan, and the residents it hosts. Prices are in US dollars a month, plus VAT where it applies.">
+  description={nativeApp
+    ? null
+    : "The account's plan, and the residents it hosts. Prices are in US dollars a month, plus VAT where it applies."}>
   {#snippet actions()}
-    {#if billing.has_customer && billing.can_pay}
+    {#if !nativeApp && billing.has_customer && billing.can_pay}
       <Button variant="outline" onclick={openPortal} disabled={busy !== null}>
         {busy === 'portal' ? 'Opening…' : 'Manage billing'}
       </Button>
     {/if}
   {/snippet}
 
-  {#if !billing.configured}
+  {#if nativeApp}
+    <PlansOnWeb />
+  {:else if !billing.configured}
     <div class="rounded border p-6 text-sm text-muted-foreground">Billing isn't switched on for this house yet.</div>
   {:else}
     {#if billing.test_mode}

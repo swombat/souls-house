@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest';
-import { buildChatSubscriptions, chatSyncSignature } from './chat-sync-subscriptions';
+import { describe, expect, test, vi } from 'vitest';
+import { buildChatSubscriptions, chatSyncSignature, createCostsLoader } from './chat-sync-subscriptions';
 
 describe('chat sync subscriptions', () => {
   test('leaves the account subscription to the sidebar when no chat is open', () => {
@@ -13,7 +13,7 @@ describe('chat sync subscriptions', () => {
         chat: { id: 34, active_whiteboard: { id: 56 } },
       })
     ).toEqual({
-      'Chat:34': ['chat', 'messages', 'runtime_interactions', 'cost_breakdown', 'agents', 'addable_agents'],
+      'Chat:34': ['chat', 'messages', 'runtime_interactions', 'agents', 'addable_agents', expect.any(Function)],
       'Chat:34:messages': 'messages',
       'Account:12': ['voice_mode'],
       'GuestDirectory:12': ['agents', 'available_agents', 'addable_agents'],
@@ -41,4 +41,35 @@ describe('chat sync subscriptions', () => {
       chatSyncSignature(withBoard)
     );
   });
+});
+
+test('the chat subscription asks for costs only while their drawer is open', () => {
+  let open = false;
+  const subscriptions = buildChatSubscriptions({
+    account: { id: 'acct' },
+    chat: { id: 'chat' },
+    costsOpen: () => open,
+  });
+  const resolve = (props) => [].concat(props).flatMap((prop) => (typeof prop === 'function' ? prop() : [prop]));
+  for (const props of Object.values(subscriptions)) expect(resolve(props)).not.toContain('cost_breakdown');
+  open = true;
+  expect(resolve(subscriptions['Chat:chat'])).toContain('cost_breakdown');
+  open = false;
+  expect(resolve(subscriptions['Chat:chat'])).not.toContain('cost_breakdown');
+});
+
+test('the costs drawer loads its breakdown on each closed-to-open change and never while shut', () => {
+  const reload = vi.fn();
+  const sync = createCostsLoader(reload);
+  sync(false);
+  expect(reload).not.toHaveBeenCalled();
+  sync(true);
+  sync(true);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(reload).toHaveBeenLastCalledWith(['cost_breakdown']);
+  sync(false);
+  sync(false);
+  expect(reload).toHaveBeenCalledTimes(1);
+  sync(true);
+  expect(reload).toHaveBeenCalledTimes(2);
 });

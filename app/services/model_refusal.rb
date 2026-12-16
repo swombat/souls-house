@@ -15,7 +15,10 @@
 module ModelRefusal
 
   KIND = "model_unavailable".freeze
-  SUBSCRIPTION = /model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)/i
+  # The second branch is Claude Code's refusal on a plan that gates the model
+  # behind paid usage credits (Fable 5.2 on Pro, 14 Dec 2026): a 429 that is a
+  # plan gate, not a limit window.
+  SUBSCRIPTION = /model [^\n]{0,80}? (?:is )?not (?:available|supported) (?:for|on|in) (?:your|this) (?:plan|account|subscription)|usage credits are required for this model/i
 
   module_function
 

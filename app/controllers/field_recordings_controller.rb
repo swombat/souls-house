@@ -3,7 +3,8 @@
 class FieldRecordingsController < ApplicationController
 
   require_feature_enabled :agents
-  before_action :set_field_recording, only: %i[show update destroy retry correct_line reassign_line resummarize identify_again]
+  before_action :set_field_recording,
+    only: %i[show update destroy retry retranscribe correct_line reassign_line resummarize identify_again]
 
   # The transcript page (spec §7). Words are sent whole: the page renders turns
   # from them, and clicking a word seeks the audio. They are their own prop,
@@ -23,7 +24,8 @@ class FieldRecordingsController < ApplicationController
         turns: (recording.transcript_turns if recording.ready? && recording.supplied?),
         language_code: recording.language_code,
         transcript_revision: (recording.transcript_revision if recording.ready?),
-        ready_at: recording.ready_at&.iso8601
+        ready_at: recording.ready_at&.iso8601,
+        retranscribable: retranscribable?(recording)
       ) },
       transcript: -> {
         recording.ready? ? { revision: recording.transcript_revision, words: recording.transcript_words } : { revision: nil, words: [] }
@@ -104,6 +106,21 @@ class FieldRecordingsController < ApplicationController
     redirect_to item_path(recording), notice: "Trying again."
   rescue FieldRecording::NotRetryable
     redirect_to item_path(@field_recording), alert: "This recording can't be tried again."
+  end
+
+  # "Re-transcribe with Scribe" (jMAQOj), site admins only for now: a copy of
+  # a recording the house transcribed itself, sent to Scribe, so the two
+  # transcripts sit side by side. The copy is paid for and counts against the
+  # allowance like any upload.
+  def retranscribe
+    return head :not_found unless Current.user&.site_admin
+
+    recording = @field_recording.retranscribe_with_scribe!(by: Current.user)
+    FieldRecordings::ProbeJob.perform_later(recording.id)
+    redirect_to item_path(recording), notice: "A copy is going to Scribe. The original is unchanged."
+  rescue FieldRecording::NotRetranscribable
+    redirect_to account_field_recording_path(current_account, @field_recording),
+      alert: "Only a transcript the house made itself can be re-transcribed with Scribe."
   end
 
   # "Look for known voices again": the same two passes that ran when the
@@ -232,6 +249,10 @@ class FieldRecordingsController < ApplicationController
   def show_you_hint?(recording)
     recording.ready? && recording.uploaded_by == Current.user && Current.user.field_you_hint_dismissed_at.nil? &&
       !current_account.field_voices.kept.exists?(user: Current.user)
+  end
+
+  def retranscribable?(recording)
+    !!Current.user&.site_admin && recording.retranscribable_with_scribe?
   end
 
 end

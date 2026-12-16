@@ -14,7 +14,7 @@ gem "activesupport", rails_version
 gem "railties", rails_version
 
 # State machines for Ruby objects and persisted Active Record lifecycles.
-gem "state_machines", "~> 0.305.0"
+gem "state_machines", "~> 0.306.0"
 gem "state_machines-activerecord", "~> 0.304.0"
 
 # Resilience patterns: rate limiting, retries with backoff, circuit breaking,
@@ -58,7 +58,7 @@ gem "kamal", "~> 2.12.0", require: false
 gem "thruster", require: false
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-gem "image_processing", "~> 2.2.2"
+gem "image_processing", "~> 2.3.1"
 gem "ruby-vips", "~> 2.3.0"
 
 # Resource-limited PDF reads and page rendering in the native worker.
@@ -113,7 +113,7 @@ group :test do
   gem "selenium-webdriver"
 end
 
-gem "inertia_rails", "~> 3.22"
+gem "inertia_rails", "~> 3.24"
 
 gem "vite_rails", "~> 3.11"
 
@@ -126,7 +126,7 @@ gem "hashids"
 
 gem "ruby-openai"
 
-gem "pagy", "~> 43.8.5"
+gem "pagy", "~> 43.8.9"
 
 gem "active_storage_validations"
 

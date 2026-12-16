@@ -101,6 +101,8 @@ class IdentityLeakTest < ActiveSupport::TestCase
     "app/content/decisions/free-resident-model.md" => "decision entry linking to its published method page on souls.house",
     "app/frontend/pages/privacy.svelte" => "privacy page copy",
     "app/frontend/pages/terms.svelte" => "terms page copy",
+    "app/views/plain_pages/_privacy.html.erb" => "privacy.svelte's copy in plain HTML, word for word (PlainPagesTest)",
+    "app/views/plain_pages/_terms.html.erb" => "terms.svelte's copy in plain HTML, word for word (PlainPagesTest)",
     "app/views/user_mailer/confirmation.text.erb" => "email copy",
     "app/views/user_mailer/confirmation.html.erb" => "email copy",
     "app/views/pwa/manifest.json.erb" => "PWA manifest short_name/name",

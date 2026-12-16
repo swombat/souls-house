@@ -76,6 +76,7 @@ class Admin::SettingsController < ApplicationController
   def setting_params
     params.require(:setting).permit(
       :site_name,
+      :contact_email,
       :allow_signups,
       :max_accounts,
       :allow_chats,

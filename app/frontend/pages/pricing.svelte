@@ -17,6 +17,8 @@
     usd,
   } from '$lib/pricing';
   import { billingNumbers } from '$lib/billing-numbers';
+  import PlansOnWeb from '$lib/components/billing/PlansOnWeb.svelte';
+  import { isNativeApp } from '$lib/native-app';
 
   let {
     tiers = [],
@@ -29,6 +31,9 @@
     trial = null,
   } = $props();
 
+  // App builds the server can't yet recognise reach here by a direct link;
+  // inside the app this page sells nothing ($lib/native-app).
+  const nativeApp = $derived(isNativeApp($page.props));
   const user = $derived($page.props?.user);
   const account = $derived($page.props?.account);
   const isAccountAdmin = $derived(!!$page.props?.is_account_admin);
@@ -79,6 +84,11 @@
   <meta name="description" content={linkPreviews.pricing.description} />
 </svelte:head>
 
+{#if nativeApp}
+  <div class="mx-auto max-w-2xl px-6 py-14 text-center">
+    <PlansOnWeb />
+  </div>
+{:else}
 <div class="mx-auto max-w-6xl px-6 py-14 sm:py-24">
   <header class="mx-auto max-w-2xl text-center">
     <p class="text-sm font-medium tracking-wide text-muted-foreground uppercase">Pricing</p>
@@ -371,3 +381,4 @@
     </div>
   </section>
 </div>
+{/if}

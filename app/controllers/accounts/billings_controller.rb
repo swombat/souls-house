@@ -5,11 +5,15 @@
 class Accounts::BillingsController < ApplicationController
 
   require_feature_enabled :agents
+  # In the phone app the tab says only where plans are managed (NativeApp).
+  refuse_in_native_app except: :show
   before_action :require_account_manager!
   before_action :require_account_owner!, only: [ :checkout, :add_resident, :plan_change, :portal, :account_plan_checkout,
     :end_plan, :confirm_end_plan, :keep_plan ]
 
   def show
+    return render(inertia: "accounts/billing", props: { account: current_account.as_json }) if native_app?
+
     if params[:checkout] == "success"
       flash.now[:notice] = "Thanks. The plan will show here as soon as Stripe confirms the payment."
     end

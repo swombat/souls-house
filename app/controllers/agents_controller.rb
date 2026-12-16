@@ -48,7 +48,7 @@ class AgentsController < ApplicationController
       ai_api_keys_configured: current_account.ai_api_keys_configured,
       can_manage_ai_credentials: current_account.ai_credentials_manageable_by?(Current.user),
       billing: -> { birth_billing_props },
-      trial: -> { Billing::Trial.as_json_for(current_account) },
+      trial: -> { native_app? ? nil : Billing::Trial.as_json_for(current_account) },
       account: current_account.as_json
     }
   end
@@ -109,6 +109,7 @@ class AgentsController < ApplicationController
       telegram_groups: -> { TelegramGroupPresentation.list(@agent, account: current_account) },
       can_manage_telegram_groups: -> { current_account.owned_by?(Current.user) },
       grouped_models: -> { grouped_models },
+      max_switchable_models: Agent::ModelSwitching::MAX_SWITCHABLE_MODELS,
       colour_options: Agent::VALID_COLOURS,
       icon_options: Agent::VALID_ICONS,
       active_tab: params[:tab],
@@ -283,6 +284,9 @@ class AgentsController < ApplicationController
   # The Plan step, for an account that pays per resident; nil otherwise.
   def birth_billing_props
     return nil unless Billing::BirthGate.requires_plan?(current_account)
+    # The phone app sells nothing (NativeApp): it learns only that a plan is
+    # needed, never the sizes, prices or payment details.
+    return { plan_on_web: true } if native_app?
 
     can_pay = current_account.owned_by?(Current.user)
     payment_method, payment_method_error = nil, false

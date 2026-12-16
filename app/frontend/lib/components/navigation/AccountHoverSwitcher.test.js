@@ -37,16 +37,45 @@ test('resting the mouse on the account name lists every account, the current one
   expect(screen.queryByTestId('nav-account-switcher-panel')).toBeNull();
 });
 
-test('touch does not open it; switching on a phone stays in the user account menu', async () => {
+test('touch does not open it by resting; the caret does', async () => {
   const wrapper = setup();
   await pointer(wrapper, 'pointerenter', 'touch');
   expect(screen.queryByTestId('nav-account-switcher-panel')).toBeNull();
+  const toggle = screen.getByTestId('nav-account-switcher-toggle');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const links = screen.getByTestId('nav-account-switcher-panel').querySelectorAll('a');
+  expect([...links].map((a) => a.getAttribute('href'))).toEqual(['/accounts/one/chats', '/accounts/two/chats']);
+  await fireEvent.click(toggle);
+  expect(screen.queryByTestId('nav-account-switcher-panel')).toBeNull();
+});
+
+test('a tapped-open list stays when the pointer leaves, and closes on a tap outside', async () => {
+  vi.useFakeTimers();
+  const wrapper = setup();
+  await fireEvent.click(screen.getByTestId('nav-account-switcher-toggle'));
+  await pointer(wrapper, 'pointerleave', 'mouse');
+  vi.advanceTimersByTime(500);
+  await tick();
+  expect(screen.getByTestId('nav-account-switcher-panel')).toBeTruthy();
+  await fireEvent.pointerDown(document.body);
+  expect(screen.queryByTestId('nav-account-switcher-panel')).toBeNull();
+});
+
+test('clicking the caret while the mouse already opened it keeps it open', async () => {
+  const wrapper = setup();
+  await pointer(wrapper, 'pointerenter', 'mouse');
+  const toggle = screen.getByTestId('nav-account-switcher-toggle');
+  await pointer(toggle, 'click', 'mouse');
+  expect(screen.getByTestId('nav-account-switcher-panel')).toBeTruthy();
 });
 
 test('someone with one account gets no panel', async () => {
   const wrapper = setup({ accounts: [accounts[0]] });
   await pointer(wrapper, 'pointerenter', 'mouse');
   expect(screen.queryByTestId('nav-account-switcher-panel')).toBeNull();
+  expect(screen.queryByTestId('nav-account-switcher-toggle')).toBeNull();
 });
 
 test('it closes shortly after the mouse leaves, and stays open if the mouse comes back', async () => {

@@ -449,6 +449,17 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.003", cost.dig(:components_usd, :cache_read_input)
   end
 
+  test "DeepSeek V4.1 Flash 1214 is priced from the DeepSeek endpoint off-peak rate" do
+    cost = build_interaction(
+      provider: "openrouter", model: "deepseek/deepseek-v4.1-flash-1214",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "0.753", cost[:amount_usd]
+    assert_equal "0.003", cost.dig(:components_usd, :cache_read_input)
+  end
+
   test "MiniMax M4 is priced from the MiniMax endpoint" do
     cost = build_interaction(
       provider: "openrouter", model: "minimax/minimax-m4",
@@ -471,8 +482,8 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.015", cost.dig(:components_usd, :cache_read_input)
   end
 
-  test "GPT-6.2 Astra and Sol are priced from the OpenAI standard endpoint" do
-    { "gpt-6.2-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-sol" => [ "14.6", "2.5", "0.1" ] }.each do |id, (total, write, read)|
+  test "GPT-6.3 Astra, GPT-6.2 Astra and Sol are priced from the OpenAI standard endpoint" do
+    { "gpt-6.3-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-astra" => [ "58.4", "10.0", "0.4" ], "gpt-6.2-sol" => [ "14.6", "2.5", "0.1" ] }.each do |id, (total, write, read)|
       [ "openai/#{id}", id ].each do |model|
         cost = build_interaction(
           model: model,

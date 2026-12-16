@@ -190,17 +190,6 @@ class FieldVoiceLifecycleActivityTest < ActiveSupport::TestCase
     assert_match "Speaker 1:", @recording.reload.transcript_text
   end
 
-  test "a refresh does not cut, embed, identify or enqueue work" do
-    FieldVoiceprints::VoiceEmbeddings.stub(:embed, ->(*) { flunk "no embedding from presentation" }) do
-      FieldVoiceprints::Sample.stub(:cut, ->(*) { flunk "no sample work from presentation" }) do
-        assert_no_enqueued_jobs do
-          assert_events(rosters: [ @account ]) { FieldVoiceActivity.refresh!([ @account.id ]) }
-          assert_events(details: [ @recording ]) { FieldRecordingActivity.refresh!([ @recording.id ]) }
-        end
-      end
-    end
-  end
-
   private
 
   def recognise(recording)

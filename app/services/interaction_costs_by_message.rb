@@ -20,11 +20,13 @@ class InteractionCostsByMessage
     displayed_messages = messages.select { |message| message.role == "assistant" && message.agent_id.present? }
     return {} if displayed_messages.empty?
 
-    explicit = displayed_messages.filter_map do |message|
+    linked = displayed_messages.filter_map do |message|
       interaction = message.runtime_interaction
-      next unless interaction && interaction.agent_id == message.agent_id && interaction.chat_id == message.chat_id
-      first_id = interaction.linked_messages.order(:created_at, :id).pick(:id)
-      [ message.id, interaction ] if first_id == message.id
+      [ message, interaction ] if interaction && interaction.agent_id == message.agent_id && interaction.chat_id == message.chat_id
+    end
+    first_ids = first_linked_message_ids(linked.map { |_message, interaction| interaction.id }.uniq)
+    explicit = linked.filter_map do |message, interaction|
+      [ message.id, interaction ] if first_ids[interaction.id] == message.id
     end.to_h
     displayed_messages = displayed_messages.reject(&:runtime_interaction_id)
     return explicit if displayed_messages.empty?
@@ -57,6 +59,17 @@ class InteractionCostsByMessage
   end
 
   private
+
+  # The first message each run posted, for all of them in one query rather
+  # than one per displayed message.
+  def first_linked_message_ids(interaction_ids)
+    return {} if interaction_ids.empty?
+
+    Message.where(runtime_interaction_id: interaction_ids)
+      .select("DISTINCT ON (messages.runtime_interaction_id) messages.runtime_interaction_id, messages.id")
+      .reorder(Arel.sql("messages.runtime_interaction_id, messages.created_at, messages.id"))
+      .to_h { |message| [ message.runtime_interaction_id, message.id ] }
+  end
 
   attr_reader :chat, :messages
 

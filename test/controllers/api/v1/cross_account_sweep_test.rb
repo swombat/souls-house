@@ -30,6 +30,13 @@ require_relative "cross_account_sweep/cases_resident_connections"
 require_relative "cross_account_sweep/cases_memory"
 require_relative "cross_account_sweep/cases_residents"
 require_relative "cross_account_sweep/cases_posts"
+require_relative "cross_account_sweep/cases_rooms_commitments_reflexes"
+require_relative "cross_account_sweep/cases_repositories_watches"
+require_relative "cross_account_sweep/cases_tags_plan_offer"
+require_relative "cross_account_sweep/cases_telegram"
+require_relative "cross_account_sweep/cases_invitations_session"
+require_relative "cross_account_sweep/cases_reads"
+require_relative "cross_account_sweep/cases_self_reads"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
@@ -149,7 +156,12 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         unless c.outsider == :not_found
           assert target[:outsider_body], "#{c.route}: an outsider's #{c.outsider} needs outsider_body"
           target[:outsider_body].each do |field, value|
-            assert_equal value, response.parsed_body[field.to_s], "#{c.route}: an outsider's #{kind} response #{field}"
+            shown = response.parsed_body[field.to_s]
+            if value.respond_to?(:call)
+              assert value.call(shown, outsiders_own), "#{c.route}: an outsider's #{kind} response #{field}: #{shown.inspect}"
+            else
+              assert_equal value, shown, "#{c.route}: an outsider's #{kind} response #{field}"
+            end
           end
         end
         assert_no_outbound target, "#{c.route}: a denied #{kind} request"
@@ -198,7 +210,11 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
     test "#{c.route}, #{c.key} key: each caller reads and changes only its own, even naming the other's account" do
       a = ApiV1CrossAccountSweep.make_side("a")
       b = ApiV1CrossAccountSweep.make_side("b")
-      targets = { a => c.build.call(a), b => c.build.call(b) }
+      # By identity: a build may replace a side's key (DELETE /session signs
+      # its own key out), which changes the Side struct's value hash.
+      targets = {}.compare_by_identity
+      targets[a] = c.build.call(a)
+      targets[b] = c.build.call(b)
       targets.each_value { |t| assert_routes_to c.route, c.verb, t[:path] }
       # A read names what it shows (read:); anything else is a write. A POST
       # can be a read (a recall answers from the caller's own vault).

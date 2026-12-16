@@ -148,6 +148,12 @@ class AgentsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, marker
   end
 
+  test "edit gives the conversation-models form the server's limit (#601)" do
+    get edit_account_agent_path(@account, @agent), params: { tab: "settings" }
+    assert_response :success
+    assert_equal Agent::ModelSwitching::MAX_SWITCHABLE_MODELS, inertia_shared_props["max_switchable_models"]
+  end
+
   test "resident URLs are canonical and old links retain their query" do
     assert_equal "/accounts/#{@account.to_param}/residents", account_agents_path(@account)
     get "/accounts/#{@account.to_param}/agents", params: { create: true }
@@ -252,7 +258,7 @@ class AgentsControllerTest < ActionDispatch::IntegrationTest
     house_models = inertia_shared_props.fetch("grouped_models").fetch("On the house")
     assert_equal [ "house/claude-haiku-5.5", "house/deepseek-v4.1-flash" ], house_models.pluck("model_id")
     top_models = inertia_shared_props.fetch("grouped_models").fetch("Top Models")
-    assert_includes top_models.pluck("model_id"), "openai/gpt-6.2-astra"
+    assert_includes top_models.pluck("model_id"), "openai/gpt-6.3-astra"
     assert_includes top_models.pluck("model_id"), "google/gemini-3.8-flash"
   end
 

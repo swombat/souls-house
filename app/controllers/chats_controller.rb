@@ -64,7 +64,9 @@ class ChatsController < ApplicationController
     end
 
     props[:runtime_interactions] = runtime_interactions_for_timeline if inertia_prop_requested?(:runtime_interactions)
-    props[:cost_breakdown] = ChatUsageReport.new(chat: @chat).call if inertia_prop_requested?(:cost_breakdown)
+    # Only the costs drawer reads this, and it was the slowest prop on an open
+    # (124 ms on jMAQOj); the drawer asks for it by name when it opens.
+    props[:cost_breakdown] = ChatUsageReport.new(chat: @chat).call if inertia_prop_named?(:cost_breakdown)
 
     props[:chat] = chat_json_with_whiteboard if inertia_prop_requested?(:chat)
     props[:models] = available_models if inertia_prop_requested?(:models)
@@ -78,7 +80,12 @@ class ChatsController < ApplicationController
   end
 
   def activity
-    render json: { runtime_interactions: runtime_interactions_for_timeline }
+    if params[:interaction].present?
+      interaction = @chat.agent_runtime_interactions.find(params[:interaction])
+      render json: { runtime_interaction: interaction.as_chat_activity_json }
+    else
+      render json: { runtime_interactions: runtime_interactions_for_timeline }
+    end
   end
 
   # The conversation menu's "Show commitments" (Daniel, jMaDAj): every
@@ -287,24 +294,29 @@ class ChatsController < ApplicationController
     records = agents.to_a
     guest_ids = records.filter_map { |agent| agent.id if agent.account_id != current_account.id }
     guest_invites = guest_ids.any? ? current_account.guest_memberships.where(agent_id: guest_ids).pluck(:agent_id, :invite_to_new_conversations).to_h : {}
+    # One page asks for the room's residents and for the addable ones, and the
+    # same resident appears in both; build each one once per request.
+    @agents_json_memo ||= {}
 
     records.map do |agent|
-      json = as.present? ? agent.as_json(as: as) : agent.as_json
-      subscription = Agents::ProviderSubscriptionPresentation.call(agent)
-      json = json.merge("provider_subscription" => subscription) if subscription
-      # Which model this resident will run on here next, and what it may choose.
-      json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat).as_json) if @chat&.persisted?
-      guest = agent.account_id != current_account.id
-      json["guest"] = guest
-      json["invite_to_new_conversations"] = guest ? guest_invites.fetch(agent.id, false) : true
-      json["can_remove_from_chat"] = @chat&.persisted? &&
-        @chat.agents.exists?(agent.id) && @chat.participant_removable_by?(agent, Current.user)
-      json
+      @agents_json_memo[[ agent.id, as ]] ||= begin
+        json = as.present? ? agent.as_json(as: as) : agent.as_json
+        subscription = Agents::ProviderSubscriptionPresentation.call(agent)
+        json = json.merge("provider_subscription" => subscription) if subscription
+        # Which model this resident will run on here next, and what it may choose.
+        json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat).as_json) if @chat&.persisted?
+        guest = agent.account_id != current_account.id
+        json["guest"] = guest
+        json["invite_to_new_conversations"] = guest ? guest_invites.fetch(agent.id, false) : true
+        json["can_remove_from_chat"] = @chat&.persisted? &&
+          @chat.agents.exists?(agent.id) && @chat.participant_removable_by?(agent, Current.user)
+        json
+      end
     end
   end
 
   def runtime_interactions_for_timeline
-    @chat.activity_timeline.map(&:as_chat_activity_json)
+    @chat.activity_timeline.map { |interaction| interaction.as_chat_activity_json(events: :ongoing) }
   end
 
   def message_json(message, interaction_cost = nil)
@@ -355,6 +367,10 @@ class ChatsController < ApplicationController
 
   def inertia_partial_props
     @inertia_partial_props ||= (request.headers["X-Inertia-Partial-Data"] || "").split(",").map(&:strip)
+  end
+
+  def inertia_prop_named?(prop)
+    inertia_partial_request? && inertia_partial_props.include?(prop.to_s)
   end
 
   def inertia_prop_requested?(prop)

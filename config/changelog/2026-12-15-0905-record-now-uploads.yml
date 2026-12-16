@@ -1,0 +1,3 @@
+date: "2026-12-15"
+title: "Record now works from the browser again"
+body: "A recording made with Record now in a web browser couldn't reach storage, because the storage bucket refused uploads sent straight from a page, so it stopped with 'The upload stopped'. That is fixed. Once it arrived it was then refused as 'This file has no audio we can read', because a browser's recording doesn't write its length into the file. The house now reads the length from the audio itself, as it already did for voice notes. A recording refused this way can be brought back with Try again."

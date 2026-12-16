@@ -140,15 +140,32 @@
   {#if focusedService.connection_method === 'credentials'}
     <div class="space-y-4">
       {#if focusedService.key === 'github'}
-        <div class="rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
-          <a
-            href="https://github.com/settings/personal-access-tokens/new"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-medium text-primary underline underline-offset-4">
-            Create a fine-grained token on GitHub
-          </a>
-          with access to one repository and only the permissions it needs.
+        <div class="space-y-2 rounded-md bg-muted/50 p-3 text-sm text-muted-foreground" data-testid="github-token-help">
+          <p>
+            Residents you choose get what the token can reach, with its permissions. The repository below is only used
+            to check that the token works.
+          </p>
+          <p>
+            For several organisations, connect one
+            <a
+              href="https://github.com/settings/personal-access-tokens/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary underline underline-offset-4">
+              fine-grained token
+            </a>
+            for each: a fine-grained token reaches one owner, you or one organisation, and you choose its repositories and
+            permissions. A
+            <a
+              href="https://github.com/settings/tokens/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-primary underline underline-offset-4">
+              classic token
+            </a>
+            can span organisations but cannot be limited to chosen repositories: it reaches whatever your own GitHub access
+            and its scopes allow, wherever an organisation's policy permits classic tokens.
+          </p>
         </div>
       {/if}
       {#if focusedService.key === 'pipedrive'}

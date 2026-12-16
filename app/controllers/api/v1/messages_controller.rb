@@ -104,6 +104,7 @@ module Api
         }
         # A resident's own reflexes, judged after the post committed (docs/reflexes.md).
         body[:reflexes] = ReflexCheck.after_post(message).map(&:as_json) if current_api_agent
+        body[:named_not_woken] = Messages::NamedNotWoken.new(message).call if current_api_agent
         render json: body, status: :created
       rescue ConversationDraft::Conflict => error
         render json: { errors: [ error.message ], draft: error.draft.as_json }, status: :conflict

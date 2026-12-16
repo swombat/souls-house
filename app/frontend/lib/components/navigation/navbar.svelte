@@ -24,6 +24,7 @@
   import { DEFAULT_SITE_NAME } from '$lib/branding';
   import { clearLocalDrafts } from '$lib/conversation-draft';
   import { createDynamicSync } from '$lib/use-sync';
+  import { isNativeApp } from '$lib/native-app';
 
   const updateAttentionSync = createDynamicSync();
   $effect(() => {
@@ -94,11 +95,7 @@
       label: 'Features',
       show: !currentUser,
     },
-    {
-      href: '/pricing',
-      label: 'Pricing',
-      show: !currentUser,
-    },
+    { href: '/pricing', label: 'Pricing', show: !currentUser && !isNativeApp($page.props) },
     {
       href: currentAccount?.id ? `/accounts/${currentAccount.id}/chats` : '#',
       label: 'Chats',

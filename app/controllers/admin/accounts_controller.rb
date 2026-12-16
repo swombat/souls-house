@@ -4,7 +4,10 @@ class Admin::AccountsController < ApplicationController
   skip_before_action :set_current_account
 
   before_action :require_site_admin
-  before_action :set_account, only: %i[disable enable convert shared_ai_credentials founding billing_required granted_plan field_swarm field_tweets_house_key house_eleven_labs_key x_posting_house_app refresh_storage]
+  before_action :set_account, only: %i[
+    disable enable convert shared_ai_credentials founding billing_required granted_plan field_swarm
+    guest_field_transcripts field_tweets_house_key house_eleven_labs_key x_posting_house_app refresh_storage
+  ]
 
   def index
     @accounts = Account.includes(:owner, memberships: :user)
@@ -119,6 +122,16 @@ class Admin::AccountsController < ApplicationController
       notice: enabled ? "Field swarm search turned on" : "Field swarm search turned off"
   end
 
+  def guest_field_transcripts
+    raw = params.expect(account: [ :guest_field_transcripts_enabled ]).require(:guest_field_transcripts_enabled)
+    enabled = ActiveModel::Type::Boolean.new.cast(raw)
+    @account.update!(guest_field_transcripts_enabled: enabled)
+    if @account.saved_change_to_guest_field_transcripts_enabled?
+      audit_with_changes(:admin_update_guest_field_transcripts, @account, account_id: @account.id)
+    end
+    redirect_to admin_accounts_path(account_id: @account), notice: "Guest transcript access updated"
+  end
+
   # The house's TwitterAPI.io key, for an account without its own
   # integration (FieldTweets.funding_for). Off for every account until
   # turned on here; the house ceilings still apply.
@@ -185,6 +198,7 @@ class Admin::AccountsController < ApplicationController
     ).merge(
       "use_system_ai_credentials" => account.use_system_ai_credentials?,
       "field_swarm_enabled" => account.field_swarm_enabled?,
+      "guest_field_transcripts_enabled" => account.guest_field_transcripts_enabled?,
       "field_tweets_house_key" => account.field_tweets_house_key?,
       "field_tweets_own_integration" => FieldTweets.integration_for(account).present?,
       "house_eleven_labs_key" => account.house_eleven_labs_key?,

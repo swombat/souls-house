@@ -4,6 +4,7 @@
 class Accounts::BillingCardsController < ApplicationController
 
   require_feature_enabled :agents
+  refuse_in_native_app
   before_action :require_account_owner!
 
   rescue_from Billing::NotConfigured, Billing::NotReady, Billing::InvalidSubscription do |error|

@@ -31,12 +31,10 @@ class ProgressMessagesTest < ActiveSupport::TestCase
     assert first.reload.progress_break_after?
   end
 
-  test "groupable posts retain ordinary response-chain behaviour without Telegram pushes" do
+  test "groupable posts retain ordinary response-chain behaviour" do
     @run.update!(response_chain_agent_ids: [ agents(:code_reviewer).id ])
-    assert_no_enqueued_jobs(only: TelegramNotificationJob) do
-      assert_enqueued_jobs 1, only: AllAgentsResponseJob do
-        progress("Starting")
-      end
+    assert_enqueued_jobs 1, only: AllAgentsResponseJob do
+      progress("Starting")
     end
   end
 

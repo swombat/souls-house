@@ -28,7 +28,10 @@ module ApiV1CrossAccountSweep
   #          what another account names instead of refusing it (an empty
   #          200). The no-writes and unchanged-tables checks hold either way,
   #          and such a target names outsider_body: { field => value }, which
-  #          the outsider's response must match (conversation_ids: []).
+  #          the outsider's response must match (conversation_ids: []). A
+  #          value may be a lambda given the field and the outsider's own
+  #          target (built the same way), true when it is right: a list
+  #          showing exactly the outsider's own fixture, by id.
   Case = Struct.new(:route, :keys, :own, :refused, :outsider, :build, keyword_init: true) do
     def verb = route.split(" ", 2).first.downcase.to_sym
     def template = route.split(" ", 2).last

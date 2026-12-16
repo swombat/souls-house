@@ -389,10 +389,6 @@ class Agent < ApplicationRecord
     Chat::MODELS.find { |m| m[:model_id] == model_id }&.dig(:label) || model_id
   end
 
-  def uses_thinking?
-    thinking_enabled? && Chat.supports_thinking?(model_id)
-  end
-
   # Every resident can be read aloud: with Phonon (the default engine) a
   # resident with no voice of its own uses the catalogue's default one. Under
   # ElevenLabs a missing voice is a reason SpeechEngine gives, not silence.

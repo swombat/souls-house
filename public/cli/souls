@@ -680,6 +680,17 @@ def cmd_field_note(client, args):
     emit(client.post("whiteboards", json_body=body))
 
 
+def cmd_field_recordings(client, args):
+    path = "field/recordings"
+    if args.recording:
+        path += "/" + urllib.parse.quote(args.recording, safe="")
+    emit(client.get(path))
+
+
+def cmd_field_search(client, args):
+    emit(client.get("field/search", query=[("query", args.query), ("page", args.page)]))
+
+
 def cmd_field_lines(client, args):
     data = client.get(f"field/recordings/{args.recording}/lines")
     if args.json:
@@ -1295,7 +1306,7 @@ def build_parser():
         c.add_argument("--url", help="house URL (default https://souls.house)", **kw)
         c.add_argument("--token", help="bearer credential; prefer SOULS_TOKEN or `souls login`", **kw)
         c.add_argument("--profile", help="saved profile name", **kw)
-        c.add_argument("--account", help="act in this account ID (account_id); needed for OAuth or guest rooms", **kw)
+        c.add_argument("--account", help="act in this account ID (account_id); used for OAuth and supported guest commands", **kw)
         c.add_argument("-v", "--verbose", action="store_true", help="print requests to stderr", **kw)
         return c
 
@@ -1493,7 +1504,7 @@ def build_parser():
     ip.set_defaults(func=cmd_integrations_disconnect)
 
     p = add("field", None,
-            "The Field: upload a file, write a note, change a date, or correct a transcript line (souls help field)",
+            "The Field: search, read transcripts, upload files, or edit notes and transcripts (souls help field)",
             epilog="--date is when the thing is from, for old material: an ISO 8601 date or time\n"
                    "(2019-03-14, 2019-03-14T09:30:00Z). The Field orders by it instead of the\n"
                    "upload time. Examples:\n"
@@ -1501,9 +1512,21 @@ def build_parser():
                    "  souls field note 'Call with Anna' --date 2021-06-02 --file call.md\n"
                    "  cat diary.md | souls field note 'Diary, May 2018' --date 2018-05-01\n"
                    "  souls field date recording REC_ID 2019-03-14\n"
-                   "Recordings take recorded_at instead: see docs/api.md.",
+                   "For guest transcripts, use --account ACCOUNT_ID with recordings, lines, or search.",
             formatter_class=argparse.RawDescriptionHelpFormatter)
-    fsub = p.add_subparsers(dest="field_command", metavar="upload|note|date|lines|correct|speaker|voices|samples")
+    fsub = p.add_subparsers(dest="field_command",
+                            metavar="recordings|search|lines|upload|note|date|correct|speaker|voices|samples")
+
+    fp = fsub.add_parser("recordings", parents=[common],
+                         help="List recordings or read one transcript (JSON output)")
+    fp.add_argument("recording", metavar="RECORDING_ID", nargs="?")
+    fp.set_defaults(func=cmd_field_recordings)
+
+    fp = fsub.add_parser("search", parents=[common],
+                         help="Search the Field (JSON output; transcripts only in guest accounts)")
+    fp.add_argument("query", metavar="QUERY")
+    fp.add_argument("--page", type=int, help="result page, starting at 0")
+    fp.set_defaults(func=cmd_field_search)
 
     fp = fsub.add_parser("voices", parents=[common], help="Manage voices (human credentials; JSON output)")
     fp.set_defaults(func=cmd_field_voices, voice_action="list")

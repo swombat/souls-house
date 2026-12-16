@@ -27,11 +27,51 @@ test('tracks visual-only keyboard resizing and panning, then restores on close',
   action.destroy();
 });
 
-test('does not reflow the shell while pinch zooming', () => {
+test('fits a slightly magnified phone before, during and after a keyboard resize', () => {
+  vi.stubGlobal('innerWidth', 420);
+  const { viewport, node, action } = fixture();
+  Object.assign(viewport, { scale: 1.05, width: 400, offsetLeft: 12, height: 700 });
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-width')).toBe('400px');
+  expect(node.style.getPropertyValue('--chat-viewport-left')).toBe('12px');
+  viewport.height = 370;
+  viewport.offsetTop = 8;
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('370px');
+  expect(node.style.getPropertyValue('--chat-viewport-top')).toBe('8px');
+  Object.assign(viewport, { height: 700, offsetTop: 0, offsetLeft: 0 });
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('700px');
+  action.destroy();
+  expect(node.style.cssText).toBe('');
+});
+
+test('ignores deep pinch and pan but still follows keyboard open and close while zoomed', () => {
+  vi.stubGlobal('innerWidth', 420);
   const { viewport, node, action } = fixture();
   viewport.scale = 2;
+  viewport.width = 210;
+  viewport.height = 370;
+  viewport.offsetTop = 90;
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('740px');
+  expect(node.style.getPropertyValue('--chat-viewport-top')).toBe('0px');
+  viewport.height = 175;
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('350px');
   viewport.height = 370;
   viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('740px');
+  action.destroy();
+});
+
+test('a layout resize wins even if the visual viewport still reports the old height', () => {
+  const { node, action } = fixture();
+  vi.stubGlobal('innerHeight', 390);
+  window.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('390px');
+  vi.stubGlobal('innerHeight', 740);
+  window.dispatchEvent(new Event('resize'));
   expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('740px');
   action.destroy();
 });

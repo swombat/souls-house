@@ -89,6 +89,7 @@ Rails.application.routes.draw do
     scope module: :users do
       resource :password, only: [ :edit, :update ]
       resource :avatar, only: %i[update destroy]
+      resource :deletion, only: %i[show create]
     end
   end
 
@@ -374,6 +375,7 @@ Rails.application.routes.draw do
     resources :field_recording_uploads, path: "field/recordings/uploads", only: [ :create ]
     resources :field_recordings, path: "field/recordings", only: [ :show, :create, :update, :destroy ] do
       post :retry, on: :member
+      post :retranscribe, on: :member
       post :resummarize, on: :member
       post :identify_again, on: :member
       patch :line, on: :member, action: :correct_line
@@ -453,6 +455,7 @@ Rails.application.routes.draw do
         patch :billing_required
         patch :granted_plan
         patch :field_swarm
+        patch :guest_field_transcripts
         patch :field_tweets_house_key
         patch :house_eleven_labs_key
         patch :x_posting_house_app
@@ -873,11 +876,15 @@ Rails.application.routes.draw do
   get "changelog" => "pages#changelog", as: :changelog
   get "changelog/:slug" => "pages#changelog_entry", as: :changelog_entry, constraints: { slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ }
   get "privacy" => "pages#privacy", as: :privacy
+  get "account-deletion" => "pages#account_deletion", as: :account_deletion
   get "self-host" => "pages#self_host", as: :self_host
   get "pricing" => "pages#pricing", as: :pricing
   get "self-host/technical" => "pages#self_host_technical", as: :self_host_technical
   get "data-model(/:area)" => "pages#data_model", as: :data_model
   get "terms" => "pages#terms", as: :terms
+  resource :contact, only: %i[show create] do
+    get :thanks
+  end
   get "safeguard-responses" => "pages#safeguard_responses", as: :safeguard_responses
   # A transcript shared by link (FieldRecordingShare): no account needed. The
   # token travels in the URL's fragment, which no server or proxy ever sees,

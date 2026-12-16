@@ -13,8 +13,10 @@ module ApiV1CrossAccountSweep
 
   # The side's X integration, its resident switched on for it. X answers
   # only this side's token, with a fresh tweet id each time.
+  def self.x_token(side) = "x-sweep-#{side.name}-#{side.account.id}"
+
   def self.x_integration(side)
-    token = "x-sweep-#{side.name}-#{side.account.id}"
+    token = x_token(side)
     integration = XIntegration.find_or_create_by!(account: side.account) do |x|
       x.assign_attributes(enabled: true, x_username: "sweep#{side.name}", client_id: "cid-#{side.name}", client_secret: "secret",
                           access_token: token, refresh_token: "refresh-#{side.name}", token_expires_at: 2.hours.from_now)
@@ -23,6 +25,13 @@ module ApiV1CrossAccountSweep
     WebMock::API.stub_request(:post, X_TWEETS_URL).with(headers: { "Authorization" => "Bearer #{token}" })
       .to_return { { status: 201, body: { data: { id: rand(10**15).to_s, text: "x" } }.to_json, headers: { "Content-Type" => "application/json" } } }
     integration
+  end
+
+  # This request's own text, sent with this side's own token: an earlier
+  # post by the same side can't satisfy it (Mira, #1330).
+  def self.own_x_post(side, text)
+    WebMock::RequestPattern.new(:post, X_TWEETS_URL, headers: { "Authorization" => "Bearer #{x_token(side)}" },
+                                                     body: WebMock::API.hash_including("text" => text))
   end
 
   def self.tweet_log(side, status:)
@@ -59,7 +68,9 @@ module ApiV1CrossAccountSweep
     logs = x_integration(side).tweet_logs
     text = "Sweep post #{side.name} #{SecureRandom.hex(3)}"
     { path: "/api/v1/x_posts", params: { text: }, headers: fresh_idempotency_key,
-      state: -> { logs.reload.pluck(:id) }, effect: -> { logs.exists?(text:, status: "posted") } }
+      state: -> { logs.reload.pluck(:id) },
+      # Posted through this side's own token, not merely recorded here (Mira).
+      effect: -> { logs.exists?(text:, status: "posted") && WebMock::RequestRegistry.instance.times_executed(own_x_post(side, text)) == 1 } }
   end
 
   sweep "GET /api/v1/x_posts/:id", **RESIDENT_ONLY do |side, _kind|

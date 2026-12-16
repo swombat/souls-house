@@ -9,12 +9,14 @@
   import BirthProgress from '$lib/components/agents/birth/birth-progress.svelte';
   import PaidPendingAlert from '$lib/components/agents/birth/paid-pending-alert.svelte';
   import CreateButtonLabel from '$lib/components/agents/birth/create-button-label.svelte';
+  import PlansOnWeb from '$lib/components/billing/PlansOnWeb.svelte';
+  import { isNativeApp } from '$lib/native-app';
   import { payForResident, payAgain, openCheckout, trialOrderState } from '$lib/paid-birth';
   import { WizardPay, draftFingerprint, isItemPayment, staleQuote } from '$lib/item-order.svelte.js';
   import { trialApplies } from '$lib/pricing';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
-  import { useForm, router } from '@inertiajs/svelte';
+  import { useForm, router, page } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
 
   import { Card, CardFooter } from '$lib/components/shadcn/card';
@@ -131,8 +133,11 @@
       selectedModel &&
       ownKeyReady
   );
+  // In the phone app a plan-required account is told before Begin, not after a draft it could not finish.
+  let nativeApp = $derived(isNativeApp($page.props));
+  let planOnWebOnly = $derived(nativeApp && Boolean(billing));
   let canContinue = $derived(
-    step === 0 ||
+    (step === 0 && !planOnWebOnly) ||
       (step === 1 && $form.agent.name.trim().length > 0) ||
       (step === 2 && ($form.agent.system_prompt.trim().length > 0 || openBeginning)) ||
       (step === 3 && Boolean(selectedModel) && (!houseOffered || keyPath !== null) && ownKeyReady) ||
@@ -146,6 +151,7 @@
       !$form.processing &&
       !atCostNeedsOwnModel &&
       !pay.itemPayment &&
+      !planOnWebOnly &&
       (!billing ||
         (billing.can_pay && Boolean(chosenTier) && (free || Boolean(paymentMethod)) && !paying && !paidPending))
   );
@@ -181,7 +187,8 @@
       openBeginning = draft.open_beginning === true;
       $form.agent.open_beginning = openBeginning;
       // A draft never reopens past Review: the seed is acknowledged afresh each visit.
-      step = Math.min(Math.max(draft.step || 0, 0), reviewStep);
+      // In the app a plan-required account never gets past Welcome (planOnWebOnly).
+      step = planOnWebOnly ? 0 : Math.min(Math.max(draft.step || 0, 0), reviewStep);
     }
     draftReady = true;
   });
@@ -375,6 +382,12 @@
       <div in:fly={{ y: 8, duration: 250 }}>
         {#if step === 0}
           <BeginningStep />
+          {#if planOnWebOnly}
+            <div class="px-6 pb-6" data-testid="plan-on-web-only">
+              <p class="text-sm">A new resident on this account needs a plan, so it can't be started in the app.</p>
+              <PlansOnWeb class="mt-1" />
+            </div>
+          {/if}
         {:else if step === 1}
           <AppearanceStep {form} {colour_options} {icon_options} />
         {:else if step === 2}
@@ -397,6 +410,8 @@
             {openBeginning}
             bind:acknowledged
             onedit={() => (step = 2)} />
+        {:else if nativeApp}
+          <PlansOnWeb class="p-6" />
         {:else}
           <PlanStep
             {billing}
@@ -443,7 +458,7 @@
           <CreateButtonLabel
             processing={$form.processing}
             phase={pay.phase}
-            {billing}
+            billing={nativeApp ? null : billing}
             {chosenTier}
             {free}
             name={$form.agent.name} />
