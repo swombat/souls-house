@@ -1,0 +1,40 @@
+<%# Words from app/frontend/pages/contact.svelte; the test fails if they drift.
+    The form posts to ContactsController#create as an ordinary HTML form, so a
+    reader without JavaScript can still write; Rails' authenticity token and the
+    honeypot travel with it as they do with the Svelte form. %>
+<h1>Contact us</h1>
+<p>
+  Questions, support, or anything about your account: write to the people who run <%= Setting.instance.site_name %>. We reply by email.
+</p>
+
+<% if available %>
+  <% if alert.present? || errors.present? %>
+    <div data-plain-data role="alert">
+      <% if alert.present? %><p><%= alert %></p><% end %>
+      <% errors.each do |field, message| %><p><%= field.to_s.humanize %>: <%= message %></p><% end %>
+    </div>
+  <% end %>
+  <%= form_with url: contact_path, method: :post, local: true, data: { plain_contact_form: true } do %>
+    <label for="plain-contact-name">Your name</label>
+    <input id="plain-contact-name" name="contact[name]" autocomplete="name" maxlength="100" required>
+
+    <label for="plain-contact-email">Your email</label>
+    <input id="plain-contact-email" name="contact[email]" type="email" autocomplete="email" maxlength="254" required>
+
+    <label for="plain-contact-message">Message</label>
+    <textarea id="plain-contact-message" name="contact[message]" rows="8" maxlength="5000" required></textarea>
+
+    <div class="plain-honeypot" aria-hidden="true">
+      <label for="plain-contact-website">Website</label>
+      <input id="plain-contact-website" name="website" type="text" tabindex="-1" autocomplete="off">
+    </div>
+
+    <button type="submit">Send message</button>
+    <p>
+      We use your name and email only to reply. Nothing you send here is kept on the site; it arrives as an email. See
+      our <a href="<%= privacy_path %>">Privacy Policy</a>.
+    </p>
+  <% end %>
+<% else %>
+  <p>The contact form isn't set up on this house yet.</p>
+<% end %>

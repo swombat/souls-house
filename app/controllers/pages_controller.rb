@@ -133,12 +133,6 @@ class PagesController < ApplicationController
 
   private
 
-  # The page as plain HTML beside Inertia's root, for readers that don't run
-  # JavaScript (layouts/_plain_page, app/views/plain_pages/).
-  def plain_page(name, **locals)
-    @plain_page = { name:, locals: }
-  end
-
   def pricing_tier_json(tier)
     {
       id: tier.id,

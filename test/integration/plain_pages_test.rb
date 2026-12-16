@@ -11,7 +11,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/changelog" => "app/frontend/pages/changelog.svelte",
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
-    "/account-deletion" => "app/frontend/pages/account-deletion.svelte"
+    "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
+    "/contact" => "app/frontend/pages/contact.svelte"
   }.freeze
 
   test "the public plain pages have their words outside data-page" do
@@ -21,7 +22,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/changelog" => "Changelog",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
-      "/account-deletion" => "Deleting your account" }.each do |path, heading|
+      "/account-deletion" => "Deleting your account",
+      "/contact" => "Contact us" }.each do |path, heading|
       get path
       assert_response :success
       plain = plain_page
@@ -40,7 +42,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       get path
       source = svelte_text(Rails.root.join(file).read)
       blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address").reject { |node| node.ancestors("[data-plain-data]").any? }
-      assert_operator blocks.size, :>, 3, path
+      assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
       blocks.each do |node|
         text = node.text.squish.gsub(/ ([.,;:])/, '\1')
         assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{file}"
@@ -138,7 +140,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Privacy Policy, Terms of Service and Deleting your account answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -168,6 +170,19 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_equal "Terms of Service", terms_plain.at_css("h1").text.squish
     assert_includes terms_plain.text.squish, "You must be 18 or over to create an account or to use the Service."
     assert terms_plain.at_css("a[href='/contact']"), "/terms should link to /contact"
+  end
+
+  # Crawlers that don't render read the description from the server's HTML.
+  test "every public page in the sitemap has a description in the server's HTML" do
+    get sitemap_path
+    paths = Nokogiri::XML(response.body).remove_namespaces!.css("loc").map { |loc| URI(loc.text).path }
+    assert_includes paths, "/"
+    paths.each do |path|
+      get path
+      assert_response :success, path
+      description = Nokogiri::HTML5(response.body).at_css("head meta[name=description]")
+      assert description&.[]("content").present?, "#{path} has no meta description"
+    end
   end
 
   test "pages without a plain copy yet don't get an empty one" do
