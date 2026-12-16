@@ -280,6 +280,21 @@ class XIntegrationTest < ActiveSupport::TestCase
     assert_not integration.reload.media_scope_granted?
   end
 
+  test "X's current name for the media permission, media, counts as granted" do
+    integration = XIntegration.create!(account: @account, client_id: "app-a", client_secret: "secret-a")
+    stub_request(:post, "https://api.x.com/2/oauth2/token").to_return(status: 200, body: {
+      access_token: "a-token", refresh_token: "a-refresh", expires_in: 7200,
+      scope: "offline.access tweet.write media users.read tweet.read"
+    }.to_json)
+    stub_request(:get, "https://api.x.com/2/users/me").to_return(status: 200, body: { data: { username: "h" } }.to_json)
+
+    integration.exchange_code!(code: "c", redirect_uri: "https://example.test/cb", code_verifier: "v", app_generation: integration.app_generation)
+
+    assert integration.reload.media_scope_granted?
+    integration.update!(granted_scopes: "tweet.write media.read")
+    assert_not integration.media_scope_granted?, "only media or media.write is the upload permission"
+  end
+
   test "a refresh records X's scope answer, keeps the old one when X gives none, and never moves the generation" do
     integration = XIntegration.create!(account: @account, client_id: "own-cid", client_secret: "own-secret",
       access_token: "old", refresh_token: "rt", token_expires_at: 1.minute.ago, granted_scopes: "tweet.write media.write")
