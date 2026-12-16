@@ -978,8 +978,10 @@ class Worker:
         self.check_runtime_permissions(stock)
         self.run(["docker", "run", "--rm", "--network", "none",
                   "-v", f"{self.repo}:/source:ro", "-e", "CHAOS_TEST_BIN=/usr/local/bin/chaos",
-                  "--entrypoint", "python3", stock, "-m", "unittest", "discover",
-                  "-s", "/source/test", "-p", "runtime_config_test.py"], timeout=300)
+                  "-w", "/source/test", "--entrypoint", "python3", stock, "-m", "unittest",
+                  # The real-Chaos house provider smoke is skipped everywhere
+                  # else (CI has no Chaos binary); this is where it can run.
+                  "runtime_config_test", "house_inference_runtime_test"], timeout=300)
         # From here on, residents move to this source. A later Rails deploy
         # compares against it to decide whether they need another rebuild. A
         # roll that fails below is held for the operator; rebuilding the same
