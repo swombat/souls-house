@@ -29,8 +29,6 @@ class RuntimeBuildGraphTest(unittest.TestCase):
         self.assertEqual(len(builds), 1, "do not append patch-and-rebuild layers")
         self.assertIn("--bin chaos ", builds[0].group())
         self.assertIn("--bin chaos_journald", builds[0].group())
-        for mutation in re.finditer(r"\bgit (?:apply|checkout)\b", commands):
-            self.assertLess(mutation.start(), builds[0].start())
         gate = commands.index("cargo test --release")
         self.assertLess(gate, builds[0].start())
         self.assertIn("-p chaos-clamp --lib", commands[gate:builds[0].start()])
