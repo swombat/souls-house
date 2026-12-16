@@ -188,7 +188,8 @@ This lives in the root-installed worker, so it takes effect after
 
 A successful run, still under the deployment lock and before it reports
 success (so the gate never sees a finished run whose unit is still pruning),
-trims the two build caches a deploy fills to `build_cache_keep_gb` (settings.json, default 30) each: the
+requests a trim of each build cache targeting `build_cache_keep_gb`
+(settings.json, default 30). This is not a guaranteed ceiling. The two are the
 daemon's default builder (runtime images, `docker builder prune
 --max-used-space`) and Kamal's local BuildKit container
 `buildx_buildkit_kamal-local-docker-container0` (Rails images, `buildctl prune
@@ -224,7 +225,13 @@ already keeps only the last few `souls-house` app tags.
 The private log line reads `build caches: {"caches": {...}, "freed_bytes": N,
 "images": {"untagged": n, "refused": m}}`. `freed_bytes` is the change in free
 space on Docker's filesystem across the whole trim; a cache outcome of `ran`
-means only that the prune exited 0.
+means only that the prune exited 0. Under `caches`, `default_bytes` and
+`kamal_bytes` give `before` and `after` totals for each attempted prune,
+including shared records. These are not filesystem savings. The worker asks
+the local Docker Engine (API v1.47) and the running Kamal container (`buildctl du`)
+for integer sizes; each read has a 15-second timeout. An unavailable reading
+is `null`, not zero. No Kamal probe runs if the container isn't running.
+Like the fence, these readings require installing the host worker.
 
 ## Authority and installation
 
