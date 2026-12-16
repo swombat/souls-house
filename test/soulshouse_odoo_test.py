@@ -102,7 +102,7 @@ class OdooTest(unittest.TestCase):
                     self.assertEqual([[["move_type", "in", ["out_invoice", "in_invoice"]]]], args[5])
                     self.assertIn("payment_state", args[6]["fields"])
 
-    def test_saas_19_partners_read_only(self):
+    def test_partners_default_page_and_exact_fields(self):
         self.write(odoo_version="saas~19.4.0")
         with patch.object(odoo, "Client") as client:
             client.return_value.call.side_effect = [7, [{"id": 1, "name": "Example"}]]
@@ -176,15 +176,22 @@ class OdooTest(unittest.TestCase):
     def test_transport_envelopes_bounds_redirects_and_no_retry(self):
         with patch.object(socket, "getaddrinfo", return_value=[self.address("8.8.8.8")]):
             client = odoo.Client(META["api_url"])
-        cases = [(302, b""), (200, b"x" * (odoo.MAX_RESPONSE + 1)),
-                 (200, b"not json"),
-                 (200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"message": KEY}}).encode()),
-                 (200, json.dumps({"jsonrpc": "2.0", "id": 999, "result": []}).encode())]
-        for status, raw in cases:
+
+        def valid(request_id):
+            return json.dumps({"jsonrpc": "2.0", "id": request_id, "result": 7}).encode()
+
+        # Each refused body is otherwise valid, so only the guard named beside it can refuse it.
+        cases = [(302, valid, odoo.OdooError),  # redirect status
+                 (200, lambda i: valid(i) + b" " * odoo.MAX_RESPONSE, odoo.OdooError),  # size cap
+                 (200, lambda i: b"not json", ValueError),
+                 (200, lambda i: json.dumps({"jsonrpc": "2.0", "id": i, "result": 7,
+                                             "error": {"message": KEY}}).encode(), odoo.OdooError),
+                 (200, lambda i: valid(i + 998), odoo.OdooError)]  # mismatched id
+        for status, body, refusal in cases:
             with patch.object(odoo, "PinnedHTTPS") as https:
                 response = https.return_value.getresponse.return_value
-                response.status, response.read.return_value = status, raw
-                with self.assertRaises(Exception):
+                response.status, response.read.return_value = status, body(client.sequence + 1)
+                with self.assertRaises(refusal):
                     client.call("common", "authenticate", [])
                 https.assert_called_once()
                 https.return_value.request.assert_called_once()
