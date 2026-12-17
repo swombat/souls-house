@@ -260,6 +260,12 @@ cache read 0.004, cache write 0.125, output 0.5, from the OpenRouter endpoint fo
 Text pricing only; image/audio/video input is not modelled. OpenRouter only (no
 direct Meta route in souls.house).
 
+Muse Ember 1.1 (added December 17, 2026; Meta released it December 8 with a free
+week on OpenRouter to December 15): input 0.07, cache read 0.002, output 0.35,
+from the OpenRouter endpoints for `meta/muse-ember-1.1` (Meta and Google
+providers, same rates). No cache-write price is listed, so cache writes fall back
+to the input rate. Text pricing only. OpenRouter only.
+
 Gemini rates are selected by the interaction's date, preserving historical
 promotional estimates. Google quotes cache **storage** by token-hour, not a
 one-off cache-write rate. Do not convert that to a token price by assuming a
