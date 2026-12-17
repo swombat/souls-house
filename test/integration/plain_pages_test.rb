@@ -9,6 +9,10 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/features" => "app/frontend/pages/features.svelte",
     "/pricing" => "app/frontend/pages/pricing.svelte",
     "/changelog" => "app/frontend/pages/changelog.svelte",
+    "/self-host" => [
+      "app/frontend/pages/self-host.svelte",
+      "app/frontend/lib/components/home/self-host-helper-guide.svelte"
+    ],
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
@@ -20,6 +24,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/features" => "Features",
       "/pricing" => "A home for someone, by the month.",
       "/changelog" => "Changelog",
+      "/self-host" => "You bring the beginning. Your agent helps with the rest.",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
@@ -40,12 +45,14 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "the plain copy says what the Svelte page says" do
     SVELTE.each do |path, file|
       get path
-      source = svelte_text(Rails.root.join(file).read)
-      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address").reject { |node| node.ancestors("[data-plain-data]").any? }
+      files = Array(file)
+      source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
+      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
+        .reject { |node| node.ancestors("[data-plain-data]").any? }
       assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
       blocks.each do |node|
         text = node.text.squish.gsub(/ ([.,;:])/, '\1')
-        assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{file}"
+        assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
       end
     end
   end
@@ -140,7 +147,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -170,6 +177,49 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_equal "Terms of Service", terms_plain.at_css("h1").text.squish
     assert_includes terms_plain.text.squish, "You must be 18 or over to create an account or to use the Service."
     assert terms_plain.at_css("a[href='/contact']"), "/terms should link to /contact"
+  end
+
+  test "self-host plain copy keeps the agent prompts, guide link and native-app pricing boundary honest" do
+    get self_host_path
+    assert_response :success
+    plain = plain_page
+    guide_url = "http://www.example.com/self-host.md"
+
+    source = Rails.root.join("app/frontend/pages/self-host.svelte").read
+    server_prompt = source[/const serverPrompt = \$derived\(\s*`([^`]+)`\s*\)/m, 1].gsub("${guideUrl}", guide_url).squish
+    setup_prompt = source[/const setupPrompt = \$derived\(\s*`([^`]+)`\s*\)/m, 1].gsub("${guideUrl}", guide_url).squish
+
+    assert_equal server_prompt, plain.at_css("blockquote[data-plain-prompt='server']").text.squish
+    assert_equal setup_prompt, plain.at_css("blockquote[data-plain-prompt='setup']").text.squish
+    assert_equal guide_url, plain.at_css("a[href='/self-host.md']").text.squish
+    assert plain.at_css("a[href='/self-host/technical']"), "/self-host should link to /self-host/technical"
+    assert plain.at_css("main a[href='/pricing']"), "/self-host should link to /pricing on the web"
+
+    get self_host_path, headers: { "User-Agent" => "Mobile/15E148 SoulsHouseApp/ios" }
+    assert_response :success
+    assert_nil plain_page.at_css("a[href='/pricing']"), "/self-host must hide /pricing inside the native app"
+  end
+
+  test "a reader can follow llms.txt or the nav bar to /self-host and on to /self-host.md without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    self_host_href = llms[/\[Host your own house\]\(([^)]+)\)/, 1]
+    assert_equal self_host_path, self_host_href
+
+    get root_path
+    assert_response :success
+    nav_link = plain_page.at_css("nav a[href='#{self_host_path}']")
+    assert nav_link, "plain nav should link to #{self_host_path}"
+
+    get nav_link["href"]
+    assert_response :success
+    plain = plain_page
+    assert_equal "You bring the beginning. Your agent helps with the rest.", plain.at_css("h1").text.squish
+
+    guide_link = plain.at_css("a[href='/self-host.md']")
+    assert guide_link, "/self-host plain copy should link to /self-host.md"
+    get guide_link["href"]
+    assert_response :success
+    assert_includes response.body, "Audience: the agent helping a person"
   end
 
   # Crawlers that don't render read the description from the server's HTML.
@@ -210,8 +260,9 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       .gsub(%r{<script\b[^>]*>.*?</script>}m, "")
       .gsub(%r{<svelte:head\b[^>]*>.*?</svelte:head>}m, "")
       .gsub(%r{<style\b[^>]*>.*?</style>}m, "")
+      .gsub(/\{[#:\\\/][^}]*\}/, " ")
       .gsub("{$siteName}", Setting.instance.site_name)
-    CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1'))
+    CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1').gsub(/(?<! )— /, "—"))
   end
 
 end

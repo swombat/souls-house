@@ -76,6 +76,7 @@ class PagesController < ApplicationController
 
   def self_host
     @link_preview = LinkPreview.for(:self_host)
+    plain_page :self_host, guide_url: "#{request.base_url}/self-host.md"
     render inertia: "self-host"
   end
 

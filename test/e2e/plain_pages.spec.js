@@ -10,6 +10,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/features', 'Features'],
     ['/pricing', 'A home for someone, by the month.'],
     ['/changelog', 'Changelog'],
+    ['/self-host', 'You bring the beginning. Your agent helps with the rest.'],
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],
@@ -60,4 +61,16 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   await page.goto('/terms');
   await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Terms of Service');
   await expect(plain).toContainText('You must be 18 or over to create an account or to use the Service.');
+
+  await plain.getByRole('link', { name: 'Host your own' }).first().click();
+  await expect(page).toHaveURL(/\/self-host$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText(
+    'You bring the beginning. Your agent helps with the rest.'
+  );
+  await expect(plain.locator('blockquote[data-plain-prompt="setup"]')).toContainText('/self-host.md');
+  await expect(plain.locator('blockquote[data-plain-prompt="setup"]')).toHaveCSS('border-left-style', 'solid');
+  const helperSummary = plain.locator('summary', { hasText: "I don't have an agent yet" });
+  await helperSummary.click();
+  await expect(plain.locator('pre').first()).toBeVisible();
+  await expect(plain.locator('pre').first()).toContainText('curl -fsSL https://claude.ai/install.sh | bash');
 });
