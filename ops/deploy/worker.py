@@ -1138,6 +1138,11 @@ class Worker:
                 if result.get("result") in ("healthy", "current"):
                     pending.remove(entry)
                     atomic(self.directory / f"resident-{resident_id}.json", result)
+                    if result.get("dispatch_error"):
+                        # Healthy and rolled; only the wake for its waiting
+                        # turns failed, and the recurring dispatch covers that.
+                        self.log.write(f"resident {resident_id}: healthy, dispatch failed "
+                                       f"({result['dispatch_error']})\n")
                     if entry["image"] == stock:
                         proven.append(resident_id)
                     self.report("resident healthy", resident_id=resident_id)
@@ -1689,6 +1694,9 @@ class Sweeper(Worker):
                             waiting.append(resident)
                         elif result.get("result") in ("healthy", "current"):
                             self.note(f"resident {resident['id']}: {result['result']}\n")
+                            if result.get("dispatch_error"):
+                                self.note(f"resident {resident['id']}: dispatch failed "
+                                          f"({result['dispatch_error']}); the recurring dispatch covers it\n")
                             if (resident.get("stock") and state.get("births_allowed", True)
                                     and not state["held"] and not state["births_image_moved"]
                                     and not state.get("births_alias_failed")):

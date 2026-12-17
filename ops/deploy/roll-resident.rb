@@ -12,12 +12,20 @@
 # A roll that fails switches the resident off (as before) and clears the
 # hold. A worker that dies mid-roll leaves the hold set: its turns keep
 # waiting until an operator looks, which is the held-for-review rule.
+#
+# A roll that has passed every check is not a failed roll (16 Dec: a
+# deadlock on the very last write switched a healthy resident off). Once
+# verified, a deadlock or lock timeout on that write is retried in its own
+# transaction, and the dispatch that follows can't fail the roll at all.
 require "open3"
 require "json"
 
 # Backup::AgentRestic::QUIESCE_LOCK; HostDeployRestartTest holds it from
 # there, so a mismatch fails that test.
 QUIESCE_LOCK = 1_936_155_243 unless defined?(QUIESCE_LOCK)
+# Tries at the restore write after a verified roll's transaction was rolled
+# back by a deadlock or lock timeout. Past these, the roll fails as before.
+RESTORE_TRIES = 3 unless defined?(RESTORE_TRIES)
 
 a = Agent.find(Integer(ENV.fetch("DEPLOY_RESIDENT_ID")))
 target = ENV.fetch("DEPLOY_RESIDENT_IMAGE")
@@ -42,7 +50,10 @@ idle = -> {
 
 held = false
 changed = false
+verified = false
+old = nil
 backup_holds = Class.new(StandardError)
+restore_failed = Class.new(StandardError)
 result = nil
 begin
   gate_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -67,38 +78,73 @@ begin
   end
   result ||= begin
     gate_seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - gate_started).round(3)
-    Agent.transaction do
-      Agent.connection.execute("SET LOCAL lock_timeout = '5s'")
-      # External Docker/HTTP work is idle-in-transaction from PostgreSQL's view.
-      # Bound its hold even if the host loses its docker-exec connection.
-      Agent.connection.execute("SET LOCAL idle_in_transaction_session_timeout = '90s'")
-      # Not FOR UPDATE: a turn queued for this resident meanwhile must be able
-      # to insert (its foreign key takes KEY SHARE) while holding the gate.
-      a.lock!(Agents::Sandbox::ROW_LOCK)
-      # The backup's lock (#765): a resident its backup holds paused is not
-      # recreated, and no backup pauses it until this transaction ends. The
-      # key is written here, not read from Backup::AgentRestic, so this script
-      # also runs against a web container from before the lock existed.
-      unless Agent.connection.select_value("SELECT pg_try_advisory_xact_lock(#{QUIESCE_LOCK}, #{Integer(a.id)})")
-        raise backup_holds
+    begin
+      Agent.transaction do
+        Agent.connection.execute("SET LOCAL lock_timeout = '5s'")
+        # External Docker/HTTP work is idle-in-transaction from PostgreSQL's view.
+        # Bound its hold even if the host loses its docker-exec connection.
+        Agent.connection.execute("SET LOCAL idle_in_transaction_session_timeout = '90s'")
+        # Not FOR UPDATE: a turn queued for this resident meanwhile must be able
+        # to insert (its foreign key takes KEY SHARE) while holding the gate.
+        a.lock!(Agents::Sandbox::ROW_LOCK)
+        # The backup's lock (#765): a resident its backup holds paused is not
+        # recreated, and no backup pauses it until this transaction ends. The
+        # key is written here, not read from Backup::AgentRestic, so this script
+        # also runs against a web container from before the lock existed.
+        unless Agent.connection.select_value("SELECT pg_try_advisory_xact_lock(#{QUIESCE_LOCK}, #{Integer(a.id)})")
+          raise backup_holds
+        end
+        before = inspect_mounts.call
+        old = a.attributes.slice("active", "paused", "container_image")
+        # The host retains this before starting; no private files or memory read.
+        changed = true
+        a.update!(active: true, paused: true, container_image: target)
+        Agents::Sandbox.new(a).recreate!
+        raise "Mounts changed" unless before == inspect_mounts.call
+        out, _err, version_status = Open3.capture3("docker", "exec", a.container_name, "chaos", "--version")
+        raise "Wrong Chaos version" unless version_status.success? && out.strip == expected_version
+        receipt = ChaosTriggerClient.new(Agents::Endpoint.url_for(a), a.trigger_bearer_token)
+          .turn_status(SecureRandom.uuid)
+        raise "Ledger unavailable" unless receipt[:status] == 404 && receipt.dig(:body, "ledger_id").present?
+        verified = true
+        a.update!(active: old.fetch("active"), paused: old.fetch("paused"), runtime_roll_started_at: nil)
       end
-      before = inspect_mounts.call
-      old = a.attributes.slice("active", "paused", "container_image")
-      # The host retains this before starting; no private files or memory read.
-      changed = true
-      a.update!(active: true, paused: true, container_image: target)
-      Agents::Sandbox.new(a).recreate!
-      raise "Mounts changed" unless before == inspect_mounts.call
-      out, _err, version_status = Open3.capture3("docker", "exec", a.container_name, "chaos", "--version")
-      raise "Wrong Chaos version" unless version_status.success? && out.strip == expected_version
-      receipt = ChaosTriggerClient.new(Agents::Endpoint.url_for(a), a.trigger_bearer_token)
-        .turn_status(SecureRandom.uuid)
-      raise "Ledger unavailable" unless receipt[:status] == 404 && receipt.dig(:body, "ledger_id").present?
-      a.update!(active: old.fetch("active"), paused: old.fetch("paused"), runtime_roll_started_at: nil)
+    rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout => error
+      raise unless verified
+      # The rollback took this transaction's first write with it, so the row
+      # says the old image while the container already runs the new one:
+      # the retry writes the image too, not only the availability.
+      tries = 0
+      begin
+        tries += 1
+        Agent.transaction do
+          Agent.connection.execute("SET LOCAL lock_timeout = '5s'")
+          a.reload.update!(active: old.fetch("active"), paused: old.fetch("paused"),
+            container_image: target, runtime_roll_started_at: nil)
+        end
+      rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout => error
+        # Past the tries, a failed roll: switched off, image read from Docker.
+        raise restore_failed, "Restore write failed after #{tries} tries (#{error.class})" if tries >= RESTORE_TRIES
+        sleep(0.2 * tries)
+        retry
+      end
     end
-    # Waiting turns can go now.
-    ResidentTurnDispatchJob.perform_later
-    {result: "healthy", id: a.id, gate_seconds: gate_seconds}
+    # Waiting turns can go now. The roll is done and verified whatever
+    # happens here: a dispatch that fails is reported, never a switch-off,
+    # and the recurring dispatch admits the waiting turns within seconds.
+    dispatch_error = begin
+      if ResidentTurnDispatchJob.perform_later
+        nil
+      else
+        Rails.error.report(RuntimeError.new("ResidentTurnDispatchJob not enqueued"),
+          handled: true, context: {resident_id: a.id})
+        "not enqueued"
+      end
+    rescue StandardError => error
+      Rails.error.report(error, handled: true, context: {resident_id: a.id})
+      error.class.name
+    end
+    {result: "healthy", id: a.id, gate_seconds: gate_seconds, dispatch_error: dispatch_error}.compact
   end
   result[:gate_seconds] ||= (Process.clock_gettime(Process::CLOCK_MONOTONIC) - gate_started).round(3)
   puts result.to_json
