@@ -48,7 +48,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       files = Array(file)
       source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
       blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
-        .reject { |node| node.ancestors("[data-plain-data]").any? }
+        .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
       assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
       blocks.each do |node|
         text = node.text.squish.gsub(/ ([.,;:])/, '\1')
@@ -255,6 +255,9 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   end
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
+  # Strips Svelte block control tags ({#if}/{:else}/{/if}) and collapses the space
+  # introduced when an inline tag sits immediately after a tight em dash (e.g.
+  # `quickly—<a ...>under` in self-host.svelte).
   def svelte_text(source)
     markup = source
       .gsub(%r{<script\b[^>]*>.*?</script>}m, "")

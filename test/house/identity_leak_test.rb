@@ -97,6 +97,7 @@ class IdentityLeakTest < ActiveSupport::TestCase
     "app/frontend/pages/pricing.svelte" => "public pricing page copy: the product describing its plans",
     "app/views/plain_pages/_home.html.erb" => "home.svelte's marketing copy in plain HTML, word for word (PlainPagesTest)",
     "app/views/plain_pages/_pricing.html.erb" => "pricing.svelte's copy in plain HTML, word for word (PlainPagesTest)",
+    "app/views/plain_pages/_self_host.html.erb" => "self-host.svelte and self-host-helper-guide.svelte copy in plain HTML, word for word (PlainPagesTest)",
     "config/link_previews.json" => "public pages' titles and descriptions (the product describing itself), shared by their heads and their link previews",
     "app/content/decisions/free-resident-model.md" => "decision entry linking to its published method page on souls.house",
     "app/frontend/pages/privacy.svelte" => "privacy page copy",
