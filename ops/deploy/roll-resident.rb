@@ -79,7 +79,10 @@ begin
   result ||= begin
     gate_seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - gate_started).round(3)
     begin
-      Agent.transaction do
+      # requires_new: a real transaction in production either way, but under
+      # a test's transaction it is a savepoint, so a rollback here is real
+      # there too (the image the retry must write back depends on it).
+      Agent.transaction(requires_new: true) do
         Agent.connection.execute("SET LOCAL lock_timeout = '5s'")
         # External Docker/HTTP work is idle-in-transaction from PostgreSQL's view.
         # Bound its hold even if the host loses its docker-exec connection.
@@ -117,7 +120,7 @@ begin
       tries = 0
       begin
         tries += 1
-        Agent.transaction do
+        Agent.transaction(requires_new: true) do
           Agent.connection.execute("SET LOCAL lock_timeout = '5s'")
           a.reload.update!(active: old.fetch("active"), paused: old.fetch("paused"),
             container_image: target, runtime_roll_started_at: nil)
@@ -129,6 +132,17 @@ begin
         retry
       end
     end
+    # Committed: the resident is on the new image and its availability and
+    # hold are restored. Nothing after this line can fail the roll, so the
+    # rescue below must not switch it off or touch the hold (a broken pipe at
+    # `puts`, or a reporter that raises, used to do both).
+    changed = false
+    held = false
+    report = lambda do |error|
+      Rails.error.report(error, handled: true, context: {resident_id: a.id})
+    rescue StandardError
+      nil
+    end
     # Waiting turns can go now. The roll is done and verified whatever
     # happens here: a dispatch that fails is reported, never a switch-off,
     # and the recurring dispatch admits the waiting turns within seconds.
@@ -136,12 +150,11 @@ begin
       if ResidentTurnDispatchJob.perform_later
         nil
       else
-        Rails.error.report(RuntimeError.new("ResidentTurnDispatchJob not enqueued"),
-          handled: true, context: {resident_id: a.id})
+        report.call(RuntimeError.new("ResidentTurnDispatchJob not enqueued"))
         "not enqueued"
       end
     rescue StandardError => error
-      Rails.error.report(error, handled: true, context: {resident_id: a.id})
+      report.call(error)
       error.class.name
     end
     {result: "healthy", id: a.id, gate_seconds: gate_seconds, dispatch_error: dispatch_error}.compact

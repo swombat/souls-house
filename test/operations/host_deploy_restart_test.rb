@@ -309,4 +309,33 @@ class HostDeployRestartTest < ActiveSupport::TestCase
     verified_roll { assert_not run_script.key?("dispatch_error") }
   end
 
+  # Mira on #1387: after the restore commits, nothing may switch the
+  # resident off, not a reporter that raises nor the pipe the receipt goes to.
+  test "a reporter that raises keeps the dispatch_error and the resident on" do
+    Rails.error.stub(:report, ->(*, **) { raise "fixture reporter down" }) do
+      ResidentTurnDispatchJob.stub(:perform_later, false) do
+        verified_roll do
+          assert_equal "not enqueued", run_script.fetch("dispatch_error")
+        end
+      end
+    end
+    assert @agent.reload.active?
+    assert_not @agent.paused?
+    assert_empty switched_off_notices
+  end
+
+  test "a broken pipe at the receipt after a committed roll never switches the resident off" do
+    main = TOPLEVEL_BINDING.receiver
+    main.stub(:puts, ->(*) { raise Errno::EPIPE }) do
+      verified_roll do
+        assert_raises(Errno::EPIPE) { load Rails.root.join("ops/deploy/roll-resident.rb") }
+      end
+    end
+    assert @agent.reload.active?
+    assert_not @agent.paused?
+    assert_equal "fixture:new", @agent.container_image
+    assert_nil @agent.runtime_roll_started_at
+    assert_empty switched_off_notices
+  end
+
 end

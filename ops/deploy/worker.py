@@ -1143,6 +1143,7 @@ class Worker:
                         # turns failed, and the recurring dispatch covers that.
                         self.log.write(f"resident {resident_id}: healthy, dispatch failed "
                                        f"({result['dispatch_error']})\n")
+                        self.log.flush()
                     if entry["image"] == stock:
                         proven.append(resident_id)
                     self.report("resident healthy", resident_id=resident_id)
