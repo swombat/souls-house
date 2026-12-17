@@ -2548,6 +2548,17 @@ class SweepTest(unittest.TestCase):
         # Held is never retried automatically.
         self.assertEqual([2], self.sweep({2: "busy"})[1])
 
+    def test_a_healthy_roll_whose_dispatch_failed_is_settled_and_logged(self):
+        # roll-resident.rb answers healthy with dispatch_error when only the
+        # wake for waiting turns failed: settled, not held, and said in the log.
+        self.pending([1])
+        s = worker.Sweeper()
+        with patch.object(s, "rails", return_value={"result": "healthy", "dispatch_error": "not enqueued"}):
+            self.assertEqual("0 waiting, 0 held", s.sweep())
+        log = (self.root / "sweep.log").read_text()
+        self.assertIn("resident 1: healthy\n", log)
+        self.assertIn("resident 1: dispatch failed (not enqueued)", log)
+
     def owed(self, pinned=True, ids=(1,)):
         gate.atomic(self.root / "pending-rolls.json", {
             "run": "a" * 32, "chaos_version": "chaos 47.11.0.1", "failed": [], "held": [],
