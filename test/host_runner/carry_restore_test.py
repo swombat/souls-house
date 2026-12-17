@@ -402,63 +402,19 @@ class ParseShapeTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# read_marker / write_marker / clear_marker / volume_exists / volume_is_empty
-# / remove_volume, exercised directly against the fake host.
+# remove_volume on a volume that is already gone: a retry after an interrupted
+# cleanup must not fail on it. The other marker and volume helpers are held
+# by the run_restore_carry tests above.
 # ---------------------------------------------------------------------------
 
-class MarkerAndVolumeHelperTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.host = FakeHost(self.tmp.name)
-        self.name = "agent-carry"
-
-    def test_read_marker_missing_is_none(self):
-        self.assertIsNone(cr.read_marker(self.host, self.name))
-
-    def test_write_then_read_marker_roundtrips(self):
-        data = {"state": "claimed", "snapshot_id": "a" * 64, "shapes": valid_shapes()}
-        cr.write_marker(self.host, self.name, data)
-        self.assertEqual(data, cr.read_marker(self.host, self.name))
-
-    def test_clear_marker_on_a_missing_marker_is_a_no_op(self):
-        cr.clear_marker(self.host, self.name)  # must not raise
-        self.assertIsNone(cr.read_marker(self.host, self.name))
-
-    def test_clear_marker_removes_an_existing_marker(self):
-        cr.write_marker(self.host, self.name, {"state": "claimed"})
-        cr.clear_marker(self.host, self.name)
-        self.assertIsNone(cr.read_marker(self.host, self.name))
-
-    def test_volume_exists_reflects_host_docker_volume_inspect(self):
-        volume = f"{self.name}-chaos"
-        self.assertFalse(cr.volume_exists(self.host, volume))
-        self.host.seed_volume(volume)
-        self.assertTrue(cr.volume_exists(self.host, volume))
-
-    def test_volume_is_empty_checks_the_mountpoint_listing(self):
-        volume = f"{self.name}-state"
-        self.host.seed_volume(volume)
-        self.assertTrue(cr.volume_is_empty(self.host, volume, lambda: 30.0))
-        with open(os.path.join(self.host._volume_mountpoint(volume), "x"), "w") as handle:
-            handle.write("x")
-        self.assertFalse(cr.volume_is_empty(self.host, volume, lambda: 30.0))
-
+class RemoveVolumeTest(unittest.TestCase):
     def test_remove_volume_is_a_noop_when_the_volume_does_not_exist(self):
-        volume = f"{self.name}-chaos"
-        self.assertTrue(cr.remove_volume(self.host, volume))
-        self.assertEqual([["docker", "volume", "inspect", volume]], self.host.docker_calls)
-
-    def test_remove_volume_removes_an_existing_volume(self):
-        volume = f"{self.name}-state"
-        self.host.seed_volume(volume)
-        self.assertTrue(cr.remove_volume(self.host, volume))
-        self.assertNotIn(volume, self.host.existing)
-        self.assertIn(volume, self.host.removed)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        host = FakeHost(tmp.name)
+        volume = "agent-carry-chaos"
+        self.assertTrue(cr.remove_volume(host, volume))
+        self.assertEqual([["docker", "volume", "inspect", volume]], host.docker_calls)
 
 
 # ---------------------------------------------------------------------------
@@ -722,6 +678,38 @@ class CarryShapeScriptTest(unittest.TestCase):
         self.assertEqual("entries 2", lines[0])
         self.assertRegex(lines[1], r"^shape [0-9a-f]{64}$")
 
+    def shape(self, tree):
+        import subprocess
+        shell = shutil.which("dash") or shutil.which("sh")
+        result = subprocess.run([shell, self.SCRIPT, tree], capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout
+
+    def build(self, size=1, mode=0o644, target="a", name="b"):
+        tree = tempfile.mkdtemp(prefix="carry-shape-")
+        self.addCleanup(shutil.rmtree, tree, True)
+        os.makedirs(os.path.join(tree, "d"))
+        with open(os.path.join(tree, "d", name), "w", encoding="utf-8") as handle:
+            handle.write("x" * size)
+        os.chmod(os.path.join(tree, "d", name), mode)
+        with open(os.path.join(tree, "a"), "w", encoding="utf-8") as handle:
+            handle.write("y")
+        os.symlink(target, os.path.join(tree, "link"))
+        return tree
+
+    def test_the_digest_follows_the_tree_not_where_or_when_it_was_written(self):
+        # The house measures before the snapshot and the server after the
+        # restore: the same tree must agree, and each kind of difference the
+        # script promises to cover must move the digest.
+        same = self.build()
+        later = self.build()
+        os.utime(os.path.join(later, "a"), (1, 1))
+        self.assertEqual(self.shape(same), self.shape(later))
+        for label, tree in (("size", self.build(size=2)), ("mode", self.build(mode=0o600)),
+                            ("link target", self.build(target="d")), ("path", self.build(name="c"))):
+            with self.subTest(changed=label):
+                self.assertNotEqual(self.shape(same), self.shape(tree))
+
     def test_a_failed_readlink_fails_the_digest(self):
         # Mira's catch on #788: the inner shell used to print the NUL anyway.
         bin_dir = tempfile.mkdtemp(prefix="carry-shape-bin-")
@@ -734,3 +722,7 @@ class CarryShapeScriptTest(unittest.TestCase):
         result = self.run_script(env=env)
         self.assertNotEqual(0, result.returncode)
         self.assertNotIn("shape ", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
