@@ -267,11 +267,12 @@ providers, same rates). No cache-write price is listed, so cache writes fall bac
 to the input rate. Text pricing only. OpenRouter only.
 
 Mistral 5 Flash and Mistral 5 Nano (added December 18, 2026; Mistral released
-both as open-weight previews on December 17): Flash input 0.105, cache read
-0.0125, output 0.3; Nano input 0.0525, cache read 0.00625, output 0.15. These
-are the `mistral/zdr` endpoint rates on OpenRouter. The cheaper
-`mistral/contributor` endpoint (Flash 0.084/0.24, Nano 0.042/0.12) is the
-data-sharing tier, so the zero-retention rate is the conservative estimate. No
+both as open-weight previews on December 17): Flash input 0.21, cache read
+0.025, output 0.6; Nano input 0.105, cache read 0.0125, output 0.3. These are
+Mistral's own preview list prices (mistral.ai/news/mistral-5). On release day
+OpenRouter charged less on both Mistral endpoints: half the list price on
+`mistral/zdr` and 40% on the data-sharing `mistral/contributor` tier. The list
+price is the estimate because a discount can end without notice. No
 cache-write price is listed, so writes fall back to input. Text pricing only.
 OpenRouter only (no direct Mistral route in souls.house).
 
