@@ -20,13 +20,16 @@ class CompanionRelease
   # Release assets redirect once, from github.com to its asset host.
   ASSET_HOSTS = [ "github.com", /\A[a-z0-9-]+\.githubusercontent\.com\z/ ].freeze
 
-  # The settings the card may fill, and the asset each one is.
+  # The settings the card may fill, and the asset name each one is in a given
+  # release. A versioned name must carry that release's own tag: an older
+  # tarball attached to a newer release would otherwise be filled and then
+  # reported as current.
   FILLABLE = {
-    companion_linux_installer: /\Ainstall-linux\.sh\z/,
-    companion_linux_amd64: /\Asouls-house-companion-v[\d.]+-linux-amd64\.tar\.gz\z/,
-    companion_linux_arm64: /\Asouls-house-companion-v[\d.]+-linux-arm64\.tar\.gz\z/,
-    companion_windows_amd64: /\Asouls-house-companion-v[\d.]+-windows-amd64-setup\.exe\z/,
-    companion_windows_arm64: /\Asouls-house-companion-v[\d.]+-windows-arm64-setup\.exe\z/
+    companion_linux_installer: ->(_tag) { "install-linux.sh" },
+    companion_linux_amd64: ->(tag) { "souls-house-companion-#{tag}-linux-amd64.tar.gz" },
+    companion_linux_arm64: ->(tag) { "souls-house-companion-#{tag}-linux-arm64.tar.gz" },
+    companion_windows_amd64: ->(tag) { "souls-house-companion-#{tag}-windows-amd64-setup.exe" },
+    companion_windows_arm64: ->(tag) { "souls-house-companion-#{tag}-windows-arm64-setup.exe" }
   }.freeze
 
   # Every download the page offers, for the behind lines. The Mac ones are
@@ -56,8 +59,8 @@ class CompanionRelease
     # with nothing to fill.
     def status(setting = Setting.instance)
       release = Rails.cache.fetch("companion_release:latest", expires_in: CACHE_TTL, skip_nil: true) { read }
-      release.merge(behind: behind(setting, release[:tag]))
-    rescue Error, JSON::ParserError, SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, Net::HTTPError => e
+      release.merge(behind: behind(setting, release[:tag], release[:fills]))
+    rescue Error, JSON::ParserError, URI::InvalidURIError, SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, Net::HTTPError => e
       { error: "Couldn't read the latest companion release: #{e.message}", tag: nil, fills: {}, unfilled: [], behind: [] }
     end
 
@@ -89,14 +92,15 @@ class CompanionRelease
       sums = parse_sums(download(sums_url))
       fills = {}
       unfilled = []
-      FILLABLE.each do |key, pattern|
-        name, url = assets.find { |asset_name, _| asset_name.match?(pattern) }
-        if name.nil?
-          unfilled << { key: key.to_s, asset: nil, reason: "no matching asset in #{tag}" }
+      FILLABLE.each do |key, asset_name|
+        name = asset_name.call(tag)
+        url = assets[name]
+        if url.nil?
+          unfilled << { key: key.to_s, asset: name, reason: "not in #{tag}" }
         elsif sums[name].nil?
           unfilled << { key: key.to_s, asset: name, reason: "no line in #{SUMS_ASSET}" }
-        elsif !url.start_with?("https://")
-          unfilled << { key: key.to_s, asset: name, reason: "address is not https" }
+        elsif !url.start_with?("https://") || !url.include?("/download/#{tag}/")
+          unfilled << { key: key.to_s, asset: name, reason: "address is not an https #{tag} download" }
         else
           fills[key.to_s] = { url:, sha256: sums[name], asset: name }
         end
@@ -113,20 +117,22 @@ class CompanionRelease
       end.to_h
     end
 
+    # Follows redirects, but only ever fetches https on GitHub's own hosts:
+    # the first address as much as any redirect.
     def download(url, redirects: 2)
+      target = URI(url)
+      unless target.scheme == "https" && ASSET_HOSTS.any? { |host| host === target.host }
+        raise Error, "#{SUMS_ASSET} is at #{target.scheme}://#{target.host}, not GitHub"
+      end
+
       code, body, location = fetcher.call(url)
       return body if code == 200
       raise Error, "#{SUMS_ASSET} answered #{code}" unless (300..399).cover?(code) && location.present? && redirects.positive?
 
-      target = URI.join(url, location)
-      unless target.scheme == "https" && ASSET_HOSTS.any? { |host| host === target.host }
-        raise Error, "#{SUMS_ASSET} redirected to #{target.host}"
-      end
-
-      download(target.to_s, redirects: redirects - 1)
+      download(URI.join(url, location).to_s, redirects: redirects - 1)
     end
 
-    def behind(setting, tag)
+    def behind(setting, tag, fills)
       return [] if tag.blank?
 
       OFFERED.filter_map do |key, label|
@@ -134,10 +140,9 @@ class CompanionRelease
         offered = version_in(url)
         if url.blank?
           # Mac waits on a signed build, the early pair is optional: a blank
-          # there is a choice. Elsewhere it's a download the release has and
-          # the page doesn't offer.
-          next if key.to_s.start_with?("companion_mac")
-          next unless FILLABLE.key?(key)
+          # there is a choice. Elsewhere it's a gap only if this release has
+          # something to fill it with.
+          next unless fills.key?(key.to_s)
 
           { key: key.to_s, label:, offered: nil, published: tag, line: "#{label}: page offers nothing; #{tag} is published" }
         elsif offered != tag

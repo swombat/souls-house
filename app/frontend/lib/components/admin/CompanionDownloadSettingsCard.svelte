@@ -8,7 +8,7 @@
 
   // Where /companion and Settings → Computers send people for the Mac app.
   // Blank keeps every download control at "Mac download coming soon".
-  let { form } = $props();
+  let { form, saves = 0 } = $props();
 
   const linux = [
     { key: 'installer', label: 'Linux installer (install-linux.sh)' },
@@ -52,6 +52,16 @@
   }
 
   onMount(readRelease);
+
+  // After a successful save the behind lines are about the old values: read
+  // again and drop the fill notice. A save refused by validation leaves both.
+  let seenSaves = 0;
+  $effect(() => {
+    if (saves === seenSaves) return;
+    seenSaves = saves;
+    filled = null;
+    readRelease();
+  });
 </script>
 
 <Card>

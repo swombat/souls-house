@@ -88,6 +88,32 @@ test('shows which saved downloads are behind and fills only Linux and Windows on
   expect(body.get('setting[companion_mac_early_download_sha256]')).toBe('b'.repeat(64));
 });
 
+test('after a successful save it reads the release again and drops the fill notice; a refused save keeps it', async () => {
+  respond(release);
+  renderCard({ companion_linux_installer_download_url: 'https://example.com/v0.5.3/install-linux.sh' });
+  await screen.findByText('Linux installer: page offers v0.5.3; v0.6.1 is published');
+  await fireEvent.click(screen.getByRole('button', { name: 'Fill Linux and Windows from v0.6.1' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Filled 2 from v0.6.1');
+
+  // Validation refused it: Inertia calls onError, never onSuccess.
+  await fireEvent.submit(screen.getByLabelText('Mac download address (https)').closest('form'));
+  let [, , options] = router.patch.mock.calls.at(-1);
+  options.onFinish?.();
+  expect(screen.getByRole('status')).toHaveTextContent('Filled 2 from v0.6.1');
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+
+  // Saved: the server now says nothing is behind.
+  respond({ ...release, behind: [] });
+  await fireEvent.submit(screen.getByLabelText('Mac download address (https)').closest('form'));
+  [, , options] = router.patch.mock.calls.at(-1);
+  options.onSuccess();
+  options.onFinish?.();
+  expect(await screen.findByText('Every saved download offers v0.6.1.')).toBeVisible();
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.queryByText('Linux installer: page offers v0.5.3; v0.6.1 is published')).toBeNull();
+});
+
 test('still renders, and says so, when the release cannot be read', async () => {
   respond({ error: "Couldn't read the latest companion release: GitHub answered 503", fills: {}, behind: [] });
   renderCard();

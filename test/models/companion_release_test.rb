@@ -73,6 +73,33 @@ class CompanionReleaseTest < ActiveSupport::TestCase
     assert_equal 4, status[:fills].size
   end
 
+  test "an older versioned asset attached to a newer release is not filled as that release" do
+    old = "souls-house-companion-v0.5.3-linux-amd64.tar.gz"
+    release = @release.deep_dup
+    asset = release["assets"].find { |a| a["name"].include?("linux-amd64") }
+    asset["name"] = old
+    asset["browser_download_url"] = "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/#{old}"
+    stub_release(release, sums: @sums + "#{'d' * 64}  #{old}\n")
+
+    status = CompanionRelease.status(@setting)
+
+    assert_not status[:fills].key?("companion_linux_amd64")
+    assert_equal [ { key: "companion_linux_amd64", asset: "souls-house-companion-v0.6.1-linux-amd64.tar.gz",
+      reason: "not in v0.6.1" } ], status[:unfilled]
+  end
+
+  test "an asset whose address is not under the release's own tag is not filled" do
+    release = @release.deep_dup
+    asset = release["assets"].find { |a| a["name"] == "install-linux.sh" }
+    asset["browser_download_url"] = "https://github.com/swombat/souls-house-companion/releases/download/v0.5.3/install-linux.sh"
+    stub_release(release)
+
+    status = CompanionRelease.status(@setting)
+
+    assert_not status[:fills].key?("companion_linux_installer")
+    assert_equal "address is not an https v0.6.1 download", status[:unfilled].first[:reason]
+  end
+
   test "a prerelease or draft answering as latest fills nothing" do
     [ { "prerelease" => true }, { "draft" => true } ].each do |flag|
       Rails.cache.delete("companion_release:latest")
@@ -103,7 +130,26 @@ class CompanionReleaseTest < ActiveSupport::TestCase
     stub_request(:get, CompanionRelease::LATEST_URL).to_return(status: 200, body: @release.to_json)
     stub_request(:get, SUMS_URL).to_return(status: 302, headers: { "Location" => "https://evil.example/sums" })
 
-    assert_match(/redirected to evil\.example/, CompanionRelease.status(@setting)[:error])
+    assert_match(/SHA256SUMS is at https:\/\/evil\.example, not GitHub/, CompanionRelease.status(@setting)[:error])
+
+    release = @release.deep_dup
+    release["assets"].find { |a| a["name"] == "SHA256SUMS" }["browser_download_url"] = "http://github.com/x/SHA256SUMS"
+    stub_request(:get, CompanionRelease::LATEST_URL).to_return(status: 200, body: release.to_json)
+    assert_match(/SHA256SUMS is at http:\/\/github\.com, not GitHub/, CompanionRelease.status(@setting)[:error])
+
+    release["assets"].find { |a| a["name"] == "SHA256SUMS" }["browser_download_url"] = "https://exa mple.com/ x"
+    stub_request(:get, CompanionRelease::LATEST_URL).to_return(status: 200, body: release.to_json)
+    assert CompanionRelease.status(@setting)[:error].present?
+  end
+
+  test "a blank download the release can't fill is not called behind" do
+    sums = @sums.lines.reject { |line| line.include?("windows-arm64") }.join
+    stub_release(sums:)
+
+    keys = CompanionRelease.status(@setting)[:behind].map { |item| item[:key] }
+
+    assert_not_includes keys, "companion_windows_arm64"
+    assert_includes keys, "companion_linux_arm64"
   end
 
   test "reads the version from a release path or an asset name" do
