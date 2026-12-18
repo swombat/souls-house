@@ -11,7 +11,7 @@
   <% end %>
 </p>
 
-<section id="download" data-plain-data>
+<section id="download">
   <% if mac_url %>
     <p><a href="<%= mac_url %>">Download for Mac</a></p>
   <% else %>
@@ -29,7 +29,7 @@
           <li>The signed, notarised build replaces it once Apple has approved it.</li>
         </ul>
         <p><a href="<%= mac_early[:url] %>">Download it early (unsigned)</a></p>
-        <p>sha256 <code><%= mac_early[:sha] %></code></p>
+        <p data-plain-data>sha256 <code><%= mac_early[:sha] %></code></p>
       </aside>
     <% end %>
   <% end %>
@@ -37,13 +37,13 @@
   <% if linux_offered %>
     <aside aria-labelledby="plain-linux-heading">
       <h3 id="plain-linux-heading">Linux, early build</h3>
-      <p>
+      <p data-plain-data>
         Runs as your own systemd user service, never as root, with the house mark in your tray to pause or resume it.
         <%= linux_installer ? "Downloads the release installer to a temporary file, verifies checksums, and walks through setup." : "Pick your processor." %>
       </p>
       <% if linux_installer && linux_installer[:command] %>
-        <pre><code><%= linux_installer[:command] %></code></pre>
-        <p>
+        <pre data-plain-data><code><%= linux_installer[:command] %></code></pre>
+        <p data-plain-data>
           <a href="<%= linux_installer[:url] %>">Inspect the installer first</a> · sha256
           <code><%= linux_installer[:sha] %></code>
         </p>
@@ -54,7 +54,7 @@
             <summary>Manual tarballs</summary>
             <ul>
               <% linux_tarballs.each do |item| %>
-                <li>
+                <li data-plain-data>
                   <a href="<%= item[:url] %>"><%= item[:label] %></a><br>
                   sha256 <code><%= item[:sha] %></code>
                 </li>
@@ -64,7 +64,7 @@
         <% else %>
           <ul>
             <% linux_tarballs.each do |item| %>
-              <li>
+              <li data-plain-data>
                 <a href="<%= item[:url] %>"><%= item[:label] %></a><br>
                 sha256 <code><%= item[:sha] %></code>
               </li>
@@ -83,7 +83,7 @@
         folders you grant — no writes, no running commands, and no desktop control. After install, the companion window
         opens so you can pick a folder and pair; the system tray icon reopens that window to pause, resume, or disconnect.
       </p>
-      <p>
+      <p data-plain-data>
         The Windows build is early: it has run on one Windows 11 computer (x64) so far<%= windows_arm64_offered ? "; the ARM64 installer is built but untested" : "" %>.
       </p>
       <ul>
@@ -106,7 +106,7 @@
       <% end %>
       <ul>
         <% windows_items.each do |item| %>
-          <li>
+          <li data-plain-data>
             <a href="<%= item[:url] %>"><%= item[:label] %></a><br>
             sha256 <code><%= item[:sha] %></code>
           </li>

@@ -13,7 +13,11 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/pages/self-host.svelte",
       "app/frontend/lib/components/home/self-host-helper-guide.svelte"
     ],
-    "/companion" => "app/frontend/pages/companion.svelte",
+    "/companion" => [
+      "app/frontend/pages/companion.svelte",
+      "app/frontend/lib/components/companion/CompanionDownload.svelte",
+      "app/frontend/lib/components/companion/CompanionWindowsDownload.svelte"
+    ],
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
@@ -45,17 +49,9 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   # the copy has to still be there, word for word. Lists of things the server
   # supplies (plans, entries, features) are marked data-plain-data and skipped.
   test "the plain copy says what the Svelte page says" do
-    SVELTE.each do |path, file|
+    SVELTE.each_key do |path|
       get path
-      files = Array(file)
-      source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
-      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
-        .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
-      assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
-      blocks.each do |node|
-        text = node.text.squish.gsub(/ ([.,;:])/, '\1')
-        assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
-      end
+      assert_plain_copy_matches_svelte(path)
     end
   end
 
@@ -287,6 +283,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
     get companion_path
     assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
     plain = plain_page
     text = plain.text.squish
 
@@ -302,6 +299,10 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_equal expected_cmd, plain.at_css("#download pre code").text.strip
     assert plain.at_css("#download a[href='#{linux_installer_url}']"), "should link to inspect the Linux installer"
     assert_includes text, linux_installer_sha
+
+    linux_intro = "Runs as your own systemd user service, never as root, with the house mark in your tray to pause or resume it."
+    assert_includes text, linux_intro
+    assert_includes Rails.root.join("app/frontend/lib/components/companion/CompanionDownload.svelte").read.squish, linux_intro
 
     manual_details = plain.css("#download details").find { |node| node.at_css("summary")&.text&.squish == "Manual tarballs" }
     assert manual_details, "should tuck Linux tarballs under Manual tarballs when the installer is present"
@@ -342,6 +343,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
     get companion_path
     assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
     plain = plain_page
     text = plain.text.squish
 
@@ -390,6 +392,18 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   def plain_page
     Nokogiri::HTML5(response.body).at_css("#plain-page")
+  end
+
+  def assert_plain_copy_matches_svelte(path)
+    files = Array(SVELTE.fetch(path))
+    source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
+    blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
+      .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
+    assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
+    blocks.each do |node|
+      text = node.text.squish.gsub(/ ([.,;:])/, '\1')
+      assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
+    end
   end
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
