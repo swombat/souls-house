@@ -47,7 +47,7 @@ test('shows which saved downloads are behind and fills only Linux and Windows on
   respond(release);
   renderCard({
     companion_mac_download_url: null,
-    companion_mac_early_download_url: 'https://example.com/souls.house-v0.4.4-darwin-arm64.dmg',
+    companion_mac_early_download_url: 'https://example.com/companion-v0.4.4-darwin-arm64.dmg',
     companion_mac_early_download_sha256: 'b'.repeat(64),
     companion_linux_installer_download_url: 'https://example.com/v0.5.3/install-linux.sh',
     companion_linux_installer_download_sha256: 'c'.repeat(64),
@@ -76,7 +76,7 @@ test('shows which saved downloads are behind and fills only Linux and Windows on
   // Neither Mac download moves.
   expect(screen.getByLabelText('Mac download address (https)')).toHaveValue('');
   expect(screen.getByLabelText('Early download address (https)')).toHaveValue(
-    'https://example.com/souls.house-v0.4.4-darwin-arm64.dmg'
+    'https://example.com/companion-v0.4.4-darwin-arm64.dmg'
   );
 
   // What the admin saves is what was filled; the Mac pair goes back as it was.

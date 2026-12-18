@@ -156,7 +156,7 @@ class CompanionRelease
       uri = URI(url)
       request = Net::HTTP::Get.new(uri)
       request["Accept"] = "application/vnd.github+json" if uri.host == "api.github.com"
-      request["User-Agent"] = "souls.house"
+      request["User-Agent"] = "companion-release-check"
       response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, open_timeout: TIMEOUT, read_timeout: TIMEOUT) do |http|
         http.request(request)
       end
