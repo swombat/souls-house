@@ -466,7 +466,9 @@ Rails.application.routes.draw do
     resources :audit_logs, only: [ :index ]
     resources :jobs, only: [ :index, :create ]
     resources :notices, only: [ :index, :create, :destroy ]
-    resource :settings, only: [ :show, :update ]
+    resource :settings, only: [ :show, :update ] do
+      get :companion_release
+    end
     resources :billing_codes, only: [ :index, :create ] do
       patch :revoke, on: :member
     end

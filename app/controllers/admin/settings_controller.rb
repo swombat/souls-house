@@ -52,6 +52,13 @@ class Admin::SettingsController < ApplicationController
     end
   end
 
+  # What the latest published companion release would fill in the Companion
+  # download card, and which offered downloads are behind it. Read-only: the
+  # card fills the form and the admin saves.
+  def companion_release
+    render json: CompanionRelease.status
+  end
+
   private
 
   def billing_status
