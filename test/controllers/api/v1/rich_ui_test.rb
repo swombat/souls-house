@@ -83,7 +83,11 @@ class Api::V1::RichUiTest < ActionDispatch::IntegrationTest
 
   test "on demand read cannot cross conversations accounts or discarded messages" do
     record = @chat.messages.create!(content: "42", role: "assistant", agent: @agent, rich_ui: @spec)
-    other = @account.chats.create!(model_id: "openrouter/auto", title: "Not joined")
+    # The resident is in this conversation too, so only the message lookup
+    # (scoped to the named conversation) can refuse it.
+    other = @account.chats.create!(model_id: "openrouter/auto", title: "Also joined", manual_responses: true, agents: [ @agent ])
+    get api_v1_conversation_url(other), headers: @headers
+    assert_response :success
     get rich_ui_api_v1_conversation_message_url(other, record), headers: @headers
     assert_response :not_found
     foreign = accounts(:team_account).chats.create!(model_id: "openrouter/auto", title: "Foreign")
