@@ -516,6 +516,8 @@ module Chat::ModelSelection
     { model_id: "amazon/ergo-1.0", label: "Amazon Ergo 1.0", group: "Amazon", thinking: { supported: true } },
 
     # Mistral
+    { model_id: "mistralai/mistral-5-flash", label: "Mistral 5 Flash", group: "Mistral", thinking: { supported: true } },
+    { model_id: "mistralai/mistral-5-nano", label: "Mistral 5 Nano", group: "Mistral", thinking: { supported: true } },
     { model_id: "mistralai/devstral-2512", label: "Devstral 2512", group: "Mistral" },
     { model_id: "mistralai/codestral-2508", label: "Codestral 2508", group: "Mistral" },
     { model_id: "mistralai/mistral-large-2512", label: "Mistral Large 2512", group: "Mistral" },
@@ -779,7 +781,7 @@ module Chat::ModelSelection
         REASONING_PROFILES[:grok_multi_agent]
       when %r{\Ax-ai/grok-}
         REASONING_PROFILES[:grok]
-      when %r{\A(?:amazon|deepseek|inception|meta|moonshotai|minimax|qwen|thinkingmachines|xiaomi|z-ai)/}
+      when %r{\A(?:amazon|deepseek|inception|meta|mistralai|moonshotai|minimax|qwen|thinkingmachines|xiaomi|z-ai)/}
         REASONING_PROFILES[:thinking_mode] if supports_thinking?(model_id)
       end
     end

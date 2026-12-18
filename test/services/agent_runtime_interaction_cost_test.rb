@@ -603,6 +603,24 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.07", cost.dig(:components_usd, :cache_creation_input)
   end
 
+  test "Mistral 5 Flash and Nano are priced from the zero-retention Mistral endpoint" do
+    flash = build_interaction(
+      provider: "openrouter", model: "mistralai/mistral-5-flash",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", flash[:status]
+    assert_equal "0.5225", flash[:amount_usd]
+    assert_equal "0.0125", flash.dig(:components_usd, :cache_read_input)
+    assert_equal "0.105", flash.dig(:components_usd, :cache_creation_input)
+
+    nano = build_interaction(
+      provider: "openrouter", model: "mistralai/mistral-5-nano",
+      uncached_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "0.2025", nano[:amount_usd]
+  end
+
   test "Opus 5.5 supports dotted runtime ID and one hour cache writes" do
     cost = build_interaction(
       provider: "anthropic", model: "claude-opus-5.5", cache_ttl: "1h",
