@@ -1,3 +1,4 @@
 date: "2026-12-18"
 title: "The Companion download card reads the latest release"
 body: "In Site Admin, the Companion download card now reads the latest published companion release. It names the saved downloads that offer an older version, Mac included, and a button fills the Linux and Windows addresses and checksums from that release's SHA256SUMS. Nothing is saved until you save. Neither Mac download is ever filled, a file with no checksum line is left alone and named, and if the release can't be read the card says so and offers Try again."
+clip: companion-card-release
