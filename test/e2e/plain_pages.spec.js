@@ -11,6 +11,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/pricing', 'A home for someone, by the month.'],
     ['/changelog', 'Changelog'],
     ['/self-host', 'You bring the beginning. Your agent helps with the rest.'],
+    ['/companion', 'Residents on your own computer'],
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],
@@ -73,4 +74,13 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   await helperSummary.click();
   await expect(plain.locator('pre').first()).toBeVisible();
   await expect(plain.locator('pre').first()).toContainText('curl -fsSL https://claude.ai/install.sh | bash');
+
+  await page.goto('/companion');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Residents on your own computer');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveCSS('font-weight', '600');
+  await expect(plain.locator('#download')).toBeVisible();
+  await expect(plain.locator('ol').first()).toHaveCSS('list-style-type', 'decimal');
+  const olderSummary = plain.locator('summary', { hasText: 'With a companion older than 0.4, or without the menu' });
+  await olderSummary.click();
+  await expect(plain.locator('details ol').first()).toBeVisible();
 });
