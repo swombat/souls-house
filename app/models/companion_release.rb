@@ -1,0 +1,163 @@
+require "net/http"
+require "json"
+
+# The latest published companion release on GitHub, read for Site Admin's
+# Companion download card: what it can fill in, and which downloads the page
+# offers from an older release.
+#
+# It only reads. The card puts the values in the form and the admin saves.
+# A sha comes only from the release's SHA256SUMS; an asset with no line there
+# is left alone and named. Neither Mac download is ever filled: the main one
+# waits on a signed, notarised build opened on a clean Mac, which no checksum
+# shows, and the early pair stays a hand-made choice.
+class CompanionRelease
+
+  REPO = "swombat/souls-house-companion"
+  LATEST_URL = "https://api.github.com/repos/#{REPO}/releases/latest"
+  SUMS_ASSET = "SHA256SUMS"
+  CACHE_TTL = 10.minutes
+  TIMEOUT = 5
+  # Release assets redirect once, from github.com to its asset host.
+  ASSET_HOSTS = [ "github.com", /\A[a-z0-9-]+\.githubusercontent\.com\z/ ].freeze
+
+  # The settings the card may fill, and the asset each one is.
+  FILLABLE = {
+    companion_linux_installer: /\Ainstall-linux\.sh\z/,
+    companion_linux_amd64: /\Asouls-house-companion-v[\d.]+-linux-amd64\.tar\.gz\z/,
+    companion_linux_arm64: /\Asouls-house-companion-v[\d.]+-linux-arm64\.tar\.gz\z/,
+    companion_windows_amd64: /\Asouls-house-companion-v[\d.]+-windows-amd64-setup\.exe\z/,
+    companion_windows_arm64: /\Asouls-house-companion-v[\d.]+-windows-arm64-setup\.exe\z/
+  }.freeze
+
+  # Every download the page offers, for the behind lines. The Mac ones are
+  # compared but never filled.
+  OFFERED = {
+    companion_mac: "Mac",
+    companion_mac_early: "Mac early build",
+    companion_linux_installer: "Linux installer",
+    companion_linux_amd64: "Linux x86-64",
+    companion_linux_arm64: "Linux ARM64",
+    companion_windows_amd64: "Windows x64",
+    companion_windows_arm64: "Windows ARM64"
+  }.freeze
+
+  class Error < StandardError; end
+
+  class << self
+
+    attr_writer :fetcher
+
+    # GET a URL, returning [status, body, location]. Swappable in tests.
+    def fetcher
+      @fetcher ||= method(:http_get)
+    end
+
+    # The card's payload. Never raises: an unreadable release is an `error`
+    # with nothing to fill.
+    def status(setting = Setting.instance)
+      release = Rails.cache.fetch("companion_release:latest", expires_in: CACHE_TTL, skip_nil: true) { read }
+      release.merge(behind: behind(setting, release[:tag]))
+    rescue Error, JSON::ParserError, SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, Net::HTTPError => e
+      { error: "Couldn't read the latest companion release: #{e.message}", tag: nil, fills: {}, unfilled: [], behind: [] }
+    end
+
+    # The version an address offers, from a release path (/download/v0.5.3/)
+    # or an asset name (…-v0.5.3-…); nil when neither says.
+    def version_in(url)
+      return nil if url.blank?
+
+      url[%r{/download/(v\d+(?:\.\d+)*)/}, 1] || url[/-(v\d+(?:\.\d+)*)-/, 1]
+    end
+
+    private
+
+    def read
+      code, body = fetcher.call(LATEST_URL)
+      raise Error, "GitHub answered #{code}" unless code == 200
+
+      release = JSON.parse(body)
+      tag = release["tag_name"].to_s
+      # /releases/latest skips drafts and prereleases already; this keeps a
+      # changed endpoint from offering one.
+      raise Error, "#{tag} is a draft or prerelease" if release["draft"] || release["prerelease"]
+      raise Error, "the release has no tag" if tag.blank?
+
+      assets = Array(release["assets"]).to_h { |a| [ a["name"].to_s, a["browser_download_url"].to_s ] }
+      sums_url = assets[SUMS_ASSET]
+      raise Error, "#{tag} has no #{SUMS_ASSET}" if sums_url.blank?
+
+      sums = parse_sums(download(sums_url))
+      fills = {}
+      unfilled = []
+      FILLABLE.each do |key, pattern|
+        name, url = assets.find { |asset_name, _| asset_name.match?(pattern) }
+        if name.nil?
+          unfilled << { key: key.to_s, asset: nil, reason: "no matching asset in #{tag}" }
+        elsif sums[name].nil?
+          unfilled << { key: key.to_s, asset: name, reason: "no line in #{SUMS_ASSET}" }
+        elsif !url.start_with?("https://")
+          unfilled << { key: key.to_s, asset: name, reason: "address is not https" }
+        else
+          fills[key.to_s] = { url:, sha256: sums[name], asset: name }
+        end
+      end
+
+      { error: nil, tag:, published_at: release["published_at"], html_url: release["html_url"], fills:, unfilled: }
+    end
+
+    # "<64 hex>  <name>" per line (sha256sum's format; "*name" in binary mode).
+    def parse_sums(text)
+      text.to_s.each_line.filter_map do |line|
+        sha, name = line.strip.split(/\s+\*?/, 2)
+        [ name, sha.downcase ] if name.present? && sha&.match?(/\A\h{64}\z/)
+      end.to_h
+    end
+
+    def download(url, redirects: 2)
+      code, body, location = fetcher.call(url)
+      return body if code == 200
+      raise Error, "#{SUMS_ASSET} answered #{code}" unless (300..399).cover?(code) && location.present? && redirects.positive?
+
+      target = URI.join(url, location)
+      unless target.scheme == "https" && ASSET_HOSTS.any? { |host| host === target.host }
+        raise Error, "#{SUMS_ASSET} redirected to #{target.host}"
+      end
+
+      download(target.to_s, redirects: redirects - 1)
+    end
+
+    def behind(setting, tag)
+      return [] if tag.blank?
+
+      OFFERED.filter_map do |key, label|
+        url = setting[:"#{key}_download_url"]
+        offered = version_in(url)
+        if url.blank?
+          # Mac waits on a signed build, the early pair is optional: a blank
+          # there is a choice. Elsewhere it's a download the release has and
+          # the page doesn't offer.
+          next if key.to_s.start_with?("companion_mac")
+          next unless FILLABLE.key?(key)
+
+          { key: key.to_s, label:, offered: nil, published: tag, line: "#{label}: page offers nothing; #{tag} is published" }
+        elsif offered != tag
+          { key: key.to_s, label:, offered:, published: tag,
+            line: "#{label}: page offers #{offered || 'an unversioned address'}; #{tag} is published" }
+        end
+      end
+    end
+
+    def http_get(url)
+      uri = URI(url)
+      request = Net::HTTP::Get.new(uri)
+      request["Accept"] = "application/vnd.github+json" if uri.host == "api.github.com"
+      request["User-Agent"] = "souls.house"
+      response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, open_timeout: TIMEOUT, read_timeout: TIMEOUT) do |http|
+        http.request(request)
+      end
+      [ response.code.to_i, response.body, response["location"] ]
+    end
+
+  end
+
+end
