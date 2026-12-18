@@ -30,6 +30,9 @@ class RoomModelDefault < ApplicationRecord
     return unless default
 
     model_id = Agents::ModelSuccession.effective_model_id(agent, default.model_id)
+    # Fallen back to the default: the seat follows it (nil), like any other.
+    return if model_id.to_s == agent.model_id.to_s
+
     model_id if agent.model_selection_problem(model_id).nil?
   end
 

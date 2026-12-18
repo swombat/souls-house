@@ -206,29 +206,15 @@ class ScheduledAllowanceBrakeTest < ActiveSupport::TestCase
     assert_equal "skipped_allowance", @rhythm.fire!.reason
   end
 
-  # The third case: retired pin braked, nothing to move to. The pin never
-  # runs, so its allowance is not measured; the slot reaches the turn's
-  # refusal and the owner hears about it once.
-  test "a braked retired pin with no successor reaches the refusal and the owner notice" do
-    pin_rhythm_to_retired_sol!(old_remaining: 10, new_remaining: 90)
+  # The third case: retired pin braked, nothing in its line to move to. Since
+  # 18 Dec (YmKggj) it falls back to the default at its turn, so the gates
+  # before the turn measure the default: here braked, so the slot is skipped.
+  test "a retired pin with no successor is measured on the default it falls back to" do
+    pin_rhythm_to_retired_sol!(old_remaining: 90, new_remaining: 90)
     @agent.update!(switchable_model_ids: [])
 
-    occurrence = @rhythm.fire!.occurrence
-    assert occurrence, "the slot is not skipped on the retired pin's allowance"
-    dispatch = occurrence.message_dispatch
-    assert_difference "AgentRuntimeInteraction.count", 1 do
-      dispatch.reserve!
-    end
-    assert_nil dispatch.reload.reason
-
-    interaction = dispatch.runtime_interactions.sole
-    ExternalAgentResponseRequest.new(agent: @agent, chat: occurrence.chat, interaction: interaction,
-      wake_source_kinds: interaction.wake_source_kinds).call
-
-    assert_equal "model_not_on_list", interaction.reload.failure_category
-    assert_equal "openai/gpt-6.1-sol", @rhythm.rhythm_agents.sole.reload.model_id
-    assert_equal 1, AuditLog.where(action: StaleRhythmPinNotice::ACTION).count
-    assert_enqueued_emails 1
+    assert_equal "skipped_allowance", @rhythm.fire!.reason
+    assert_equal "openai/gpt-6.1-sol", @rhythm.rhythm_agents.sole.reload.model_id, "nothing moves before a turn runs"
   end
 
 end
