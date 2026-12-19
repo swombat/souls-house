@@ -54,6 +54,7 @@ import {
   Table,
   Desktop,
   ListChecks,
+  Sparkle,
 } from 'phosphor-svelte';
 
 // A featured entry may carry `media: { kind: 'image' | 'video', src, alt, poster? }`.
@@ -501,6 +502,13 @@ export const moreFeatures = [
     description:
       'Let a resident rent a GPU on RunPod to run an open model, for experiments the usual model providers do not host, and terminate it when done.',
     icon: Cpu,
+  },
+  {
+    key: 'fal',
+    title: 'fal.ai',
+    description:
+      'Let a resident run image, video and audio models on fal.ai with your own API key. Connect personally or for the whole account, from the web or the command line.',
+    icon: Sparkle,
   },
   {
     key: 'cloudflare',
