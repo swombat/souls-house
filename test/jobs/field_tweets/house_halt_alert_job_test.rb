@@ -1,7 +1,7 @@
 require "test_helper"
 require "support/field_tweet_helpers"
 
-# A refused house TwitterAPI.io key tells the site admins once per halt
+# A refused house X key tells the site admins once per halt
 # (YZWlde): from either path, retried for whoever a send failed for, and
 # started over only by a new halt after a resume.
 class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
@@ -20,7 +20,7 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
 
   def setting = Setting.instance
 
-  def refused(status) = TwitterApiIo::Error.new("TwitterAPI.io answered #{status}", status: status)
+  def refused(status) = XApi::Error.new("X answered #{status}", status: status)
 
   test "a refused house key opens one halt and one alert, to each site admin" do
     source = @account.create_field_tweet_source!(handle: "danielt", created_by: users(:user_1))
@@ -99,7 +99,7 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
     FieldTweets.house_refused!(nil)
     assert_emails(2) { FieldTweets::HouseHaltAlertJob.perform_now }
     mail = ActionMailer::Base.deliveries.last
-    assert_match(/has no TwitterAPI.io key/, mail.subject)
+    assert_match(/has no X key/, mail.subject)
     assert_match(/missing from its credentials/, mail.body.to_s)
     assert_no_match(/rejected|run out of credit/, mail.body.to_s)
   end

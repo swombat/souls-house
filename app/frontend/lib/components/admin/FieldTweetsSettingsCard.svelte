@@ -10,12 +10,11 @@
     <CardTitle>Tweet streams</CardTitle>
     <CardDescription>
       When this is on, an account manager can have one public X handle followed into the account's Field: its own posts,
-      and by default its own replies and quote-posts. Collection uses TwitterAPI.io's search (read-only, no X login)
-      every few minutes, from the moment the handle is added. TwitterAPI.io charges $0.15 per 1,000 tweets returned, at
-      least $0.00015 a call, so an idle handle polled every 15 minutes costs about $0.43 a month. Each account pays with
-      its own TwitterAPI.io integration (Settings → Integrations). The house key pays only for accounts granted it under
-      Site Admin → Accounts, within the ceilings below. An account with its own integration is never paid for by the
-      house, even when its key is refused.
+      and by default its own replies and quote-posts, searched every few minutes from the moment the handle is added.
+      The house key is X's own API: $0.005 per post returned and $0.01 per user, nothing for a search that finds
+      nothing, so a handle posting 25 times a day costs about $4 a month. It pays only for accounts granted it under
+      Site Admin → Accounts, within the ceilings below. An account with its own TwitterAPI.io integration (Settings →
+      Integrations) pays with that instead and is never paid for by the house, even when its key is refused.
     </CardDescription>
   </CardHeader>
   <CardContent class="space-y-4">

@@ -38,7 +38,7 @@ module FieldTweets
     # The provider said there was more but gave nothing to ask for it with.
     class BrokenPage < StandardError
 
-      def initialize = super("TwitterAPI.io said there were more results but gave no usable cursor; the window stays open")
+      def initialize = super("The provider said there were more results but gave no usable cursor; the window stays open")
       def status = nil
       def funding? = false
       def transient? = true
@@ -59,8 +59,12 @@ module FieldTweets
       FieldTweetSource.live.where(state: "active").where("next_attempt_at IS NULL OR next_attempt_at <= ?", now)
     end
 
-    # client: ->(api_key) { an object with #search(query, cursor:) }
-    def initialize(source, client: ->(key) { TwitterApiIo.new(key) }, clock: -> { Time.current })
+    # client: ->(key, funding) { an object with #search(query, cursor:) }.
+    # The house pays through X; an account's own key is TwitterAPI.io's.
+    # A one-argument lambda (tests) is called with the key alone.
+    DEFAULT_CLIENT = ->(key, funding = "own") { FieldTweets.provider_for(funding).new(key) }
+
+    def initialize(source, client: DEFAULT_CLIENT, clock: -> { Time.current })
       @source = source
       @client_factory = client
       @clock = clock
@@ -172,7 +176,8 @@ module FieldTweets
       end
 
       begin
-        page = client_for(call.funding, key).search(@source.query_for(@source.window_since, @source.window_until), cursor: @source.window_cursor)
+        query = @source.query_for(@source.window_since, @source.window_until, provider: FieldTweets.provider_for(call.funding))
+        page = client_for(call.funding, key).search(query, cursor: @source.window_cursor)
       rescue TwitterApiIo::Error => e
         call.fail!(e)
         return failed!(e, funding: call.funding)
@@ -184,7 +189,7 @@ module FieldTweets
     # The key that pays is the one the reservation was made for.
     def client_for(funding, key)
       @clients ||= {}
-      @clients[[ funding, key ]] ||= @client_factory.call(key)
+      @clients[[ funding, key ]] ||= @client_factory.arity == 1 ? @client_factory.call(key) : @client_factory.call(key, funding)
     end
 
     def process_page!(page, call)
@@ -224,7 +229,7 @@ module FieldTweets
           @source.update!(failure_count: 0, last_success_at: fetched_at, state_reason: nil) if collecting? && result != :broken
         end
         call.settle!(returned: page.tweets.size, already_stored: page.tweets.size - fresh.size - rejected,
-          queued: fresh.size, rejected: rejected)
+          queued: fresh.size, rejected: rejected, charge: (page.charge_usd if page.respond_to?(:charge_usd)))
         result
       end
     end
@@ -283,7 +288,7 @@ module FieldTweets
         elsif error.transient?
           retry_later!("#{error.message}; trying again later")
         else
-          @source.needs_attention!("TwitterAPI.io rejected the search (#{error.status})")
+          @source.needs_attention!("#{FieldTweets.provider_name(funding)} rejected the search (#{error.status})")
         end
         :failed
       end

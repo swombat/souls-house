@@ -1,4 +1,5 @@
-# One paid TwitterAPI.io call for a tweet stream. Reserved before the call
+# One paid search call for a tweet stream: X for the house, TwitterAPI.io
+# for an account's own key (FieldTweets.provider_for). Reserved before the call
 # with the most a page can cost (FieldTweets.reserve!), then settled with
 # what it returned. A call the provider answered with an error status is
 # charged the per-call minimum (whether errors are billed isn't documented;
@@ -26,11 +27,13 @@ class FieldTweetCall < ApplicationRecord
   scope :charged, -> { where("charge_usd > 0") }
   scope :since, ->(time) { where(created_at: time..) }
 
-  def settle!(returned:, already_stored:, queued:, rejected: 0)
+  # charge: what the client worked out the page cost (XApi counts users and
+  # looked-up posts too); otherwise the provider's per-tweet price.
+  def settle!(returned:, already_stored:, queued:, rejected: 0, charge: nil)
     with_lock do
       return unless status == "reserved"
 
-      update!(status: "settled", charge_usd: TwitterApiIo.charge_for(returned),
+      update!(status: "settled", charge_usd: charge || FieldTweets.provider_for(funding).charge_for(returned),
         returned_count: returned, already_stored_count: already_stored, queued_count: queued, rejected_count: rejected)
     end
   end
@@ -41,7 +44,7 @@ class FieldTweetCall < ApplicationRecord
 
       http_status = (error.status if error.respond_to?(:status))
       if http_status && !(200..299).cover?(http_status)
-        update!(status: "failed", charge_usd: TwitterApiIo::MIN_USD_PER_CALL, http_status: http_status, error: error.message.to_s.first(300))
+        update!(status: "failed", charge_usd: FieldTweets.provider_for(funding)::MIN_USD_PER_CALL, http_status: http_status, error: error.message.to_s.first(300))
       else
         update!(status: "uncertain", http_status: http_status, error: error.message.to_s.first(300))
       end
