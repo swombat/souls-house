@@ -953,7 +953,7 @@ share returns 422 with `code: "ambiguous_visual_tag"` and their
 A change of tag (set, changed, cleared, pinned or unpinned) adds one house line
 to the conversation naming who did it, e.g. "Lume changed the tag to Building
 (was Research)." Re-sending the current tag adds nothing.
-Both fields can be sent together and are applied atomically. Success returns
+A title and one tag selector can be sent together and are applied atomically. Success returns
 `{"conversation":{...,"account_id":"...","visual_tag":{"id":"...","label":"...","icon":"...","colour":"..."}}}`;
 untagged rooms return `"visual_tag":null`. List and room-read responses include
 the same fields. `account_id` is the account that owns the conversation, and so
