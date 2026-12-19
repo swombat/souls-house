@@ -164,8 +164,27 @@ export function imageZoom(node, params = {}) {
     apply(zoomAbout(state, state.scale * factor, relative({ x: event.clientX, y: event.clientY })));
   }
 
-  // iOS Safari's own page pinch, outside the app, would fight ours.
-  const stopGesture = (event) => event.preventDefault();
+  // WebKit gesture events. On a touchscreen they arrive alongside the two
+  // pointers we already follow, so only the page zoom is stopped. On a Mac
+  // trackpad in Safari they can arrive alone (no ctrl+wheel), so they zoom
+  // the image themselves.
+  let webkitGesture = null;
+  function onGestureStart(event) {
+    event.preventDefault();
+    webkitGesture = pointers.size >= 2 ? null : { start: { ...state } };
+  }
+  function onGestureChange(event) {
+    event.preventDefault();
+    if (!webkitGesture || pointers.size >= 2 || !event.scale) return;
+    const focus = Number.isFinite(event.clientX)
+      ? relative({ x: event.clientX, y: event.clientY })
+      : { x: 0, y: 0 };
+    apply(zoomAbout(webkitGesture.start, webkitGesture.start.scale * event.scale, focus));
+  }
+  function onGestureEnd(event) {
+    event.preventDefault();
+    webkitGesture = null;
+  }
 
   node.style.touchAction = 'none';
   node.addEventListener('pointerdown', onPointerDown);
@@ -173,7 +192,9 @@ export function imageZoom(node, params = {}) {
   node.addEventListener('pointerup', onPointerUp);
   node.addEventListener('pointercancel', onPointerUp);
   node.addEventListener('wheel', onWheel, { passive: false });
-  node.addEventListener('gesturestart', stopGesture);
+  node.addEventListener('gesturestart', onGestureStart);
+  node.addEventListener('gesturechange', onGestureChange);
+  node.addEventListener('gestureend', onGestureEnd);
   reset();
 
   return {
@@ -189,7 +210,9 @@ export function imageZoom(node, params = {}) {
       node.removeEventListener('pointerup', onPointerUp);
       node.removeEventListener('pointercancel', onPointerUp);
       node.removeEventListener('wheel', onWheel);
-      node.removeEventListener('gesturestart', stopGesture);
+      node.removeEventListener('gesturestart', onGestureStart);
+      node.removeEventListener('gesturechange', onGestureChange);
+      node.removeEventListener('gestureend', onGestureEnd);
     },
   };
 }

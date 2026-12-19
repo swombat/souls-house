@@ -129,3 +129,31 @@ test('a new image resets the zoom', () => {
   expect(img.style.transform).toBe('');
   expect(node.dataset.zoomed).toBe('false');
 });
+
+function gesture(node, type, scale, x = 100, y = 50) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { scale, clientX: x, clientY: y });
+  node.dispatchEvent(event);
+  return event;
+}
+
+test('a Safari trackpad pinch (gesture events alone) zooms the image', () => {
+  const { node, img } = fixture();
+  expect(gesture(node, 'gesturestart', 1).defaultPrevented).toBe(true);
+  gesture(node, 'gesturechange', 1.5);
+  gesture(node, 'gesturechange', 3);
+  expect(gesture(node, 'gestureend', 3).defaultPrevented).toBe(true);
+  expect(scaleOf(img)).toBe(3);
+  expect(node.dataset.zoomed).toBe('true');
+});
+
+test('a touch pinch that also fires gesture events zooms once, by the pointers', () => {
+  const { node, img } = fixture();
+  pointer(node, 'pointerdown', 1, 80, 50);
+  pointer(node, 'pointerdown', 2, 120, 50);
+  expect(gesture(node, 'gesturestart', 1).defaultPrevented).toBe(true);
+  pointer(node, 'pointermove', 1, 60, 50);
+  pointer(node, 'pointermove', 2, 140, 50);
+  gesture(node, 'gesturechange', 4);
+  expect(scaleOf(img)).toBe(2);
+});
