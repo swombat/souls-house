@@ -29,8 +29,15 @@ class RoomModelDefault < ApplicationRecord
     default = find_by(account_id: account_id, room_id: room_id, agent_id: agent.id)
     return unless default
 
-    model_id = Agents::ModelSuccession.effective_model_id(agent, default.model_id)
-    model_id if agent.model_selection_problem(model_id).nil?
+    # The room's choice while the resident may still use it, then its
+    # successor, then nil (the seat follows the resident's default). Equal to
+    # today's default is still an explicit choice: a later change of default
+    # must not move new seats away from what existing seats were given
+    # (Mira and Reed, YmKggj, #1394).
+    original = default.model_id
+    return original if agent.model_selection_problem(original).nil?
+
+    Agents::ModelSuccession.successor_for(agent, original)
   end
 
   # Set the room default, or clear it with nil, "default" or the resident's

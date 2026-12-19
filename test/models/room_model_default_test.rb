@@ -77,6 +77,32 @@ class RoomModelDefaultTest < ActiveSupport::TestCase
     assert_match "list of models", RoomModelDefault.sole.as_json["problem"]
   end
 
+  # Mira's and Reed's review of #1394: equal to today's default is still the
+  # room's explicit choice, so a later change of default can't split new
+  # seats from the ones already seeded.
+  test "a successor that happens to be the default is seeded explicitly, and survives a change of default" do
+    @agent.update!(switchable_model_ids: [ "anthropic/claude-fable-5.1" ])
+    RoomModelDefault.create!(account: @account, room: @build, agent: @agent, model_id: "anthropic/claude-fable-5.1")
+    RoomModelDefault.where(room: @build, agent: @agent).update_all(model_id: "anthropic/claude-opus-5")
+    seeded = new_chat(room: @build)
+    assert_equal "anthropic/claude-opus-5.5", seat(seeded, @agent).model_id
+
+    @agent.update!(model_id: "anthropic/claude-fable-5.1", switchable_model_ids: [ "anthropic/claude-opus-5.5" ])
+    assert_equal "anthropic/claude-opus-5.5", seat(new_chat(room: @build), @agent).model_id,
+      "a new seat gets what the seeded one got"
+    assert_equal "anthropic/claude-opus-5.5", seat(seeded, @agent).model_id
+  end
+
+  test "a room's choice that becomes the default stays the room's choice" do
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "anthropic/claude-fable-5.1")
+    @agent.update!(model_id: "anthropic/claude-fable-5.1", switchable_model_ids: [ "anthropic/claude-opus-5.5" ])
+    seeded = new_chat(room: @build)
+    assert_equal "anthropic/claude-fable-5.1", seat(seeded, @agent).model_id
+
+    @agent.update!(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ])
+    assert_equal "anthropic/claude-fable-5.1", seat(new_chat(room: @build), @agent).model_id
+  end
+
   test "one default per resident per room, Main included" do
     RoomModelDefault.set!(account: @account, room: nil, agent: @agent, model_id: "anthropic/claude-fable-5.1")
     duplicate = RoomModelDefault.new(account: @account, room: nil, agent: @agent, model_id: "anthropic/claude-fable-5.1")
