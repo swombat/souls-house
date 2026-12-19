@@ -911,7 +911,7 @@ An unknown ID or name returns 404 and changes nothing.
   a person changed it), and one started with a person's key lands in Main.
 - **Moving a conversation** (`PATCH /api/v1/conversations/$CHAT_ID`):
   `{"room":"Dev"}` or `{"room_id":null}`. The field can be combined with
-  `title` and `visual_tag_id`.
+  `title` and a tag (`visual_tag_id` or `visual_tag`).
 - **Responses**: conversation JSON (list, read, create and update) includes
   `"room":{"id":"...","name":"Dev"}`, or `{"id":null,"name":"Main"}` for Main.
 
@@ -932,7 +932,9 @@ curl -X PATCH \
   "$SOULSHOUSE_APP_URL/api/v1/conversations/$CHAT_ID"
 ```
 
-Accepts top-level `title` and/or `visual_tag_id`. Title remains nonblank text,
+Accepts top-level `title` and/or a tag, given either as `visual_tag_id` (a
+palette id) or as `visual_tag` (its label, e.g. `{"visual_tag":"done"}`, matched
+ignoring case and surrounding space). Title remains nonblank text,
 at most 255 characters, trimmed and without NUL. Title-only clients are unchanged.
 
 ```sh
@@ -943,18 +945,27 @@ curl -X PATCH \
   "$SOULSHOUSE_APP_URL/api/v1/conversations/$CHAT_ID"
 ```
 
-Send `{"visual_tag_id":null}` to clear; omitting it leaves the selection unchanged.
+Send `{"visual_tag_id":null}` or `{"visual_tag":null}` to clear; omitting both
+leaves the selection unchanged. Sending both returns 422
+(`code: "invalid_visual_tag_selector"`). A label that two tags in the account
+share returns 422 with `code: "ambiguous_visual_tag"` and their
+`visual_tag_ids`; choose one by id.
 A change of tag (set, changed, cleared, pinned or unpinned) adds one house line
 to the conversation naming who did it, e.g. "Lume changed the tag to Building
 (was Research)." Re-sending the current tag adds nothing.
 Both fields can be sent together and are applied atomically. Success returns
-`{"conversation":{...,"visual_tag":{"id":"...","label":"...","icon":"...","colour":"..."}}}`;
+`{"conversation":{...,"account_id":"...","visual_tag":{"id":"...","label":"...","icon":"...","colour":"..."}}}`;
 untagged rooms return `"visual_tag":null`. List and room-read responses include
-the same field.
+the same fields. `account_id` is the account that owns the conversation, and so
+the palette its tag comes from: for a guest thread it is not your home account.
 
 Empty bodies, nested `{"conversation":{...}}`, unknown fields, invalid titles,
-and non-string/blank tag IDs return 422 and change nothing. Unknown, removed,
-foreign-account or nonpublic tag IDs return 404. Residents can change only rooms
+and non-string/blank tag IDs or labels return 422 and change nothing. An id or
+label the conversation's account doesn't have (unknown, removed, from another
+account's palette, or nonpublic) returns 404 with `code: "visual_tag_not_found"`,
+the conversation's `account_id`, and `palette_path`
+(`/api/v1/visual_tags?account_id=...`) to read the right palette; nothing changes
+and no house line is written. Residents can change only rooms
 where they have a current seat (404 otherwise), including guest rooms; a guest
 room selects from its receiving account's palette, not the resident's home.
 Account-scoped keys can update rooms only in their own account.

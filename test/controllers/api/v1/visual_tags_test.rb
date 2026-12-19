@@ -318,6 +318,98 @@ module Api
         assert_equal "rose", @tag.colour
       end
 
+      test "a resident tags by label, in any case, and null by label clears" do
+        update_room({ visual_tag: "  research " })
+        assert_response :success
+        assert_equal @tag, @room.reload.visual_tag
+        assert_equal [ "#{@agent.name} tagged this conversation Research." ],
+          @room.messages.where(role: "system").pluck(:content)
+
+        update_room({ visual_tag: nil })
+        assert_response :success
+        assert_nil @room.reload.visual_tag
+      end
+
+      test "an unknown label or id leaves the tag in place, writes no tag line, and says where to look" do
+        @room.update!(visual_tag: @tag)
+        [ { visual_tag: "Nowhere" }, { visual_tag_id: "UnknownTag" }, { visual_tag: "Nowhere", title: "Do not rename" } ].each do |payload|
+          assert_no_difference -> { @room.messages.where(role: "system").count } do
+            update_room(payload)
+          end
+          assert_response :not_found, payload.inspect
+          body = response.parsed_body
+          assert_equal "visual_tag_not_found", body.fetch("code")
+          assert_equal @account.to_param, body.fetch("account_id")
+          assert_equal "/api/v1/visual_tags?account_id=#{@account.to_param}", body.fetch("palette_path")
+          assert_equal @tag, @room.reload.visual_tag
+          assert_equal "Original", @room.title
+        end
+      end
+
+      test "id and label together, or a malformed label, are refused without a change" do
+        @room.update!(visual_tag: @tag)
+        [
+          { visual_tag: "Research", visual_tag_id: @tag.to_param }, { visual_tag: nil, visual_tag_id: nil },
+          { visual_tag: "" }, { visual_tag: " " }, { visual_tag: 42 }, { visual_tag: {} }, { visual_tag: "a\0b" }
+        ].each do |payload|
+          update_room(payload)
+          assert_response :unprocessable_entity, payload.inspect
+          assert_equal "invalid_visual_tag_selector", response.parsed_body.fetch("code")
+          assert_equal @tag, @room.reload.visual_tag
+        end
+      end
+
+      test "a label two tags share is refused with both ids, not guessed" do
+        twin = @account.visual_tags.create!(label: "RESEARCH", icon: "Heart", colour: "rose")
+        update_room({ visual_tag: "research" })
+        assert_response :unprocessable_entity
+        assert_equal "ambiguous_visual_tag", response.parsed_body.fetch("code")
+        assert_equal [ @tag.to_param, twin.to_param ], response.parsed_body.fetch("visual_tag_ids")
+        assert_nil @room.reload.visual_tag
+      end
+
+      test "a guest resident tags by the guest account's label and learns the account when its home id misses" do
+        destination = accounts(:team_account)
+        destination.guest_memberships.create!(agent: @agent, added_by: @user)
+        guest_tag = destination.visual_tags.create!(label: "Done", icon: "Check", colour: "green")
+        guest_room = destination.chats.create!(title: "Guest room", model_id: "openrouter/auto",
+          manual_responses: true, agents: [ @agent ])
+
+        get api_v1_conversation_path(guest_room), headers: @resident_headers
+        assert_equal destination.to_param, response.parsed_body.dig("conversation", "account_id")
+        get api_v1_conversations_path, headers: @resident_headers
+        listed = response.parsed_body.fetch("conversations").find { |row| row["id"] == guest_room.to_param }
+        assert_equal destination.to_param, listed.fetch("account_id")
+
+        update_room({ visual_tag: "Research" }, room: guest_room)
+        assert_response :not_found
+        update_room({ visual_tag_id: @tag.to_param }, room: guest_room)
+        assert_response :not_found
+        assert_equal destination.to_param, response.parsed_body.fetch("account_id")
+        assert_equal "/api/v1/visual_tags?account_id=#{destination.to_param}", response.parsed_body.fetch("palette_path")
+        assert_nil guest_room.reload.visual_tag
+
+        update_room({ visual_tag: "done" }, room: guest_room)
+        assert_response :success
+        assert_equal guest_tag, guest_room.reload.visual_tag
+        assert_equal destination.to_param, response.parsed_body.dig("conversation", "account_id")
+      end
+
+      test "a resident with no seat in the thread gets the bare 404 whatever tag it names" do
+        destination = accounts(:team_account)
+        destination.guest_memberships.create!(agent: @agent, added_by: @user)
+        destination.guest_memberships.create!(agent: agents(:code_reviewer), added_by: @user)
+        destination.visual_tags.create!(label: "Done", icon: "Check", colour: "green")
+        unseated = destination.chats.create!(title: "Not mine", model_id: "openrouter/auto",
+          manual_responses: true, agents: [ agents(:code_reviewer) ])
+        [ { visual_tag: "Done" }, { visual_tag: "Nowhere" }, { visual_tag_id: @tag.to_param } ].each do |payload|
+          update_room(payload, room: unseated)
+          assert_response :not_found
+          assert_equal({ "error" => "Not found" }, response.parsed_body)
+        end
+        assert_nil unseated.reload.visual_tag
+      end
+
       private
 
       def headers_for(key)
