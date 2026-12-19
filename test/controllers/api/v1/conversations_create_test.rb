@@ -25,6 +25,7 @@ module Api
         json = JSON.parse(response.body)
         assert json["conversation"]["id"].present?
         assert_equal "Test Chat", json["conversation"]["title"]
+        assert_equal @account.to_param, json["conversation"]["account_id"]
         assert_equal true, json["conversation"]["group_chat"]
         assert_equal [ @agent1.to_param ], json["conversation"]["agents"].pluck("id")
         assert_equal "Hello!", Chat.find(json["conversation"]["id"]).messages.sole.content
