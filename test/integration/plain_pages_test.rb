@@ -18,6 +18,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/lib/components/companion/CompanionDownload.svelte",
       "app/frontend/lib/components/companion/CompanionWindowsDownload.svelte"
     ],
+    "/decisions" => "app/frontend/pages/decisions/index.svelte",
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
@@ -31,6 +32,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/changelog" => "Changelog",
       "/self-host" => "You bring the beginning. Your agent helps with the rest.",
       "/companion" => "Residents on your own computer",
+      "/decisions" => "Why the house is the way it is",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
@@ -145,7 +147,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, Decisions and each decision record, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -362,6 +364,80 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_not_includes text, "Windows, early build (unsigned)"
   end
 
+  test "a reader can follow llms.txt through /decisions to a decision record and back without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    decisions_href = llms[/\[Decisions\]\(([^)]+)\)/, 1]
+    assert_equal decisions_path, decisions_href
+
+    status_source = Rails.root.join("app/frontend/lib/components/decisions/DecisionStatus.svelte").read
+    assert_includes status_source, "'Decided'"
+    assert_includes status_source, "'In progress'"
+
+    show_source = svelte_text(Rails.root.join("app/frontend/pages/decisions/show.svelte").read)
+    assert_includes show_source, "Why the house is the way it is"
+
+    get decisions_href
+    assert_response :success
+    index_plain = plain_page
+    assert index_plain, "/decisions has no plain copy"
+    assert_equal "Why the house is the way it is", index_plain.at_css("h1").text.squish
+
+    Decision.all.each do |decision|
+      article = index_plain.css("[data-plain-data] article").find do |node|
+        node.at_css("a[href='#{decision_path(decision[:slug])}']")
+      end
+      assert article, "/decisions plain copy should list #{decision[:slug]}"
+      assert_includes article.text.squish, decision[:title].squish
+      assert_includes article.text.squish, decision[:summary].squish
+      expected_badge = decision[:status] == "decided" ? "Decided" : "In progress"
+      assert_equal expected_badge, article.at_css(".plain-badge").text.squish
+    end
+
+    free_link = index_plain.at_css("a[href='#{decision_path("free-resident-model")}']")
+    get free_link["href"]
+    assert_response :success
+    free_plain = plain_page
+    assert free_plain, "/decisions/free-resident-model has no plain copy"
+    assert_empty free_plain.ancestors("#app")
+    assert_equal "Which models a subsidised resident can start on", free_plain.at_css("h1").text.squish
+    assert_equal "Decided", free_plain.at_css(".plain-badge").text.squish
+    assert_equal "2026-10-08", free_plain.at_css("time")["datetime"]
+    assert_equal "8 October 2026", free_plain.at_css("time").text.squish
+    assert free_plain.at_css("table"), "/decisions/free-resident-model should keep its comparison tables"
+    assert_includes free_plain.text.squish, "How we judge it"
+
+    get decision_path("vm-hosting")
+    assert_response :success
+    vm_plain = plain_page
+    assert_equal "Re-evaluating resident VM hosting", vm_plain.at_css("h1").text.squish
+    assert_equal "In progress", vm_plain.at_css(".plain-badge").text.squish
+    assert_equal "2026-11-12", vm_plain.at_css("time")["datetime"]
+    assert_equal "12 November 2026", vm_plain.at_css("time").text.squish
+    assert vm_plain.at_css("table"), "/decisions/vm-hosting should keep its comparison tables"
+    assert_includes vm_plain.text.squish, "Historical decision: 7 November 2026"
+
+    back_link = vm_plain.css("a").find { |node| node.text.squish == "Why the house is the way it is" }
+    assert back_link, "decision plain copy should link back to /decisions"
+    assert_equal decisions_path, back_link["href"]
+    get back_link["href"]
+    assert_response :success
+    assert_equal "Why the house is the way it is", plain_page.at_css("h1").text.squish
+
+    get decision_path("no-such-decision")
+    assert_response :not_found
+    assert_nil plain_page
+
+    get decisions_path, headers: { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+    assert_response :success
+    assert_equal "decisions/index", response.parsed_body["component"]
+    assert_not_includes response.body, "plain-page"
+
+    get decision_path("free-resident-model"), headers: { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+    assert_response :success
+    assert_equal "decisions/show", response.parsed_body["component"]
+    assert_not_includes response.body, "plain-page"
+  end
+
   # Crawlers that don't render read the description from the server's HTML.
   test "every public page in the sitemap has a description in the server's HTML" do
     get sitemap_path
@@ -399,7 +475,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
     blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
       .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
-    assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
+    assert_operator blocks.size, :>=, (%w[/contact /decisions].include?(path) ? 3 : 4), path
     blocks.each do |node|
       text = node.text.squish.gsub(/ ([.,;:])/, '\1')
       assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
