@@ -158,4 +158,20 @@ class TranscriptLinkedPostsTest < ActiveSupport::TestCase
     assert_empty lookup.calls
   end
 
+
+  test "the budget holds for the whole block, however many messages link long posts" do
+    article = "Long. " * 2_000
+    ids = (100..189).map(&:to_s)
+    TweetEmbedFetchJob.client_factory = FakeLookup.new(ids.map { tweet_payload(it, at: 1.hour.ago, handle: "w",
+      "article" => { "title" => "A#{it}", "text" => article }) }).factory
+    ids.each { TweetEmbedFetchJob.perform_now(TweetEmbed.for_status_id!(it).id) }
+    messages = travel_to(1.hour.from_now) { ids.each_slice(3).map { post(it.map { "https://x.com/w/status/#{it}" }.join(" ")) } }
+
+    posts = TranscriptLinkedPosts.new
+    blocks = messages.reverse.map { posts.for(it) }
+    assert_operator blocks.compact.sum { "\n#{it}".bytesize }, :<=, TranscriptLinkedPosts::BYTE_BUDGET
+    assert_nil blocks.last, "the oldest messages get no block once nothing fits"
+    assert_includes blocks.first, "\"A187\"", "the newest message reads first"
+  end
+
 end

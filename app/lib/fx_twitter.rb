@@ -68,7 +68,7 @@ class FxTwitter
     uri = URI("#{BASE}/status/#{id}")
     request = Net::HTTP::Get.new(uri)
     request["Accept"] = "application/json"
-    request["User-Agent"] = "souls.house (+https://souls.house)"
+    request["User-Agent"] = "#{Setting.instance.site_name} (link previews)"
     limit = [ @timeout, self.class.seconds_left ].compact.min
     raise Error.new("No time left to ask FxTwitter") unless limit.positive?
 

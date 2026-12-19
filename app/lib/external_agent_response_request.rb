@@ -872,7 +872,7 @@ class ExternalAgentResponseRequest
     messages = delta_messages
     # Newest first, so the message that woke the resident gets the inline
     # fetches and the linked-post bytes before older ones (Reed, #1400).
-    messages.reverse_each { |message| linked_posts.for(message) }
+    messages.reverse_each { |message| linked_posts.for(message) unless message.safeguard_labelled? }
     lines = messages.map { |message| format_transcript_line(message) }
     cursor_label = prior_cursor_message_id || "none"
 
