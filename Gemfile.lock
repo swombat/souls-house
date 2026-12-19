@@ -241,7 +241,7 @@ GEM
     js-routes (2.4.1)
       railties (>= 5)
       sorbet-runtime
-    json (3.3.0)
+    json (3.3.1)
     kamal (2.12.0)
       activesupport (>= 7.0)
       base64 (~> 0.2)
@@ -510,9 +510,9 @@ GEM
     state_machines-activemodel (0.300.0)
       activemodel (>= 8.1)
       state_machines (>= 0.300.0)
-    state_machines-activerecord (0.304.0)
+    state_machines-activerecord (0.305.0)
       activerecord (>= 8.1)
-      state_machines (>= 0.304.0)
+      state_machines (>= 0.306.0)
       state_machines-activemodel (>= 0.300.0)
     state_machines-diagram (0.4.0)
       diagram (>= 0.4)
@@ -687,7 +687,7 @@ DEPENDENCIES
   solid_queue (~> 1.7.2)
   star_gates
   state_machines (~> 0.306.0)
-  state_machines-activerecord (~> 0.304.0)
+  state_machines-activerecord (~> 0.305.0)
   state_machines-mermaid (~> 0.4.0)
   stripe (~> 21.1)
   throttle_machines
