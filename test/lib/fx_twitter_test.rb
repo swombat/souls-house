@@ -55,4 +55,29 @@ class FxTwitterTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { FxTwitter.new.tweets([ "../admin" ]) }
   end
 
+
+  test "parts in the wrong shape are left out, and a post we can't read at all is an error to retry" do
+    shaped = FxTwitter.shape({ "id" => "5", "text" => "hi", "media" => [], "author" => { "screen_name" => "a" },
+                               "article" => { "title" => "T\u0000itle", "content" => [ "not", "a", "hash" ], "preview_text" => "short" } })
+    assert_equal [], shaped.dig("extendedEntities", "media")
+    assert_equal({ "title" => "Title", "text" => "short" }, shaped["article"])
+
+    stub_request(:get, %r{/status/6\z}).to_return(status: 200, body: { code: 200, tweet: { id: "6", text: "x", author: "nope", article: { title: 7, content: { blocks: "x" } } } }.to_json)
+    assert FxTwitter.new.tweet("6")
+
+    stub_request(:get, %r{/status/7\z}).to_return(status: 200, body: { code: 200, tweet: { id: "7", text: [ "x" ], quote: { id: "8", media: { all: 3 } } } }.to_json)
+    FxTwitter.stub(:media, ->(_) { raise TypeError, "boom" }) do
+      error = assert_raises(FxTwitter::Error) { FxTwitter.new.tweet("7") }
+      assert_match(/couldn't read/, error.message)
+    end
+  end
+
+  test "lookups inside FxTwitter.within stop at its wall-clock deadline" do
+    stub_request(:get, %r{/status/9\z}).to_return(status: 200, body: answer("video"))
+    error = assert_raises(FxTwitter::Error) { FxTwitter.within(0) { FxTwitter.new.tweet("9") } }
+    assert_match(/No time left/, error.message)
+    assert_not_requested :get, %r{/status/9\z}
+    assert_nil FxTwitter.seconds_left, "the deadline ends with the block"
+  end
+
 end

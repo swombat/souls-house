@@ -37,6 +37,24 @@ class FxTwitter
     @timeout = timeout
   end
 
+  # Every lookup in the block, on this thread, ends within seconds of wall
+  # clock, all of them together: a read timeout alone restarts with each
+  # byte, so a slow trickle could hold a resident's wake far past it (Mira,
+  # #1400). Used by TranscriptLinkedPosts for its inline fetches.
+  def self.within(seconds)
+    previous = Thread.current[:fx_twitter_deadline]
+    mine = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds.to_f
+    Thread.current[:fx_twitter_deadline] = previous ? [ previous, mine ].min : mine
+    yield
+  ensure
+    Thread.current[:fx_twitter_deadline] = previous
+  end
+
+  def self.seconds_left
+    deadline = Thread.current[:fx_twitter_deadline] or return nil
+    deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
   # ids: one or more status ids. => the posts that exist, in the
   # TwitterAPI.io shape. One request per id; FxTwitter has no batch lookup.
   def tweets(ids)
@@ -51,7 +69,10 @@ class FxTwitter
     request = Net::HTTP::Get.new(uri)
     request["Accept"] = "application/json"
     request["User-Agent"] = "souls.house (+https://souls.house)"
-    response = build_http(uri).start { |http| http.request(request) }
+    limit = [ @timeout, self.class.seconds_left ].compact.min
+    raise Error.new("No time left to ask FxTwitter") unless limit.positive?
+
+    response = Timeout.timeout(limit) { build_http(uri, limit).start { |http| http.request(request) } }
 
     status = response.code.to_i
     return nil if NOT_THERE.include?(status)
@@ -62,7 +83,13 @@ class FxTwitter
     return nil if post.nil? && NOT_THERE.include?(data.is_a?(Hash) ? data["code"].to_i : 0)
     raise Error.new("FxTwitter answered without a post", status: status) unless post.is_a?(Hash)
 
-    self.class.shape(post)
+    begin
+      self.class.shape(post)
+    rescue TypeError, NoMethodError, ArgumentError => e
+      # A post whose parts aren't the shapes we read: FxTwitter changed or
+      # answered oddly. Retried like any other bad answer (Sol, #1400).
+      raise Error.new("FxTwitter answered a post we couldn't read (#{e.class.name})", status: status)
+    end
   rescue JSON::ParserError
     raise Error.new("FxTwitter answered with something that isn't JSON", status: status)
   rescue Timeout::Error, SystemCallError, SocketError, OpenSSL::SSL::SSLError, IOError => e
@@ -93,7 +120,8 @@ class FxTwitter
   # Photos by their own URL, videos and GIFs by their thumbnail: a card shows
   # a still, never plays.
   def self.media(post)
-    list = post.dig("media", "all")
+    media = post["media"]
+    list = media.is_a?(Hash) ? media["all"] : nil
     return [] unless list.is_a?(Array)
 
     list.filter_map do |item|
@@ -109,22 +137,29 @@ class FxTwitter
   # An X Article's body arrives as Draft.js blocks; its text is the blocks'
   # text, one paragraph each.
   def self.article(article)
-    blocks = article.dig("content", "blocks")
+    content = article["content"]
+    blocks = content.is_a?(Hash) ? content["blocks"] : nil
     body = Array(blocks).filter_map { it["text"].to_s.strip.presence if it.is_a?(Hash) }.join("\n\n")
     body = article["preview_text"].to_s if body.blank?
-    title = article["title"].to_s.strip
+    title = clean(article["title"]).strip
+    body = clean(body)
     return nil if title.blank? && body.blank?
 
-    { "title" => title.first(300).presence, "text" => body.scrub("").delete("\u0000").first(MAX_ARTICLE_TEXT).presence }.compact
+    { "title" => title.first(300).presence, "text" => body.first(MAX_ARTICLE_TEXT).presence }.compact
+  end
+
+  # Postgres refuses NUL in text, and a bad byte breaks every later string op.
+  def self.clean(value)
+    value.to_s.dup.force_encoding(Encoding::UTF_8).scrub("").delete("\u0000")
   end
 
   private
 
-  def build_http(uri)
+  def build_http(uri, timeout = @timeout)
     http = Net::HTTP.new(uri.hostname, uri.port)
     http.use_ssl = true
-    http.open_timeout = @timeout
-    http.read_timeout = @timeout
+    http.open_timeout = timeout
+    http.read_timeout = timeout
     http.max_retries = 0
     http
   end

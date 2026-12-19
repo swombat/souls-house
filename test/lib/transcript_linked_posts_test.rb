@@ -96,4 +96,66 @@ class TranscriptLinkedPostsTest < ActiveSupport::TestCase
     assert_not_includes line_for(plain), TranscriptLinkedPosts::HEADER
   end
 
+
+  test "linked posts have their own budget: articles never push messages out, and the newest message reads first" do
+    article = "Paragraph. " * 1_000
+    ids = %w[31 32 33 34]
+    TweetEmbedFetchJob.client_factory = FakeLookup.new(ids.map { tweet_payload(it, at: 1.hour.ago, handle: "w", text: "post #{it}",
+      "article" => { "title" => "Article #{it}", "text" => article }) }).factory
+    ids.each { TweetEmbedFetchJob.perform_now(TweetEmbed.for_status_id!(it).id) }
+    filler = "f" * 18_000
+    messages = travel_to(1.hour.from_now) { ids.map { post("#{filler} https://x.com/w/status/#{it}") } }
+
+    request = ExternalAgentResponseRequest.new(agent: @agent, chat: @chat)
+    window = request.send(:full_window_entries)
+    assert_equal messages.map(&:id), window.map(&:first).map(&:id) & messages.map(&:id), "every message stays in the window"
+    lines = window.last(4).map(&:second)
+
+    linked = lines.sum { it.split(TranscriptLinkedPosts::HEADER, 2).last.to_s.bytesize }
+    assert_operator linked, :<=, TranscriptLinkedPosts::BYTE_BUDGET + 4 * 10
+    assert_includes lines.last, "Article 34", "the newest message gets its article"
+    assert_includes lines.first, "[Article left out to fit the transcript; read it with `curl -s https://api.fxtwitter.com/status/31`.]"
+  end
+
+  test "inline fetches share one wall-clock deadline" do
+    ids = %w[21 22]
+    now = [ 0.0 ]
+    lookup = FakeLookup.new(ids.map { tweet_payload(it, at: 1.hour.ago, handle: "slow") })
+    slow = Object.new
+    slow.define_singleton_method(:tweets) { |asked| now[0] += TranscriptLinkedPosts::INLINE_FETCH_DEADLINE + 1; lookup.tweets(asked) }
+    TweetEmbedFetchJob.client_factory = -> { slow }
+    messages = ids.map { post("https://x.com/slow/status/#{it}") }
+
+    posts = TranscriptLinkedPosts.new(clock: -> { now[0] })
+    assert_includes posts.for(messages.last), "- @slow"
+    assert_includes posts.for(messages.first), "https://x.com/i/status/21: not fetched yet"
+    assert_equal [ [ "22" ] ], lookup.calls
+  end
+
+  test "a post another worker is fetching is waited for, not fetched again" do
+    payload = tweet_payload("51", at: 1.hour.ago, handle: "busy", text: "landed elsewhere")
+    lookup = FakeLookup.new([ payload ])
+    TweetEmbedFetchJob.client_factory = lookup.factory
+    embed = TweetEmbed.for_status_id!("51")
+    assert embed.claim!
+    message = post("https://x.com/busy/status/51")
+
+    posts = TranscriptLinkedPosts.new
+    waits = 0
+    posts.define_singleton_method(:sleep) { |_| (waits += 1) == 2 && embed.record_fetched!(payload) }
+    assert_includes posts.for(message), "  landed elsewhere"
+    assert_equal 2, waits
+    assert_empty lookup.calls, "no slot spent on a fetch someone else holds"
+    assert_equal TranscriptLinkedPosts::INLINE_FETCH_LIMIT, posts.instance_variable_get(:@fetches_left)
+  end
+
+  test "a post backing off after a failure isn't fetched inline" do
+    lookup = FakeLookup.new([ tweet_payload("61", at: 1.hour.ago, handle: "x") ])
+    TweetEmbedFetchJob.client_factory = lookup.factory
+    TweetEmbed.for_status_id!("61").update!(attempts: 1, next_attempt_at: 5.minutes.from_now)
+
+    assert_includes line_for(post("https://x.com/x/status/61")), "not fetched yet"
+    assert_empty lookup.calls
+  end
+
 end

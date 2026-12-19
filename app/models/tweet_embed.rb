@@ -96,8 +96,8 @@ class TweetEmbed < ApplicationRecord
       text: attrs[:text].to_s.first(FieldTweet::MAX_TEXT), posted_at: attrs[:posted_at], url: attrs[:url],
       media: self.class.safe_media(attrs[:media]), related: attrs[:related] || {},
       is_quote: attrs[:is_quote], is_reply: attrs[:is_reply], fetched_at: now,
-      article_title: article&.dig("title").to_s.first(300).presence,
-      article_text: article&.dig("text").to_s.first(MAX_ARTICLE_TEXT).presence,
+      article_title: FxTwitter.clean(article&.dig("title")).first(300).presence,
+      article_text: FxTwitter.clean(article&.dig("text")).first(MAX_ARTICLE_TEXT).presence,
       article_tweet_id: (article_tweet_id if article)
     )
   rescue FieldTweet::Invalid => e

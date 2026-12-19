@@ -254,17 +254,14 @@ class TweetEmbedTest < ActiveSupport::TestCase
       field_tweets_house_halt_status: nil, field_tweets_house_halt_alerted_user_ids: [])
   end
 
-  test "lifting the halt fetches the parked cards and leaves cards that failed for other reasons" do
-    clear_house_halt
+  test "parked cards are fetched even while the Field's house halt stands, and failed cards are left alone" do
     parked = TweetEmbed.for_status_id!(EXAMPLE_ID)
-    parked.park!("TwitterAPI.io answered 402", now: 1.hour.ago)
+    parked.park!("TwitterAPI.io answered 410", now: 1.hour.ago)
     failed = TweetEmbed.for_status_id!("42")
     failed.update!(state: "failed", attempts: TweetEmbed::MAX_ATTEMPTS)
 
+    # Cards need no house key since FxTwitter (Reed, #1400).
     Setting.instance.update!(field_tweets_house_halted_at: 1.hour.ago, field_tweets_house_halt_status: 402)
-    assert_no_enqueued_jobs(only: TweetEmbedFetchJob) { FieldTweets.requeue_parked_cards! }
-
-    clear_house_halt
     assert_enqueued_with(job: TweetEmbedFetchJob, args: [ parked.id ]) { FieldTweets.requeue_parked_cards! }
     assert_enqueued_jobs 1, only: TweetEmbedFetchJob
 

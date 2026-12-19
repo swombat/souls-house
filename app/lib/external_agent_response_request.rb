@@ -669,7 +669,21 @@ class ExternalAgentResponseRequest
     SafeguardNoticeRenderer.for_resident_conversation(detections)
   end
 
+  # A message's line with any linked X posts under it. The posts are budgeted
+  # apart (TranscriptLinkedPosts::BYTE_BUDGET), so callers that budget the
+  # transcript measure message_line and add the posts after (Mira, #1400).
   def format_transcript_line(message)
+    with_linked_posts(message, message_line(message))
+  end
+
+  def with_linked_posts(message, line)
+    return line if message.safeguard_labelled?
+
+    posts = linked_posts.for(message)
+    posts ? "#{line}\n#{posts}" : line
+  end
+
+  def message_line(message)
     return format_safeguard_transcript_line(message) if message.safeguard_labelled?
 
     speaker = self.class.speaker_for(message, labels: human_labels)
@@ -679,9 +693,6 @@ class ExternalAgentResponseRequest
     line = "#{speaker} [#{message.obfuscated_id}]: #{message.content.to_s.strip}"
     if (summary = message.rich_ui_summary)
       line += "\n#{summary}"
-    end
-    if (posts = linked_posts.for(message))
-      line += "\n#{posts}"
     end
     if (occurrence = message.rhythm_occurrence)
       line = "[Scheduled rhythm opening: #{occurrence.rhythm_title.to_json}; #{occurrence.scheduled_for.iso8601}; manual=#{occurrence.manual}]\n#{line}"
@@ -745,7 +756,7 @@ class ExternalAgentResponseRequest
     bytes_used = 0
 
     candidates.reverse_each do |message|
-      line = format_transcript_line(message)
+      line = message_line(message)
       separator_bytes = entries.empty? ? 0 : TRANSCRIPT_SEPARATOR.bytesize
       available = TRANSCRIPT_BYTE_BUDGET - bytes_used - separator_bytes
       break if available <= 0
@@ -755,8 +766,8 @@ class ExternalAgentResponseRequest
         line = truncate_transcript_line(line, available)
       end
 
-      entries << [ message, line ]
       bytes_used += separator_bytes + line.bytesize
+      entries << [ message, with_linked_posts(message, line) ]
     end
 
     @full_window_entries = entries.reverse
@@ -859,6 +870,9 @@ class ExternalAgentResponseRequest
 
   def delta_transcript_context
     messages = delta_messages
+    # Newest first, so the message that woke the resident gets the inline
+    # fetches and the linked-post bytes before older ones (Reed, #1400).
+    messages.reverse_each { |message| linked_posts.for(message) }
     lines = messages.map { |message| format_transcript_line(message) }
     cursor_label = prior_cursor_message_id || "none"
 
@@ -886,7 +900,7 @@ class ExternalAgentResponseRequest
     messages = delta_messages
     return true if messages.length > TRANSCRIPT_MESSAGE_LIMIT
 
-    bytes = messages.sum { |message| format_transcript_line(message).bytesize + TRANSCRIPT_SEPARATOR.bytesize }
+    bytes = messages.sum { |message| message_line(message).bytesize + TRANSCRIPT_SEPARATOR.bytesize }
     bytes > TRANSCRIPT_BYTE_BUDGET
   end
 
