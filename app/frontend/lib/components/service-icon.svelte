@@ -16,6 +16,7 @@
     Ghost,
     LinkedinLogo,
     Cpu,
+    Sparkle,
   } from 'phosphor-svelte';
 
   // The glyph for one service, in every place a service is shown. The tile
@@ -34,6 +35,7 @@
     whatsapp: [WhatsappLogo, 'fill'],
     porkbun: [GlobeHemisphereWest, 'bold'],
     runpod: [Cpu, 'bold'],
+    fal: [Sparkle, 'fill'],
     cloudflare: [Cloud, 'fill'],
     twitterapi_io: [XLogo, 'bold'],
     xero: [Receipt, 'bold'],

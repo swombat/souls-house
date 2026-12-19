@@ -581,6 +581,40 @@ module Services
     )
 
     Services::Definition.register(
+      key: "fal",
+      name: "fal.ai",
+      management_scopes: %w[personal account_managed],
+      connection_method: "credentials",
+      credential_strategy: "static",
+      api_origins: %w[https://api.fal.ai https://fal.run https://queue.fal.run],
+      documentation: [
+        "https://docs.fal.ai/model-apis/authentication",
+        "https://docs.fal.ai/model-apis/model-endpoints/queue",
+        "https://docs.fal.ai/platform-apis/v1/models/pricing"
+      ],
+      access_profiles: {
+        api_key: []
+      },
+      default_access_profile: "api_key",
+      credential_fields: [
+        {
+          key: "api_key",
+          label: "API key",
+          type: "password",
+          placeholder: "key_id:key_secret",
+          help: "fal.ai: Dashboard → Keys → Add key. Use an API-scoped key for image, video and audio generation; ADMIN scope is not needed."
+        }
+      ],
+      runtime_notes: [
+        "The key is credentials.api_key; send it as Authorization: Key <api_key>, never in a URL or a log.",
+        "Synchronous inference is POST https://fal.run/<endpoint_id>; queued inference is POST https://queue.fal.run/<endpoint_id> (returns request_id, status_url and response_url). Model pricing and metadata are under https://api.fal.ai/v1 (metadata.api_base).",
+        "The house sets no spend cap on fal.ai; charges come from your fal.ai balance (and auto-top-up if enabled). Check pricing before running large or video/multi-image batches, and confirm with the owner before spending meaningfully.",
+        "Disconnecting the integration stops the house handing out the key; a copy already obtained stays valid until the owner deletes the key under Dashboard → Keys on fal.ai."
+      ],
+      adapter_class: "Services::FalAdapter"
+    )
+
+    Services::Definition.register(
       key: "porkbun",
       name: "Porkbun",
       management_scopes: %w[personal account_managed],

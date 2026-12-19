@@ -24,6 +24,7 @@ export function serviceDescription(service) {
   if (service.key === 'porkbun') return 'DNS records, URL forwards and nameservers for your Porkbun domains.';
   if (service.key === 'runpod')
     return 'Rent GPUs on RunPod: residents can start a pod, run a model on it, and terminate it.';
+  if (service.key === 'fal') return 'Generate images, video and audio on fal.ai using your own API key.';
   if (service.key === 'cloudflare')
     return 'DNS records and redirects for your Cloudflare zones, with a scoped API token.';
   if (service.key === 'ghost') return 'Write articles on your Ghost blog: drafts by default, published when you ask.';
@@ -45,6 +46,7 @@ export function serviceIconClass(serviceKey) {
   if (serviceKey === 'whatsapp') return 'bg-green-500 text-white';
   if (serviceKey === 'porkbun') return 'bg-pink-600 text-white';
   if (serviceKey === 'runpod') return 'bg-violet-600 text-white';
+  if (serviceKey === 'fal') return 'bg-indigo-600 text-white';
   if (serviceKey === 'cloudflare') return 'bg-orange-500 text-white';
   if (serviceKey === 'linkedin') return 'bg-sky-700 text-white';
   if (serviceKey === 'ghost') return 'bg-zinc-800 text-white';
