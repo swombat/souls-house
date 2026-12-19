@@ -155,6 +155,27 @@ class Agents::ModelSuccessionTest < ActiveSupport::TestCase
     assert_equal "openai/gpt-6.2-sol", rhythms.first.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat.chat_agents.sole.model_id
   end
 
+  # Reed's review of #1394: the rhythm branch of the fallback, end to end.
+  test "a rhythm pin with no successor falls back: the rhythm follows the default too" do
+    @agent.update!(switchable_model_ids: [])
+    rhythm = Rhythm.create!(account: @agent.account, creator: users(:user_1), title: "Fallback rhythm",
+      opening: "Keep going.", agents: [ @agent ], cadence: "daily", time_of_day: "09:00", timezone: "UTC",
+      next_run_at: 1.day.ago)
+    rhythm.rhythm_agents.update_all(model_id: "anthropic/claude-sonnet-5")
+
+    chat = rhythm.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat
+    assert_equal "anthropic/claude-sonnet-5", seat(chat).model_id, "the dispatch copied the stale pin"
+
+    move = Agents::ModelSuccession.repair!(@agent, chat: chat)
+
+    assert_equal rhythm, move.rhythm
+    assert_nil seat(chat).model_id
+    assert_nil rhythm.rhythm_agents.sole.model_id, "the rhythm itself now follows the default"
+    assert_match(/The rhythm "Fallback rhythm" will use the default from now on too/, house_lines(chat).last)
+    assert_nil rhythm.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat.chat_agents.sole.model_id,
+      "the next occurrence starts on the default"
+  end
+
   test "a provider problem is not a reason to move" do
     @agent.update!(switchable_model_ids: [ "anthropic/claude-fable-5.1", "anthropic/claude-fable-5.2" ])
     pin!("anthropic/claude-fable-5.1")
