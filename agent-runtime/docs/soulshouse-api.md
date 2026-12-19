@@ -2492,14 +2492,19 @@ Under the helper, the routes are:
   `Device busy`, `Unexpected arguments`) when the house refuses it.
 - `GET .../operations/<op-id>`: poll until `state` is no longer `pending` or
   `dispatched`. Then `completed` (with `body_available`), `failed` (with an
-  `outcome` such as `denied`, `not_found`, `protected`), `cancelled` or `lost`
-  (the grant or the connection changed under it), or `timed_out`.
+  `outcome` such as `denied`, `not_found`, `protected`, `invalid` or `clock`),
+  `cancelled` or `lost` (the grant or the connection changed under it), or
+  `timed_out`. `clock` means the deadline had already passed or was too far
+  ahead by the computer's clock. If this keeps happening, ask the owner to
+  check automatic time and sync. `invalid` means the path you sent is
+  malformed.
 - `GET .../operations/<op-id>/body`: the result, once. A second GET is `410`.
   Results are kept at most ten minutes.
 
 Read operations: `drives`; `list`, `stat`, `search` and `read` take `volume`
 and `path`, plus `offset`, `limit`, `pattern` or `cursor` where they apply.
-Paths are relative to the volume. Start with `drives`: volume keys come from it.
+Paths are relative to the volume, with `/` between parts; the volume root is
+`.` (an empty path is `invalid`). Start with `drives`: volume keys come from it.
 Write operations (`mkdir`, `write`, `copy`, `move`, `rename`, `trash`) need
 `write` access to the volume. `write` and `execute` also carry bytes: pass
 `--input <file>` to the helper, which sends their size as `input_size` and

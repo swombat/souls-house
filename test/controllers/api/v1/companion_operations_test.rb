@@ -109,6 +109,7 @@ class Api::V1::CompanionOperationsTest < ActionDispatch::IntegrationTest
   test "refusal classes from the companion are kept only when allowlisted" do
     {
       "protected" => "protected", "symlink" => "symlink", "not_found" => "not_found",
+      "clock" => "clock", "invalid" => "invalid", "CLOCK" => "failed",
       "linuxfs: symlink refused" => "failed", "Users/someone/Library" => "failed",
       "no such file or directory" => "failed", "PROTECTED" => "failed"
     }.each do |sent, stored|
