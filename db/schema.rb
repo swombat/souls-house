@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3526,6 +3526,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.datetime "parked_at"
+    t.string "article_title"
+    t.text "article_text"
+    t.string "article_tweet_id"
     t.index ["parked_at"], name: "index_tweet_embeds_on_parked_at", where: "((parked_at IS NOT NULL) AND ((state)::text = 'pending'::text))"
     t.index ["provider_tweet_id"], name: "index_tweet_embeds_on_provider_tweet_id", unique: true
     t.index ["state", "next_attempt_at"], name: "index_tweet_embeds_on_state_and_next_attempt_at"

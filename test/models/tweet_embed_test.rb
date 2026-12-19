@@ -8,7 +8,7 @@ class TweetEmbedTest < ActiveSupport::TestCase
   include FieldTweetHelpers
   include ActionCable::TestHelper
 
-  # A fake /twitter/tweets: answers from a script, records the ids asked for.
+  # A fake FxTwitter lookup: answers from a script, records the ids asked for.
   class FakeLookup
 
     attr_reader :calls
@@ -18,7 +18,7 @@ class TweetEmbedTest < ActiveSupport::TestCase
       @calls = []
     end
 
-    def factory = ->(_key) { self }
+    def factory = -> { self }
 
     def tweets(ids)
       @calls << ids
@@ -46,9 +46,9 @@ class TweetEmbedTest < ActiveSupport::TestCase
     tweet_payload(id, at: Time.utc(2026, 10, 30, 9), handle: "JoshuaSWarren", text: "Plain text, <b>not html</b>", **extra)
   end
 
-  def with_lookup(lookup, key: "house-test-key", &block)
+  def with_lookup(lookup)
     TweetEmbedFetchJob.client_factory = lookup.factory
-    with_house_key(key, &block)
+    yield
   end
 
   def post(content, role: "user", **attrs)
@@ -203,7 +203,7 @@ class TweetEmbedTest < ActiveSupport::TestCase
   end
 
   test "a transient failure retries later and gives up after the limit, without a card" do
-    lookup = FakeLookup.new(*Array.new(TweetEmbed::MAX_ATTEMPTS) { TwitterApiIo::Error.new("TwitterAPI.io answered 503", status: 503) })
+    lookup = FakeLookup.new(*Array.new(TweetEmbed::MAX_ATTEMPTS) { FxTwitter::Error.new("FxTwitter answered 503", status: 503) })
     embed = TweetEmbed.for_status_id!(EXAMPLE_ID)
     with_lookup(lookup) do
       TweetEmbedFetchJob.perform_now(embed.id)
@@ -224,47 +224,34 @@ class TweetEmbedTest < ActiveSupport::TestCase
     assert_equal TweetEmbed::MAX_ATTEMPTS, lookup.calls.size
   end
 
-  test "without a house key nothing is called or counted" do
+  test "no key is needed: a card is fetched with no house key and the Field's tweets off" do
+    Setting.instance.update!(field_tweets_enabled: false)
+    lookup = FakeLookup.new([ example_tweet ])
     embed = TweetEmbed.for_status_id!(EXAMPLE_ID)
-    lookup = FakeLookup.new
-    with_lookup(lookup, key: nil) { TweetEmbedFetchJob.perform_now(embed.id) }
-    assert_empty lookup.calls
-    embed.reload
-    assert_equal [ "pending", 0, nil ], [ embed.state, embed.attempts, embed.claimed_at ]
+    FieldTweets.stub(:house_key, nil) { with_lookup(lookup) { TweetEmbedFetchJob.perform_now(embed.id) } }
+    assert_equal [ [ EXAMPLE_ID ] ], lookup.calls
+    assert_equal "fetched", embed.reload.state
   end
 
-  # --- a refused house key (YZWlde) ---
+  test "an X Article in the post, or in the post it quotes, is kept for the transcript" do
+    own = example_tweet(EXAMPLE_ID, "article" => { "title" => "AI 10X", "text" => "Everything accelerates." })
+    quoting = example_tweet("42", "quoted_tweet" => { "id" => "77", "text" => "musings", "author" => { "userName" => "eladgil" },
+      "article" => { "title" => "Theirs", "text" => "Body" } })
+    with_lookup(FakeLookup.new([ own ], [ quoting ])) do
+      TweetEmbedFetchJob.perform_now(TweetEmbed.for_status_id!(EXAMPLE_ID).id)
+      TweetEmbedFetchJob.perform_now(TweetEmbed.for_status_id!("42").id)
+    end
+    mine = TweetEmbed.find_by!(provider_tweet_id: EXAMPLE_ID)
+    assert_equal [ "AI 10X", "Everything accelerates.", EXAMPLE_ID ], [ mine.article_title, mine.article_text, mine.article_tweet_id ]
+    theirs = TweetEmbed.find_by!(provider_tweet_id: "42")
+    assert_equal [ "Theirs", "Body", "77" ], [ theirs.article_title, theirs.article_text, theirs.article_tweet_id ]
+  end
+
+  # --- parked cards (from the TwitterAPI.io house-key halt, YZWlde) ---
 
   def clear_house_halt
     Setting.instance.update!(field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil,
       field_tweets_house_halt_status: nil, field_tweets_house_halt_alerted_user_ids: [])
-  end
-
-  test "a refused house key parks the card without spending an attempt, halts the house and owes one alert" do
-    clear_house_halt
-    embed = TweetEmbed.for_status_id!(EXAMPLE_ID)
-    lookup = FakeLookup.new(TwitterApiIo::Error.new("TwitterAPI.io answered 402", status: 402))
-    with_lookup(lookup) do
-      assert_enqueued_jobs 1, only: FieldTweets::HouseHaltAlertJob do
-        assert_no_enqueued_jobs(only: TweetEmbedFetchJob) { TweetEmbedFetchJob.perform_now(embed.id) }
-      end
-    end
-    embed.reload
-    assert_equal [ "pending", 0, nil, nil ], [ embed.state, embed.attempts, embed.next_attempt_at, embed.claimed_at ]
-    assert embed.parked_at
-    setting = Setting.instance
-    assert setting.field_tweets_house_halted_at
-    assert_equal 402, setting.field_tweets_house_halt_status
-
-    other = TweetEmbed.for_status_id!("42")
-    with_lookup(lookup) do
-      assert_no_enqueued_jobs(only: FieldTweets::HouseHaltAlertJob) { TweetEmbedFetchJob.perform_now(other.id) }
-    end
-    assert_equal 1, lookup.calls.size, "while the halt stands, nothing is asked"
-    assert other.reload.parked_at
-    assert_equal 0, other.attempts
-  ensure
-    clear_house_halt
   end
 
   test "lifting the halt fetches the parked cards and leaves cards that failed for other reasons" do
@@ -287,20 +274,6 @@ class TweetEmbedTest < ActiveSupport::TestCase
     assert_equal [ "fetched", nil ], [ parked.state, parked.parked_at ]
     assert_equal "failed", failed.reload.state
     assert_empty TweetEmbed.parked
-  ensure
-    clear_house_halt
-  end
-
-  test "a 403 on a lookup fails that card alone and leaves the house open" do
-    clear_house_halt
-    embed = TweetEmbed.for_status_id!(EXAMPLE_ID)
-    lookup = FakeLookup.new(TwitterApiIo::Error.new("TwitterAPI.io answered 403", status: 403))
-    with_lookup(lookup) do
-      assert_no_enqueued_jobs(only: FieldTweets::HouseHaltAlertJob) { TweetEmbedFetchJob.perform_now(embed.id) }
-    end
-    embed.reload
-    assert_equal [ "pending", 1, nil ], [ embed.state, embed.attempts, embed.parked_at ]
-    assert_not FieldTweets.house_halted?
   ensure
     clear_house_halt
   end

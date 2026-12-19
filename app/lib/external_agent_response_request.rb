@@ -680,6 +680,9 @@ class ExternalAgentResponseRequest
     if (summary = message.rich_ui_summary)
       line += "\n#{summary}"
     end
+    if (posts = linked_posts.for(message))
+      line += "\n#{posts}"
+    end
     if (occurrence = message.rhythm_occurrence)
       line = "[Scheduled rhythm opening: #{occurrence.rhythm_title.to_json}; #{occurrence.scheduled_for.iso8601}; manual=#{occurrence.manual}]\n#{line}"
     end
@@ -699,6 +702,11 @@ class ExternalAgentResponseRequest
       Attachments (fetch with `curl -L -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" "$SOULSHOUSE_APP_URL<authenticated_download_path>"`):
       #{attachments.join("\n")}
     TEXT
+  end
+
+  # Linked X posts read once per turn, however often a line is formatted.
+  def linked_posts
+    @linked_posts ||= TranscriptLinkedPosts.new
   end
 
   # spec §6: a labelled message is souls.house's line, delimited, and never

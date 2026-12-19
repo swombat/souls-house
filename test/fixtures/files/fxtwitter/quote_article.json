@@ -1,0 +1,71 @@
+{
+ "code": 200,
+ "message": "OK",
+ "tweet": {
+  "id": "2134103444801638642",
+  "url": "https://x.com/daniel_mac8/status/2134103444801638642",
+  "text": "I am begging you, do yourself this one favor this holiday season. Send Elad’s article to the AI agent that has the most context about you.\n\nSay:\n\n• “Assume that Elad’s article is correct. Based on everything you know about me, give me at least five personal actions I can take to ensure I am in the 1% segment of AI.”\n\nI did this with GPT-6.3 Astra in Persistent Mode.\n\nThe response will floor you.",
+  "author": {
+   "screen_name": "daniel_mac8",
+   "name": "Dan McAteer",
+   "id": "1963466798"
+  },
+  "replies": 223,
+  "retweets": 248,
+  "likes": 5249,
+  "quotes": 61,
+  "views": 1855652,
+  "created_at": "Sat Dec 19 01:48:05 +0000 2026",
+  "lang": "en",
+  "replying_to": null,
+  "replying_to_status": null,
+  "quote": {
+   "id": "2133665154470683001",
+   "url": "https://x.com/eladgil/status/2133665154470683001",
+   "text": "So much is happening in AI. Some random musings, many probably wrong https://x.com/i/article/2133660391771426816",
+   "author": {
+    "screen_name": "eladgil",
+    "name": "Elad Gil",
+    "id": "6535212"
+   },
+   "replies": 2090,
+   "retweets": 8353,
+   "likes": 50335,
+   "quotes": 3393,
+   "views": 28017891,
+   "created_at": "Thu Dec 17 20:46:29 +0000 2026",
+   "lang": "en",
+   "replying_to": null,
+   "replying_to_status": null,
+   "article": {
+    "title": "AI 10X acceleration in 2027 ",
+    "preview_text": "Everything continues to accelerate in AI. We are in a period of deep turbulence ",
+    "content": {
+     "blocks": [
+      {
+       "key": "dro90",
+       "type": "unstyled",
+       "text": "Everything continues to accelerate in AI. We are in a period of deep turbulence in tech where nothing seems certain. Each week brings huge changes, and each year feels like 2 or 3 years in a normal cycle. Events or capabilities from a year ago (Claude Opus 4.5 was 1 year ago!) feel like a different "
+      },
+      {
+       "key": "brh0u",
+       "type": "unstyled",
+       "text": "This is a special time."
+      },
+      {
+       "key": "8ju8p",
+       "type": "unstyled",
+       "text": "Some thoughts and predictions below, many of which will be wrong given the pace of change and raw uncertainty of the moment. LFG!"
+      },
+      {
+       "key": "atm",
+       "type": "atomic",
+       "text": " "
+      }
+     ],
+     "entityMap": {}
+    }
+   }
+  }
+ }
+}
