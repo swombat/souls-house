@@ -22,6 +22,12 @@
 
 @source inline("text-slate-600 text-slate-400 text-gray-600 text-gray-400 text-zinc-600 text-zinc-400 text-neutral-600 text-neutral-400 text-stone-600 text-stone-400 text-red-600 text-red-400 text-orange-600 text-orange-400 text-amber-600 text-amber-400 text-yellow-600 text-yellow-400 text-lime-600 text-lime-400 text-green-600 text-green-400 text-emerald-600 text-emerald-400 text-teal-600 text-teal-400 text-cyan-600 text-cyan-400 text-sky-600 text-sky-400 text-blue-600 text-blue-400 text-indigo-600 text-indigo-400 text-violet-600 text-violet-400 text-purple-600 text-purple-400 text-fuchsia-600 text-fuchsia-400 text-pink-600 text-pink-400 text-rose-600 text-rose-400");
 
+/* The dark halves of the resident button colours above. The plain classes alone made
+   dark mode fall back to the light hover (a pale -50 fill under light text). */
+@source inline("dark:hover:bg-{slate,gray,zinc,neutral,stone,red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose}-950");
+@source inline("dark:border-{slate,gray,zinc,neutral,stone,red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose}-700");
+@source inline("dark:text-{slate,gray,zinc,neutral,stone,red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose}-400");
+
 @custom-variant dark (&:is(.dark *));
 
 @plugin "@tailwindcss/typography";
