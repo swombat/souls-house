@@ -16,28 +16,21 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
     enable_field_tweets
     @account = agents(:research_assistant).account
     @account.update!(field_tweets_house_key: true)
-    @previous_factory = TweetEmbedFetchJob.client_factory
   end
-
-  teardown { TweetEmbedFetchJob.client_factory = @previous_factory }
 
   def setting = Setting.instance
 
   def refused(status) = TwitterApiIo::Error.new("TwitterAPI.io answered #{status}", status: status)
 
-  test "the Field and a card refused together open one halt and one alert, to each site admin" do
+  test "a refused house key opens one halt and one alert, to each site admin" do
     source = @account.create_field_tweet_source!(handle: "danielt", created_by: users(:user_1))
     travel 15.minutes
-    embed = TweetEmbed.for_status_id!("2116625402898841824")
-    TweetEmbedFetchJob.client_factory = ->(_key) { Object.new.tap { |o| o.define_singleton_method(:tweets) { |_ids| raise TwitterApiIo::Error.new("TwitterAPI.io answered 402", status: 402) } } }
 
     assert_enqueued_jobs 1, only: FieldTweets::HouseHaltAlertJob do
       with_house_key do
         run_sync(source, FakeClient.new(refused(402)))
-        TweetEmbedFetchJob.perform_now(embed.id)
       end
     end
-    assert embed.reload.parked_at
 
     assert_emails 2 do
       FieldTweets::HouseHaltAlertJob.perform_now

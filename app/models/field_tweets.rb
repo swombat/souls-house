@@ -153,9 +153,10 @@ module FieldTweets
   REQUEUE_GRACE = 10.minutes
   REQUEUE_LOCK_KEY = "tweet_embed_requeue_parked"
 
+  #
+  # Not gated on the house halt any more: cards go through FxTwitter, which
+  # needs no house key, so a Field halt must not hold them (Reed, #1400).
   def requeue_parked_cards!(now: Time.current)
-    return if house_halted?
-
     TweetEmbed.transaction do
       TweetEmbed.connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{TweetEmbed.connection.quote(REQUEUE_LOCK_KEY)}))")
       # New slots start after the last one still outstanding, so cards
