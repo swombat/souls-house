@@ -1,14 +1,14 @@
 require "test_helper"
 require "webmock/minitest"
 
-# XApi against trimmed copies of real v2 answers (from:swombat, 19 Dec 2026).
-class XApiTest < ActiveSupport::TestCase
+# XSearch against trimmed copies of real v2 answers (from:swombat, 19 Dec 2026).
+class XSearchTest < ActiveSupport::TestCase
 
   SEARCH = "https://api.x.com/2/tweets/search/recent"
   LOOKUP = "https://api.x.com/2/tweets"
   NOW = Time.utc(2026, 12, 19, 20, 30)
 
-  def client = XApi.new("bearer-123", clock: -> { NOW })
+  def client = XSearch.new("bearer-123", clock: -> { NOW })
 
   def window(start = NOW - 1.hour) = { query: "from:swombat -is:retweet", start_time: start, end_time: NOW - 1.minute }
 
@@ -87,47 +87,79 @@ class XApiTest < ActiveSupport::TestCase
     assert_equal [ [], false, BigDecimal("0") ], [ page.tweets, page.has_next_page, page.charge_usd ]
   end
 
-  test "a window older than recent search reaches is asked from just inside its edge" do
-    stub = stub_request(:get, SEARCH).with(query: hash_including(start_time: (NOW - XApi::SEARCH_REACH).utc.iso8601))
+  test "the window's start goes as it is: trimming to X's reach is Sync's job" do
+    stub = stub_request(:get, SEARCH).with(query: hash_including(start_time: "2026-12-12T21:30:00Z"))
       .to_return(status: 200, body: { meta: { result_count: 0 } }.to_json)
-    client.search(window(NOW - 30.days))
+    client.search(window(Time.utc(2026, 12, 12, 21, 30)))
     assert_requested stub
   end
 
-  test "a failed quote lookup costs the page its context, not the page" do
+  test "a 200 with only errors, or without an explicit zero, is an answer nobody could read" do
+    [ { errors: [ { title: "failure" } ] }, { errors: [ { title: "failure" } ], meta: { result_count: 0 } }, {} ].each do |body|
+      stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: body.to_json)
+      error = assert_raises(XSearch::Error, body.inspect) { client.search(window) }
+      assert error.answered_ok?
+    end
+  end
+
+  test "a row that isn't a post reaches Sync, so it is counted as rejected" do
+    stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ reply_post, "junk" ], includes: { users: [ swombat ] }, meta: { result_count: 2 } }.to_json)
+    page = client.search(window)
+    assert_equal "junk", page.tweets.second
+    assert_raises(FieldTweet::Invalid) { FieldTweet.attributes_from(page.tweets.second, fetched_at: NOW) }
+  end
+
+  test "a quote lookup with no answer costs the page its context and is charged at the most it could have cost" do
     stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ quote_post ], includes: { users: [ swombat ] }, meta: { result_count: 1 } }.to_json)
-    stub_request(:get, LOOKUP).with(query: hash_including({})).to_return(status: 503)
+    stub_request(:get, LOOKUP).with(query: hash_including({})).to_timeout
     page = client.search(window)
     attributes = FieldTweet.attributes_from(page.tweets.sole, fetched_at: NOW)
     assert attributes[:is_quote]
     assert_equal({ "id" => "2134188385765908801" }, attributes[:related])
-    assert_equal BigDecimal("0.015"), page.charge_usd
+    # $0.015 for the search, and one post with one author for the lookup that may have been billed.
+    assert_equal BigDecimal("0.030"), page.charge_usd
+    assert_nil page.refusal
+  end
+
+  test "a quote lookup X refuses comes back as a refusal, with the search kept and charged" do
+    stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ quote_post ], includes: { users: [ swombat ] }, meta: { result_count: 1 } }.to_json)
+    stub_request(:get, LOOKUP).with(query: hash_including({})).to_return(status: 402)
+    page = client.search(window)
+    assert_equal [ 1, 402, BigDecimal("0.015") ], [ page.tweets.size, page.refusal, page.charge_usd ]
+  end
+
+  test "quoted posts are looked up a page's worth at most, so page_reserve holds" do
+    quotes = (1..25).map { |n| quote_post.merge("id" => (2134300000000000100 + n).to_s, "referenced_tweets" => [ { "id" => (2134188385765908900 + n).to_s, "type" => "quoted" } ]) }
+    stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: quotes, includes: { users: [ swombat ] }, meta: { result_count: 25 } }.to_json)
+    stub_request(:get, %r{api\.x\.com/2/tweets\?}).to_return(status: 200, body: { data: [] }.to_json)
+    client.search(window)
+    assert_requested(:get, %r{api\.x\.com/2/tweets\?}) { |request| request.uri.query_values["ids"].split(",").size == XSearch::PAGE_SIZE }
   end
 
   test "errors say the status, never the body or the token, and keep TwitterAPI.io's judgements" do
     stub_request(:get, SEARCH).with(query: hash_including({})).to_return(status: 402, body: { title: "CreditsDepleted", detail: "bearer-123" }.to_json)
-    error = assert_raises(XApi::Error) { client.search(window) }
+    error = assert_raises(XSearch::Error) { client.search(window) }
     assert_kind_of TwitterApiIo::Error, error, "Sync rescues both the same way"
     assert_equal 402, error.status
     assert error.funding?
     assert_not_includes error.message, "bearer-123"
 
     stub_request(:get, SEARCH).with(query: hash_including({})).to_return(status: 429)
-    assert assert_raises(XApi::Error) { client.search(window) }.transient?
+    assert assert_raises(XSearch::Error) { client.search(window) }.transient?
 
     stub_request(:get, SEARCH).with(query: hash_including({})).to_return(status: 200, body: { data: "nope" }.to_json)
-    error = assert_raises(XApi::Error) { client.search(window) }
+    error = assert_raises(XSearch::Error) { client.search(window) }
     assert error.answered_ok?, "a 2xx nobody could read: what it cost is unknown"
 
     stub_request(:get, SEARCH).with(query: hash_including({})).to_timeout
-    error = assert_raises(XApi::Error) { client.search(window) }
+    error = assert_raises(XSearch::Error) { client.search(window) }
     assert_nil error.status
     assert error.transient?
   end
 
   test "the query says only what to leave out; the window is separate" do
     assert_equal({ query: "from:swombat -is:reply -is:quote", start_time: NOW - 1.hour, end_time: NOW },
-      XApi.window_query(handle: "swombat", since: NOW - 1.hour, until_time: NOW, replies: false, quotes: false, reposts: true))
+      XSearch.window_query(handle: "swombat", since: NOW - 1.hour, until_time: NOW, replies: false, quotes: false, reposts: true))
   end
 
   test "Net::HTTP never retries a billed search by itself" do

@@ -41,10 +41,14 @@
 
     <p class="whitespace-pre-wrap break-words" data-testid="field-tweet-text">{tweet.text}</p>
 
-    {#if tweet.related}
+    {#if tweet.related && (tweet.related.author_handle || tweet.related.text)}
       <div class="rounded-md border p-3 text-sm" data-testid="field-tweet-related">
-        <p class="text-muted-foreground">@{tweet.related.author_handle}</p>
-        <p class="whitespace-pre-wrap break-words mt-1">{tweet.related.text}</p>
+        {#if tweet.related.author_handle}
+          <p class="text-muted-foreground">@{tweet.related.author_handle}</p>
+        {/if}
+        {#if tweet.related.text}
+          <p class="whitespace-pre-wrap break-words mt-1">{tweet.related.text}</p>
+        {/if}
       </div>
     {/if}
 

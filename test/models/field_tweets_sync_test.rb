@@ -133,16 +133,50 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     assert_equal BigDecimal("0.005"), call.charge_usd, "one post at X's price"
   end
 
+  test "beyond X's reach: an expired window closes without a call, and a partly expired one is trimmed, both kept as gaps" do
+    @source.update!(window_since: @connected, window_until: @connected + 10.minutes, window_cursor: "stale", window_pages: 2)
+    travel 10.days
+    client = FakeClient.new(page_of([]))
+    with_house_key { assert_equal :done, run_sync(@source, client) }
+
+    edge = Time.current - XSearch::TRIM_TO
+    assert_equal 1, client.calls.size, "nothing is asked for the window X can no longer search"
+    assert_equal edge, client.calls.sole[:query][:start_time], "the next window starts inside X's reach"
+    assert_nil client.calls.sole[:cursor], "a cursor from before the trim isn't reused"
+    @source.reload
+    assert_equal [ @connected, edge ], [ @source.gap_since, @source.gap_until ]
+    assert_equal Time.current - 60, @source.checkpoint_at
+  end
+
+  test "a trimmed window keeps its new start across pages" do
+    travel 10.days
+    client = FakeClient.new(page_of([ tweet_payload(1, at: Time.current - 2.days) ], cursor: "c2"), page_of([]))
+    with_house_key { run_sync(@source, client) }
+    first, second = client.calls
+    assert_equal first[:query][:start_time], second[:query][:start_time]
+    assert_equal "c2", second[:cursor]
+  end
+
+  test "X refusing the quoted-post lookup keeps the page and halts the house key" do
+    travel 15.minutes
+    page = XSearch::Page.new(tweets: [ tweet_payload(103, at: @connected + 5.minutes) ], next_cursor: nil, has_next_page: false,
+      charge_usd: BigDecimal("0.015"), refusal: 402)
+    with_house_key { assert_equal :failed, run_sync(@source, FakeClient.new(page)) }
+    assert_equal [ "103" ], @source.backlog_items.pluck(:provider_tweet_id), "the answered page is kept"
+    assert_equal [ "settled", BigDecimal("0.015") ], [ FieldTweetCall.sole.status, FieldTweetCall.sole.charge_usd ]
+    assert_equal 402, Setting.instance.field_tweets_house_halt_status
+  end
+
   test "a page that knows its own cost settles at it" do
     travel 15.minutes
-    page = XApi::Page.new(tweets: [ tweet_payload(102, at: @connected + 5.minutes) ], next_cursor: nil, has_next_page: false,
+    page = XSearch::Page.new(tweets: [ tweet_payload(102, at: @connected + 5.minutes) ], next_cursor: nil, has_next_page: false,
       charge_usd: BigDecimal("0.02"))
     with_house_key { assert_equal :done, run_sync(@source, FakeClient.new(page)) }
     assert_equal BigDecimal("0.02"), FieldTweetCall.sole.charge_usd
   end
 
   test "the house searches through X; an account's own key through TwitterAPI.io" do
-    assert_instance_of XApi, FieldTweets::Sync::DEFAULT_CLIENT.call("token", "house")
+    assert_instance_of XSearch, FieldTweets::Sync::DEFAULT_CLIENT.call("token", "house")
     assert_instance_of TwitterApiIo, FieldTweets::Sync::DEFAULT_CLIENT.call("key", "own")
   end
 
@@ -151,9 +185,9 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     assert_equal "from:danielt since_time:1 until_time:2 -filter:replies -filter:quote include:nativeretweets",
       @source.query_for(Time.at(1), Time.at(2))
     assert_equal({ query: "from:danielt -is:reply -is:quote", start_time: Time.at(1), end_time: Time.at(2) },
-      @source.query_for(Time.at(1), Time.at(2), provider: XApi))
+      @source.query_for(Time.at(1), Time.at(2), provider: XSearch))
     @source.update!(include_replies: true, include_quotes: true, include_reposts: false)
-    assert_equal "from:danielt -is:retweet", @source.query_for(Time.at(1), Time.at(2), provider: XApi)[:query]
+    assert_equal "from:danielt -is:retweet", @source.query_for(Time.at(1), Time.at(2), provider: XSearch)[:query]
   end
 
   test "changing what is included restarts an open window's paging under the new query" do
@@ -197,7 +231,7 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     assert_equal Time.current + 15.minutes, @source.next_attempt_at
     assert_equal "waiting", @source.display_state
     failed = FieldTweetCall.order(:id).last
-    assert_equal [ "failed", 503, XApi::MIN_USD_PER_CALL ], [ failed.status, failed.http_status, failed.charge_usd ]
+    assert_equal [ "failed", 503, XSearch::MIN_USD_PER_CALL ], [ failed.status, failed.http_status, failed.charge_usd ]
 
     travel 20.minutes
     # The resumed window, then the one that has opened since.
@@ -372,7 +406,7 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     client = FakeClient.new(TwitterApiIo::Error.new("TwitterAPI.io answered with something that isn't JSON", status: 200))
     with_house_key { assert_equal :failed, run_sync(@source, client) }
     call = FieldTweetCall.sole
-    assert_equal [ "uncertain", 200, XApi.page_reserve ], [ call.status, call.http_status, call.charge_usd ]
+    assert_equal [ "uncertain", 200, XSearch.page_reserve ], [ call.status, call.http_status, call.charge_usd ]
     @source.reload
     assert_equal [ @connected, 1 ], [ @source.checkpoint_at, @source.failure_count ]
     assert_equal "active", @source.state
@@ -463,7 +497,7 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
   end
 
   test "the account's monthly ceiling stops paid calls; the next month starts again" do
-    enable_field_tweets(account: (XApi.page_reserve + BigDecimal("0.004")).to_s)
+    enable_field_tweets(account: (XSearch.page_reserve + BigDecimal("0.004")).to_s)
     travel 15.minutes
     client = FakeClient.new(page_of([ tweet_payload(1, at: @connected + 1.minute) ], cursor: "c2"))
     with_house_key { assert_equal :waiting, run_sync(@source, client) }
@@ -473,14 +507,29 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     assert_equal Time.utc(2026, 11, 1), @source.next_attempt_at
     assert_equal "c2", @source.window_cursor
 
+    travel_to Time.utc(2026, 10, 15)
+    FieldTweetCall.update_all(created_at: Time.utc(2026, 9, 30))
+    client.push(page_of([]), page_of([]))
+    with_house_key { run_sync(@source, client) }
+    assert_equal "c2", client.calls[1][:cursor], "with room again, the window goes on where it stopped"
+  end
+
+  test "a window stopped for the month past X's reach starts again inside it, the rest kept as a gap" do
+    enable_field_tweets(account: (XSearch.page_reserve + BigDecimal("0.004")).to_s)
+    travel 15.minutes
+    client = FakeClient.new(page_of([ tweet_payload(1, at: @connected + 1.minute) ], cursor: "c2"))
+    with_house_key { assert_equal :waiting, run_sync(@source, client) }
+
     travel_to Time.utc(2026, 11, 1, 0, 1)
     client.push(page_of([]), page_of([]))
     with_house_key { run_sync(@source, client) }
-    assert_equal "c2", client.calls[1][:cursor]
+    assert_nil client.calls[1][:cursor]
+    assert_equal Time.current - XSearch::TRIM_TO, client.calls[1][:query][:start_time]
+    assert_equal @connected, @source.reload.gap_since
   end
 
   test "reservations respect the house ceiling across accounts" do
-    enable_field_tweets(site: (XApi.page_reserve * 1.5).to_s, account: "10")
+    enable_field_tweets(site: (XSearch.page_reserve * 1.5).to_s, account: "10")
     other = accounts(:another_team).create_field_tweet_source!(handle: "someone")
     with_house_key do
       FieldTweets.reserve!(@source)

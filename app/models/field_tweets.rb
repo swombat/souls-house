@@ -19,7 +19,7 @@
 # never falls back to the house, even while its key is refused.
 #
 # Since TwitterAPI.io shut down (2026-12-19, YmKGgj) the house key is X's own
-# API (XApi, the bearer token in the credentials' x block), priced by X.
+# API (XSearch, the bearer token in the credentials' x block), priced by X.
 # An account's own integration is still TwitterAPI.io's.
 #
 # Every page is reserved before it is asked for, under one lock, at the most
@@ -48,7 +48,7 @@ module FieldTweets
   end
 
   # The client, query and prices for who pays.
-  def provider_for(funding) = funding == "house" ? XApi : TwitterApiIo
+  def provider_for(funding) = funding == "house" ? XSearch : TwitterApiIo
   def provider_name(funding) = funding == "house" ? "X" : "TwitterAPI.io"
 
   def house_available?

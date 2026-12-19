@@ -27,7 +27,7 @@ class FieldTweetCall < ApplicationRecord
   scope :charged, -> { where("charge_usd > 0") }
   scope :since, ->(time) { where(created_at: time..) }
 
-  # charge: what the client worked out the page cost (XApi counts users and
+  # charge: what the client worked out the page cost (XSearch counts users and
   # looked-up posts too); otherwise the provider's per-tweet price.
   def settle!(returned:, already_stored:, queued:, rejected: 0, charge: nil)
     with_lock do

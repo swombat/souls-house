@@ -20,7 +20,7 @@ require "json"
 #
 # Pages come back in the TwitterAPI.io shape FieldTweet.attributes_from
 # reads, so collection itself doesn't change with the provider.
-class XApi
+class XSearch
 
   BASE = "https://api.x.com"
   SEARCH_PATH = "/2/tweets/search/recent"
@@ -29,9 +29,13 @@ class XApi
   USD_PER_POST = BigDecimal("0.005")
   USD_PER_USER = BigDecimal("0.010")
   MIN_USD_PER_CALL = BigDecimal("0")
-  # Recent search reaches back seven days; a window starting earlier is
-  # asked from just inside that edge.
-  SEARCH_REACH = 7.days - 5.minutes
+  # Recent search reaches back seven days. A window starting before
+  # SEARCH_REACH ago is trimmed by Sync to TRIM_TO ago, the part it can't
+  # reach recorded as a gap (Mira, Reed, #1404). The hour between them keeps
+  # a trimmed window's later pages from being trimmed again, which would
+  # throw away its cursor.
+  SEARCH_REACH = 7.days - 1.minute
+  TRIM_TO = 7.days - 1.hour
   TIMEOUT = 20
 
   TWEET_FIELDS = "created_at,author_id,conversation_id,in_reply_to_user_id,referenced_tweets,public_metrics,lang,attachments,note_tweet,entities"
@@ -41,7 +45,17 @@ class XApi
   # credit, 429 and 5xx are worth another try.
   class Error < TwitterApiIo::Error; end
 
-  Page = Data.define(:tweets, :next_cursor, :has_next_page, :charge_usd)
+  # refusal: the status X refused the quote lookup with (401, 402, 403),
+  # after the search itself was answered and billed. Sync keeps the page
+  # and sends the refusal down the house-halt path.
+  Page = Data.define(:tweets, :next_cursor, :has_next_page, :charge_usd, :refusal) do
+    def initialize(tweets:, next_cursor:, has_next_page:, charge_usd:, refusal: nil) = super
+  end
+
+  # Earliest start recent search will take at this moment, and where a
+  # window starting before it is moved to.
+  def self.reach_edge(now = Time.current) = now - SEARCH_REACH
+  def self.trim_edge(now = Time.current) = now - TRIM_TO
 
   def self.charge_for(posts, users = 0) = (USD_PER_POST * posts.to_i) + (USD_PER_USER * users.to_i)
 
@@ -67,29 +81,34 @@ class XApi
   end
 
   def search(window, cursor: nil)
-    start_time = [ window.fetch(:start_time), @clock.call - SEARCH_REACH ].max
     params = {
       query: window.fetch(:query), max_results: PAGE_SIZE, sort_order: "recency",
-      start_time: start_time.utc.iso8601, end_time: window.fetch(:end_time).utc.iso8601,
+      start_time: window.fetch(:start_time).utc.iso8601, end_time: window.fetch(:end_time).utc.iso8601,
       "tweet.fields" => TWEET_FIELDS, expansions: "author_id,attachments.media_keys",
       "user.fields" => "username,name", "media.fields" => MEDIA_FIELDS
     }
     params[:next_token] = cursor if cursor.present?
     data = get(SEARCH_PATH, params)
     posts = data["data"]
-    posts = [] if posts.nil? && data.dig("meta", "result_count").to_i.zero?
+    # Nothing found is said explicitly (result_count 0). A 200 carrying only
+    # errors, or nothing readable, is an answer nobody could read: what it
+    # cost is unknown, and the window must not move.
+    meta = data["meta"]
+    posts = [] if posts.nil? && data["errors"].blank? && meta.is_a?(Hash) && meta["result_count"] == 0
     raise Error.new("X answered without a post list", status: 200) unless posts.is_a?(Array)
 
     includes = data["includes"].is_a?(Hash) ? data["includes"] : {}
     users = index(includes["users"])
     media = index(includes["media"], key: "media_key")
-    related, related_charge = related_posts(posts)
-    next_token = data.dig("meta", "next_token").presence
+    related, related_charge, refusal = related_posts(posts)
+    next_token = meta["next_token"].presence if meta.is_a?(Hash)
 
     Page.new(
-      tweets: posts.select { it.is_a?(Hash) }.map { shape(it, users, media, related) },
+      # A row that isn't a post goes through as it is, so Sync counts it as
+      # rejected (FieldTweet.attributes_from) rather than it vanishing here.
+      tweets: posts.map { it.is_a?(Hash) ? shape(it, users, media, related) : it },
       next_cursor: next_token, has_next_page: next_token.present?,
-      charge_usd: self.class.charge_for(posts.size, users.size) + related_charge
+      charge_usd: self.class.charge_for(posts.size, users.size) + related_charge, refusal: refusal
     )
   end
 
@@ -117,22 +136,28 @@ class XApi
     raise Error.new("Couldn't reach X (#{e.class.name})")
   end
 
-  # Quoted and reposted posts, by id, with their authors. A lookup that
-  # fails costs the page its context, never the page itself.
-  # => [{ id => post in the provider shape }, what the lookup cost]
+  # Quoted and reposted posts, by id, with their authors, at most a page's
+  # worth (page_reserve counts on it). A lookup that fails costs the page its
+  # context, never the page itself. One with no answer, or an answer nobody
+  # could read, may still have been billed: it is charged at the most it
+  # could have cost. A refusal is passed back for the house-halt path.
+  # => [{ id => post in the provider shape }, what the lookup cost, refusal status or nil]
   def related_posts(posts)
-    ids = posts.flat_map { refs(it).filter_map { |ref| ref["id"] if %w[quoted retweeted].include?(ref["type"]) } }
-      .select { it.to_s.match?(/\A\d{1,32}\z/) }.uniq.first(100)
-    return [ {}, 0 ] if ids.empty?
+    ids = posts.select { it.is_a?(Hash) }.flat_map { refs(it).filter_map { |ref| ref["id"] if %w[quoted retweeted].include?(ref["type"]) } }
+      .select { it.to_s.match?(/\A\d{1,32}\z/) }.uniq.first(PAGE_SIZE)
+    return [ {}, 0, nil ] if ids.empty?
 
     data = get(LOOKUP_PATH, ids: ids.join(","), "tweet.fields" => "created_at,author_id,note_tweet",
       expansions: "author_id", "user.fields" => "username,name")
     found = Array(data["data"]).select { it.is_a?(Hash) }
     users = index(data.dig("includes", "users"))
     shaped = found.to_h { [ it["id"].to_s, shape(it, users, {}, {}) ] }
-    [ shaped, self.class.charge_for(found.size, users.size) ]
-  rescue Error
-    [ {}, 0 ]
+    [ shaped, self.class.charge_for(found.size, users.size), nil ]
+  rescue Error => e
+    if e.funding? then [ {}, 0, e.status ]
+    elsif e.status.nil? || e.answered_ok? then [ {}, self.class.charge_for(ids.size, ids.size), nil ]
+    else [ {}, 0, nil ]
+    end
   end
 
   def shape(post, users, media, related)

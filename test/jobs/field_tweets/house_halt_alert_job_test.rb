@@ -20,7 +20,7 @@ class FieldTweets::HouseHaltAlertJobTest < ActiveSupport::TestCase
 
   def setting = Setting.instance
 
-  def refused(status) = XApi::Error.new("X answered #{status}", status: status)
+  def refused(status) = XSearch::Error.new("X answered #{status}", status: status)
 
   test "a refused house key opens one halt and one alert, to each site admin" do
     source = @account.create_field_tweet_source!(handle: "danielt", created_by: users(:user_1))
