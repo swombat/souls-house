@@ -1,3 +1,4 @@
 date: "2026-12-18"
 title: "Opening a conversation keeps the sidebar filter you have now"
 body: "If you switched Hidden, Archived or a tag filter off while the list stayed on screen, clicking a conversation could open it with the old filter, and the hidden conversations came back. Each row's link now follows the filter as it is when you click."
+clip: sidebar-filter-on-click

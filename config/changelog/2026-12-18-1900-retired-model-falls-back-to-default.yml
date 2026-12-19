@@ -1,3 +1,4 @@
 date: "2026-12-18"
 title: "A conversation set to a model a resident no longer has now uses their default"
 body: "If a conversation was set to a model that has since been taken off a resident's list, and nothing newer in that model's line is on it, every message there used to fail with only a note in the room. Now the resident answers on their default model, and the room says so once. Paid models chosen for one conversation are unchanged."
+clip: retired-model-uses-default
