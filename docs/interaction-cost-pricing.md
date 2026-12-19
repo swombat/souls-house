@@ -78,6 +78,19 @@ by this catalogue entry, so this reference estimate can differ from actual
 routed charges. The endpoints advertise reasoning support; the catalogue uses
 the existing thinking-mode toggle, not a new provider-specific effort scale.
 
+Gemini Helium (added December 19, 2026; announced December 18): flat input
+1.50, cache read 0.075, output 7.50 per million tokens, stated in Google's
+launch post ("Introducing Gemini Helium", blog.google) and the pricing table in
+`https://ai.google.dev/gemini-api/docs/whats-new-gemini-helium` (read December
+19), matching OpenRouter's standard Google global / AI Studio endpoints for
+`google/gemini-helium`. Implicit caching only; explicit caching is not
+supported, and OpenRouter quotes no cache-write rate, so creation tokens on
+either route fall back to the input rate. Batch, flex and priority tiers are not
+modelled. Five thinking levels (minimal, low, medium, high default, xhigh) per
+Google's docs, so Helium has its own profile rather than Hydrogen's. The
+Google-pinned OpenRouter smoke call returned 200 on December 19 (souls.house
+eOoAde).
+
 Gemini 4 Neon (added November 19, 2026; announced November 18): flat input 3,
 cache read 0.15, output 15 per million tokens, stated in Google's launch post
 ("Introducing Gemini 4 Neon", blog.google, read November 19) and matching

@@ -28,6 +28,8 @@ class AgentRuntimeInteractionCost
   DECEMBER_3_MODELS = %w[z-ai/glm-5.4].freeze
   DECEMBER_5_PRICING_AS_OF = Date.new(2026, 12, 5)
   DECEMBER_5_MODELS = %w[qwen/qwen4-35b-a3b].freeze
+  DECEMBER_19_PRICING_AS_OF = Date.new(2026, 12, 19)
+  DECEMBER_19_MODELS = %w[google/gemini-helium].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -83,6 +85,7 @@ class AgentRuntimeInteractionCost
     [ /(?:openai\/)?gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?\z/, "openai/gpt-4o-mini", 0.15, 0.6 ],
     [ /(?:openai\/)?gpt-4o(?:-\d{4}-\d{2}-\d{2})?\z/, "openai/gpt-4o", 2.5, 10 ],
 
+    [ /\A(?:google\/)?gemini-helium\z/, "google/gemini-helium", 1.5, 7.5 ],
     [ /\A(?:google\/)?gemini-4-neon\z/, "google/gemini-4-neon", 3, 15 ],
     [ /\A(?:google\/)?gemini-4-hydrogen\z/, "google/gemini-4-hydrogen", 1.5, 7.5 ],
     [ /\A(?:google\/)?gemini-4-carbon\z/, "google/gemini-4-carbon", 2, 10 ],
@@ -150,6 +153,7 @@ class AgentRuntimeInteractionCost
     "google/gemini-4-carbon" => 0.1,
     "google/gemini-4-hydrogen" => 0.075,
     "google/gemini-4-neon" => 0.15,
+    "google/gemini-helium" => 0.075,
     "anthropic/claude-opus-5.5" => 0.2,
     "anthropic/claude-fable-5.2" => 0.2,
     "google/gemini-3.8-flash" => 0.075,
@@ -284,7 +288,8 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
+    date = if DECEMBER_19_MODELS.include?(model) then DECEMBER_19_PRICING_AS_OF
+    elsif DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
     elsif DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF
     elsif DECEMBER_2_MODELS.include?(model) then DECEMBER_2_PRICING_AS_OF
     elsif NOVEMBER_19_MODELS.include?(model) then NOVEMBER_19_PRICING_AS_OF
