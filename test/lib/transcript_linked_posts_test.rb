@@ -104,7 +104,8 @@ class TranscriptLinkedPostsTest < ActiveSupport::TestCase
       "article" => { "title" => "Article #{it}", "text" => article }) }).factory
     ids.each { TweetEmbedFetchJob.perform_now(TweetEmbed.for_status_id!(it).id) }
     filler = "f" * 18_000
-    messages = travel_to(1.hour.from_now) { ids.map { post("#{filler} https://x.com/w/status/#{it}") } }
+    # Distinct timestamps: under one frozen clock the four messages tie on created_at and the window order is up to Postgres.
+    messages = ids.each_with_index.map { |id, i| travel_to((60 + i).minutes.from_now) { post("#{filler} https://x.com/w/status/#{id}") } }
 
     request = ExternalAgentResponseRequest.new(agent: @agent, chat: @chat)
     window = request.send(:full_window_entries)
