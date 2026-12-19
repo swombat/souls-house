@@ -18,6 +18,10 @@
 # otherwise nobody, and nothing is collected. An account with an integration
 # never falls back to the house, even while its key is refused.
 #
+# Since TwitterAPI.io shut down (2026-12-19, YmKGgj) the house key is X's own
+# API (XSearch, the bearer token in the credentials' x block), priced by X.
+# An account's own integration is still TwitterAPI.io's.
+#
 # Every page is reserved before it is asked for, under one lock, at the most
 # a page can cost, so two workers can't both take the last of a ceiling.
 module FieldTweets
@@ -40,8 +44,12 @@ module FieldTweets
   def enabled? = live && setting.field_tweets_enabled
 
   def house_key
-    Rails.application.credentials.dig(:twitterapi_io, :api_key).presence
+    Rails.application.credentials.dig(:x, :bearer_token).presence
   end
+
+  # The client, query and prices for who pays.
+  def provider_for(funding) = funding == "house" ? XSearch : TwitterApiIo
+  def provider_name(funding) = funding == "house" ? "X" : "TwitterAPI.io"
 
   def house_available?
     enabled? && house_key.present? && setting.field_tweets_house_halted_at.nil? &&
@@ -114,7 +122,7 @@ module FieldTweets
 
   def house_halted? = Setting.instance.field_tweets_house_halted_at.present?
 
-  # TwitterAPI.io refused the house key (401, 402 or 403), from a Field
+  # The house key was refused (401, 402 or 403; X since 19 Dec), from a Field
   # stream or a tweet card: every house-paid call stops until a site admin
   # resumes it. On 1–2 Dec 2026 the key ran out of credit and nobody knew
   # for two days (YZWlde), so the first refusal of an episode also tells
@@ -125,7 +133,7 @@ module FieldTweets
   # status nil: the house key is missing from the credentials, so nothing
   # was refused; the alert says so in its own words.
   def house_refused!(status, now: Time.current)
-    reason = status ? "TwitterAPI.io refused the house key (#{status})" : "The house's TwitterAPI.io key is missing from its credentials"
+    reason = status ? "X refused the house key (#{status})" : "The house's X key is missing from its credentials"
     opened = Setting.transaction(requires_new: true) do
       row = Setting.lock.find(Setting.instance.id)
       next false if row.field_tweets_house_halted_at
@@ -175,7 +183,6 @@ module FieldTweets
   # => a reserved FieldTweetCall for one page. Raises LimitReached with the
   # reason a person is shown.
   def reserve!(source, retry_call: false, now: Time.current, claimed_at: nil)
-    reserve = TwitterApiIo.page_reserve
     FieldTweetCall.transaction do
       FieldTweetCall.connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{FieldTweetCall.connection.quote(LOCK_KEY)}))")
       source.reload(lock: true)
@@ -187,6 +194,8 @@ module FieldTweets
       account = Account.find(source.account_id)
       funding = funding_for(account)
       raise LimitReached, NO_FUNDING if funding.nil?
+
+      reserve = provider_for(funding).page_reserve
 
       if funding == "house"
         raise LimitReached, "Tweet collection paid by the house is off" unless house_available_for?(account)

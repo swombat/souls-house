@@ -1,4 +1,4 @@
-# A fake TwitterAPI.io for tweet stream tests: answers search calls from a
+# A fake search provider (XSearch or TwitterAPI.io) for tweet stream tests: answers search calls from a
 # script of pages (or errors) and records every query and cursor it was
 # asked for. Nothing leaves the test.
 module FieldTweetHelpers
@@ -44,7 +44,8 @@ module FieldTweetHelpers
     TwitterApiIo::Page.new(tweets: tweets, next_cursor: cursor, has_next_page: cursor.present?)
   end
 
-  def enable_field_tweets(site: "10", account: "1", cap: 50)
+  # Ceilings at X prices (a page reserves XSearch.page_reserve, about $0.41).
+  def enable_field_tweets(site: "20", account: "10", cap: 50)
     Setting.instance.update!(field_tweets_enabled: true, field_tweets_site_monthly_usd_ceiling: site,
       field_tweets_account_monthly_usd_ceiling: account, field_tweets_daily_import_cap: cap, field_tweets_poll_minutes: 15,
       field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil, field_tweets_house_halt_status: nil,
