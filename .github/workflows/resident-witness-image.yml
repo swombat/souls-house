@@ -1,0 +1,40 @@
+name: Resident witness image
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/resident-witness-image.yml'
+      - '.dockerignore'
+      - 'Dockerfile'
+      - 'requirements-resident-witness.txt'
+      - 'app/services/resident_witness_bridge.rb'
+      - 'agent-runtime/resident_witness_*.py'
+      - 'test/ci/resident_witness_image_smoke.rb'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Offline bridge in the Rails image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: final
+          load: true
+          push: false
+          tags: resident-witness-image:check
+      - name: Run installed bridge without network or credentials
+        # Skip Rails' database entrypoint, preserving the final image's user and workdir.
+        run: |
+          docker run --rm -i --network none --read-only --entrypoint ruby \
+            resident-witness-image:check - < test/ci/resident_witness_image_smoke.rb

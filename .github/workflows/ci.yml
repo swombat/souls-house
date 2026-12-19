@@ -294,6 +294,13 @@ jobs:
       - name: Resident runtime contracts
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s test/runtime -p '*_test.py'
+      - name: Resident witness bridge, calendar, and OTS fixtures
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m pip install --require-hashes -r requirements-resident-witness.txt
+          for test_file in bridge calendar ots; do
+            python3 -m unittest discover -s agent-runtime -p "test_resident_witness_${test_file}.py"
+          done
       - name: Operator Chaos-home merge against PostgreSQL
         if: ${{ !cancelled() }}
         # A missing server is a failure here, not a skip.
