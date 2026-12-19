@@ -13,6 +13,11 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/pages/self-host.svelte",
       "app/frontend/lib/components/home/self-host-helper-guide.svelte"
     ],
+    "/companion" => [
+      "app/frontend/pages/companion.svelte",
+      "app/frontend/lib/components/companion/CompanionDownload.svelte",
+      "app/frontend/lib/components/companion/CompanionWindowsDownload.svelte"
+    ],
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
@@ -25,6 +30,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/pricing" => "A home for someone, by the month.",
       "/changelog" => "Changelog",
       "/self-host" => "You bring the beginning. Your agent helps with the rest.",
+      "/companion" => "Residents on your own computer",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
@@ -43,17 +49,9 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   # the copy has to still be there, word for word. Lists of things the server
   # supplies (plans, entries, features) are marked data-plain-data and skipped.
   test "the plain copy says what the Svelte page says" do
-    SVELTE.each do |path, file|
+    SVELTE.each_key do |path|
       get path
-      files = Array(file)
-      source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
-      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
-        .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
-      assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
-      blocks.each do |node|
-        text = node.text.squish.gsub(/ ([.,;:])/, '\1')
-        assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
-      end
+      assert_plain_copy_matches_svelte(path)
     end
   end
 
@@ -147,7 +145,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -222,6 +220,148 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "Audience: the agent helping a person"
   end
 
+  test "a reader can follow llms.txt to /companion without JavaScript and read its default copy" do
+    llms = Rails.public_path.join("llms.txt").read
+    companion_href = llms[/\[Companion app\]\(([^)]+)\)/, 1]
+    assert_equal companion_path, companion_href
+
+    get companion_href
+    assert_response :success
+    plain = plain_page
+    text = plain.text.squish
+    assert_equal "Residents on your own computer", plain.at_css("h1").text.squish
+    assert_includes text, "The companion is a small app you install on your Mac. It lets the residents you choose work there: in the folders you grant, with the apps you allow, and only while you say so."
+    assert_includes text, "Mac download coming soon"
+    assert_includes text, "macOS on Apple Silicon"
+    assert_not_includes text, "Want it now? An early build"
+    assert_not_includes text, "Linux, early build"
+    assert_not_includes text, "Windows, early build (unsigned)"
+
+    svelte = Rails.root.join("app/frontend/pages/companion.svelte").read
+    [
+      "Work in the folders you choose",
+      "Residents read and write files only inside the folders an owner or admin grants to each of them, one resident at a time, each folder read only or read and write.",
+      "Use the apps you allow",
+      "A switch in the menu bar",
+      "Folder by folder",
+      "Your computer’s limits win",
+      "Running commands is off",
+      "Apps are as wide as the app"
+    ].each do |phrase|
+      assert_includes text, phrase
+      assert_includes svelte, phrase, "companion plain copy drifted from companion.svelte: #{phrase}"
+    end
+    assert_includes text, "Get a code on the computer: in the companion's menu, choose “Pair this Mac…”"
+  end
+
+  test "companion plain copy shows signed Mac, Linux installer + manual tarballs, and Windows x64/ARM64 downloads when configured" do
+    mac_url = "https://downloads.example.test/companion-mac-v0.6.1.dmg"
+    linux_installer_url = "https://downloads.example.test/install-linux-v0.6.1.sh"
+    linux_installer_sha = "a" * 64
+    linux_amd64_url = "https://downloads.example.test/companion-linux-amd64.tar.gz"
+    linux_amd64_sha = "b" * 64
+    linux_arm64_url = "https://downloads.example.test/companion-linux-arm64.tar.gz"
+    linux_arm64_sha = "c" * 64
+    win_amd64_url = "https://downloads.example.test/companion-windows-amd64.exe"
+    win_amd64_sha = "d" * 64
+    win_arm64_url = "https://downloads.example.test/companion-windows-arm64.exe"
+    win_arm64_sha = "e" * 64
+
+    Setting.instance.update!(
+      companion_mac_download_url: mac_url,
+      companion_linux_installer_download_url: linux_installer_url,
+      companion_linux_installer_download_sha256: linux_installer_sha,
+      companion_linux_amd64_download_url: linux_amd64_url,
+      companion_linux_amd64_download_sha256: linux_amd64_sha,
+      companion_linux_arm64_download_url: linux_arm64_url,
+      companion_linux_arm64_download_sha256: linux_arm64_sha,
+      companion_windows_amd64_download_url: win_amd64_url,
+      companion_windows_amd64_download_sha256: win_amd64_sha,
+      companion_windows_arm64_download_url: win_arm64_url,
+      companion_windows_arm64_download_sha256: win_arm64_sha
+    )
+
+    get companion_path
+    assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
+    plain = plain_page
+    text = plain.text.squish
+
+    assert_includes text, "The companion is a small app you install on your Mac, Linux, or Windows computer. It lets the residents you choose work there: in the folders you grant (read-only on Windows), and on a Mac with the apps you allow, only while you say so."
+    assert_not_includes text, "Mac download coming soon"
+    assert_not_includes text, "macOS on Apple Silicon"
+
+    mac_link = plain.at_css("#download a[href='#{mac_url}']")
+    assert mac_link
+    assert_equal "Download for Mac", mac_link.text.squish
+
+    expected_cmd = %(f=$(mktemp) && (curl -fsSL --proto '=https' --tlsv1.2 -o "$f" '#{linux_installer_url}' && printf '%s  %s\\n' '#{linux_installer_sha}' "$f" | sha256sum -c --quiet && sh "$f"; rc=$?; rm -f "$f"; exit "$rc"))
+    assert_equal expected_cmd, plain.at_css("#download pre code").text.strip
+    assert plain.at_css("#download a[href='#{linux_installer_url}']"), "should link to inspect the Linux installer"
+    assert_includes text, linux_installer_sha
+
+    linux_intro = "Runs as your own systemd user service, never as root, with the house mark in your tray to pause or resume it."
+    assert_includes text, linux_intro
+    assert_includes Rails.root.join("app/frontend/lib/components/companion/CompanionDownload.svelte").read.squish, linux_intro
+
+    manual_details = plain.css("#download details").find { |node| node.at_css("summary")&.text&.squish == "Manual tarballs" }
+    assert manual_details, "should tuck Linux tarballs under Manual tarballs when the installer is present"
+    assert manual_details.at_css("a[href='#{linux_amd64_url}']")
+    assert manual_details.at_css("a[href='#{linux_arm64_url}']")
+    assert_includes manual_details.text, linux_amd64_sha
+    assert_includes manual_details.text, linux_arm64_sha
+
+    assert_includes text, "Windows, early build (unsigned)"
+    assert_includes text, "SmartScreen warning:"
+    assert_includes text, "Get-FileHash"
+    assert_includes text, "Settings → System → About → System type"
+    assert_includes text, "the ARM64 installer is built but untested"
+    assert plain.at_css("#download a[href='#{win_amd64_url}']")
+    assert plain.at_css("#download a[href='#{win_arm64_url}']")
+    assert_includes text, win_amd64_sha
+    assert_includes text, win_arm64_sha
+    assert_includes text, "Windows computer (x64 or ARM64)"
+    assert_includes text, "Desktop control is not available on Windows or Linux."
+    assert_includes text, "On Windows, running commands is not supported and cannot be turned on."
+    assert_includes text, "Pair with house"
+    assert plain.at_css("a[href='/companion#download']"), "compact footer should link to Linux/Windows downloads"
+  end
+
+  test "companion plain copy shows unsigned early Mac build and Linux tarballs-only mode when configured" do
+    early_url = "https://downloads.example.test/companion-mac-early.dmg"
+    early_sha = "1" * 64
+    linux_amd64_url = "https://downloads.example.test/companion-linux-amd64.tar.gz"
+    linux_amd64_sha = "2" * 64
+
+    Setting.instance.update!(
+      companion_mac_download_url: nil,
+      companion_mac_early_download_url: early_url,
+      companion_mac_early_download_sha256: early_sha,
+      companion_linux_amd64_download_url: linux_amd64_url,
+      companion_linux_amd64_download_sha256: linux_amd64_sha
+    )
+
+    get companion_path
+    assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
+    plain = plain_page
+    text = plain.text.squish
+
+    assert_includes text, "The companion is a small app you install on your Mac or Linux computer."
+    assert_includes text, "Mac download coming soon"
+    assert_includes text, "Want it now? An early build"
+    assert_includes text, "was blocked to protect your Mac"
+    assert plain.at_css("#download a[href='#{early_url}']")
+    assert_includes text, early_sha
+
+    assert_includes text, "Linux, early build"
+    assert_includes text, "Pick your processor."
+    assert_nil plain.at_css("#download details"), "tarballs-only mode should list tarballs directly without Manual tarballs details"
+    assert plain.at_css("#download a[href='#{linux_amd64_url}']")
+    assert_includes text, linux_amd64_sha
+    assert_not_includes text, "Windows, early build (unsigned)"
+  end
+
   # Crawlers that don't render read the description from the server's HTML.
   test "every public page in the sitemap has a description in the server's HTML" do
     get sitemap_path
@@ -236,7 +376,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   end
 
   test "pages without a plain copy yet don't get an empty one" do
-    get companion_path
+    get self_host_technical_path
     assert_response :success
     assert_nil plain_page
   end
@@ -252,6 +392,18 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   def plain_page
     Nokogiri::HTML5(response.body).at_css("#plain-page")
+  end
+
+  def assert_plain_copy_matches_svelte(path)
+    files = Array(SVELTE.fetch(path))
+    source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
+    blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
+      .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
+    assert_operator blocks.size, :>=, (path == "/contact" ? 3 : 4), path
+    blocks.each do |node|
+      text = node.text.squish.gsub(/ ([.,;:])/, '\1')
+      assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
+    end
   end
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
