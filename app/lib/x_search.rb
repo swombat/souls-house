@@ -94,8 +94,11 @@ class XSearch
     # errors, or nothing readable, is an answer nobody could read: what it
     # cost is unknown, and the window must not move.
     meta = data["meta"]
-    posts = [] if posts.nil? && data["errors"].blank? && meta.is_a?(Hash) && meta["result_count"] == 0
+    posts = [] if posts.nil?
     raise Error.new("X answered without a post list", status: 200) unless posts.is_a?(Array)
+    if posts.empty? && !(data["errors"].blank? && meta.is_a?(Hash) && meta["result_count"] == 0)
+      raise Error.new("X answered with no posts and no clear zero", status: 200)
+    end
 
     includes = data["includes"].is_a?(Hash) ? data["includes"] : {}
     users = index(includes["users"])
@@ -149,8 +152,11 @@ class XSearch
 
     data = get(LOOKUP_PATH, ids: ids.join(","), "tweet.fields" => "created_at,author_id,note_tweet",
       expansions: "author_id", "user.fields" => "username,name")
-    found = Array(data["data"]).select { it.is_a?(Hash) }
-    users = index(data.dig("includes", "users"))
+    # A lookup answer without a post list may still have been billed.
+    raise Error.new("X answered the lookup without a post list", status: 200) unless data["data"].is_a?(Array)
+
+    found = data["data"].select { it.is_a?(Hash) }
+    users = index(data["includes"].is_a?(Hash) ? data["includes"]["users"] : nil)
     shaped = found.to_h { [ it["id"].to_s, shape(it, users, {}, {}) ] }
     [ shaped, self.class.charge_for(found.size, users.size), nil ]
   rescue Error => e
@@ -173,7 +179,7 @@ class XSearch
       "author" => { "id" => post["author_id"].to_s, "userName" => author["username"], "name" => author["name"] }.compact,
       "isReply" => replied_to.present?,
       "inReplyToId" => replied_to,
-      "inReplyToUsername" => reply_handle(post),
+      "inReplyToUsername" => reply_handle(post, users),
       "conversationId" => post["conversation_id"],
       "quoted_tweet" => (related[quoted.to_s] || { "id" => quoted } if quoted),
       "retweeted_tweet" => (related[reposted.to_s] || { "id" => reposted } if reposted),
@@ -188,10 +194,12 @@ class XSearch
   def refs(post) = Array(post["referenced_tweets"]).select { it.is_a?(Hash) }
 
   # The replied-to account is among the post's mentions; no user read needed.
-  def reply_handle(post)
+  # A reply to oneself (a thread) mentions nobody: the author is already in
+  # the page's users (Reed, #1404).
+  def reply_handle(post, users)
     target = post["in_reply_to_user_id"].to_s.presence or return nil
     mentions = post.dig("entities", "mentions") if post["entities"].is_a?(Hash)
-    Array(mentions).find { it.is_a?(Hash) && it["id"].to_s == target }&.dig("username")
+    Array(mentions).find { it.is_a?(Hash) && it["id"].to_s == target }&.dig("username") || users[target]&.dig("username")
   end
 
   def media_for(post, media)

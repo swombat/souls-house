@@ -73,6 +73,12 @@ class XSearchTest < ActiveSupport::TestCase
     assert_equal [ { "type" => "photo", "url" => "https://pbs.twimg.com/media/a.jpg", "alt" => "a kettle" } ], quote[:media]
   end
 
+  test "a reply to oneself takes its handle from the page's own users" do
+    thread = reply_post.merge("in_reply_to_user_id" => "10077242", "entities" => {})
+    stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ thread ], includes: { users: [ swombat ] }, meta: { result_count: 1 } }.to_json)
+    assert_equal "swombat", FieldTweet.attributes_from(client.search(window).tweets.sole, fetched_at: NOW)[:in_reply_to_handle]
+  end
+
   test "replied-to posts are never looked up: each would be a paid read" do
     stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ reply_post ], includes: { users: [ swombat ] }, meta: { result_count: 1 } }.to_json)
     page = client.search(window)
@@ -95,7 +101,8 @@ class XSearchTest < ActiveSupport::TestCase
   end
 
   test "a 200 with only errors, or without an explicit zero, is an answer nobody could read" do
-    [ { errors: [ { title: "failure" } ] }, { errors: [ { title: "failure" } ], meta: { result_count: 0 } }, {} ].each do |body|
+    [ { errors: [ { title: "failure" } ] }, { errors: [ { title: "failure" } ], meta: { result_count: 0 } }, {},
+      { data: [], errors: [ { title: "failure" } ] }, { data: [] } ].each do |body|
       stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: body.to_json)
       error = assert_raises(XSearch::Error, body.inspect) { client.search(window) }
       assert error.answered_ok?
@@ -119,6 +126,17 @@ class XSearchTest < ActiveSupport::TestCase
     # $0.015 for the search, and one post with one author for the lookup that may have been billed.
     assert_equal BigDecimal("0.030"), page.charge_usd
     assert_nil page.refusal
+  end
+
+  test "a quote lookup answered without a readable post list is charged as uncertain, and the search is kept" do
+    [ {}, { includes: "bad" }, { data: "bad" } ].each do |body|
+      stub_request(:get, %r{/2/tweets/search/recent}).to_return(status: 200, body: { data: [ quote_post ], includes: { users: [ swombat ] }, meta: { result_count: 1 } }.to_json)
+      stub_request(:get, %r{api\.x\.com/2/tweets\?}).to_return(status: 200, body: body.to_json)
+      page = client.search(window)
+      assert_equal [ 1, BigDecimal("0.030") ], [ page.tweets.size, page.charge_usd ], body.inspect
+    end
+    stub_request(:get, %r{api\.x\.com/2/tweets\?}).to_return(status: 200, body: { data: [], includes: "bad" }.to_json)
+    assert_equal BigDecimal("0.015"), client.search(window).charge_usd, "an answered lookup that found nothing costs nothing"
   end
 
   test "a quote lookup X refuses comes back as a refusal, with the search kept and charged" do
