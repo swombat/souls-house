@@ -393,6 +393,15 @@ module Api
         assert_response :success
         assert_equal guest_tag, guest_room.reload.visual_tag
         assert_equal destination.to_param, response.parsed_body.dig("conversation", "account_id")
+
+        guest_room.messages.create!(role: "assistant", agent: @agent, content: "guest needle")
+        get search_api_v1_conversations_path, params: { query: "guest needle" }, headers: @resident_headers
+        assert_equal [ destination.to_param ], response.parsed_body.fetch("messages").pluck("account_id")
+
+        post api_v1_conversations_path, params: { title: "Started as guest", account_id: destination.to_param },
+          as: :json, headers: @resident_headers
+        assert_response :created
+        assert_equal destination.to_param, response.parsed_body.dig("conversation", "account_id")
       end
 
       test "a resident with no seat in the thread gets the bare 404 whatever tag it names" do

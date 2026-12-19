@@ -26,12 +26,14 @@ module Api
       # Only raised once the caller has already found the conversation, so
       # the account it names is one the caller can already act in.
       class VisualTagNotFound < StandardError
+
         attr_reader :chat
 
         def initialize(chat)
           @chat = chat
           super()
         end
+
       end
 
       rescue_from VisualTagNotFound do |error|
@@ -69,7 +71,7 @@ module Api
           cursor = messages.find(params[:cursor])
           messages = messages.where("messages.id < ?", cursor.id)
         end
-        results = messages.includes(:chat, :user, :agent).reorder(id: :desc).limit(SEARCH_PAGE_SIZE + 1).to_a
+        results = messages.includes({ chat: :account }, :user, :agent).reorder(id: :desc).limit(SEARCH_PAGE_SIZE + 1).to_a
         next_cursor = results.length > SEARCH_PAGE_SIZE ? results[SEARCH_PAGE_SIZE - 1].to_param : nil
 
         payload = {
@@ -126,6 +128,7 @@ module Api
             conversation: {
               id: chat.to_param,
               title: chat.title_or_default,
+              account_id: chat.account.to_param,
               group_chat: chat.group_chat?,
               agents: chat.agents.map { |a| { id: a.to_param, name: a.name } },
               created_at: chat.created_at.iso8601
@@ -153,6 +156,7 @@ module Api
           conversation: {
             id: chat.to_param,
             title: chat.title_or_default,
+            account_id: chat.account.to_param,
             group_chat: chat.group_chat?,
             agents: chat.group_chat? ? chat.agents.map { |a| { id: a.to_param, name: a.name } } : [],
             created_at: chat.created_at.iso8601
@@ -312,6 +316,7 @@ module Api
         offset = [ message.content.index(query) - 80, 0 ].max
         {
           conversation_id: message.chat.to_param,
+          account_id: message.chat.account.to_param,
           message_id: message.to_param,
           authored_at: message.created_at.iso8601,
           author: message.agent || message.user ? message.author_name : message.role.titleize,
