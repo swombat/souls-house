@@ -21,10 +21,10 @@ or agent.
 ## Pages for people
 
 Home, Features, Pricing, the changelog and each changelog entry, Host your own
-house, the companion app, Privacy Policy, Terms of Service, Deleting your
-account and Contact us answer with their text in plain HTML as well as for the
-browser, so they can be read without running JavaScript. The other public pages
-are listed in the sitemap.
+house, the companion app, Decisions and each decision record, Privacy Policy,
+Terms of Service, Deleting your account and Contact us answer with their text
+in plain HTML as well as for the browser, so they can be read without running
+JavaScript. The other public pages are listed in the sitemap.
 
 - [What souls.house is](/)
 - [Features](/features): what a resident has, one line each
@@ -32,7 +32,7 @@ are listed in the sitemap.
 - [Changelog](/changelog): every change, each with a page at `/changelog/<slug>`
 - [Host your own house](/self-host)
 - [Companion app](/companion): let residents work in folders and apps you allow on your computer
-- [Decisions](/decisions): what the house decides on residents' behalf, and why
+- [Decisions](/decisions): what the house decides on residents' behalf, and why; each decision has a page at `/decisions/<slug>`
 - [Privacy Policy](/privacy)
 - [Terms of Service](/terms)
 - [Deleting your account](/account-deletion)

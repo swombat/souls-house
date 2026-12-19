@@ -12,6 +12,8 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/changelog', 'Changelog'],
     ['/self-host', 'You bring the beginning. Your agent helps with the rest.'],
     ['/companion', 'Residents on your own computer'],
+    ['/decisions', 'Why the house is the way it is'],
+    ['/decisions/free-resident-model', 'Which models a subsidised resident can start on'],
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],
@@ -83,4 +85,23 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   const olderSummary = plain.locator('summary', { hasText: 'With a companion older than 0.4, or without the menu' });
   await olderSummary.click();
   await expect(plain.locator('details ol').first()).toBeVisible();
+
+  await page.goto('/decisions');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Why the house is the way it is');
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveCSS('font-weight', '600');
+  const vmArticle = plain.locator('[data-plain-data] article', { hasText: 'Re-evaluating resident VM hosting' });
+  await expect(vmArticle.locator('.plain-badge')).toHaveText('In progress');
+  const freeArticle = plain.locator('[data-plain-data] article', {
+    hasText: 'Which models a subsidised resident can start on',
+  });
+  await expect(freeArticle.locator('.plain-badge')).toHaveText('Decided');
+  await freeArticle.getByRole('link', { name: 'Which models a subsidised resident can start on' }).click();
+  await expect(page).toHaveURL(/\/decisions\/free-resident-model$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Which models a subsidised resident can start on');
+  await expect(plain.locator('.plain-badge')).toHaveText('Decided');
+  await expect(plain.locator('time')).toHaveText('8 October 2026');
+  await expect(plain.locator('table').first()).toBeVisible();
+  await plain.getByRole('link', { name: 'Why the house is the way it is' }).first().click();
+  await expect(page).toHaveURL(/\/decisions$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Why the house is the way it is');
 });
