@@ -3320,7 +3320,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
     t.jsonb "eleven_labs_house_refusal_alerted_user_ids", default: [], null: false
     t.boolean "local_transcription_enabled", default: true, null: false
     t.string "contact_email"
-    t.boolean "resident_witness_enabled", default: false, null: false
+    t.boolean "resident_witness_enabled", default: true, null: false
     t.decimal "field_tweets_partners_monthly_usd_ceiling", precision: 10, scale: 4, default: "5.0", null: false
     t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
   end

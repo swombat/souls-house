@@ -2,6 +2,8 @@
   import { router } from '@inertiajs/svelte';
   import { useSync } from '$lib/use-sync';
   import { Button } from '$lib/components/shadcn/button';
+  import { Label } from '$lib/components/shadcn/label';
+  import { Switch } from '$lib/components/shadcn/switch';
   import FeatureToggleSettingsCard from '$lib/components/admin/FeatureToggleSettingsCard.svelte';
   import SiteIdentitySettingsCard from '$lib/components/admin/SiteIdentitySettingsCard.svelte';
   import FollowThroughSettingsCard from '$lib/components/admin/FollowThroughSettingsCard.svelte';
@@ -37,6 +39,7 @@
   useSync({ 'Setting:all': 'setting' });
 
   let form = $state({ ...setting });
+  let witnessChange = $state(null);
   let followThroughPicked = $state(follow_through_residents.filter((r) => r.follow_through).map((r) => r.id));
   let siteAnnouncementsPicked = $state(
     site_announcement_residents.filter((r) => r.can_post_site_announcements).map((r) => r.id)
@@ -96,6 +99,7 @@
     formData.append('setting[billing_enabled]', form.billing_enabled ?? false);
     formData.append('setting[free_trial_enabled]', form.free_trial_enabled ?? true);
     formData.append('setting[paid_fallback_enabled]', form.paid_fallback_enabled ?? false);
+    if (witnessChange !== null) formData.append('setting[resident_witness_enabled]', witnessChange);
     formData.append('setting[field_ocr_enabled]', form.field_ocr_enabled ?? false);
     formData.append('setting[local_transcription_enabled]', form.local_transcription_enabled ?? true);
     formData.append('setting[field_ocr_daily_usd_ceiling]', form.field_ocr_daily_usd_ceiling ?? 1);
@@ -131,6 +135,7 @@
 
     router.patch('/admin/settings', formData, {
       onSuccess: () => {
+        witnessChange = null;
         saves += 1;
       },
       onFinish: () => {
@@ -167,6 +172,22 @@
         onLogoChange={handleLogoChange}
         onRemoveLogo={handleRemoveLogo} />
       <FeatureToggleSettingsCard {form} />
+
+      <div class="flex items-center justify-between gap-4 rounded-lg border p-6">
+        <div class="space-y-1">
+          <Label for="resident_witness_enabled">Resident file witness service</Label>
+          <p id="resident-witness-description" class="text-sm text-muted-foreground">
+            Allows hosted runtimes to submit witness digests and retrieve their proofs. Turning this off pauses
+            submissions, calendar processing and proof retrieval. Turning it on does not enroll any files.
+          </p>
+        </div>
+        <Switch
+          id="resident_witness_enabled"
+          aria-describedby="resident-witness-description"
+          checked={witnessChange ?? setting.resident_witness_enabled}
+          disabled={submitting}
+          onCheckedChange={(checked) => (witnessChange = checked)} />
+      </div>
 
       <div class="rounded-lg border p-6 space-y-2">
         <label for="max_accounts" class="font-medium">Maximum accounts</label>

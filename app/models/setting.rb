@@ -135,7 +135,8 @@ class Setting < ApplicationRecord
   # Read the same singleton row in web and worker, without provisioning it
   # from a disabled request. No admin write surface until rollout is approved.
   def self.resident_witness_enabled?
-    order(:id).pick(:resident_witness_enabled) == true
+    # A house without a settings row uses the default without creating one.
+    order(:id).pick(:resident_witness_enabled) != false
   end
 
   # The feature flags StarGates resolves: the admin switches, as flags.
