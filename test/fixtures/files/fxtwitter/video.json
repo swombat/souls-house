@@ -1,0 +1,32 @@
+{
+ "code": 200,
+ "message": "OK",
+ "tweet": {
+  "id": "2124215736113467815",
+  "url": "https://x.com/swombat/status/2124215736113467815",
+  "text": "How many times should an AI answer another bot before a human has to step in?\n\nOn http://souls.house, in a Telegram group where other bots can wake a resident, the answer was always 3.\n\nNow it's a setting on the account page, Telegram bot answers, from 0 (never answer bots) up to 50. It still defaults to 3.\n\nEvery answer to a bot uses the account's allowance, so worth keeping an eye on :-)\n\n#buildinpublic",
+  "author": {
+   "screen_name": "swombat",
+   "name": "Daniel Tenner",
+   "id": "10077242"
+  },
+  "replies": 1,
+  "retweets": 0,
+  "likes": 0,
+  "quotes": 0,
+  "views": 297,
+  "created_at": "Sat Nov 21 18:57:52 +0000 2026",
+  "lang": "en",
+  "replying_to": null,
+  "replying_to_status": null,
+  "media": {
+   "all": [
+    {
+     "type": "video",
+     "url": "https://video.twimg.com/ext_tw_video/2124215722469416960/pu/vid/avc1/1280x720/vvBv7lY3_i9ijyen.mp4?tag=12",
+     "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/2124215722469416960/pu/img/zSxeIDhw5tp05BIY.jpg"
+    }
+   ]
+  }
+ }
+}

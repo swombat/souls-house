@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, test, vi } from 'vitest';
 import EditResident from './edit.svelte';
 
@@ -70,4 +70,30 @@ test('a deprecated resident says so on Settings, with no Restart', () => {
   });
   expect(screen.getByText(/has no supported harness and cannot respond/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
+});
+
+test('a live refresh that turns admin off does not make a stale form send it back on', async () => {
+  const { useForm } = await import('@inertiajs/svelte');
+  const { get } = await import('svelte/store');
+  const props = {
+    account: { id: 'first' },
+    agent: { id: 'resident', name: 'Resident', runtime: 'external', account_admin: true },
+    can_manage_account_admin: true,
+    active_tab: 'settings',
+  };
+  const view = render(EditResident, props);
+  const store = useForm.mock.results.at(-1).value;
+  expect(get(store).agent.account_admin).toBe(true);
+
+  // Revoked in another tab; the cable reload refreshes props, the form keeps its state.
+  await view.rerender({ ...props, agent: { ...props.agent, account_admin: false } });
+  get(store).agent.name = 'Resident renamed';
+  await fireEvent.submit(document.querySelector('form'));
+
+  const form = get(store);
+  expect(form.patch).toHaveBeenCalled();
+  const transform = form.transform.mock.calls.at(-1)[0];
+  const sent = transform({ agent: form.agent });
+  expect(sent.agent).not.toHaveProperty('account_admin');
+  expect(sent.agent.name).toBe('Resident renamed');
 });

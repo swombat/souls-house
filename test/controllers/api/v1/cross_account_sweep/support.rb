@@ -85,12 +85,38 @@ module ApiV1CrossAccountSweep
   SELF_CASES = {}
 
   def self.sweep_self(route, key:, refused:, own: :ok, named: own, &build)
-    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route) || SELF_CASES.key?(route)
+    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route) || SELF_CASES.key?(route) || GATE_CASES.key?(route)
     unless ([ key ] + refused.keys).sort == KINDS.sort
       raise ArgumentError, "#{route}: the other key kind must be refused"
     end
 
     SELF_CASES[route] = SelfCase.new(route:, key:, own:, named:, refused:, build:)
+  end
+
+  # A route that crosses accounts on purpose (the site-admin reports): there
+  # is no other account's target to 404 on, so the boundary is the gate
+  # itself (Mira, Reed, jXQkZJ). Three sides: a and b are ordinary accounts,
+  # admin's person is a site admin. Refused with 403 and nothing of b's in
+  # the body: a's person key, and admin's own resident key (so the test pins
+  # the person-only check, not only is_site_admin?). Allowed: admin's person
+  # key, which must see both a and b, so a report that quietly narrows to
+  # the caller's account fails too.
+  #
+  # build:  build.(a, b) seeds the two and returns { path:, params:, seen:,
+  #         read:, b_marks: }:
+  #         seen:    what the admin's read must show of a and b, exactly.
+  #         read:    a lambda body -> that value.
+  #         b_marks: strings of b's (name, ids) no refused body may contain.
+  GateCase = Struct.new(:route, :build, keyword_init: true) do
+    def verb = route.split(" ", 2).first.downcase.to_sym
+  end
+
+  GATE_CASES = {}
+
+  def self.sweep_gate(route, &build)
+    raise ArgumentError, "#{route} is swept twice" if CASES.key?(route) || SELF_CASES.key?(route) || GATE_CASES.key?(route)
+
+    GATE_CASES[route] = GateCase.new(route:, build:)
   end
 
   # An account with one owner and one resident, and a key of each kind.

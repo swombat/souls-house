@@ -411,6 +411,29 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     end
   end
 
+  test "Gemini Helium uses flat standard pricing on routed and direct IDs" do
+    [ [ "openrouter", "google/gemini-helium" ], [ "gemini", "gemini-helium" ] ].each do |provider, model|
+      %w[2026-12-19 2027-01-01].each do |date|
+        cost = build_interaction(
+          provider: provider, model: model,
+          uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+          cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000,
+          started_at: Time.zone.parse("#{date} 12:00")
+        ).estimated_cost
+        assert_equal "estimated", cost[:status], model
+        assert_equal "google/gemini-helium", cost[:pricing_model], model
+        assert_equal "2026-12-19", cost[:pricing_as_of], model
+        assert_equal "1.5", cost.dig(:components_usd, :uncached_input), model
+        assert_equal "7.5", cost.dig(:components_usd, :output), model
+        assert_equal "0.075", cost.dig(:components_usd, :cache_read_input), model
+        assert_equal "1.5", cost.dig(:components_usd, :cache_creation_input), model
+      end
+    end
+    %w[google/gemini-helium-latest ~google/gemini-helium google/gemini-helium-preview other/gemini-helium].each do |model|
+      assert_nil build_interaction(provider: "openrouter", model: model).estimated_cost[:amount_usd], model
+    end
+  end
+
   test "Gemini 4 Hydrogen price rule does not swallow other model IDs" do
     %w[
       google/gemini-4-hydrogen-preview google/gemini-4-hydrogen-pro
@@ -589,6 +612,36 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.729", cost[:amount_usd]
     assert_equal "0.004", cost.dig(:components_usd, :cache_read_input)
     assert_equal "0.125", cost.dig(:components_usd, :cache_creation_input)
+  end
+
+  test "Muse Ember 1.1 is priced from the routed Meta endpoint, cache writes at the input rate" do
+    cost = build_interaction(
+      provider: "openrouter", model: "meta/muse-ember-1.1",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "0.492", cost[:amount_usd]
+    assert_equal "0.002", cost.dig(:components_usd, :cache_read_input)
+    assert_equal "0.07", cost.dig(:components_usd, :cache_creation_input)
+  end
+
+  test "Mistral 5 Flash and Nano are priced at Mistral's list preview rates" do
+    flash = build_interaction(
+      provider: "openrouter", model: "mistralai/mistral-5-flash",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", flash[:status]
+    assert_equal "1.045", flash[:amount_usd]
+    assert_equal "0.025", flash.dig(:components_usd, :cache_read_input)
+    assert_equal "0.21", flash.dig(:components_usd, :cache_creation_input)
+
+    nano = build_interaction(
+      provider: "openrouter", model: "mistralai/mistral-5-nano",
+      uncached_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "0.405", nano[:amount_usd]
   end
 
   test "Opus 5.5 supports dotted runtime ID and one hour cache writes" do

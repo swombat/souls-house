@@ -10,12 +10,11 @@
     <CardTitle>Tweet streams</CardTitle>
     <CardDescription>
       When this is on, an account manager can have one public X handle followed into the account's Field: its own posts,
-      and by default its own replies and quote-posts. Collection uses TwitterAPI.io's search (read-only, no X login)
-      every few minutes, from the moment the handle is added. TwitterAPI.io charges $0.15 per 1,000 tweets returned, at
-      least $0.00015 a call, so an idle handle polled every 15 minutes costs about $0.43 a month. Each account pays with
-      its own TwitterAPI.io integration (Settings → Integrations). The house key pays only for accounts granted it under
-      Site Admin → Accounts, within the ceilings below. An account with its own integration is never paid for by the
-      house, even when its key is refused.
+      and by default its own replies and quote-posts, searched every few minutes from the moment the handle is added.
+      The house key is X's own API: $0.005 per post returned and $0.01 per user, nothing for a search that finds
+      nothing, so a handle posting 25 times a day costs about $4 a month. It pays only for accounts granted it under
+      Site Admin → Accounts, within the ceilings below. An account with its own TwitterAPI.io integration (Settings →
+      Integrations) pays with that instead and is never paid for by the house, even when its key is refused.
     </CardDescription>
   </CardHeader>
   <CardContent class="space-y-4">
@@ -30,7 +29,7 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="space-y-2">
         <label for="field_tweets_site_monthly_usd_ceiling" class="font-medium"
-          >House spend, all accounts, per month (USD)</label>
+          >House spend, all accounts, per month, per Colleagues account (USD)</label>
         <input
           id="field_tweets_site_monthly_usd_ceiling"
           class="block h-10 w-28 rounded-md border bg-background px-3"
@@ -40,11 +39,15 @@
           step="0.01"
           required
           bind:value={form.field_tweets_site_monthly_usd_ceiling} />
-        <p class="text-sm text-muted-foreground">At 0, only accounts with their own integration are collected.</p>
+        <p class="text-sm text-muted-foreground">
+          The house-wide cap is this times the accounts on Colleagues, granted or paid{status?.site_monthly_usd_cap
+            ? ` (now $${status.site_monthly_usd_cap})`
+            : ''}. At 0, only accounts with their own integration are collected.
+        </p>
       </div>
       <div class="space-y-2">
         <label for="field_tweets_account_monthly_usd_ceiling" class="font-medium"
-          >House spend per account per month (USD)</label>
+          >House spend per Companions account per month (USD)</label>
         <input
           id="field_tweets_account_monthly_usd_ceiling"
           class="block h-10 w-28 rounded-md border bg-background px-3"
@@ -54,6 +57,32 @@
           step="0.01"
           required
           bind:value={form.field_tweets_account_monthly_usd_ceiling} />
+      </div>
+      <div class="space-y-2">
+        <label for="field_tweets_partners_monthly_usd_ceiling" class="font-medium"
+          >House spend per Partners account per month (USD)</label>
+        <input
+          id="field_tweets_partners_monthly_usd_ceiling"
+          class="block h-10 w-28 rounded-md border bg-background px-3"
+          type="number"
+          min="0"
+          max="100"
+          step="0.01"
+          required
+          bind:value={form.field_tweets_partners_monthly_usd_ceiling} />
+      </div>
+      <div class="space-y-2">
+        <label for="field_tweets_colleagues_monthly_usd_ceiling" class="font-medium"
+          >House spend per Colleagues account per month (USD)</label>
+        <input
+          id="field_tweets_colleagues_monthly_usd_ceiling"
+          class="block h-10 w-28 rounded-md border bg-background px-3"
+          type="number"
+          min="0"
+          max="100"
+          step="0.01"
+          required
+          bind:value={form.field_tweets_colleagues_monthly_usd_ceiling} />
       </div>
       <div class="space-y-2">
         <label for="field_tweets_daily_import_cap" class="font-medium">New tweets per account per day</label>
@@ -95,8 +124,8 @@
           Collection paid by the house stopped on {new Date(status.house_halted_at).toLocaleString()}: {status.house_halt_reason}
         </p>
         <p class="mt-1 text-muted-foreground" data-testid="field-tweets-cards-waiting">
-          {status.cards_waiting ?? 0} tweet card(s) are waiting for the key; resuming fetches them. Site admins are emailed
-          when it stops.
+          Field tweet streams the house pays for wait until it is resumed; tweet cards in conversations don't need the key.
+          Site admins are emailed when it stops.
         </p>
         <label class="mt-2 flex items-center gap-2">
           <input type="checkbox" bind:checked={form.field_tweets_resume_house} />

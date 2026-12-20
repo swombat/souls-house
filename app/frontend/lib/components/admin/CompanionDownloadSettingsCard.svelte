@@ -1,12 +1,14 @@
 <script>
+  import { onMount } from 'svelte';
   import { page } from '@inertiajs/svelte';
+  import { Button } from '$lib/components/shadcn/button';
   import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/shadcn/card';
   import { Input } from '$lib/components/shadcn/input';
   import { Label } from '$lib/components/shadcn/label';
 
   // Where /companion and Settings → Computers send people for the Mac app.
   // Blank keeps every download control at "Mac download coming soon".
-  let { form } = $props();
+  let { form, saves = 0 } = $props();
 
   const linux = [
     { key: 'installer', label: 'Linux installer (install-linux.sh)' },
@@ -17,6 +19,49 @@
     { key: 'amd64', label: 'Windows 64-bit (x64)' },
     { key: 'arm64', label: 'Windows ARM64' },
   ];
+
+  // The latest published release, read by the server from GitHub: which saved
+  // downloads are behind it, and what it can fill for Linux and Windows. Mac is
+  // never filled (signed, notarised and opened on a clean Mac is not something
+  // a checksum shows).
+  let release = $state(null);
+  let reading = $state(false);
+  let filled = $state(null);
+
+  async function readRelease() {
+    reading = true;
+    try {
+      const response = await fetch('/admin/settings/companion_release', { headers: { Accept: 'application/json' } });
+      release = response.ok
+        ? await response.json()
+        : { error: `Couldn't read the latest companion release: the house answered ${response.status}`, behind: [] };
+    } catch (error) {
+      release = { error: `Couldn't read the latest companion release: ${error.message}`, behind: [] };
+    } finally {
+      reading = false;
+    }
+  }
+
+  function fillFromRelease() {
+    const keys = Object.keys(release?.fills ?? {});
+    for (const key of keys) {
+      form[`${key}_download_url`] = release.fills[key].url;
+      form[`${key}_download_sha256`] = release.fills[key].sha256;
+    }
+    filled = { tag: release.tag, assets: keys.map((key) => release.fills[key].asset) };
+  }
+
+  onMount(readRelease);
+
+  // After a successful save the behind lines are about the old values: read
+  // again and drop the fill notice. A save refused by validation leaves both.
+  let seenSaves = 0;
+  $effect(() => {
+    if (saves === seenSaves) return;
+    seenSaves = saves;
+    filled = null;
+    readRelease();
+  });
 </script>
 
 <Card>
@@ -29,6 +74,52 @@
     </CardDescription>
   </CardHeader>
   <CardContent class="space-y-2">
+    <div class="space-y-2 rounded-md border p-3" data-testid="companion-release">
+      {#if reading && !release}
+        <p class="text-sm text-muted-foreground">Reading the latest companion release…</p>
+      {:else if release?.error}
+        <p class="text-sm text-destructive">{release.error}</p>
+      {:else if release}
+        <p class="text-sm">
+          Latest published release: <a class="underline" href={release.html_url} target="_blank" rel="noopener"
+            >{release.tag}</a
+          >.
+        </p>
+        {#if release.behind.length}
+          <ul class="list-disc pl-5 text-sm text-muted-foreground" aria-label="Downloads behind the latest release">
+            {#each release.behind as item (item.key)}
+              <li>{item.line}</li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-sm text-muted-foreground">Every saved download offers {release.tag}.</p>
+        {/if}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onclick={fillFromRelease}
+          disabled={!Object.keys(release.fills ?? {}).length}>
+          Fill Linux and Windows from {release.tag}
+        </Button>
+        <p class="text-xs text-muted-foreground">
+          Fills addresses and checksums from the release's SHA256SUMS; nothing is saved until you save. Neither Mac
+          download is touched.
+        </p>
+        {#if filled}
+          <p class="text-sm" role="status">
+            Filled {filled.assets.length} from {filled.tag}: {filled.assets.join(', ') || 'nothing'}. Read them, then
+            save.
+          </p>
+        {/if}
+        {#each release.unfilled ?? [] as item (item.key)}
+          <p class="text-sm text-destructive">Not filled, {item.asset ?? item.key}: {item.reason}.</p>
+        {/each}
+      {/if}
+      {#if release?.error}
+        <Button type="button" variant="outline" size="sm" onclick={readRelease} disabled={reading}>Try again</Button>
+      {/if}
+    </div>
     <Label for="companion_mac_download_url">Mac download address (https)</Label>
     <Input
       id="companion_mac_download_url"

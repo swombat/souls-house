@@ -80,8 +80,10 @@ class FieldTweetSource < ApplicationRecord
 
   def window_open? = window_until.present?
 
-  def query_for(since, until_time)
-    TwitterApiIo.window_query(handle: handle, since: since, until_time: until_time,
+  # provider: XSearch for what the house pays, TwitterAPI.io for an account's
+  # own key (FieldTweets.provider_for).
+  def query_for(since, until_time, provider: TwitterApiIo)
+    provider.window_query(handle: handle, since: since, until_time: until_time,
       replies: include_replies, quotes: include_quotes, reposts: include_reposts)
   end
 

@@ -309,6 +309,7 @@ class CommsTelegramConnectorE2eTest < ActionDispatch::IntegrationTest
   end
 
   def spawn_connector(extra = {})
+    @connector_starts = connector_starts
     env = {
       "PATH" => ENV.fetch("PATH", ""), "PYTHONPATH" => SERVICE_DIR,
       "COMMS_STORE_KEY" => (@store_key ||= SecureRandom.hex(32)),
@@ -332,12 +333,33 @@ class CommsTelegramConnectorE2eTest < ActionDispatch::IntegrationTest
     @connector = nil
   end
 
+  # Something accepting on the port is not proof it is this connector: the
+  # parallel workers draw ports from free_port independently, and a port
+  # another worker is already listening on would satisfy a bare connect while
+  # this connector failed to bind and exited (#1358's ECONNREFUSED, one red in
+  # twelve runs). So wait for this process to log "started", which it does
+  # only after its own listener is up, and fail with its log if it exits.
   def wait_for_connector
     wait_until("the connector to listen") do
-      Socket.tcp("127.0.0.1", @connector_port, connect_timeout: 0.2) { true }
+      if Process.waitpid(@connector, Process::WNOHANG)
+        status = $?
+        @connector = nil
+        flunk "the connector exited (#{status.inspect}) before it started; connector log:\n#{File.read(@connector_log).last(4000)}"
+      end
+      connector_starts > @connector_starts &&
+        Socket.tcp("127.0.0.1", @connector_port, connect_timeout: 0.2) { true }
     rescue SystemCallError
       false
     end
+  end
+
+  # The connector logs {"msg": "started"} once its listener is bound (and
+  # "login started: …" per login, which this does not count). The log is
+  # appended across restarts, so callers compare against the count before a
+  # spawn.
+  def connector_starts
+    return 0 unless File.exist?(@connector_log)
+    File.foreach(@connector_log).count { |line| (JSON.parse(line)["msg"] rescue nil) == "started" }
   end
 
   def wait_until(what, timeout: 30)

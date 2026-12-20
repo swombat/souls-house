@@ -1,4 +1,5 @@
 require "test_helper"
+require "webmock/minitest"
 
 class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
 
@@ -311,6 +312,26 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     sign_in @user
     patch admin_settings_path, params: { setting: { companion_mac_download_url: "https://example.com/c.zip" } }
     assert_nil Setting.instance.reload.companion_mac_download_url
+  end
+
+  test "a site admin reads what the latest companion release would fill; nothing is saved" do
+    stub_request(:get, CompanionRelease::LATEST_URL).to_return(status: 503)
+    Rails.cache.delete("companion_release:latest")
+    before = Setting.instance.reload.attributes
+
+    sign_in @admin
+    get companion_release_admin_settings_path, as: :json
+
+    assert_response :success
+    assert_match(/GitHub answered 503/, response.parsed_body["error"])
+    assert_equal({}, response.parsed_body["fills"])
+    assert_equal before.except("updated_at"), Setting.instance.reload.attributes.except("updated_at")
+  end
+
+  test "a non-admin cannot read the companion release" do
+    sign_in @user
+    get companion_release_admin_settings_path, as: :json
+    assert_response :redirect
   end
 
   test "the early companion download needs its sha256 beside it, and both clear together" do

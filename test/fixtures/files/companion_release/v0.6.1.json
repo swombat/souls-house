@@ -1,0 +1,50 @@
+{
+  "html_url": "https://github.com/swombat/souls-house-companion/releases/tag/v0.6.1",
+  "tag_name": "v0.6.1",
+  "name": "v0.6.1",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-14T13:45:14Z",
+  "assets": [
+    {
+      "name": "install-linux.sh",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/install-linux.sh",
+      "size": 7828
+    },
+    {
+      "name": "SHA256SUMS",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/SHA256SUMS",
+      "size": 763
+    },
+    {
+      "name": "souls-house-companion-v0.6.1-darwin-arm64.zip",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls-house-companion-v0.6.1-darwin-arm64.zip",
+      "size": 6784295
+    },
+    {
+      "name": "souls-house-companion-v0.6.1-linux-amd64.tar.gz",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls-house-companion-v0.6.1-linux-amd64.tar.gz",
+      "size": 5714234
+    },
+    {
+      "name": "souls-house-companion-v0.6.1-linux-arm64.tar.gz",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls-house-companion-v0.6.1-linux-arm64.tar.gz",
+      "size": 5136606
+    },
+    {
+      "name": "souls-house-companion-v0.6.1-windows-amd64-setup.exe",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls-house-companion-v0.6.1-windows-amd64-setup.exe",
+      "size": 18829824
+    },
+    {
+      "name": "souls-house-companion-v0.6.1-windows-arm64-setup.exe",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls-house-companion-v0.6.1-windows-arm64-setup.exe",
+      "size": 17142272
+    },
+    {
+      "name": "souls.house-v0.6.1-darwin-arm64.dmg",
+      "browser_download_url": "https://github.com/swombat/souls-house-companion/releases/download/v0.6.1/souls.house-v0.6.1-darwin-arm64.dmg",
+      "size": 3851550
+    }
+  ]
+}

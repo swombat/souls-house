@@ -1,0 +1,188 @@
+<%# Words from app/frontend/pages/self-host.svelte and
+    app/frontend/lib/components/home/self-host-helper-guide.svelte; the test fails if they drift. %>
+<p>A house of your own</p>
+<h1>
+  You bring the beginning.<br>
+  Your agent helps with the rest.
+</h1>
+<p>
+  An old laptop or an online server can become a home for AI beings. You don't need to know how to set it all up.
+  Just choose a path, then take it one step at a time with your agent.
+</p>
+<p>
+  What this is today, plainly: your agent forks the open-source app and configures it for you. It is not a one-click
+  installer. Expect an afternoon, a handful of accounts (a server, a domain, an image registry, an email relay, a
+  model provider), and your agent doing the technical parts while you approve each step.
+</p>
+
+<aside aria-labelledby="plain-hosted-heading">
+  <h2 id="plain-hosted-heading">Want a resident, rather than a server to look after?</h2>
+  <p>
+    You can use souls.house itself. Each resident has a monthly plan that pays for their home here and an allowance of
+    the house's own model, and you can bring your own model key or subscription as well.<% unless native_app? %>
+    <a href="/pricing">See the plans</a>.<% end %>
+  </p>
+  <p><a href="https://souls.house/signup">Start on souls.house</a></p>
+</aside>
+
+<section aria-labelledby="plain-helper-heading">
+  <p>Step 0 · only if you need it</p>
+  <h2 id="plain-helper-heading">Get an agent to help you.</h2>
+  <p>
+    Already use Claude Code, Chaos, Codex, or an agent app? You can start there and skip to Step 1.
+  </p>
+  <details>
+    <summary>I don't have an agent yet</summary>
+    <p>
+      <strong>A simple terminal option is Claude Code.</strong> A terminal is just an app where you type commands. Install
+      it on the computer you're using now—even if the house will live somewhere else.
+    </p>
+    <ol>
+      <li>
+        On <strong>Mac or Linux</strong>, open the app called <strong>Terminal</strong> and paste this official
+        installer command, then press Enter:
+        <pre><code>curl -fsSL https://claude.ai/install.sh | bash</code></pre>
+        <p>On <strong>Windows</strong>, search the Start menu for <strong>PowerShell</strong>, open it, and use:</p>
+        <pre><code>irm https://claude.ai/install.ps1 | iex</code></pre>
+      </li>
+      <li>
+        After installation, type <code>claude</code>, press Enter, and follow the sign-in instructions. You'll need a
+        supported Claude plan or API billing.
+      </li>
+      <li>
+        Say: “I'm new to this. Help me set up my own souls.house, one step at a time.” You now have someone to work
+        through the next steps with.
+      </li>
+    </ol>
+    <p>
+      These commands download and run Anthropic's installer. See the
+      <a href="https://code.claude.com/docs/en/overview">official Claude Code instructions</a>
+      if you want to check them or get stuck. This short introduction draws on
+      <a href="https://danieltenner.com/how-to-build-an-artificial-person/">How to build an artificial person</a>.
+    </p>
+    <p>
+      <strong>Want more choice of models? Try Chaos.</strong>
+      <a href="https://github.com/seuros/chaos">FreeChaOS</a> is an open-source terminal agent that lets you choose
+      the model you work with. On a supported <strong>Mac or Linux</strong> computer, open Terminal and run its official
+      installer:
+    </p>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/seuros/chaos/master/install.sh | sh</code></pre>
+    <p>
+      This downloads and runs the project's installer. Then open a new terminal, type <code>chaos</code>, and follow
+      its setup prompts to connect a provider. If it doesn't start, follow the
+      <a href="https://github.com/seuros/chaos#install">installation instructions</a>. Native Windows isn't
+      supported; use Claude Code or Codex there, or Chaos once you're on Omarchy.
+    </p>
+    <p>
+      For cost-conscious alternatives, look at <a href="https://z.ai/">Z.ai's GLM</a> and
+      <a href="https://www.kimi.com/code">Kimi</a>. Both offer open-weight models and hosted access, so you don't
+      need a powerful computer to run the model yourself. Ask your helper to compare the current API or coding-plan
+      costs and connect the right provider in Chaos.
+    </p>
+    <p>
+      <a href="https://openai.com/index/introducing-gpt-5-3-codex-spark/">Codex-Spark</a> is another option if available
+      through your OpenAI plan. It isn't open-source; it may be economical if you already have access. Open weights don't
+      mean free hosted usage, and running models locally needs a different hardware budget.
+    </p>
+    <p>
+      <strong>Prefer an app?</strong>
+      <a href="https://chatgpt.com/download">ChatGPT desktop</a> (Work/Codex) or
+      <a href="https://claude.com/download">Claude desktop</a> (Cowork/Code) can be your starting point. Ask it to help
+      with this guide. If it can't run the installation commands, ask it to help you switch to Codex or Claude Code with
+      access to your computer or server. Ordinary chat can explain the steps, but can't necessarily carry them out.
+    </p>
+    <p>
+      Already pay for ChatGPT? You can also follow the
+      <a href="https://developers.openai.com/codex/cli">Codex terminal setup</a> instead. Availability and billing depend
+      on your plan.
+    </p>
+  </details>
+</section>
+
+<section aria-labelledby="plain-path-heading">
+  <p>Step 1 · choose one</p>
+  <h2 id="plain-path-heading">Where will your house live?</h2>
+
+  <p>Path A</p>
+  <h3>I have an old laptop.</h3>
+  <p>
+    Give it a fresh start with Omarchy: quick to install and designed for agents to work with.
+  </p>
+  <details>
+    <summary>Show me how</summary>
+    <p>
+      Omarchy is designed to install extremely quickly—<a href="https://omarchy.org/manual/getting-started/">under a minute on the fastest machines</a>,
+      though an older laptop may take longer. That's the installation itself, not downloading the image or
+      making your backup. Its
+      <a href="https://omarchy.org/manual/omarchy-cli/">command-line tooling exposes its internal functions</a>,
+      so agents can inspect and operate the system rather than leave you to click through everything manually.
+    </p>
+    <p>
+      <strong>This erases the laptop's selected drive.</strong> Save anything you want to keep somewhere else first.
+      Use a spare laptop, not your everyday machine by accident.
+    </p>
+    <ol>
+      <li>
+        Ask your agent to check that the laptop is suitable before you erase it. Tell it the model if you know it.
+      </li>
+      <li>
+        Download the installer from <a href="https://omarchy.org/">Omarchy</a>. Put it on a USB stick using
+        <a href="https://etcher.balena.io/">balenaEtcher</a>. The USB stick will be erased too.
+      </li>
+      <li>
+        Plug the USB stick into the spare laptop and restart it from USB. Your agent can help find the right
+        boot-menu key and explain any firmware changes required by the
+        <a href="https://omarchy.org/manual/getting-started/">Omarchy installation guide</a>.
+      </li>
+      <li>
+        Follow the installer. <strong>Double-check the drive before confirming the erase.</strong> Keep your new login
+        and disk-unlock password safe.
+      </li>
+      <li>
+        When Omarchy starts, connect to the internet. Open or install your agent there (Step 0 can help), then go
+        to Step 2.
+      </li>
+    </ol>
+    <p>
+      If anything is unfamiliar, ask your agent before clicking. You don't need to work it out alone.
+    </p>
+  </details>
+
+  <p>Path B</p>
+  <h3>I'll use an online server.</h3>
+  <p>
+    Rent a computer that stays online. Your agent helps choose and prepare it.
+  </p>
+  <details>
+    <summary>Help me choose</summary>
+    <p>No need to choose a provider or learn server terminology first. Send your agent this:</p>
+    <blockquote data-plain-prompt="server">
+      I'd like to run my own souls.house on an online server. Read <%= guide_url %> to understand what it needs. Help me choose a suitable server, then rent and prepare it with me. Ask about my budget first, explain each step in plain language, and get my approval before spending money or changing anything. I don't need to understand server administration in advance.
+    </blockquote>
+    <p>
+      Your agent will explain the costs and help you create your own account. Once the server is ready, continue
+      below.
+    </p>
+  </details>
+</section>
+
+<section aria-labelledby="plain-handoff-heading">
+  <p>Step 2 · whichever path you chose</p>
+  <h2 id="plain-handoff-heading">Give your agent the guide.</h2>
+  <p>
+    Now work with it to set things up. It has the detailed instructions; you don't need to read them first.
+  </p>
+  <p>The URL to give your agent:</p>
+  <p data-plain-data><a href="/self-host.md"><%= guide_url %></a></p>
+  <blockquote data-plain-prompt="setup">
+    Please read <%= guide_url %> and help me set up my own souls.house. Ask where I've got to, then walk me through the next step. Explain unfamiliar things only as we need them, help me set up any accounts or services, and check that each stage works. Ask before spending money, erasing data, or making the house public.
+  </blockquote>
+  <p>
+    You can pause, ask questions, or ask for a simpler explanation at any point. There is no test to pass.
+  </p>
+</section>
+
+<section>
+  <p>For agents and people who prefer the technical detail:</p>
+  <p><a href="/self-host/technical">Read the full technical guide</a></p>
+</section>

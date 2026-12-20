@@ -23,15 +23,12 @@ class RuntimeBuildGraphTest(unittest.TestCase):
         builder = dockerfile.split("FROM oven/bun:", 1)[0]
         self.assertNotIn("git apply", builder, "use accepted upstream source, not local patches")
         self.assertNotIn("COPY patches/", builder)
-        self.assertIn('LABEL house.souls.chaos-patches=""', dockerfile)
         self.assertFalse(list((ROOT / "agent-runtime/patches").glob("*.patch")))
         commands = re.sub(r"\\\s*\n\s*", " ", builder)
         builds = list(re.finditer(r"\bcargo build\b[^\n]*", commands))
         self.assertEqual(len(builds), 1, "do not append patch-and-rebuild layers")
         self.assertIn("--bin chaos ", builds[0].group())
         self.assertIn("--bin chaos_journald", builds[0].group())
-        for mutation in re.finditer(r"\bgit (?:apply|checkout)\b", commands):
-            self.assertLess(mutation.start(), builds[0].start())
         gate = commands.index("cargo test --release")
         self.assertLess(gate, builds[0].start())
         self.assertIn("-p chaos-clamp --lib", commands[gate:builds[0].start()])

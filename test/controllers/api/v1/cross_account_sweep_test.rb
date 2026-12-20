@@ -27,6 +27,7 @@ require_relative "cross_account_sweep/cases_companion_operations"
 require_relative "cross_account_sweep/cases_self"
 require_relative "cross_account_sweep/cases_me"
 require_relative "cross_account_sweep/cases_resident_connections"
+require_relative "cross_account_sweep/cases_resident_admin"
 require_relative "cross_account_sweep/cases_memory"
 require_relative "cross_account_sweep/cases_residents"
 require_relative "cross_account_sweep/cases_posts"
@@ -37,13 +38,16 @@ require_relative "cross_account_sweep/cases_telegram"
 require_relative "cross_account_sweep/cases_invitations_session"
 require_relative "cross_account_sweep/cases_reads"
 require_relative "cross_account_sweep/cases_self_reads"
+require_relative "cross_account_sweep/cases_admin_gate"
 
 # Every /api/v1 route, read from the router, sits in exactly one of four places:
 #
 #   1. swept (cross_account_sweep/cases_*.rb): another account's key gets 404
 #      and writes nothing, and the key's own account reaches the action; or,
 #      for a route that acts on the caller itself (sweep_self), each caller
-#      reads and changes only its own, even naming the other's account;
+#      reads and changes only its own, even naming the other's account; or,
+#      for a route that crosses accounts on purpose (sweep_gate), only a
+#      site admin's person key passes and it sees every account;
 #   2. SHARED: answers alike for every account, on purpose, with a reason;
 #   3. NOT_SWEPT: named, not yet covered. Compared by name, so retiring one
 #      cannot make room for another;
@@ -86,7 +90,8 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
   test "every /api/v1 route is in exactly one place, and every place names only real routes" do
     routes = ApiV1CrossAccountSweep.router.keys
     places = {
-      "swept" => CASES.keys, "swept (self)" => SELF_CASES.keys, "SHARED" => SHARED.keys, "NOT_SWEPT" => NOT_SWEPT, "OTHER_AUTH" => OTHER_AUTH.keys
+      "swept" => CASES.keys, "swept (self)" => SELF_CASES.keys, "swept (gate)" => GATE_CASES.keys,
+      "SHARED" => SHARED.keys, "NOT_SWEPT" => NOT_SWEPT, "OTHER_AUTH" => OTHER_AUTH.keys
     }
 
     places.each do |name, keys|
@@ -271,6 +276,31 @@ class Api::V1::CrossAccountSweepTest < ActionDispatch::IntegrationTest
         end
         assert_status status, "#{c.route}: the owner's #{kind} key was expected to be refused"
       end
+    end
+  end
+
+  GATE_CASES.each_value do |c|
+    test "#{c.route}: a person key without site admin and a site admin's resident key get 403 showing nothing of b; the site admin's person key sees a and b" do
+      a = ApiV1CrossAccountSweep.make_side("a")
+      b = ApiV1CrossAccountSweep.make_side("b")
+      admin = ApiV1CrossAccountSweep.make_side("admin")
+      admin.user.update_columns(is_site_admin: true)
+      target = c.build.call(a, b)
+      assert_routes_to c.route, c.verb, target[:path]
+
+      [ [ a, :human, "#{a.name}'s person key (not a site admin)" ],
+        [ admin, :resident, "the site admin's own resident key" ] ].each do |side, kind, label|
+        assert_without_effect(side.key(kind), target, "#{c.route}: #{label}") do
+          request_as side, kind, c, target
+        end
+        assert_status :forbidden, "#{c.route}: #{label}"
+        shown = target[:b_marks].select { |mark| response.body.include?(mark) }
+        assert_empty shown, "#{c.route}: #{label} was refused with b's in the body"
+      end
+
+      request_as admin, :human, c, target
+      assert_status :ok, "#{c.route}: the site admin's person key"
+      assert_equal target[:seen], target[:read].call(response.parsed_body), "#{c.route}: the site admin's report does not show exactly a and b"
     end
   end
 

@@ -2,11 +2,14 @@
   import * as Drawer from '$lib/components/shadcn/drawer';
   import { X, DownloadSimple, ArrowSquareOut } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
+  import { imageZoom } from '$lib/image-zoom.js';
 
   let { open = $bindable(false), file = null } = $props();
 
   // Use preview URL if available, otherwise fall back to original
   const imageUrl = $derived(file?.preview_url || file?.url);
+  // A new image, or reopening the drawer, starts unzoomed.
+  const zoomKey = $derived(open ? imageUrl : null);
 </script>
 
 <Drawer.Root bind:open direction="bottom">
@@ -33,10 +36,19 @@
       </Drawer.Header>
       <div class="flex-1 overflow-auto p-4 flex flex-col items-center justify-center bg-muted/30 gap-4">
         {#if imageUrl}
-          <img
-            src={imageUrl}
-            alt={file?.filename}
-            class="max-w-full max-h-[60vh] object-contain rounded-lg shadow-lg" />
+          <!-- data-vaul-no-drag: a pinch or pan on the image must not drag the drawer shut. -->
+          <div
+            class="w-full flex items-center justify-center overflow-hidden select-none"
+            data-vaul-no-drag
+            data-testid="image-lightbox-zoom"
+            use:imageZoom={{ key: zoomKey }}>
+            <img
+              src={imageUrl}
+              alt={file?.filename}
+              draggable="false"
+              data-zoom-target
+              class="max-w-full max-h-[60vh] object-contain rounded-lg shadow-lg origin-center will-change-transform" />
+          </div>
         {/if}
         {#if file?.url && file?.preview_url}
           <a

@@ -180,13 +180,19 @@ class ExternalAgentResponseRequestModelTest < ActiveSupport::TestCase
     assert_equal @fable, AgentRuntimeInteraction.last.model
   end
 
+  # Since 18 Dec (YmKggj) a pin off the list with no successor falls back
+  # to the default before the turn resolves, so this refusal is reached only
+  # when nothing moves the pin (a paid pin; the paid-fallback lane, which
+  # skips repair). Holding repair still covers the refusal itself.
   test "an unavailable selection is shown in the room and nothing runs on another model" do
     @seat.select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
     @agent.update!(switchable_model_ids: [])
     stub = stub_request(:post, "https://agent.example.com/trigger")
     interaction = AgentRuntimeInteraction.reserve!(agent: @agent, chat: @chat)
 
-    result = ExternalAgentResponseRequest.new(agent: @agent, chat: @chat, interaction: interaction).call
+    result = Agents::ModelSuccession.stub(:repair!, nil) do
+      ExternalAgentResponseRequest.new(agent: @agent, chat: @chat, interaction: interaction).call
+    end
 
     assert_not_requested stub
     assert_equal 409, result[:status]
@@ -202,6 +208,27 @@ class ExternalAgentResponseRequestModelTest < ActiveSupport::TestCase
       interaction.failure_reason
     assert_includes line.content, "is not on #{@agent.name}'s list of models for conversations"
     refute_match(/subscription/, line.content)
+  end
+
+  # YmKggj (18 Dec): Miriam's one-resident room was pinned to Sonnet 5 after
+  # it left her list. With no newer Sonnet on it, every message failed in
+  # 0.2 s. Now the seat falls back to her default and the turn runs on it.
+  test "a pin off the list with no successor runs on the default, which the run and the room both name" do
+    @seat.select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
+    @agent.update!(switchable_model_ids: [])
+    default = Agents::Sandbox.chaos_selection_for(@agent, model_id: "anthropic/claude-opus-5.5").fetch(:model)
+    sent = nil
+    stub_request(:post, "https://agent.example.com/trigger")
+      .with { |request| sent = JSON.parse(request.body) }
+      .to_return(status: 200, body: ok_body(default))
+
+    ExternalAgentResponseRequest.new(agent: @agent, chat: @chat).call
+
+    assert_equal default, sent["model"]
+    assert_nil @seat.reload.model_id
+    assert_equal default, AgentRuntimeInteraction.last.model
+    assert_match(/is now its default, Claude Opus 5\.5, because Claude Fable 5\.1 is no longer on/,
+      @chat.messages.where(role: "system").last.content)
   end
 
   # JlRlKe: a pin that left the list runs on its successor when the list
@@ -235,14 +262,17 @@ class ExternalAgentResponseRequestModelTest < ActiveSupport::TestCase
     # The first is the scheduled slot; the second a later start of the same
     # rhythm. Each goes through its dispatch's reservation, as the job does.
     starts = [ -> { rhythm.fire! }, -> { rhythm.fire!(manual: true, request_key: SecureRandom.hex(8)) } ]
-    chats = starts.map do |start|
-      occurrence = start.call.occurrence
-      dispatch = occurrence.message_dispatch
-      dispatch.reserve!
-      interaction = dispatch.reload.runtime_interactions.sole
-      ExternalAgentResponseRequest.new(agent: @agent, chat: occurrence.chat, interaction: interaction,
-        wake_source_kinds: interaction.wake_source_kinds).call
-      occurrence.chat
+    # Repair held: see the note on the unavailable-selection test above.
+    chats = Agents::ModelSuccession.stub(:repair!, nil) do
+      starts.map do |start|
+        occurrence = start.call.occurrence
+        dispatch = occurrence.message_dispatch
+        dispatch.reserve!
+        interaction = dispatch.reload.runtime_interactions.sole
+        ExternalAgentResponseRequest.new(agent: @agent, chat: occurrence.chat, interaction: interaction,
+          wake_source_kinds: interaction.wake_source_kinds).call
+        occurrence.chat
+      end
     end
 
     assert_not_requested stub
@@ -264,8 +294,10 @@ class ExternalAgentResponseRequestModelTest < ActiveSupport::TestCase
     stub = stub_request(:post, "https://agent.example.com/trigger")
     interaction = AgentRuntimeInteraction.reserve!(agent: @agent, chat: @chat)
 
-    ExternalAgentResponseRequest.new(agent: @agent, chat: @chat, interaction: interaction,
-      initiation_reason: "A rhythm is due here.").call
+    Agents::ModelSuccession.stub(:repair!, nil) do
+      ExternalAgentResponseRequest.new(agent: @agent, chat: @chat, interaction: interaction,
+        initiation_reason: "A rhythm is due here.").call
+    end
 
     assert_not_requested stub
     interaction.reload

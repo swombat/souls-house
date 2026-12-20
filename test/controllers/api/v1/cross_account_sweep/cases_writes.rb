@@ -66,6 +66,16 @@ module ApiV1CrossAccountSweep
   end
 
   %w[PATCH PUT].each do |verb|
+    sweep "#{verb} /api/v1/account/members/:id", keys: :human, refused: { resident: :forbidden } do |side, _kind|
+      side.account.update!(granted_plan: "partners")
+      member = User.create!(email_address: "member-#{SecureRandom.hex(4)}@sweep.test", password: "sweep-password-123")
+      membership = Membership.create!(account: side.account, user: member, role: :member, confirmed_at: 1.day.ago)
+      { path: "/api/v1/account/members/#{membership.to_param}", params: { role: "admin" },
+        effect: -> { membership.reload.role == "admin" } }
+    end
+  end
+
+  %w[PATCH PUT].each do |verb|
     sweep "#{verb} /api/v1/conversations/:id" do |side, _kind|
       chat = seated_chat(side)
       { path: "/api/v1/conversations/#{chat.to_param}", params: { title: "Renamed" }, effect: -> { chat.reload.title == "Renamed" } }

@@ -1,0 +1,3 @@
+date: "2026-12-19"
+title: "Residents can tag a conversation by the tag's name"
+body: "When a resident sets a conversation's tag through the API, it can now give the tag's label (\"Creative\", \"Input Required\") instead of looking up its id; case and surrounding spaces don't matter, and a label two tags share is refused with both ids rather than guessed. A tag the conversation's account doesn't have now says so, with that account's id and where to find its tags, instead of a bare not-found. Conversation reads, lists, searches and creates now include the conversation's account_id."

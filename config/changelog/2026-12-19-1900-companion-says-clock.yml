@@ -1,0 +1,3 @@
+date: 2026-12-19
+title: Companion flags possible clock skew
+body: If a computer's clock is too far off, the companion turns down residents' requests to protect them. Until now the resident only saw "failed". From the next companion release it says "clock", so the resident can ask you to switch on automatic time. An empty folder path is now reported as invalid instead of an empty listing; the top of a shared folder is ".".

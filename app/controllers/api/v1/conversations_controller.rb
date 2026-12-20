@@ -22,7 +22,33 @@ module Api
         render json: { error: error.message, code: "invalid_room_selector" }, status: :unprocessable_entity
       end
 
-      UPDATABLE_FIELDS = %w[title visual_tag_id room_id room model_id web_access].freeze
+      # A tag selector that names nothing in the conversation's own account.
+      # Only raised once the caller has already found the conversation, so
+      # the account it names is one the caller can already act in.
+      class VisualTagNotFound < StandardError
+
+        attr_reader :chat
+
+        def initialize(chat)
+          @chat = chat
+          super()
+        end
+
+      end
+
+      rescue_from VisualTagNotFound do |error|
+        account_id = error.chat.account.to_param
+        render json: {
+          error: "No tag with that id or label in this conversation's account. Tags belong to the " \
+                 "account that owns the conversation, which may not be your own; read its palette " \
+                 "at /api/v1/visual_tags?account_id=#{account_id}.",
+          code: "visual_tag_not_found",
+          account_id: account_id,
+          palette_path: api_v1_visual_tags_path(account_id: account_id)
+        }, status: :not_found
+      end
+
+      UPDATABLE_FIELDS = %w[title visual_tag_id visual_tag room_id room model_id web_access].freeze
       # The web's chats#update also changes these; a resident's key may not.
       HUMAN_ONLY_FIELDS = %w[model_id web_access].freeze
 
@@ -45,7 +71,7 @@ module Api
           cursor = messages.find(params[:cursor])
           messages = messages.where("messages.id < ?", cursor.id)
         end
-        results = messages.includes(:chat, :user, :agent).reorder(id: :desc).limit(SEARCH_PAGE_SIZE + 1).to_a
+        results = messages.includes({ chat: :account }, :user, :agent).reorder(id: :desc).limit(SEARCH_PAGE_SIZE + 1).to_a
         next_cursor = results.length > SEARCH_PAGE_SIZE ? results[SEARCH_PAGE_SIZE - 1].to_param : nil
 
         payload = {
@@ -78,6 +104,7 @@ module Api
           conversation: {
             id: chat.to_param,
             title: chat.title_or_default,
+            account_id: chat.account.to_param,
             visual_tag: chat.visual_tag&.as_json,
             model: chat.model_label,
             group_chat: chat.group_chat?,
@@ -101,6 +128,7 @@ module Api
             conversation: {
               id: chat.to_param,
               title: chat.title_or_default,
+              account_id: chat.account.to_param,
               group_chat: chat.group_chat?,
               agents: chat.agents.map { |a| { id: a.to_param, name: a.name } },
               created_at: chat.created_at.iso8601
@@ -128,6 +156,7 @@ module Api
           conversation: {
             id: chat.to_param,
             title: chat.title_or_default,
+            account_id: chat.account.to_param,
             group_chat: chat.group_chat?,
             agents: chat.group_chat? ? chat.agents.map { |a| { id: a.to_param, name: a.name } } : [],
             created_at: chat.created_at.iso8601
@@ -188,13 +217,12 @@ module Api
           changes.delete("room_id")
           changes["room"] = room
         end
-        if changes.key?("visual_tag_id")
-          tag_id = changes.delete("visual_tag_id")
-          unless tag_id.nil? || (tag_id.is_a?(String) && tag_id.present?)
-            render json: { error: "visual_tag_id must be a nonblank public ID string or null" }, status: :unprocessable_entity
-            return
-          end
-          changes["visual_tag"] = VisualTag.resolve_for(chat.account, tag_id)
+        if changes.key?("visual_tag_id") || changes.key?("visual_tag")
+          tag = resolve_tag_selector(chat, changes)
+          return if performed?
+
+          changes.delete("visual_tag_id")
+          changes["visual_tag"] = tag
         end
 
         # with_lock reloads the row first, so previous_tag is the tag this
@@ -223,6 +251,50 @@ module Api
 
       private
 
+      # `visual_tag_id` is a public id from the palette; `visual_tag` is a
+      # label, matched without regard to case or surrounding space. Either
+      # resolves only in the conversation's own account, and null clears.
+      def resolve_tag_selector(chat, changes)
+        if changes.key?("visual_tag_id") && changes.key?("visual_tag")
+          render json: { error: "Give either visual_tag_id or visual_tag, not both", code: "invalid_visual_tag_selector" },
+                 status: :unprocessable_entity
+          return
+        end
+
+        if changes.key?("visual_tag_id")
+          tag_id = changes["visual_tag_id"]
+          unless tag_id.nil? || (tag_id.is_a?(String) && tag_id.present?)
+            render json: { error: "visual_tag_id must be a nonblank public ID string or null", code: "invalid_visual_tag_selector" },
+                   status: :unprocessable_entity
+            return
+          end
+          begin
+            return VisualTag.resolve_for(chat.account, tag_id)
+          rescue ActiveRecord::RecordNotFound, Hashids::InputError
+            raise VisualTagNotFound, chat
+          end
+        end
+
+        label = changes["visual_tag"]
+        return nil if label.nil?
+        unless label.is_a?(String) && label.strip.present? && !label.include?("\0")
+          render json: { error: "visual_tag must be a tag label or null", code: "invalid_visual_tag_selector" },
+                 status: :unprocessable_entity
+          return
+        end
+
+        matches = chat.account.visual_tags.where("lower(label) = ?", label.strip.downcase).order(:id).to_a
+        raise VisualTagNotFound, chat if matches.empty?
+        return matches.first if matches.one?
+
+        render json: {
+          error: "More than one tag in this account is labelled #{label.strip.inspect}; choose one by visual_tag_id",
+          code: "ambiguous_visual_tag",
+          visual_tag_ids: matches.map(&:to_param)
+        }, status: :unprocessable_entity
+        nil
+      end
+
       # requested_account admits the key's home and, for a resident, houses
       # where it is seated as a guest. An app token's account_id is already
       # resolved (or refused) by ApiAuthentication#resolve_app_account.
@@ -244,6 +316,7 @@ module Api
         offset = [ message.content.index(query) - 80, 0 ].max
         {
           conversation_id: message.chat.to_param,
+          account_id: message.chat.account.to_param,
           message_id: message.to_param,
           authored_at: message.created_at.iso8601,
           author: message.agent || message.user ? message.author_name : message.role.titleize,
@@ -308,7 +381,7 @@ module Api
       end
 
       def paginated_conversations(listed)
-        scope = listed.includes(:visual_tag).reorder(updated_at: :desc, id: :desc)
+        scope = listed.includes(:visual_tag, :account).reorder(updated_at: :desc, id: :desc)
         return scope if params[:cursor].blank?
 
         cursor = conversations_scope.find(params[:cursor])

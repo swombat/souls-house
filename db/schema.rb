@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -666,6 +666,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.jsonb "home_storage", default: {}, null: false
     t.datetime "home_storage_requested_at"
     t.jsonb "paid_model_ids", default: [], null: false
+    t.boolean "account_admin", default: false, null: false
     t.index ["account_id", "active"], name: "index_agents_on_account_id_and_active"
     t.index ["account_id", "name"], name: "index_agents_on_account_id_and_name", unique: true
     t.index ["account_id", "paused"], name: "index_agents_on_account_id_and_paused"
@@ -3279,7 +3280,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.datetime "field_ocr_enabled_at"
     t.decimal "field_ocr_daily_usd_ceiling", precision: 10, scale: 4, default: "1.0", null: false
     t.boolean "field_tweets_enabled", default: true, null: false
-    t.decimal "field_tweets_site_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
+    t.decimal "field_tweets_site_monthly_usd_ceiling", precision: 10, scale: 4, default: "20.0", null: false
     t.decimal "field_tweets_account_monthly_usd_ceiling", precision: 10, scale: 4, default: "1.0", null: false
     t.integer "field_tweets_daily_import_cap", default: 50, null: false
     t.integer "field_tweets_poll_minutes", default: 15, null: false
@@ -3320,6 +3321,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.boolean "local_transcription_enabled", default: true, null: false
     t.string "contact_email"
     t.boolean "resident_witness_enabled", default: false, null: false
+    t.decimal "field_tweets_partners_monthly_usd_ceiling", precision: 10, scale: 4, default: "5.0", null: false
+    t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
   end
 
   create_table "speech_charges", force: :cascade do |t|
@@ -3553,6 +3556,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_150000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.datetime "parked_at"
+    t.string "article_title"
+    t.text "article_text"
+    t.string "article_tweet_id"
     t.index ["parked_at"], name: "index_tweet_embeds_on_parked_at", where: "((parked_at IS NOT NULL) AND ((state)::text = 'pending'::text))"
     t.index ["provider_tweet_id"], name: "index_tweet_embeds_on_provider_tweet_id", unique: true
     t.index ["state", "next_attempt_at"], name: "index_tweet_embeds_on_state_and_next_attempt_at"

@@ -47,6 +47,8 @@
   let stalledSweepAccounts = $state(stalled_sweep_accounts.filter((a) => a.enabled).map((a) => a.id));
   let logoFile = $state(null);
   let submitting = $state(false);
+  // Counts successful saves, so cards that compare saved values can re-read.
+  let saves = $state(0);
 
   function handleLogoChange(e) {
     logoFile = e.target.files?.[0] || null;
@@ -103,6 +105,14 @@
       'setting[field_tweets_account_monthly_usd_ceiling]',
       form.field_tweets_account_monthly_usd_ceiling ?? 1
     );
+    formData.append(
+      'setting[field_tweets_partners_monthly_usd_ceiling]',
+      form.field_tweets_partners_monthly_usd_ceiling ?? 5
+    );
+    formData.append(
+      'setting[field_tweets_colleagues_monthly_usd_ceiling]',
+      form.field_tweets_colleagues_monthly_usd_ceiling ?? 10
+    );
     formData.append('setting[field_tweets_daily_import_cap]', form.field_tweets_daily_import_cap ?? 50);
     formData.append('setting[field_tweets_poll_minutes]', form.field_tweets_poll_minutes ?? 15);
     if (form.field_tweets_resume_house) formData.append('setting[field_tweets_resume_house]', 'true');
@@ -120,6 +130,9 @@
     }
 
     router.patch('/admin/settings', formData, {
+      onSuccess: () => {
+        saves += 1;
+      },
       onFinish: () => {
         submitting = false;
         logoFile = null;
@@ -176,7 +189,7 @@
       <ReflexesSettingsCard {form} />
       <VoiceModeSettingsCard {form} />
       <SpeechEngineSettingsCard {form} />
-      <CompanionDownloadSettingsCard {form} />
+      <CompanionDownloadSettingsCard {form} {saves} />
       <StalledSweepSettingsCard {form} accounts={stalled_sweep_accounts} bind:picked={stalledSweepAccounts} />
 
       <VmBirthSettingsCard {form} status={vm_births} />

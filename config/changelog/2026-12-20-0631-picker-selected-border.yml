@@ -1,0 +1,4 @@
+date: "2026-12-20"
+title: "A picked resident's border keeps its colour when starting a chat or a rhythm"
+body: "When you choose residents for a new group chat or a rhythm, a picked resident now gets a border in its own colour, in light and dark mode. Until now, for almost every colour, picking a resident swapped its coloured border for a plain grey one."
+clip: picker-selected-border

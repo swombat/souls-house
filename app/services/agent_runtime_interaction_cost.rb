@@ -28,6 +28,8 @@ class AgentRuntimeInteractionCost
   DECEMBER_3_MODELS = %w[z-ai/glm-5.4].freeze
   DECEMBER_5_PRICING_AS_OF = Date.new(2026, 12, 5)
   DECEMBER_5_MODELS = %w[qwen/qwen4-35b-a3b].freeze
+  DECEMBER_19_PRICING_AS_OF = Date.new(2026, 12, 19)
+  DECEMBER_19_MODELS = %w[google/gemini-helium].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -83,6 +85,7 @@ class AgentRuntimeInteractionCost
     [ /(?:openai\/)?gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?\z/, "openai/gpt-4o-mini", 0.15, 0.6 ],
     [ /(?:openai\/)?gpt-4o(?:-\d{4}-\d{2}-\d{2})?\z/, "openai/gpt-4o", 2.5, 10 ],
 
+    [ /\A(?:google\/)?gemini-helium\z/, "google/gemini-helium", 1.5, 7.5 ],
     [ /\A(?:google\/)?gemini-4-neon\z/, "google/gemini-4-neon", 3, 15 ],
     [ /\A(?:google\/)?gemini-4-hydrogen\z/, "google/gemini-4-hydrogen", 1.5, 7.5 ],
     [ /\A(?:google\/)?gemini-4-carbon\z/, "google/gemini-4-carbon", 2, 10 ],
@@ -106,9 +109,12 @@ class AgentRuntimeInteractionCost
     [ /\A(?:deepseek\/)?deepseek-v4\.1-flash-1214\z/, "deepseek/deepseek-v4.1-flash-1214", 0.15, 0.6 ],
     [ /\A(?:deepseek\/)?deepseek-v4\.1-flash-1017\z/, "deepseek/deepseek-v4.1-flash-1017", 0.15, 0.6 ],
     [ /mistralai\/mistral-large-2512\z/, "mistralai/mistral-large-2512", 0.5, 1.5 ],
+    [ /\A(?:mistralai\/)?mistral-5-flash\z/, "mistralai/mistral-5-flash", 0.21, 0.6 ],
+    [ /\A(?:mistralai\/)?mistral-5-nano\z/, "mistralai/mistral-5-nano", 0.105, 0.3 ],
     [ /\A(?:meta\/)?muse-wonder\z/, "meta/muse-wonder", 4, 20 ],
     [ /\A(?:meta\/)?muse-spark-open\z/, "meta/muse-spark-open", 1.25, 4.25 ],
     [ /\A(?:meta\/)?muse-ember\z/, "meta/muse-ember", 0.1, 0.5 ],
+    [ /\A(?:meta\/)?muse-ember-1\.1\z/, "meta/muse-ember-1.1", 0.07, 0.35 ],
     [ /meta-llama\/llama-4-maverick\z/, "meta-llama/llama-4-maverick", 0.2, 0.8 ],
     [ /\A(?:minimax\/)?minimax-m4\z/, "minimax/minimax-m4", 0.8, 3.1 ],
     [ /\A(?:minimax\/)?minimax-m3\.1-flash\z/, "minimax/minimax-m3.1-flash", 0.15, 0.6 ],
@@ -147,6 +153,7 @@ class AgentRuntimeInteractionCost
     "google/gemini-4-carbon" => 0.1,
     "google/gemini-4-hydrogen" => 0.075,
     "google/gemini-4-neon" => 0.15,
+    "google/gemini-helium" => 0.075,
     "anthropic/claude-opus-5.5" => 0.2,
     "anthropic/claude-fable-5.2" => 0.2,
     "google/gemini-3.8-flash" => 0.075,
@@ -167,9 +174,12 @@ class AgentRuntimeInteractionCost
     "deepseek/deepseek-v4.1-flash-1214" => 0.003,
     "deepseek/deepseek-v4.1-flash-1017" => 0.003,
     "mistralai/mistral-large-2512" => 0.05,
+    "mistralai/mistral-5-flash" => 0.025,
+    "mistralai/mistral-5-nano" => 0.0125,
     "meta/muse-wonder" => 0.2,
     "meta/muse-spark-open" => 0.15,
     "meta/muse-ember" => 0.004,
+    "meta/muse-ember-1.1" => 0.002,
     "minimax/minimax-m3" => 0.06,
     "minimax/minimax-m4" => 0.05,
     "minimax/minimax-m3.1-flash" => 0.015,
@@ -278,7 +288,8 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
+    date = if DECEMBER_19_MODELS.include?(model) then DECEMBER_19_PRICING_AS_OF
+    elsif DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
     elsif DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF
     elsif DECEMBER_2_MODELS.include?(model) then DECEMBER_2_PRICING_AS_OF
     elsif NOVEMBER_19_MODELS.include?(model) then NOVEMBER_19_PRICING_AS_OF

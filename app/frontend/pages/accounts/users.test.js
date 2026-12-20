@@ -44,6 +44,7 @@ test('Users subscribes to account member props and renders active members and pe
     'members',
     'can_manage',
     'can_invite_owner',
+    'can_invite_admin',
     'is_owner',
     'pending_ownership_transfer',
     'personal_connections_count',

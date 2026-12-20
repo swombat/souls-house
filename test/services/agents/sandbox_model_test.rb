@@ -48,7 +48,8 @@ module Agents
         "google/gemini-4-argon" => [ "gemini", "gemini-4-argon" ],
         "google/gemini-4-carbon" => [ "gemini", "gemini-4-carbon" ],
         "google/gemini-4-hydrogen" => [ "gemini", "gemini-4-hydrogen" ],
-        "google/gemini-4-neon" => [ "gemini", "gemini-4-neon" ]
+        "google/gemini-4-neon" => [ "gemini", "gemini-4-neon" ],
+        "google/gemini-helium" => [ "gemini", "gemini-helium" ]
       }.each do |model_id, (provider, direct_id)|
         agent = agents(:research_assistant)
         agent.model_id = model_id

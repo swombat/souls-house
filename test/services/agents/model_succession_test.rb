@@ -55,13 +55,35 @@ class Agents::ModelSuccessionTest < ActiveSupport::TestCase
     assert_equal 1, house_lines.size
   end
 
-  test "no successor on the list keeps the pin and the visible refusal" do
+  test "no successor on the list falls back to the default, once, with one house line" do
     @agent.update!(switchable_model_ids: [])
-    pin!("anthropic/claude-fable-5.1")
+    pin!("anthropic/claude-sonnet-5")
+    assert_not Agents::ModelSelection.for(@agent, chat: @chat).ok?
+    assert_equal "anthropic/claude-opus-5.5", Agents::ModelSuccession.effective_model_id(@agent, "anthropic/claude-sonnet-5")
+    assert_not Agents::ModelSuccession.unresolvable?(@agent, "anthropic/claude-sonnet-5")
+
+    move = Agents::ModelSuccession.repair!(@agent, chat: @chat)
+
+    assert_equal "anthropic/claude-opus-5.5", move.to_model_id
+    assert_nil seat.model_id, "the seat follows the default, as \"Use resident default\" leaves it"
+    selection = Agents::ModelSelection.for(@agent, chat: @chat)
+    assert selection.ok?
+    assert_equal "anthropic/claude-opus-5.5", selection.model_id
+    assert_equal 1, house_lines.size
+    assert_match(/is now its default, Claude Opus 5\.5, because Claude Sonnet 5 is no longer on .*nothing newer in its line is/, house_lines.first)
+
+    assert_nil Agents::ModelSuccession.repair!(@agent, chat: @chat), "a second wake finds nothing to move"
+    assert_equal 1, house_lines.size
+  end
+
+  test "a paid pin off the list never falls back: it stays refused" do
+    @agent.update!(switchable_model_ids: [])
+    paid = "#{ResidentFallback::Selection::PREFIX}anthropic/claude-sonnet-5"
+    pin!(paid)
 
     assert_nil Agents::ModelSuccession.repair!(@agent, chat: @chat)
-    assert_equal "anthropic/claude-fable-5.1", seat.model_id, "the default is not a successor of Fable"
-    assert Agents::ModelSelection.for(@agent, chat: @chat).off_list?
+    assert_equal paid, seat.model_id
+    assert Agents::ModelSuccession.unresolvable?(@agent, paid)
     assert_empty house_lines
   end
 
@@ -131,6 +153,27 @@ class Agents::ModelSuccessionTest < ActiveSupport::TestCase
     assert_equal [ "openai/gpt-6.1-sol" ] * 3, rhythms.drop(1).map { |rhythm| rhythm.rhythm_agents.sole.model_id },
       "each rhythm moves at its own run, in its own thread"
     assert_equal "openai/gpt-6.2-sol", rhythms.first.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat.chat_agents.sole.model_id
+  end
+
+  # Reed's review of #1394: the rhythm branch of the fallback, end to end.
+  test "a rhythm pin with no successor falls back: the rhythm follows the default too" do
+    @agent.update!(switchable_model_ids: [])
+    rhythm = Rhythm.create!(account: @agent.account, creator: users(:user_1), title: "Fallback rhythm",
+      opening: "Keep going.", agents: [ @agent ], cadence: "daily", time_of_day: "09:00", timezone: "UTC",
+      next_run_at: 1.day.ago)
+    rhythm.rhythm_agents.update_all(model_id: "anthropic/claude-sonnet-5")
+
+    chat = rhythm.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat
+    assert_equal "anthropic/claude-sonnet-5", seat(chat).model_id, "the dispatch copied the stale pin"
+
+    move = Agents::ModelSuccession.repair!(@agent, chat: chat)
+
+    assert_equal rhythm, move.rhythm
+    assert_nil seat(chat).model_id
+    assert_nil rhythm.rhythm_agents.sole.model_id, "the rhythm itself now follows the default"
+    assert_match(/The rhythm "Fallback rhythm" will use the default from now on too/, house_lines(chat).last)
+    assert_nil rhythm.fire!(manual: true, request_key: SecureRandom.hex(8), requested_by_user: users(:user_1)).occurrence.chat.chat_agents.sole.model_id,
+      "the next occurrence starts on the default"
   end
 
   test "a provider problem is not a reason to move" do

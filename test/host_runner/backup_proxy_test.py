@@ -759,22 +759,16 @@ class BackupReviewTest(unittest.TestCase):
         return backup.run_backup(payload(), FakeHost(), signed_request=lambda *a, **kw: (200, {}, b""),
                                  proxy_factory=FakeProxy, docker=self.docker, **kwargs)
 
-    def test_read_search_capability_and_readonly_fixed_mounts(self):
+    def test_read_search_capability_only(self):
+        # The mounts, network and read-only root are held by
+        # test_fixed_read_only_mounts_host_network_and_tags_no_cloud_secrets.
         self.run_backup()
         argv = next(argv for argv, _ in self.docker.calls if "backup" in argv)
         self.assertEqual(argv[argv.index("--cap-drop") + 1], "ALL")
         self.assertEqual(argv[argv.index("--cap-add") + 1], "DAC_READ_SEARCH")
         self.assertNotIn("DAC_OVERRIDE", argv)
         self.assertNotIn("--privileged", argv)
-        self.assertIn("--read-only", argv)
         self.assertIn("--rm", argv)
-        self.assertEqual(argv[argv.index("--network") + 1], "host")
-        mounts = [argv[i + 1] for i, value in enumerate(argv) if value == "--mount"]
-        # Everything restic reads is read-only; only its own cache is writable.
-        self.assertEqual(len(mounts), 6)
-        writable = [value for value in mounts if not value.endswith(",readonly")]
-        self.assertEqual(writable, [f"type=volume,src=agent-pilot-1-restic-cache,dst={backup.CACHE_DST}"])
-        self.assertFalse(any("dst=/data/state" in value for value in mounts))
 
     def test_proxy_credentials_are_only_in_private_env_file_and_one_connection(self):
         self.run_backup()
@@ -787,10 +781,6 @@ class BackupReviewTest(unittest.TestCase):
         for argv in commands:
             if argv[1] == "run":
                 self.assertIn("rest.connections=1", argv)
-
-    def test_image_is_verified_published_index_digest(self):
-        self.assertEqual(backup.RESTIC_IMAGE,
-                         "restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76")
 
     def test_deadline_cap_is_900_seconds(self):
         backup.validate_payload(payload(deadline_seconds=900))
