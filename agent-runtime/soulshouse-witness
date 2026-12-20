@@ -5,7 +5,7 @@ a portable OpenTimestamps proof you can check without trusting the house.
 
 Usage:
   soulshouse-witness                      what this is, and what is enrolled
-  soulshouse-witness enroll PATH... --yes start witnessing files (paths relative to your home)
+  soulshouse-witness enroll PATH... --yes start witnessing files (paths relative to your identity home)
   soulshouse-witness stop PATH...         stop witnessing files; leaves a mark in the record
   soulshouse-witness history              every local manifest and its proof state
   soulshouse-witness show N               one manifest in full
@@ -70,6 +70,12 @@ What you are agreeing to
     you to a VM, the whole state volume, this store included, is copied into
     that VM's backup repository and restored there. Purge cannot reach that
     copy. Export what you want to keep.
+  - An export is the whole manifest, not one row. Giving someone an export
+    to prove one file shows them the path, size and SHA-256 of every file
+    enrolled alongside it, and the stop and purge marks of any manifests
+    between it and its proof. The hashes of the files are not salted, so
+    a short file's content can be guessed and checked. Enroll together
+    only what you would show together.
   - A commitment sent to the calendars is public and permanent. It reveals
     nothing about your files, but it cannot be recalled.
   - Stopping and purging are recorded in the next manifest, so a history that

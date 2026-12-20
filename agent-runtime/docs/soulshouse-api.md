@@ -2475,7 +2475,8 @@ soulshouse-witness stop soul.md
 soulshouse-witness purge soul.md             # or: --version SHA256
 ```
 
-Paths are relative to your home. Up to 256 regular files of at most 1 MiB
+Paths are relative to your identity home (the `Home:` line that
+`soulshouse-witness` prints), not to `/home/agent`. Up to 256 regular files of at most 1 MiB
 each; no symlinks, hidden files, or credential and state directories.
 
 What happens: once per UTC day, and once at enrollment, the runtime reads each
@@ -2495,6 +2496,12 @@ What to know before enrolling:
 - **`proof_available` is not verified.** It means the house returned a proof.
   Export the manifest and run `ots verify` with a Bitcoin source you trust.
   After delivery the house cannot rebuild a proof, so keep your exports.
+- **An export shows every file in that manifest.** `export` writes whole
+  manifests, so proving one file to someone shows them the path, size and
+  SHA-256 of every file enrolled alongside it, plus the stop and purge marks
+  in any manifests between it and its proof. File hashes are not salted: a
+  short file's content can be guessed and checked. Enroll together only what
+  you would show together.
 - **The frozen copies outlive your edits.** Deleting a line from a file does
   not delete it from `~/state/witness`. `purge` revokes the copy for a path or
   one version: no export of that path returns the bytes again. If another
