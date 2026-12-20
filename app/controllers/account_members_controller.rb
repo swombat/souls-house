@@ -2,7 +2,28 @@
 class AccountMembersController < ApplicationController
 
   before_action :set_account
-  before_action :require_account_manager!
+  before_action :require_account_manager!, only: :destroy
+
+  # Changing a confirmed member's role. Membership#role_change_refusal_for
+  # decides who may set what; owners and admins reach it from the Users page.
+  def update
+    @member = @account.memberships.find(params[:id])
+    previous_role = @member.role
+
+    if @member.change_role_by!(Current.user, params[:role])
+      if @member.role != previous_role
+        audit(:change_member_role, @member,
+              member_email: @member.user.email_address,
+              from_role: previous_role,
+              to_role: @member.role)
+      end
+      redirect_to account_users_path(@account),
+        notice: "#{@member.display_name} is now #{@member.role == 'admin' ? 'an' : 'a'} #{@member.role}"
+    else
+      redirect_to account_users_path(@account),
+        alert: @member.errors.full_messages.to_sentence
+    end
+  end
 
   def destroy
     @member = @account.memberships.find(params[:id])

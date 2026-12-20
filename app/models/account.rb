@@ -662,6 +662,15 @@ class Account < ApplicationRecord
     memberships.confirmed.admins.exists?(user: user)
   end
 
+  # Owners and admins may change roles (Membership#role_change_refusal_for
+  # says which) and invite someone as admin.
+  def role_manageable_by?(user)
+    return false unless user
+    return true if user.site_admin
+
+    memberships.confirmed.admins.exists?(user: user)
+  end
+
   def owned_by?(user)
     return false unless user
     return true if user.site_admin

@@ -7,7 +7,7 @@
 
   const dispatch = createEventDispatcher();
 
-  let { canInviteOwner = false } = $props();
+  let { canInviteOwner = false, canInviteAdmin = true } = $props();
 
   let email = $state('');
   let role = $state('member');
@@ -42,12 +42,14 @@
             <span class="font-medium">Member</span> - Basic access to account resources
           </Label>
         </div>
-        <div class="flex items-center space-x-2">
-          <RadioGroupItem value="admin" id="admin" />
-          <Label for="admin" class="font-normal cursor-pointer">
-            <span class="font-medium">Admin</span> - Can manage members and settings
-          </Label>
-        </div>
+        {#if canInviteAdmin}
+          <div class="flex items-center space-x-2">
+            <RadioGroupItem value="admin" id="admin" />
+            <Label for="admin" class="font-normal cursor-pointer">
+              <span class="font-medium">Admin</span> - Can manage members and settings
+            </Label>
+          </div>
+        {/if}
         {#if canInviteOwner}
           <div class="flex items-center space-x-2">
             <RadioGroupItem value="owner" id="owner" />

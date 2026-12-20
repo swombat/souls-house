@@ -146,7 +146,7 @@ Rails.application.routes.draw do
         delete :erase_session
       end
     end
-    resources :members, controller: "account_members", only: [ :destroy ]
+    resources :members, controller: "account_members", only: [ :update, :destroy ]
     resource :membership, controller: "account_memberships", only: [ :destroy ]
     resource :ownership_transfer, only: [ :create, :destroy ], module: :accounts do
       post :resend
@@ -585,7 +585,7 @@ Rails.application.routes.draw do
           resources :invitations, only: :create do
             post :resend, on: :member
           end
-          resources :members, only: :destroy
+          resources :members, only: %i[update destroy]
           resource :membership, only: :destroy
           resources :notices, only: %i[index create destroy]
           resource :costs, only: :show
