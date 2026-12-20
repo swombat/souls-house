@@ -8,8 +8,11 @@
 #     (Daniel, YmKGgj 2026-12-20): field_tweets_account_monthly_usd_ceiling
 #     for Companions (default $1), field_tweets_partners_monthly_usd_ceiling
 #     ($5) and field_tweets_colleagues_monthly_usd_ceiling ($10).
-#   field_tweets_site_monthly_usd_ceiling: house spend across all accounts
-#     (default $10).
+#   field_tweets_site_monthly_usd_ceiling: house spend across all accounts,
+#     per Colleagues account (default $20; Daniel, YmKGgj 2026-12-20: "$20 per
+#     one of these accounts as the house-wide cap ... that will grow with
+#     people upgrading"). The cap is this times the enabled accounts on
+#     Colleagues, granted or paid, and never less than one account's worth.
 #   own key: the source's own_monthly_usd_limit; no house ceiling, the same
 #     import cap and retry limits.
 #
@@ -56,6 +59,13 @@ module FieldTweets
   def house_available?
     enabled? && house_key.present? && setting.field_tweets_house_halted_at.nil? &&
       setting.field_tweets_site_monthly_usd_ceiling.to_d.positive?
+  end
+
+  # House spend across all accounts this month: the setting per enabled
+  # Colleagues account (granted or paid), at least once.
+  def site_ceiling(now: Time.current)
+    colleagues = Account.enabled.count { |account| account.plan(now).id == "colleagues" }
+    setting.field_tweets_site_monthly_usd_ceiling.to_d * [ colleagues, 1 ].max
   end
 
   # The house's monthly spend ceiling for this account, by its plan.
@@ -215,7 +225,7 @@ module FieldTweets
         if spent_this_month(house.where(account_id: source.account_id), now: now) + reserve > account_ceiling(account)
           raise LimitReached, "This account's tweet collection budget for the month is used up"
         end
-        if spent_this_month(house, now: now) + reserve > setting.field_tweets_site_monthly_usd_ceiling.to_d
+        if spent_this_month(house, now: now) + reserve > site_ceiling(now: now)
           raise LimitReached, "The house's tweet collection budget for the month is used up"
         end
       else
@@ -242,6 +252,7 @@ module FieldTweets
       house_halt_reason: setting.field_tweets_house_halt_reason,
       cards_waiting: TweetEmbed.parked.count,
       site_monthly_usd_ceiling: setting.field_tweets_site_monthly_usd_ceiling.to_s,
+      site_monthly_usd_cap: site_ceiling(now: now).to_s,
       account_monthly_usd_ceiling: setting.field_tweets_account_monthly_usd_ceiling.to_s,
       partners_monthly_usd_ceiling: setting.field_tweets_partners_monthly_usd_ceiling.to_s,
       colleagues_monthly_usd_ceiling: setting.field_tweets_colleagues_monthly_usd_ceiling.to_s,
