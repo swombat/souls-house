@@ -157,7 +157,6 @@ module Api
       def set_connection
         @connection = @account.service_connections.find_by_public_id!(params[:id])
         return if @connection.resident_managed_by?(current_api_agent)
-        return if @connection.account_managed? && current_api_agent.account_admin_of?(@account)
 
         raise ActiveRecord::RecordNotFound
       end

@@ -1,4 +1,5 @@
 <script>
+  import { agentSettingsPayload } from '$lib/agents/settings-payload.js';
   import AgentHostingPanel from '$lib/components/agents/agent-hosting-panel.svelte';
   import AgentRuntimeStatus from '$lib/components/agents/AgentRuntimeStatus.svelte';
   import AgentSubscriptionSettings from '$lib/components/agents/AgentSubscriptionSettings.svelte';
@@ -211,18 +212,14 @@
 
   function updateAgent() {
     $form.agent.model_id = selectedModel;
-    $form.transform((data) => {
-      let settings = data.agent;
-      if (!canManageAccountAdmin) {
-        const { account_admin, ...rest } = settings;
-        settings = rest;
-      }
-      if (!canManageAllowanceBrake) {
-        const { allowance_brake_threshold_percent, scheduled_wakes_essential, ...rest } = settings;
-        settings = rest;
-      }
-      return { ...data, agent: settings };
-    });
+    $form.transform((data) => ({
+      ...data,
+      agent: agentSettingsPayload(data.agent, {
+        loadedAccountAdmin: agent.account_admin,
+        canManageAccountAdmin,
+        canManageAllowanceBrake,
+      }),
+    }));
     $form.patch(accountAgentPath(account.id, agent.id));
   }
 

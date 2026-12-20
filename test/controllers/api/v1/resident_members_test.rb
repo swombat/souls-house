@@ -122,6 +122,37 @@ module Api
         assert_response :not_found
       end
 
+      test "a resident admin gives and removes a resident's access to an account-managed connection, even on a plain member's key" do
+        managed = @team.service_connections.create!(
+          connected_by_user: @owner, provider: "honeybadger", external_subject_id: "ra-access", external_identity: "org",
+          management_scope: "account_managed", credential_kind: "token", credential_fingerprint: "ra-access",
+          credential_payload_hash: { "token" => "test-only" }, credential_metadata: { "credential_strategy" => "static" }
+        )
+        member = memberships(:team_member_user).user
+        assert_not @team.service_credentials_manageable_by?(member)
+        member_key_headers = auth(ApiKey.generate_for(member, name: "Lume via a member", agent: @admin_resident))
+
+        [ @admin_headers, member_key_headers ].each do |headers|
+          patch resident_access_api_v1_resident_service_connection_path(managed.public_id, resident_id: @plain_resident.to_param),
+                params: { enabled: true, conversation_id: @chat.to_param }, headers: headers, as: :json
+          assert_response :success
+          assert AgentServiceAccess.find_by(agent: @plain_resident, service_connection: managed).enabled?
+
+          patch resident_access_api_v1_resident_service_connection_path(managed.public_id, resident_id: @plain_resident.to_param),
+                params: { enabled: false, conversation_id: @chat.to_param }, headers: headers, as: :json
+          assert_response :success
+          assert_not AgentServiceAccess.find_by(agent: @plain_resident, service_connection: managed).enabled?
+        end
+
+        patch resident_access_api_v1_resident_service_connection_path(managed.public_id, resident_id: @admin_resident.to_param),
+              params: { enabled: true, conversation_id: @chat.to_param }, headers: @plain_headers, as: :json
+        assert_response :not_found
+
+        delete api_v1_resident_service_connection_path(managed.public_id), params: { conversation_id: @chat.to_param },
+                                                                           headers: member_key_headers, as: :json
+        assert_response :success
+      end
+
     end
   end
 end

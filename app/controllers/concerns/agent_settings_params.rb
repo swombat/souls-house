@@ -26,7 +26,7 @@ module AgentSettingsParams
     actor = api_request ? current_api_user : Current.user
     # Resident admin is an owner's call, made on the web: never over the API
     # (so no key, a resident's or a person's, can grant it), never by an admin.
-    permitted.delete(:account_admin) if api_request || !(@agent && @agent.account.owned_by?(actor))
+    permitted.delete(:account_admin) if api_request || !(@agent && @agent.account.owned_by?(actor)) || @agent.account.personal?
     unless @agent && Agents::AllowanceBrake.manageable_by?(@agent.account, actor)
       permitted.delete(:allowance_brake_threshold_percent)
       permitted.delete(:scheduled_wakes_essential)
