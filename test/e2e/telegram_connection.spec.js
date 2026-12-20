@@ -98,7 +98,9 @@ test('the owner signs in to Telegram and sees the connection', async ({ page, re
     await focused.getByRole('button', { name: 'Send the code' }).click();
     expect((await (await asked).json()).outcome).toBe('not_configured');
     await expect(focused.getByText(/connector is not set up on this house, so nothing was sent/)).toBeVisible();
-    expect(await page.evaluate(() => JSON.stringify(window.history.state ?? null))).not.toContain('7700');
+    // The whole number, not "7700" alone: the run id in the test user's email is a
+    // millisecond timestamp, which now and then contains those four digits.
+    expect(await page.evaluate(() => JSON.stringify(window.history.state ?? null))).not.toMatch(/7700\s*900123/);
     await page.screenshot({ path: testInfo.outputPath('telegram-mobile-sign-in-page.png'), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {
