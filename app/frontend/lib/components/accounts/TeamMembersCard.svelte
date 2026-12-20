@@ -11,11 +11,13 @@
     members = [],
     canManage = false,
     canInviteOwner = false,
+    canInviteAdmin = false,
     currentUserId = null,
     showInviteForm = $bindable(false),
     formatDate,
     onInvite,
     onRemoveMember,
+    onChangeRole = () => {},
     onLeaveAccount = () => {},
   } = $props();
 </script>
@@ -42,7 +44,7 @@
   <CardContent>
     {#if showInviteForm}
       <div class="mb-6 p-4 border rounded-lg bg-muted/50">
-        <InviteMemberForm {canInviteOwner} on:close={() => (showInviteForm = false)} on:invite={onInvite} />
+        <InviteMemberForm {canInviteOwner} {canInviteAdmin} on:close={() => (showInviteForm = false)} on:invite={onInvite} />
       </div>
     {/if}
 
@@ -78,10 +80,29 @@
               </TableCell>
               <TableCell class="hidden 2xl:table-cell">{member.user.email_address}</TableCell>
               <TableCell>
-                <Badge
-                  variant={member.role === 'owner' ? 'default' : member.role === 'admin' ? 'secondary' : 'outline'}>
-                  {member.role}
-                </Badge>
+                {#if (member.role_options?.length ?? 0) > 1}
+                  <select
+                    class="h-8 rounded-md border border-input bg-background px-2 text-sm"
+                    aria-label={`Role for ${member.display_name}`}
+                    data-testid="member-role-select"
+                    value={member.role}
+                    onchange={(event) => {
+                      const role = event.currentTarget.value;
+                      // Show the saved role until the server answers; a refused
+                      // change then leaves the control where it was.
+                      event.currentTarget.value = member.role;
+                      onChangeRole(member, role);
+                    }}>
+                    {#each member.role_options as option (option)}
+                      <option value={option}>{option}</option>
+                    {/each}
+                  </select>
+                {:else}
+                  <Badge
+                    variant={member.role === 'owner' ? 'default' : member.role === 'admin' ? 'secondary' : 'outline'}>
+                    {member.role}
+                  </Badge>
+                {/if}
               </TableCell>
               <TableCell class="hidden md:table-cell text-muted-foreground">
                 {member.confirmed_at ? formatDate(member.confirmed_at) : 'Not confirmed'}

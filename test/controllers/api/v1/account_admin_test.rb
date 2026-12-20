@@ -182,6 +182,50 @@ module Api
         assert_equal({ "removed_email" => "teammember@example.com", "removed_role" => "member" }, log.data.except("api_key_id"))
       end
 
+      test "changes a member's role, with an audit entry, and lists the roles it may set" do
+        get api_v1_account_path, headers: @owner_headers
+        listed = response.parsed_body.dig("account", "members").find { |m| m["id"] == memberships(:team_member_user).to_param }
+        assert_equal "member", listed["role"]
+
+        patch api_v1_account_member_path(memberships(:team_member_user)), params: { role: "admin" }, headers: @owner_headers, as: :json
+
+        assert_response :success
+        assert_equal "admin", response.parsed_body.dig("member", "role")
+        assert_equal "member", response.parsed_body.dig("member", "previous_role")
+        assert_equal "admin", memberships(:team_member_user).reload.role
+        log = AuditLog.find_by!(action: "change_member_role")
+        assert_equal({ "member_email" => "teammember@example.com", "from_role" => "member", "to_role" => "admin" },
+                     log.data.except("api_key_id"))
+      end
+
+      test "role changes keep the model's rules over the API" do
+        patch api_v1_account_member_path(memberships(:team_member_user)), params: { role: "owner" }, headers: @admin_headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "Only an owner can make someone an owner", response.parsed_body["error"]
+
+        patch api_v1_account_member_path(memberships(:team_admin_member)), params: { role: "member" }, headers: @member_headers, as: :json
+        assert_response :forbidden
+
+        patch api_v1_account_member_path(memberships(:team_owner)), params: { role: "owner" }, headers: @member_headers, as: :json
+        assert_response :forbidden, "a no-op is still refused to someone who may not set it"
+        assert_equal "admin", memberships(:team_admin_member).reload.role
+
+        patch api_v1_account_member_path(memberships(:team_owner)), params: { role: "admin" }, headers: @owner_headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "You can't change your own role", response.parsed_body["error"]
+
+        patch api_v1_account_member_path(memberships(:team_member_user)), params: { role: "emperor" }, headers: @owner_headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "member", memberships(:team_member_user).reload.role
+
+        patch api_v1_account_member_path(memberships(:team_member)), params: { role: "admin" }, headers: @owner_headers, as: :json
+        assert_response :not_found
+
+        patch api_v1_account_member_path(memberships(:team_member_user)), params: { role: "admin" }, headers: @resident_headers, as: :json
+        assert_response :forbidden
+        assert_equal "member", memberships(:team_member_user).reload.role
+      end
+
       test "keeps the web's rules: not yourself, not the last owner, not another account's member" do
         delete api_v1_account_member_path(memberships(:team_admin_member)), headers: @admin_headers
         assert_response :unprocessable_entity

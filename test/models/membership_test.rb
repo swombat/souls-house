@@ -396,4 +396,101 @@ class MembershipTest < ActiveSupport::TestCase
     end
   end
 
+
+  # === Changing a member's role ===
+
+  test "an owner may set any role, and the change is saved" do
+    member = memberships(:team_member_user)
+    owner = users(:owner)
+
+    assert_equal %w[owner admin member], member.role_options_for(owner)
+    assert member.change_role_by!(owner, "admin")
+    assert_equal "admin", member.reload.role
+    assert member.change_role_by!(owner, "owner")
+    assert_equal "owner", member.reload.role
+  end
+
+  test "an admin moves people between member and admin, never to or from owner" do
+    admin = users(:admin)
+    member = memberships(:team_member_user)
+
+    assert_equal %w[admin member], member.role_options_for(admin)
+    assert member.change_role_by!(admin, "admin")
+    assert_equal "admin", member.reload.role
+
+    assert_not member.change_role_by!(admin, "owner")
+    assert_equal "Only an owner can make someone an owner", member.errors.full_messages.to_sentence
+    assert_equal "admin", member.reload.role
+
+    owner = memberships(:team_owner)
+    assert_equal [], owner.role_options_for(admin)
+    assert_not owner.change_role_by!(admin, "member")
+    assert_equal "owner", owner.reload.role
+  end
+
+  test "a role it already has is still refused to someone who may not set it" do
+    owner = memberships(:team_owner)
+    assert_not owner.change_role_by!(users(:member), "owner")
+    assert_match(/permission/, owner.errors.full_messages.to_sentence)
+
+    assert_not memberships(:pending_team_invitation).change_role_by!(users(:owner), "member")
+    assert memberships(:team_member_user).change_role_by!(users(:owner), "member"), "an allowed no-op is fine"
+  end
+
+  test "a plain member can't change roles" do
+    target = memberships(:team_admin_member)
+
+    assert_equal [], target.role_options_for(users(:member))
+    assert_not target.change_role_by!(users(:member), "member")
+    assert_match(/permission/, target.errors.full_messages.to_sentence)
+    assert_equal "admin", target.reload.role
+  end
+
+  test "nobody changes their own role, and pending invitations keep theirs" do
+    own = memberships(:team_admin_member)
+    assert_not own.change_role_by!(users(:admin), "member")
+    assert_equal "You can't change your own role", own.errors.full_messages.to_sentence
+
+    pending = memberships(:pending_team_invitation)
+    assert_not pending.change_role_by!(users(:owner), "admin")
+    assert_equal "member", pending.reload.role
+  end
+
+  test "the last owner can't be demoted, even by a site admin or a direct save" do
+    owner = memberships(:team_owner)
+    site_admin = users(:site_admin_user)
+
+    assert_not owner.change_role_by!(site_admin, "admin")
+    assert_equal "Cannot demote the last owner", owner.errors.full_messages.to_sentence
+    assert_equal "owner", owner.reload.role
+
+    owner.role = "member"
+    assert_not owner.save
+    assert_equal "owner", owner.reload.role
+
+    memberships(:team_member_user).change_role_by!(users(:owner), "owner")
+    assert owner.change_role_by!(site_admin, "admin"), "a second confirmed owner lets the first step down"
+    assert_equal "admin", owner.reload.role
+  end
+
+  test "a save naming who changed the role is held to the same rule" do
+    member = memberships(:team_member_user)
+    member.role = "owner"
+    member.role_changed_by = users(:admin)
+
+    assert_not member.save
+    assert_equal "Only an owner can make someone an owner", member.errors.full_messages.to_sentence
+  end
+
+  test "only an owner or admin may invite someone as admin" do
+    account = accounts(:team)
+
+    refused = account.send_invitation(email: "would-be-admin@example.com", role: "admin", invited_by: users(:member))
+    assert_not refused.persisted?
+    assert_equal "Only an owner or admin can invite someone as admin", refused.errors.full_messages.to_sentence
+
+    invited = account.send_invitation(email: "new-admin@example.com", role: "admin", invited_by: users(:admin))
+    assert invited.persisted?
+  end
+
 end
