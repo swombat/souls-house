@@ -225,10 +225,11 @@ class Store:
         # is the same: only the timestamps differ, and they are fixed-width.
         _, mark = self._encode("history", files=[], tombstones=self._tombstones(intent))
         pending = self._json(intent)
-        # A stop spends the room its own files have held since enrollment,
-        # so it cannot be refused. A purge draws on the shared reserve.
-        own = self._stop_hold(intent["paths"]) if intent["op"] == "stop" else 0
-        if len(mark) + len(pending) > self.mark_room() + own:
+        # A stop is never refused. Its files have held the room for this mark
+        # since enrollment, which is what keeps the cap true; but ending
+        # capture does not wait on the accounting being right. A purge draws
+        # on the shared reserve and can be refused.
+        if intent["op"] != "stop" and len(mark) + len(pending) > self.mark_room():
             raise RecordFull(
                 "the record is full, including the space kept for purge marks, so this purge could not be "
                 "marked and was not done. Stopping still works for every enrolled file. To remove frozen "
@@ -339,8 +340,11 @@ class Store:
 
     def _committed(self) -> int:
         """Bytes written, plus the room held for owed proofs and for stopping."""
-        return (self.record_bytes() + self._stop_hold(self.enrolled()) + PROOF_HOLD_BYTES * sum(
-            1 for item in self.submissions() if item["state"] == "pending"))
+        # A proof already on disk is counted there, at its real size, even if
+        # the write of its status was interrupted: never both.
+        owed = sum(1 for item in self.submissions() if item["state"] == "pending"
+                   and not (self.root / "proofs" / f"{item['digest']}.ots").exists())
+        return self.record_bytes() + self._stop_hold(self.enrolled()) + PROOF_HOLD_BYTES * owed
 
     def capture_room(self) -> int:
         """What observations and submissions may still write."""

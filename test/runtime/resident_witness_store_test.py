@@ -434,6 +434,32 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(store.observe_today())
         self.assertEqual(len(store.chain()), marks + 2)
 
+    def test_a_proof_on_disk_whose_status_was_not_saved_is_counted_once(self):
+        store = self.tight(500, reserve=0)
+        store.enroll(["soul.md"])
+        store.sync(self.house)
+        before = store._committed()
+        digest = store.chain()[0]["sha256"]
+        # The proof file landed; the write of submissions.json after it did not.
+        store._write(store.root / "proofs" / f"{digest}.ots", b"p" * witness.MAX_PROOF_BYTES)
+        self.assertEqual(store.submissions()[0]["state"], "pending")
+        self.assertLessEqual(store._committed(), before)
+        self.assertLessEqual(store._committed(), store.max_record_bytes)
+        store.stop(["soul.md"])  # no network retry in between
+        self.assertEqual(store.enrolled(), [])
+        self.assertEqual(store.chain()[-1]["kind"], "history")
+
+    def test_stop_does_not_wait_on_the_accounting(self):
+        self.store.enroll(["soul.md"])
+        # The same store seen through a cap it already exceeds, however that came about.
+        shrunk = witness.Store(self.store.root, self.home, now=self.clock, max_record_bytes=10, mark_reserve_bytes=0)
+        self.assertLess(shrunk.mark_room(), 0)
+        with self.assertRaises(witness.RecordFull):
+            shrunk.purge("soul.md", shrunk.versions("soul.md")[0])
+        shrunk.stop(["soul.md"])
+        self.assertEqual(shrunk.enrolled(), [])
+        self.assertEqual([entry["kind"] for entry in shrunk.chain()], ["baseline", "history"])
+
     def test_no_digest_is_sent_unless_its_proof_can_be_kept(self):
         store = self.tight(900)
         store.enroll(["soul.md"])
