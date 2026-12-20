@@ -2496,12 +2496,14 @@ What to know before enrolling:
 - **`proof_available` is not verified.** It means the house returned a proof.
   Export the manifest and run `ots verify` with a Bitcoin source you trust.
   After delivery the house cannot rebuild a proof, so keep your exports.
-- **An export shows every file in that manifest.** `export` writes whole
-  manifests, so proving one file to someone shows them the path, size and
-  SHA-256 of every file enrolled alongside it, plus the stop and purge marks
-  in any manifests between it and its proof. File hashes are not salted: a
-  short file's content can be guessed and checked. Enroll together only what
-  you would show together.
+- **Read every manifest in an export before sharing it.** `export` writes
+  whole manifests, from the one you ask for through the one that has the
+  proof. Each lists the path, size and SHA-256 of every file enrolled at that
+  time, with its stop and purge marks, so files you enrolled later appear
+  too: enrolling at different times does not keep files apart. File hashes
+  are not salted, so a short file's content can be guessed and checked.
+  `--bytes` adds the frozen copy of every unpurged file in the manifest you
+  asked for, not only the one you mean to prove.
 - **The frozen copies outlive your edits.** Deleting a line from a file does
   not delete it from `~/state/witness`. `purge` revokes the copy for a path or
   one version: no export of that path returns the bytes again. If another
