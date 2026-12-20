@@ -9,7 +9,9 @@ module Api
     # - the person it acts for is the resident key's own person, who must
     #   still be a confirmed member of the resident's account;
     # - it manages (relabel, grant, disconnect) only connections it set up
-    #   itself. Anything else, a person's own sign-in included, is 404;
+    #   itself, plus the account-managed ones when an owner has made it an
+    #   admin of this account (agents.account_admin). Anything else, a
+    #   person's own sign-in included, is 404;
     # - scope is always personal; it cannot make a connection account-managed,
     #   delegable or a default for new residents.
     #
@@ -32,7 +34,9 @@ module Api
 
       # GET /api/v1/resident/service_connections
       def index
-        connections = @account.service_connections.where(connected_by_agent: current_api_agent).order(:id)
+        connections = @account.service_connections.where(connected_by_agent: current_api_agent)
+        connections = connections.or(@account.service_connections.account_managed) if current_api_agent.account_admin_of?(@account)
+        connections = connections.order(:id)
         render json: { service_connections: connections.map { |connection| connection_json(connection) } }
       end
 
@@ -152,7 +156,9 @@ module Api
       # other connection is reported as missing, not forbidden.
       def set_connection
         @connection = @account.service_connections.find_by_public_id!(params[:id])
-        raise ActiveRecord::RecordNotFound unless @connection.resident_managed_by?(current_api_agent)
+        return if @connection.resident_managed_by?(current_api_agent)
+
+        raise ActiveRecord::RecordNotFound
       end
 
       # Services connected from pasted fields. OAuth sign-ins, QR pairing and

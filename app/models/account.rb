@@ -253,21 +253,22 @@ class Account < ApplicationRecord
   end
 
   # Business Logic for Invitations
-  def invite_member(email:, role:, invited_by:)
+  def invite_member(email:, role:, invited_by:, invited_by_resident: nil)
     memberships.build(
       user: User.find_or_invite(email),
       role: role,
-      invited_by: invited_by
+      invited_by: invited_by,
+      invited_by_resident: invited_by_resident
     )
   end
 
   # Builds and saves an invitation in one transaction, so a refused invitation
   # (wrong role, personal account, already a member) leaves no bare user row
   # behind. Returns the membership; check persisted? or read its errors.
-  def send_invitation(email:, role:, invited_by:)
+  def send_invitation(email:, role:, invited_by:, invited_by_resident: nil)
     invitation = nil
     transaction do
-      invitation = invite_member(email: email, role: role, invited_by: invited_by)
+      invitation = invite_member(email: email, role: role, invited_by: invited_by, invited_by_resident: invited_by_resident)
       raise ActiveRecord::Rollback unless invitation.save
     end
     invitation
@@ -663,9 +664,11 @@ class Account < ApplicationRecord
   end
 
   # Owners and admins may change roles (Membership#role_change_refusal_for
-  # says which) and invite someone as admin.
+  # says which) and invite someone as admin. So may a resident admin of this
+  # account (Agent#account_admin_of?), acting with its own key.
   def role_manageable_by?(user)
     return false unless user
+    return user.account_admin_of?(self) if user.is_a?(Agent)
     return true if user.site_admin
 
     memberships.confirmed.admins.exists?(user: user)
@@ -673,6 +676,7 @@ class Account < ApplicationRecord
 
   def owned_by?(user)
     return false unless user
+    return false if user.is_a?(Agent)
     return true if user.site_admin
     memberships.confirmed.owners.exists?(user: user)
   end

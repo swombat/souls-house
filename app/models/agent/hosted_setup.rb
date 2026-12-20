@@ -80,7 +80,13 @@ module Agent::HostedSetup
       if resident_actor && !connection.resident_managed_by?(resident_actor)
         raise ActiveRecord::RecordNotFound
       end
-      allowed = guest ? connection.guest_access_changeable_by?(actor, enabled: enabled) : connection.resident_access_changeable_by?(actor, enabled: enabled)
+      allowed = if guest
+        connection.guest_access_changeable_by?(actor, enabled: enabled)
+      elsif connection.resident_admin_managed_by?(resident_actor)
+        true
+      else
+        connection.resident_access_changeable_by?(actor, enabled: enabled)
+      end
       unless allowed
         message = if guest && enabled && connection.personal?
           "Only the connection's owner can share it with a guest"

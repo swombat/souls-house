@@ -758,6 +758,9 @@ Rails.application.routes.draw do
           get :providers, on: :collection
           patch "residents/:resident_id", action: :resident_access, on: :member, as: :resident_access
         end
+        # A resident admin (agents.account_admin) managing its account's people.
+        resources :members, only: %i[index update], controller: "resident_members"
+        post :invitations, to: "resident_members#invite", as: :invitations
       end
       resources :service_connections, only: [] do
         get "postiz/channels", to: "postiz#channels", as: :postiz_channels

@@ -1,4 +1,5 @@
 <script>
+  import { agentSettingsPayload } from '$lib/agents/settings-payload.js';
   import AgentHostingPanel from '$lib/components/agents/agent-hosting-panel.svelte';
   import AgentRuntimeStatus from '$lib/components/agents/AgentRuntimeStatus.svelte';
   import AgentSubscriptionSettings from '$lib/components/agents/AgentSubscriptionSettings.svelte';
@@ -36,6 +37,7 @@
   import AgentSettingsPanel from '$lib/components/agents/AgentSettingsPanel.svelte';
   import AgentSubagentsPanel from '$lib/components/agents/AgentSubagentsPanel.svelte';
   import AgentPlanOfferPanel from '$lib/components/agents/AgentPlanOfferPanel.svelte';
+  import AgentAccountAdminPanel from '$lib/components/agents/AgentAccountAdminPanel.svelte';
   import AgentSettingsTabs from '$lib/components/agents/AgentSettingsTabs.svelte';
   import AgentInteractionsPanel from '$lib/components/agents/AgentInteractionsPanel.svelte';
   import AgentCostsPanel from '$lib/components/agents/AgentCostsPanel.svelte';
@@ -75,6 +77,7 @@
     can_decide_guest_access: canDecideGuestAccess = false,
     can_manage_provider_subscription: canManageProviderSubscription = false,
     can_manage_allowance_brake: canManageAllowanceBrake = false,
+    can_manage_account_admin: canManageAccountAdmin = false,
     can_manage_essential: canManageEssential = false,
     paid_fallback_url: paidFallbackUrl = null,
     hook_expectations_url: hookExpectationsUrl = null,
@@ -175,6 +178,11 @@
     ...(portability?.can_manage ? [{ id: 'portability', label: 'Export / Import', icon: CloudArrowUp }] : []),
   ]);
 
+  // What the admin switch was when this form was filled. A live refresh of
+  // `agent` (cable, preserveState) must not move it, or a stale form would
+  // read as the owner's change; a successful save moves it.
+  let adminBaseline = Boolean(agent.account_admin);
+
   let form = useForm({
     agent: {
       name: agent.name,
@@ -203,17 +211,26 @@
       subagent_models: agent.subagent_models || [],
       switchable_model_ids: agent.switchable_model_ids || [],
       resident_may_switch_model: agent.resident_may_switch_model || false,
+      account_admin: adminBaseline,
     },
   });
 
   function updateAgent() {
     $form.agent.model_id = selectedModel;
-    $form.transform((data) => {
-      if (canManageAllowanceBrake) return data;
-      const { allowance_brake_threshold_percent, scheduled_wakes_essential, ...settings } = data.agent;
-      return { ...data, agent: settings };
+    $form.transform((data) => ({
+      ...data,
+      agent: agentSettingsPayload(data.agent, {
+        loadedAccountAdmin: adminBaseline,
+        canManageAccountAdmin,
+        canManageAllowanceBrake,
+      }),
+    }));
+    const sentAdmin = Boolean($form.agent.account_admin);
+    $form.patch(accountAgentPath(account.id, agent.id), {
+      onSuccess: () => {
+        adminBaseline = sentAdmin;
+      },
     });
-    $form.patch(accountAgentPath(account.id, agent.id));
   }
 
   function sendTestNotification() {
@@ -305,6 +322,9 @@
               {/if}
             {/snippet}
           </AgentSettingsPanel>
+          {#if canManageAccountAdmin}
+            <AgentAccountAdminPanel bind:enabled={$form.agent.account_admin} agentName={agent.name} />
+          {/if}
           {#if paidFallbackUrl}
             <AgentPaidConversationModels url={paidFallbackUrl} agentName={agent.name} />
             <AgentPaidFallbackCard url={paidFallbackUrl} agentName={agent.name} />

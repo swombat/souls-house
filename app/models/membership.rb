@@ -64,6 +64,10 @@ class Membership < ApplicationRecord
   attr_accessor :role_changed_by
   # The role as change_role_by! found it under the lock, for the audit row.
   attr_reader :role_before_change
+  # A resident admin sending an invitation with its own key. The invitation
+  # is recorded as from the key's person, but the resident's authority is the
+  # one checked: it may invite members and admins, never owners.
+  attr_accessor :invited_by_resident
   # Scoped internal replacement pointer used only inside AccountOwnershipTransfer#accept!
   # under account.with_lock so 1-seat accounts can atomically swap owners.
   attr_accessor :replacing_membership_id
@@ -289,7 +293,7 @@ class Membership < ApplicationRecord
     return "You don't have permission to change roles in this account" unless account.role_manageable_by?(actor)
     return "Personal accounts have a single owner" if account.personal?
     return "Only confirmed members can have their role changed" unless confirmed?
-    return "You can't change your own role" if user_id == actor&.id
+    return "You can't change your own role" if actor.is_a?(User) && user_id == actor.id
 
     actor_is_owner = account.owned_by?(actor)
     return "Only an owner can make someone an owner" if new_role == "owner" && !actor_is_owner
@@ -417,7 +421,9 @@ class Membership < ApplicationRecord
   # Any confirmed member may invite (Account#manageable_by?), but owner unlocks
   # billing, births and portability, so only an owner may hand it out.
   def inviter_may_grant_owner
-    return unless owner? && invited_by && account
+    return unless owner? && account
+    return errors.add(:base, "A resident can't invite someone as owner") if invited_by_resident
+    return unless invited_by
     return if account.owned_by?(invited_by)
 
     errors.add(:base, "Only an owner can invite someone as owner")
@@ -426,8 +432,10 @@ class Membership < ApplicationRecord
   # Admin unlocks integrations, service connections and role changes, so a
   # plain member may invite members but not admins.
   def inviter_may_grant_admin
-    return unless role == "admin" && invited_by && account
-    return if account.role_manageable_by?(invited_by)
+    return unless role == "admin" && account
+    return if invited_by_resident && account.role_manageable_by?(invited_by_resident)
+    return unless invited_by
+    return if !invited_by_resident && account.role_manageable_by?(invited_by)
 
     errors.add(:base, "Only an owner or admin can invite someone as admin")
   end
