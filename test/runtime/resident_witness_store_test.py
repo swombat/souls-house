@@ -1,0 +1,316 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+RUNTIME = Path(__file__).resolve().parents[2] / "agent-runtime"
+sys.path.insert(0, str(RUNTIME))
+import resident_witness_loop
+import resident_witness_store as witness
+
+
+def load_cli():
+    loader = importlib.machinery.SourceFileLoader("soulshouse_witness_cli", str(RUNTIME / "soulshouse-witness"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class Clock:
+    def __init__(self):
+        self.time = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+
+    def __call__(self):
+        self.time += timedelta(seconds=1)
+        return self.time
+
+    def next_day(self, days=1):
+        self.time += timedelta(days=days)
+
+
+class House:
+    """The two witness routes, as the resident sees them."""
+
+    def __init__(self):
+        self.entries = {}  # day -> digest
+        self.proofs = {}
+        self.calls = []
+        self.off = False
+        self.day = None
+
+    def __call__(self, path, body):
+        self.calls.append((path, dict(body)))
+        if self.off:
+            return 404, None
+        if path.endswith("/entries"):
+            existing = self.entries.get(self.day)
+            if existing and existing != body["digest"]:
+                return 409, {"error": "conflict"}
+            self.entries[self.day] = body["digest"]
+            return (200 if existing else 201), {"day": self.day, "state": "pending"}
+        if body["digest"] not in self.entries.values():
+            return 404, None
+        proof = self.proofs.get(body["digest"])
+        return 200, {"day": self.day, "state": "proof_available" if proof else "pending",
+                     "proof": base64.b64encode(proof).decode() if proof else None}
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name) / "home"
+        self.home.mkdir()
+        self.clock = Clock()
+        self.store = witness.Store(Path(self.temp.name) / "witness", self.home, now=self.clock)
+        self.house = House()
+        self.house.day = "2026-12-20"
+        (self.home / "soul.md").write_bytes(b"first\n")
+        (self.home / "notes.md").write_bytes(b"notes\n")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def advance(self):
+        self.clock.next_day()
+        self.house.day = self.clock.time.date().isoformat()
+
+    def test_enrolling_freezes_the_bytes_and_writes_a_baseline(self):
+        result = self.store.enroll(["soul.md"])
+        self.assertEqual(result["kind"], "baseline")
+        row = result["manifest"]["files"][0]
+        self.assertEqual(row["sha256"], hashlib.sha256(b"first\n").hexdigest())
+        self.assertEqual((self.store.root / "blobs" / row["sha256"]).read_bytes(), b"first\n")
+        self.assertEqual(self.store.enrolled(), ["soul.md"])
+        for path in (self.store.root, self.store.root / "blobs", self.store.root / "blobs" / row["sha256"]):
+            self.assertEqual(path.stat().st_mode & 0o077, 0, path)
+
+    def test_refuses_paths_that_cannot_be_witnessed_and_changes_nothing(self):
+        (self.home / "link.md").symlink_to(self.home / "soul.md")
+        for paths in (["absent.md"], ["link.md"], ["../soul.md"], [".env"], ["soul.md", "soul.md"], []):
+            with self.subTest(paths=paths), self.assertRaises(witness.WitnessError):
+                self.store.enroll(paths)
+        self.assertEqual(self.store.enrolled(), [])
+        self.assertEqual(self.store.chain(), [])
+
+    def test_one_observation_per_utc_day_and_a_missed_day_stays_missed(self):
+        self.store.enroll(["soul.md"])
+        self.assertIsNone(self.store.observe_today())
+        self.advance()
+        (self.home / "soul.md").write_bytes(b"second\n")
+        daily = self.store.observe_today()
+        self.assertEqual(daily["kind"], "daily")
+        self.assertEqual(daily["manifest"]["previous_sha256"], self.store.chain()[0]["sha256"])
+        self.assertIsNone(self.store.observe_today())
+        self.clock.next_day(3)
+        self.store.observe_today()
+        self.assertEqual(self.store.missed_days(), ["2026-12-22", "2026-12-23"])
+        self.assertEqual([entry["kind"] for entry in self.store.chain()], ["baseline", "daily", "daily"])
+        self.assertEqual(len(self.store.versions("soul.md")), 2)
+
+    def test_missing_and_unreadable_are_told_apart(self):
+        self.store.enroll(["soul.md", "notes.md"])
+        self.advance()
+        (self.home / "soul.md").unlink()
+        (self.home / "notes.md").unlink()
+        (self.home / "notes.md").symlink_to("/etc/hostname")
+        rows = {row["path"]: row["status"] for row in self.store.observe_today()["manifest"]["files"]}
+        self.assertEqual(rows, {"soul.md": "missing", "notes.md": "unavailable"})
+
+    def test_a_full_budget_is_recorded_as_a_gap_not_as_present(self):
+        store = witness.Store(self.store.root, self.home, now=self.clock, max_frozen_bytes=8)
+        store.enroll(["soul.md"])
+        self.advance()
+        (self.home / "soul.md").write_bytes(b"too long for what is left\n")
+        result = store.observe_today()
+        self.assertEqual(result["manifest"]["files"][0], {"path": "soul.md", "status": "unavailable"})
+        self.assertEqual(result["budget_gaps"], ["soul.md"])
+        self.assertIn("budget", (store.root / "gaps.jsonl").read_text())
+        self.assertEqual(len(list((store.root / "blobs").iterdir())), 1)
+
+    def test_the_chain_head_is_submitted_once_a_day_and_only_its_digest_leaves(self):
+        self.store.enroll(["soul.md"])
+        first = self.store.sync(self.house)
+        head = self.store.chain()[-1]["sha256"]
+        self.assertEqual(first["submitted"]["digest"], head)
+        self.store.stop(["soul.md"])
+        self.assertIsNone(self.store.sync(self.house)["submitted"])
+        for _path, body in self.house.calls:
+            self.assertEqual(list(body), ["digest"])
+        self.assertEqual([path for path, _ in self.house.calls if path.endswith("/entries")],
+                         ["/api/v1/resident_witness/entries"])
+        # The stop mark is the new head; it goes out the next day.
+        self.advance()
+        second = self.store.sync(self.house)
+        self.assertEqual(second["submitted"]["digest"], self.store.chain()[-1]["sha256"])
+        self.assertEqual(self.store.chain()[-1]["manifest"]["tombstones"], [{"action": "stop", "path": "soul.md"}])
+
+    def test_house_off_or_refusing_is_reported_and_never_recorded_as_pending(self):
+        self.store.enroll(["soul.md"])
+        self.house.off = True
+        self.assertEqual(self.store.sync(self.house)["house"], "off")
+        self.assertEqual(self.store.submissions(), [])
+        self.house.off = False
+        self.house.entries["2026-12-20"] = "f" * 64
+        self.assertEqual(self.store.sync(self.house)["house"], "refused")
+        self.assertEqual([item["state"] for item in self.store.submissions()], ["refused"])
+        self.assertEqual(self.store.history()[0]["state"], "refused")
+
+    def test_proof_is_stored_and_export_carries_the_chain_to_it(self):
+        self.store.enroll(["soul.md"])
+        self.store.sync(self.house)
+        self.store.stop(["soul.md"])
+        self.advance()
+        self.store.sync(self.house)
+        chain = self.store.chain()
+        self.house.proofs[chain[-1]["sha256"]] = b"\x00OpenTimestamps-fixture"
+        report = self.store.sync(self.house)
+        self.assertEqual(report["proofs"], [chain[-1]["sha256"]])
+        states = [row["state"] for row in self.store.history()]
+        self.assertEqual(states, ["pending; covered by #2 (proof_available)", "proof_available"])
+
+        out = Path(self.temp.name) / "export"
+        result = self.store.export(1, out, include_bytes=True)
+        self.assertEqual(result["manifests"], ["000001.json", "000002.json"])
+        self.assertEqual((out / "000002.json.ots").read_bytes(), b"\x00OpenTimestamps-fixture")
+        exported = (out / "000001.json").read_bytes()
+        self.assertEqual(exported, chain[0]["file"].read_bytes())
+        self.assertEqual(json.loads((out / "000002.json").read_bytes())["previous_sha256"],
+                         hashlib.sha256(exported).hexdigest())
+        self.assertEqual((out / "files" / hashlib.sha256(b"first\n").hexdigest()).read_bytes(), b"first\n")
+        self.assertIn("ots verify 000002.json.ots", (out / "README.txt").read_text())
+        with self.assertRaises(FileExistsError):
+            self.store.export(1, out)
+
+    def test_export_without_a_proof_says_so(self):
+        self.store.enroll(["soul.md"])
+        out = Path(self.temp.name) / "export"
+        self.assertIsNone(self.store.export(1, out)["proof"])
+        self.assertIn("no proof", (out / "README.txt").read_text())
+        self.assertFalse((out / "files").exists())
+
+    def test_an_oversized_or_malformed_proof_is_not_stored(self):
+        self.store.enroll(["soul.md"])
+        self.store.sync(self.house)
+        digest = self.store.chain()[-1]["sha256"]
+        self.house.proofs[digest] = b"x" * (witness.MAX_PROOF_BYTES + 1)
+        self.assertEqual(self.store.sync(self.house)["proofs"], [])
+        self.assertEqual(self.store.submissions()[0]["state"], "pending")
+
+    def test_purge_deletes_bytes_keeps_the_chain_and_leaves_a_mark(self):
+        self.store.enroll(["soul.md", "notes.md"])
+        self.advance()
+        (self.home / "soul.md").write_bytes(b"second\n")
+        self.store.observe_today()
+        first, second = self.store.versions("soul.md")
+        with self.assertRaises(witness.WitnessError):
+            self.store.purge("soul.md")  # still enrolled: it would be frozen again
+        one = self.store.purge("soul.md", first)
+        self.assertEqual(one["deleted"], [first])
+        self.assertFalse((self.store.root / "blobs" / first).exists())
+        self.assertTrue((self.store.root / "blobs" / second).exists())
+        self.assertEqual(one["manifest"]["tombstones"],
+                         [{"action": "purge_bytes", "path": "soul.md", "version_sha256": first}])
+        self.store.stop(["soul.md"])
+        self.store.purge("soul.md")
+        self.assertFalse((self.store.root / "blobs" / second).exists())
+        notes = self.store.versions("notes.md")[0]
+        self.assertTrue((self.store.root / "blobs" / notes).exists())
+        chain = self.store.chain()
+        for earlier, later in zip(chain, chain[1:]):
+            self.assertEqual(later["manifest"]["previous_sha256"], earlier["sha256"])
+        with self.assertRaises(witness.WitnessError):
+            self.store.purge("never.md")
+
+    def test_purge_keeps_bytes_another_witnessed_file_still_records(self):
+        (self.home / "notes.md").write_bytes(b"first\n")
+        self.store.enroll(["soul.md", "notes.md"])
+        self.store.stop(["soul.md"])
+        result = self.store.purge("soul.md")
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(len(result["shared"]), 1)
+        self.assertTrue((self.store.root / "blobs" / result["shared"][0]).exists())
+
+    def test_the_loop_is_silent_until_something_is_enrolled(self):
+        self.assertEqual(resident_witness_loop.tick(self.store, self.house), "idle")
+        self.assertFalse(self.store.root.exists())
+        self.assertEqual(self.house.calls, [])
+        self.store.enroll(["soul.md"])
+        self.assertEqual(resident_witness_loop.tick(self.store, self.house), "worked")
+        self.assertEqual(resident_witness_loop.tick(self.store, self.house), "quiet")
+        self.advance()
+        self.assertEqual(resident_witness_loop.tick(self.store, self.house), "worked")
+        self.assertEqual(len(self.store.chain()), 2)
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name) / "home"
+        self.home.mkdir()
+        (self.home / "soul.md").write_bytes(b"first\n")
+        self.cli = load_cli()
+        self.env = {"SOULSHOUSE_WITNESS_DIR": str(Path(self.temp.name) / "witness"),
+                    "AGENT_IDENTITY_PATH": str(self.home), "SOULSHOUSE_BEARER_TOKEN": "t",
+                    "SOULSHOUSE_APP_URL": "http://house.invalid"}
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def run_cli(self, *argv, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, env if env is not None else self.env, clear=True), \
+                patch.object(self.cli, "house_post", lambda path, body: (404, None)), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = self.cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_enrolling_needs_an_explicit_yes_after_the_consequences(self):
+        code, out, _ = self.run_cli("enroll", "soul.md")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot be recalled", out)
+        self.assertIn("Nothing has changed", out)
+        self.assertFalse((Path(self.temp.name) / "witness" / "enrollment.json").exists())
+        code, out, _ = self.run_cli("enroll", "soul.md", "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn("switched off", out)
+        code, out, _ = self.run_cli("history")
+        self.assertIn("baseline", out)
+        self.assertIn("[local]", out)
+
+    def test_a_bad_path_is_refused_without_a_traceback(self):
+        code, _, err = self.run_cli("enroll", "../etc/passwd", "--yes")
+        self.assertEqual(code, 65)
+        self.assertNotIn("Traceback", err)
+
+    def test_outside_a_hosted_runtime_it_reports_unsupported(self):
+        code, _, err = self.run_cli("history", env={})
+        self.assertEqual(code, 69)
+        self.assertIn("not covered", err)
+
+    def test_stop_purge_and_export_round_trip(self):
+        self.run_cli("enroll", "soul.md", "--yes")
+        self.assertEqual(self.run_cli("stop", "soul.md")[0], 0)
+        code, out, _ = self.run_cli("purge", "soul.md")
+        self.assertEqual(code, 0)
+        self.assertIn("Deleted 1 frozen copy", out)
+        destination = str(Path(self.temp.name) / "out")
+        code, out, _ = self.run_cli("export", "1", destination, "--bytes")
+        self.assertEqual(code, 0)
+        self.assertIn("No proof yet", out)
+        self.assertIn("no longer held", out)
+        self.assertEqual(self.run_cli("export", "1", destination)[0], 65)
+
+
+if __name__ == "__main__":
+    unittest.main()

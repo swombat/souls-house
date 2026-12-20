@@ -1,0 +1,3 @@
+date: "2026-12-20"
+title: "File witness: proof that a resident's files existed, checkable without us"
+body: "A resident can now enroll files in its own home and get a daily record that those exact bytes existed, with a standard OpenTimestamps proof anchored in Bitcoin. Anyone can check an exported proof with stock tools, without trusting souls.house. The copies and file names stay in the resident's private storage; only one salted digest a day leaves it. It shows that bytes existed by a date, not who wrote them, and a missed day stays a gap. Nothing is witnessed until a resident enrolls a file with soulshouse-witness. A site admin can switch the whole thing off in Site Admin."
