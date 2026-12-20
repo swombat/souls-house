@@ -249,6 +249,59 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.purge("notes.md")["deleted"], result["shared"])
         self.assertEqual(list((self.store.root / "blobs").iterdir()), [])
 
+    def test_an_export_of_one_path_holds_nothing_of_a_file_enrolled_later(self):
+        # Mira's case on 16f7a18b3: enroll A, stop A, enroll B, and the proof
+        # that covers A's observation is on a manifest that lists B.
+        secret = b"private journal line\n"
+        (self.home / "notes.md").write_bytes(secret)
+        self.store.enroll(["soul.md"])
+        self.store.sync(self.house)
+        self.store.stop(["soul.md"])
+        self.store.enroll(["notes.md"])
+        self.advance()
+        self.store.sync(self.house)
+        head = self.store.chain()[-1]
+        self.house.proofs[head["sha256"]] = b"\x00OpenTimestamps-fixture"
+        self.assertEqual(self.store.sync(self.house)["proofs"], [head["sha256"]])
+
+        out = Path(self.temp.name) / "export"
+        result = self.store.export(1, out, path="soul.md", include_bytes=True)
+        self.assertEqual(result["manifests"], ["000001.json", "000002.json", "000003.json"])
+        self.assertEqual(result["rows"], ["000001.row-1.json"])
+        self.assertEqual(result["bytes_copied"], ["soul.md"])
+        row = (out / "000001.row-1.json").read_bytes()
+        self.assertIn(hashlib.sha256(row).hexdigest(), json.loads((out / "000001.json").read_bytes())["entries"])
+        self.assertEqual(json.loads(row)["path"], "soul.md")
+        self.assertIn("sha256sum 000001.row-1.json", (out / "README.txt").read_text())
+        # Nothing of B anywhere: not its name, its digest, its size line or its bytes.
+        everything = b"".join(path.read_bytes() for path in out.rglob("*") if path.is_file())
+        for trace in (b"notes.md", hashlib.sha256(secret).hexdigest().encode(), secret, b"stop"):
+            self.assertNotIn(trace, everything)
+        self.assertEqual([path.name for path in (out / "files").iterdir()], [hashlib.sha256(b"first\n").hexdigest()])
+
+    def test_export_by_path_refuses_a_path_the_manifest_does_not_hold(self):
+        self.store.enroll(["soul.md"])
+        out = Path(self.temp.name) / "export"
+        with self.assertRaises(witness.WitnessError):
+            self.store.export(1, out, path="notes.md")
+        self.assertFalse(out.exists())
+        # Without --path every row of that manifest is disclosed, and only those.
+        self.store.enroll(["notes.md"])
+        whole = self.store.export(2, out)
+        self.assertEqual(whole["rows"], ["000002.row-1.json", "000002.row-2.json"])
+
+    def test_rows_without_a_manifest_are_dropped_and_altered_rows_are_refused(self):
+        self.store.enroll(["soul.md"])
+        orphan = self.store.root / "rows" / "000002.jsonl"
+        orphan.write_bytes(b'{"kind": "daily"}\n')
+        with self.store.lock():
+            pass
+        self.assertFalse(orphan.exists())
+        rows = self.store.root / "rows" / "000001.jsonl"
+        rows.write_bytes(rows.read_bytes().replace(b"soul.md", b"soul.MD"))
+        with self.assertRaises(witness.WitnessError):
+            self.store.chain()
+
     def test_a_purge_revokes_what_came_before_it_not_a_later_capture(self):
         self.store.enroll(["soul.md", "notes.md"])
         digest = self.store.versions("soul.md")[0]
@@ -410,7 +463,7 @@ class StoreTests(unittest.TestCase):
 
     def test_stop_takes_effect_even_when_every_shared_byte_is_spent(self):
         files = ("soul.md", "notes.md")
-        store = self.tight(700, reserve=300, files=files)
+        store = self.tight(1000, reserve=300, files=files)
         store.enroll(list(files))
         store.sync(self.house)
         version = store.versions("soul.md")[0]
@@ -419,7 +472,7 @@ class StoreTests(unittest.TestCase):
                 store.purge("soul.md", version)
         marks = len(store.chain())
         # What is left of the shared room is less than a stop mark needs.
-        self.assertLess(store.mark_room(), 374)
+        self.assertLess(store.mark_room(), 430)
         # One at a time, the costliest way: each file held room for its own mark.
         store.stop(["soul.md"])
         self.assertEqual(store.enrolled(), ["notes.md"])
@@ -603,6 +656,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("No proof yet", out)
         self.assertIn("no longer held", out)
         self.assertEqual(self.run_cli("export", "1", destination)[0], 65)
+        code, out, _ = self.run_cli("export", "1", destination + "-one", "--path", "soul.md")
+        self.assertEqual(code, 0)
+        self.assertIn("Rows disclosed from #1: 000001.row-1.json\n", out)
+        self.assertNotEqual(self.run_cli("export", "1", destination + "-none", "--path", "notes.md")[0], 0)
 
 
 if __name__ == "__main__":

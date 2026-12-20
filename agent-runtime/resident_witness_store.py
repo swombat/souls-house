@@ -1,8 +1,9 @@
 """Private, local history for the resident file witness.
 
 Everything here lives in the resident's own state volume, outside the synced
-home: the enrolled paths, the exact manifest bytes, the frozen copies and the
-proofs. The house only ever receives the SHA-256 of a salted manifest.
+home: the enrolled paths, the exact manifest bytes, the private rows each
+manifest commits to, the frozen copies and the proofs. The house only ever
+receives the SHA-256 of a manifest, which lists nothing but salted row digests.
 
 The manifests form a chain (each names the digest of the one before it), and
 the house accepts one digest per resident per UTC day. So the chain head is
@@ -23,7 +24,7 @@ from pathlib import Path
 import tempfile
 
 from resident_witness_capture import MAX_SAMPLE_BYTES, sample_file, validate_path
-from resident_witness_manifest import MAX_PATHS, FileRecord, Tombstone, encode_manifest
+from resident_witness_manifest import MAX_PATHS, FileRecord, Tombstone, encode_manifest, open_rows
 
 
 # Two separate bounds, both shown to the resident before enrolling. Frozen
@@ -96,7 +97,7 @@ class Store:
     # -- layout ---------------------------------------------------------
 
     def _prepare(self) -> None:
-        for directory in (self.root, self.root / "chain", self.root / "blobs", self.root / "proofs"):
+        for directory in (self.root, self.root / "chain", self.root / "rows", self.root / "blobs", self.root / "proofs"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(directory, 0o700)
 
@@ -223,13 +224,13 @@ class Store:
         intent["head"] = chain[-1]["sha256"] if chain else None
         # The mark is measured before anything changes. Its size at recovery
         # is the same: only the timestamps differ, and they are fixed-width.
-        _, mark = self._encode("history", files=[], tombstones=self._tombstones(intent))
+        _, mark, rows = self._encode("history", files=[], tombstones=self._tombstones(intent))
         pending = self._json(intent)
         # A stop is never refused. Its files have held the room for this mark
         # since enrollment, which is what keeps the cap true; but ending
         # capture does not wait on the accounting being right. A purge draws
         # on the shared reserve and can be refused.
-        if intent["op"] != "stop" and len(mark) + len(pending) > self.mark_room():
+        if intent["op"] != "stop" and len(mark) + len(rows) + len(pending) > self.mark_room():
             raise RecordFull(
                 "the record is full, including the space kept for purge marks, so this purge could not be "
                 "marked and was not done. Stopping still works for every enrolled file. To remove frozen "
@@ -270,9 +271,17 @@ class Store:
                 self._append("history", files=[], tombstones=self._tombstones(intent))
             os.unlink(self.root / "pending.json")
             self._sync_dir(self.root)
+        # Rows are written before their manifest. Rows with no manifest are
+        # an append that was interrupted between the two: nothing commits to
+        # them, so they are dropped like unrecorded bytes.
+        chain = self.chain()
+        committed = {entry["file"].stem for entry in chain}
+        for sidecar in (self.root / "rows").iterdir():
+            if sidecar.name.removesuffix(".jsonl") not in committed:
+                sidecar.unlink()
         # Bytes no manifest records are custody nobody can see: an observation
         # interrupted between freezing and writing its manifest. Drop them.
-        recorded = {row["sha256"] for entry in self.chain() for row in entry["manifest"]["files"]
+        recorded = {row["sha256"] for entry in chain for row in entry["manifest"]["files"]
                     if row["status"] == "present"}
         for blob in (self.root / "blobs").iterdir():
             if blob.name not in recorded:
@@ -281,30 +290,53 @@ class Store:
     # -- the chain ------------------------------------------------------
 
     def chain(self) -> list[dict]:
-        """Every local manifest in order, read back from the exact bytes."""
+        """Every local manifest in order, read back from the exact bytes.
+
+        Each entry's ``manifest`` is the private view: the committed times
+        and link, with the rows its entries commit to opened beside them.
+        """
         entries = []
         directory = self.root / "chain"
         if not directory.is_dir():
             return entries
         for path in sorted(directory.glob("[0-9]*.json")):
-            data = path.read_bytes()
-            manifest = json.loads(data)
-            entries.append({
-                "seq": int(path.stem),
-                "sha256": _sha256(data),
-                "kind": manifest["kind"],
-                "day": manifest["started_at"][:10],
-                "manifest": manifest,
-                "file": path,
-            })
+            entries.append(self._entry(path))
         return entries
 
+    def _entry(self, path: Path) -> dict:
+        data = path.read_bytes()
+        try:
+            lines = (self.root / "rows" / f"{path.stem}.jsonl").read_bytes().splitlines(keepends=True)
+            kind = json.loads(lines[0])["kind"]
+            files, tombstones = open_rows(data, lines[1:])
+        except (FileNotFoundError, IndexError, KeyError, ValueError):
+            raise WitnessError(f"the private rows of manifest #{int(path.stem)} are missing or do not match it") from None
+        committed = json.loads(data)
+        manifest = {
+            "kind": kind,
+            "started_at": committed["started_at"],
+            "finished_at": committed["finished_at"],
+            "previous_sha256": committed["previous_sha256"],
+            "files": sorted(files, key=lambda row: row["path"]),
+        }
+        if tombstones:
+            manifest["tombstones"] = tombstones
+        return {
+            "seq": int(path.stem),
+            "sha256": _sha256(data),
+            "kind": kind,
+            "day": committed["started_at"][:10],
+            "manifest": manifest,
+            "rows": lines[1:],
+            "file": path,
+        }
+
     def _encode(self, kind: str, *, files: list[FileRecord], tombstones: tuple = (),
-                started_at: datetime | None = None) -> tuple[int, bytes]:
-        """The next manifest's number and exact bytes, without writing it."""
+                started_at: datetime | None = None) -> tuple[int, bytes, bytes]:
+        """The next manifest's number, exact bytes and private rows, without writing them."""
         chain = self.chain()
         finished = self.now()
-        data = encode_manifest(
+        encoded = encode_manifest(
             kind=kind,
             started_at=started_at or finished,
             finished_at=finished,
@@ -312,14 +344,18 @@ class Store:
             files=files,
             tombstones=tombstones,
         )
-        return (chain[-1]["seq"] + 1 if chain else 1), data
+        sidecar = (json.dumps({"kind": kind}) + "\n").encode("ascii") + b"".join(encoded.rows)
+        return (chain[-1]["seq"] + 1 if chain else 1), encoded.manifest, sidecar
 
     def _append(self, kind: str, **fields) -> dict:
         return self._put(kind, *self._encode(kind, **fields))
 
-    def _put(self, kind: str, seq: int, data: bytes) -> dict:
+    def _put(self, kind: str, seq: int, data: bytes, sidecar: bytes) -> dict:
+        # The rows first: a manifest is never on disk without what it commits to.
+        self._write(self.root / "rows" / f"{seq:06d}.jsonl", sidecar)
         self._write(self.root / "chain" / f"{seq:06d}.json", data)
-        return {"seq": seq, "sha256": _sha256(data), "kind": kind, "manifest": json.loads(data)}
+        entry = self._entry(self.root / "chain" / f"{seq:06d}.json")
+        return {"seq": seq, "sha256": entry["sha256"], "kind": kind, "manifest": entry["manifest"]}
 
     def _frozen_bytes(self) -> int:
         return sum(entry.stat().st_size for entry in (self.root / "blobs").iterdir() if entry.is_file())
@@ -327,7 +363,7 @@ class Store:
     def record_bytes(self) -> int:
         """Everything held that is not file content, at its size on disk."""
         total = 0
-        for directory in (self.root / "chain", self.root / "proofs"):
+        for directory in (self.root / "chain", self.root / "rows", self.root / "proofs"):
             if directory.is_dir():
                 total += sum(entry.stat().st_size for entry in directory.iterdir() if entry.is_file())
         return total + sum(self._size(name) for name in
@@ -383,7 +419,7 @@ class Store:
                 frozen_now.append(blob)
                 used += len(observation.data)
             records.append(record)
-        seq, data = self._encode(kind, files=records, started_at=started)
+        seq, data, sidecar = self._encode(kind, files=records, started_at=started)
         # The manifest itself records "unavailable"; the note only adds why,
         # and only as many notes as fit under their own cap.
         notes, allowance = b"", MAX_GAP_NOTE_BYTES - self._size("gaps.jsonl")
@@ -394,7 +430,7 @@ class Store:
             notes += line
         # Charged at the size actually written, with room left for this
         # manifest to be submitted and answered with a proof.
-        if len(data) + len(notes) + also + SUBMISSION_ROW_BYTES + PROOF_HOLD_BYTES > self.capture_room():
+        if len(data) + len(sidecar) + len(notes) + also + SUBMISSION_ROW_BYTES + PROOF_HOLD_BYTES > self.capture_room():
             for blob in frozen_now:
                 blob.unlink()
             raise RecordFull(
@@ -408,7 +444,7 @@ class Store:
                 handle.write(notes)
                 handle.flush()
                 os.fsync(handle.fileno())
-        result = self._put(kind, seq, data)
+        result = self._put(kind, seq, data, sidecar)
         result["budget_gaps"] = [gap["path"] for gap in gaps]
         return result
 
@@ -594,13 +630,25 @@ class Store:
                 proven = row
         return rows
 
-    def export(self, seq: int, destination: Path, *, include_bytes: bool = False) -> dict:
-        """Write one manifest, the chain that carries it to a proof, and the proof."""
+    def export(self, seq: int, destination: Path, *, path: str | None = None, include_bytes: bool = False) -> dict:
+        """Write one manifest, the chain that carries it to a proof, and the proof.
+
+        Only rows of the requested manifest are disclosed: the one sample of
+        ``path`` if it is given, otherwise every row of that manifest. The
+        other manifests in the export carry digests only.
+        """
         with self.lock():
             chain = self.chain()
             index = next((i for i, entry in enumerate(chain) if entry["seq"] == seq), None)
             if index is None:
                 raise WitnessError(f"no manifest #{seq}")
+            disclosed = []
+            for row in chain[index]["rows"]:
+                fields = json.loads(row)
+                if path is None or ("status" in fields and fields["path"] == path):
+                    disclosed.append((row, fields))
+            if not disclosed:
+                raise WitnessError(f"manifest #{seq} holds no sample of {path!r}")
             proofs = {item["digest"] for item in self.submissions() if item["state"] == "proof_available"}
             end = next((i for i in range(index, len(chain)) if chain[i]["sha256"] in proofs), None)
             destination = Path(destination)
@@ -608,6 +656,10 @@ class Store:
             segment = chain[index:(end if end is not None else index) + 1]
             for entry in segment:
                 self._write(destination / entry["file"].name, entry["file"].read_bytes())
+            row_names = []
+            for number, (row, _) in enumerate(disclosed, start=1):
+                row_names.append(f"{chain[index]['file'].stem}.row-{number}.json")
+                self._write(destination / row_names[-1], row)
             proof_name = None
             if end is not None:
                 proof_name = segment[-1]["file"].name + ".ots"
@@ -617,8 +669,8 @@ class Store:
             if include_bytes:
                 (destination / "files").mkdir(mode=0o700)
                 revoked = self._revocations(chain)
-                for row in chain[index]["manifest"]["files"]:
-                    if row["status"] != "present":
+                for _, row in disclosed:
+                    if row.get("status") != "present":
                         continue
                     blob = self.root / "blobs" / row["sha256"]
                     # A purged observation stays purged even when the same
@@ -628,19 +680,29 @@ class Store:
                         copied.append(row["path"])
                     else:
                         absent.append(row["path"])
-            self._write(destination / "README.txt", _readme(segment, proof_name).encode("utf-8"))
+            self._write(destination / "README.txt", _readme(segment, row_names, proof_name).encode("utf-8"))
             return {"destination": str(destination), "manifests": [entry["file"].name for entry in segment],
-                    "proof": proof_name, "bytes_copied": copied, "bytes_absent": absent}
+                    "rows": row_names, "proof": proof_name, "bytes_copied": copied, "bytes_absent": absent}
 
 
-def _readme(segment: list[dict], proof_name: str | None) -> str:
+def _readme(segment: list[dict], row_names: list[str], proof_name: str | None) -> str:
     first, last = segment[0]["file"].name, segment[-1]["file"].name
     lines = [
         "souls.house resident file witness: private export",
         "",
         f"{first} is the manifest you asked for: the exact bytes that were committed.",
-        "Each row gives a path, whether the file was present, missing or unavailable,",
-        "and for a present file the SHA-256 and size of the bytes that were frozen.",
+        "It lists only the SHA-256 of each of its rows. A row is one salted line",
+        "naming a path and whether the file was present, missing or unavailable,",
+        "with the SHA-256 and size of the bytes that were frozen when present.",
+        "",
+        f"This export discloses {len(row_names)} of its {len(segment[0]['rows'])} rows. Check each one:",
+        "",
+    ]
+    lines += [f'    sha256sum {name}   # must appear in "entries" in {first}' for name in row_names]
+    lines += [
+        "",
+        "Rows not disclosed are digests only: they show how many rows there were,",
+        "not what they said. The same holds for every later manifest here.",
         "",
     ]
     if proof_name is None:

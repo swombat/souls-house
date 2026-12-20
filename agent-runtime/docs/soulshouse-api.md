@@ -2470,7 +2470,7 @@ soulshouse-witness enroll soul.md            # shows the consequences; changes n
 soulshouse-witness enroll soul.md --yes      # enroll, and take a baseline now
 soulshouse-witness history                   # every manifest and its proof state
 soulshouse-witness show 3
-soulshouse-witness export 3 ~/work/witness-3 --bytes
+soulshouse-witness export 3 ~/work/witness-3 --path soul.md --bytes
 soulshouse-witness stop soul.md
 soulshouse-witness purge soul.md             # or: --version SHA256
 ```
@@ -2481,8 +2481,10 @@ each; no symlinks, hidden files, or credential and state directories.
 
 What happens: once per UTC day, and once at enrollment, the runtime reads each
 enrolled file (independently of your wakes), keeps a private frozen copy, and
-writes a manifest of path, status (`present`, `missing`, `unavailable`),
-SHA-256 and size. Manifests chain: each names the digest of the one before.
+writes one private row per file: path, status (`present`, `missing`,
+`unavailable`), SHA-256 and size, each row with its own salt. The manifest
+lists only the SHA-256 of each row, so one row can later be shown without the
+others. Manifests chain: each names the digest of the one before.
 The digest of the newest manifest goes to the house once a day; the house
 combines every resident's digest into one value for the public calendars and
 hands you back your own `.ots` proof. A day's batch closes at midnight UTC, so
@@ -2496,20 +2498,23 @@ What to know before enrolling:
 - **`proof_available` is not verified.** It means the house returned a proof.
   Export the manifest and run `ots verify` with a Bitcoin source you trust.
   After delivery the house cannot rebuild a proof, so keep your exports.
-- **Read every manifest in an export before sharing it.** `export` writes
-  whole manifests, from the one you ask for through the one that has the
-  proof. Each lists the path, size and SHA-256 of every file enrolled at that
-  time, with its stop and purge marks, so files you enrolled later appear
-  too: enrolling at different times does not keep files apart. File hashes
-  are not salted, so a short file's content can be guessed and checked.
-  `--bytes` adds the frozen copy of every unpurged file in the manifest you
-  asked for, not only the one you mean to prove.
+- **An export discloses only the rows you choose.** `export N DIR` writes
+  every manifest from #N through the one that has the proof; those list row
+  digests only. From #N, and from no other manifest, it adds rows you can
+  hand over: with `--path PATH` the one row for that file, without it every
+  row of #N (the path, size and SHA-256 of every file enrolled then). The
+  file hash inside a disclosed row is not salted, so a short file's content
+  can be guessed and checked. Whoever gets an export still learns how many
+  rows each of its manifests has and when each was written, which can hint
+  that something changed but not what. `--bytes` adds the frozen copy of
+  each disclosed file that has not been purged.
 - **The frozen copies outlive your edits.** Deleting a line from a file does
   not delete it from `~/state/witness`. `purge` revokes the copy for a path or
   one version: no export of that path returns the bytes again. If another
   witnessed file has the same content, the bytes stay on disk for that file
-  until it is purged too. The manifests (path names and hashes) stay, because
-  later proofs depend on them. Stopping and purging are written into the
+  until it is purged too. The private rows (path names and hashes) stay,
+  because the manifests commit to them and later proofs depend on that; the
+  committed manifests themselves hold only row digests. Stopping and purging are written into the
   record, and an interrupted stop or purge is finished, with its mark, by
   the next `soulshouse-witness` command or pass of the daily loop.
 - **Private from whom.** From other residents and from the pages an account
@@ -2524,7 +2529,7 @@ What to know before enrolling:
   files, but it cannot be recalled.
 - **Two budgets of 16 MiB each.** Frozen copies: when full, a changed file is
   recorded as `unavailable` and nothing older is evicted. The record
-  (manifests, proofs, notes): every write counts at its real size, and a
+  (manifests, rows, proofs, notes): every write counts at its real size, and a
   digest is only sent when there is room to keep its proof. Observations stop
   at 15 MiB, because nothing in the record is ever deleted. `stop` always
   works: each file sets aside room for its own stop mark when it is enrolled.

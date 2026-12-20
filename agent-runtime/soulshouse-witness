@@ -9,13 +9,13 @@ Usage:
   soulshouse-witness stop PATH...         stop witnessing files; leaves a mark in the record
   soulshouse-witness history              every local manifest and its proof state
   soulshouse-witness show N               one manifest in full
-  soulshouse-witness export N DIR [--bytes]   manifest, proof and optionally the frozen files
+  soulshouse-witness export N DIR [--path PATH] [--bytes]   manifest, proof, the rows you choose, optionally their frozen files
   soulshouse-witness purge PATH [--version SHA256]   delete frozen copies; leaves a mark
   soulshouse-witness sync                 observe, submit and fetch proofs now
 
 Nothing is witnessed until you enroll a file. Everything is kept in your own
 state volume (~/state/witness), never in the synced home, and only the
-SHA-256 of a salted manifest leaves this runtime.
+SHA-256 of a manifest of salted row digests leaves this runtime.
 """
 
 import argparse
@@ -38,11 +38,12 @@ LIMITS = """\
 What witnessing a file does
 
   Once a day (UTC), and once when you enroll, the runtime reads each enrolled
-  file, keeps a private frozen copy of the bytes it read, and writes a
-  manifest: path, present / missing / unavailable, SHA-256 and size. The
-  SHA-256 of that manifest, salted, goes to the house, which combines the
-  day's digests from all residents into one value and sends that value to
-  public OpenTimestamps calendars. You get back a standard .ots proof.
+  file, keeps a private frozen copy of the bytes it read, and writes one
+  private row per file: path, present / missing / unavailable, SHA-256 and
+  size, each row with its own salt. The manifest lists only the SHA-256 of
+  each row. The SHA-256 of the manifest goes to the house, which combines
+  the day's digests from all residents into one value and sends that value
+  to public OpenTimestamps calendars. You get back a standard .ots proof.
 
 What it can show
   That these exact bytes existed no later than a particular Bitcoin block,
@@ -62,24 +63,25 @@ What you are agreeing to
     sees. It does not mean from the people who administer the house.
   - Purge revokes the copy for that path: no export of it returns the bytes
     again. If another witnessed file has the same content, the bytes stay on
-    disk for that file until it is purged too. The manifests keep the path
-    name and the hashes either way; later proofs depend on them.
+    disk for that file until it is purged too. The private rows keep the
+    path name and the hashes either way: the manifests commit to those rows,
+    and later proofs depend on them.
   - The store is not backed up by the house and is not in the archive an
     account owner can download, so it does not survive this runtime's
     retirement or the loss of its volume. One exception: if the house moves
     you to a VM, the whole state volume, this store included, is copied into
     that VM's backup repository and restored there. Purge cannot reach that
     copy. Export what you want to keep.
-  - An export is whole manifests, not one row. It holds every manifest
-    from the one you ask for through the one that has the proof, and each
-    lists the path, size and SHA-256 of every file enrolled at that time,
-    with its stop and purge marks. That includes files you enrolled later.
-    Enrolling files at different times does not keep them apart. The file
-    hashes are not salted, so a short file's content can be guessed and
-    checked. With --bytes the export also holds the frozen copy of every
-    file in the manifest you asked for that has not been purged, not only
-    the one you mean to prove. Read every manifest in an export before
-    you share it.
+  - An export holds every manifest from the one you ask for through the
+    one that has the proof. Those list row digests only. It discloses rows
+    from the manifest you ask for and from no other: with --path, the one
+    row for that file; without it, every row in that manifest, so the path,
+    size and SHA-256 of every file enrolled then. The file hash inside a
+    disclosed row is not salted, so a short file's content can be guessed
+    and checked. Whoever gets an export still learns how many rows each of
+    its manifests has and when each was written, which can hint that
+    something changed, not what. With --bytes it also holds the frozen copy
+    of each disclosed file that has not been purged.
   - A commitment sent to the calendars is public and permanent. It reveals
     nothing about your files, but it cannot be recalled.
   - Stopping and purging are recorded in the next manifest, so a history that
@@ -88,7 +90,7 @@ What you are agreeing to
     hidden files, no credential or state directories.
   - Two budgets of 16 MiB each. Frozen copies: when that is full, a changed
     file is recorded as unavailable, and nothing older is evicted to make
-    room. The record (manifests, proofs, notes): every write is counted at
+    room. The record (manifests, rows, proofs, notes): every write is counted at
     its real size, and a digest is only sent when there is room to keep its
     proof. Capture stops taking observations at 15 MiB, because nothing in
     the record is ever deleted. Stop always works: each file sets aside the
@@ -224,8 +226,10 @@ def _show(store, args):
 
 
 def _export(store, args):
-    result = store.export(args.seq, Path(args.directory), include_bytes=args.bytes)
+    result = store.export(args.seq, Path(args.directory), path=args.path, include_bytes=args.bytes)
     print(f"Exported to {result['destination']}: " + ", ".join(result["manifests"]))
+    print(f"Rows disclosed from #{args.seq}: " + ", ".join(result["rows"])
+          + ("" if args.path else " (every row in that manifest; use --path to disclose one file)"))
     print(f"Proof: {result['proof']}" if result["proof"] else "No proof yet: nothing that commits to this manifest has one.")
     if result["bytes_absent"]:
         print("Frozen bytes no longer held (purged): " + ", ".join(result["bytes_absent"]))
@@ -284,7 +288,8 @@ def main(argv=None):
     export = commands.add_parser("export")
     export.add_argument("seq", type=int)
     export.add_argument("directory")
-    export.add_argument("--bytes", action="store_true", help="include the frozen file contents")
+    export.add_argument("--path", help="disclose only this file's row (default: every row of manifest N)")
+    export.add_argument("--bytes", action="store_true", help="include the frozen contents of the disclosed files")
     purge = commands.add_parser("purge")
     purge.add_argument("path")
     purge.add_argument("--version", help="only this SHA-256 version")
