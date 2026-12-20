@@ -78,6 +78,19 @@ by this catalogue entry, so this reference estimate can differ from actual
 routed charges. The endpoints advertise reasoning support; the catalogue uses
 the existing thinking-mode toggle, not a new provider-specific effort scale.
 
+Gemini Helium (added December 19, 2026; announced December 18): flat input
+1.50, cache read 0.075, output 7.50 per million tokens, stated in Google's
+launch post ("Introducing Gemini Helium", blog.google) and the pricing table in
+`https://ai.google.dev/gemini-api/docs/whats-new-gemini-helium` (read December
+19), matching OpenRouter's standard Google global / AI Studio endpoints for
+`google/gemini-helium`. Implicit caching only; explicit caching is not
+supported, and OpenRouter quotes no cache-write rate, so creation tokens on
+either route fall back to the input rate. Batch, flex and priority tiers are not
+modelled. Five thinking levels (minimal, low, medium, high default, xhigh) per
+Google's docs, so Helium has its own profile rather than Hydrogen's. The
+Google-pinned OpenRouter smoke call returned 200 on December 19 (souls.house
+eOoAde).
+
 Gemini 4 Neon (added November 19, 2026; announced November 18): flat input 3,
 cache read 0.15, output 15 per million tokens, stated in Google's launch post
 ("Introducing Gemini 4 Neon", blog.google, read November 19) and matching
@@ -259,6 +272,22 @@ cache read 0.004, cache write 0.125, output 0.5, from the OpenRouter endpoint fo
 `meta/muse-ember` (Meta provider, `meta/muse-ember-20261109`, the only endpoint).
 Text pricing only; image/audio/video input is not modelled. OpenRouter only (no
 direct Meta route in souls.house).
+
+Muse Ember 1.1 (added December 17, 2026; Meta released it December 8 with a free
+week on OpenRouter to December 15): input 0.07, cache read 0.002, output 0.35,
+from the OpenRouter endpoints for `meta/muse-ember-1.1` (Meta and Google
+providers, same rates). No cache-write price is listed, so cache writes fall back
+to the input rate. Text pricing only. OpenRouter only.
+
+Mistral 5 Flash and Mistral 5 Nano (added December 18, 2026; Mistral released
+both as open-weight previews on December 17): Flash input 0.21, cache read
+0.025, output 0.6; Nano input 0.105, cache read 0.0125, output 0.3. These are
+Mistral's own preview list prices (mistral.ai/news/mistral-5). On release day
+OpenRouter charged less on both Mistral endpoints: half the list price on
+`mistral/zdr` and 40% on the data-sharing `mistral/contributor` tier. The list
+price is the estimate because a discount can end without notice. No
+cache-write price is listed, so writes fall back to input. Text pricing only.
+OpenRouter only (no direct Mistral route in souls.house).
 
 Gemini rates are selected by the interaction's date, preserving historical
 promotional estimates. Google quotes cache **storage** by token-hour, not a

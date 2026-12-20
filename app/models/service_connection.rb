@@ -135,10 +135,19 @@ class ServiceConnection < ApplicationRecord
   end
 
   # Connections a resident may manage with its own key: ones it set up
-  # itself, from pasted credentials, in its home account.
+  # itself, from pasted credentials, in its home account, and, for a resident
+  # an owner made an admin of that account, every account-managed one there
+  # (never a person's own).
   def resident_managed_by?(agent)
-    agent.present? && connected_by_agent_id == agent.id && account_id == agent.account_id &&
-      definition.connection_method == "credentials"
+    return false unless agent.present? && account_id == agent.account_id
+    return true if account_managed? && agent.account_admin_of?(account)
+
+    connected_by_agent_id == agent.id && definition.connection_method == "credentials"
+  end
+
+  # The resident admin's own authority, not that of whoever made its key.
+  def resident_admin_managed_by?(agent)
+    agent.present? && account_managed? && agent.account_admin_of?(account)
   end
 
   def granted_scopes

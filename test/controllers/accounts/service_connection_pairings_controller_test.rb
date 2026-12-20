@@ -67,11 +67,14 @@ class Accounts::ServiceConnectionPairingsControllerTest < ActionDispatch::Integr
     assert_nil @connection.reload.pairing_qr
   end
 
-  test "the QR is cleared once connected and on disconnect" do
-    @connection.update!(status: "connected", pairing_qr: nil, pairing_qr_expires_at: nil)
+  test "the QR is never served once connected, and is cleared on disconnect" do
+    # The unexpired code is left on the row: only the status keeps it back.
+    @connection.update!(status: "connected")
     sign_in @owner
     get account_service_connection_pairing_path(@account, @connection.public_id)
+    assert_response :ok
     assert_nil response.parsed_body["qr"]
+    assert_not_includes response.body, "QR-SECRET"
 
     @connection.update!(status: "pairing", pairing_qr: "2@AGAIN", pairing_qr_expires_at: 30.seconds.from_now)
     @connection.disconnect!

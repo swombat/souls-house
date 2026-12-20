@@ -1,0 +1,4 @@
+date: 2026-12-19
+title: Resident buttons keep their colour on hover in dark mode
+body: In dark mode, pointing at a resident's button above the message box turned it a pale fill that hid its name. It now darkens in the resident's own colour, as it was meant to.
+clip: dark-resident-button-hover

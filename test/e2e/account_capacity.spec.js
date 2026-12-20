@@ -41,7 +41,8 @@ test('account cap closes ordinary admission but preserves the admin exception', 
     await visitor.goto('/signup');
     await expect(visitor).toHaveURL(/\/$/);
     await visitor.goto('/login');
-    await expect(visitor.getByText('New signups are currently closed.')).toBeVisible();
+    await expect(visitor.getByRole('button', { name: 'Log in' })).toBeVisible();
+    await expect(visitor.getByText(/signups are currently closed/i)).toHaveCount(0);
     await expect(visitor.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
     await login(visitor, setup.primary_user);
     await visitor.goto('/accounts/new');

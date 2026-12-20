@@ -16,6 +16,9 @@ class ContactsController < ApplicationController
 
   def show
     @link_preview = LinkPreview.for(:contact)
+    # The form again in plain HTML, posting here without JavaScript. Errors from
+    # a plain post come back the way Inertia's do, in the session.
+    plain_page :contact, available: recipient.present?, errors: session[:inertia_errors].to_h, alert: flash[:alert]
     render inertia: "contact", props: { available: recipient.present? }
   end
 
@@ -34,6 +37,7 @@ class ContactsController < ApplicationController
 
   def thanks
     @link_preview = LinkPreview.for(:contact)
+    plain_page :contact_thanks
     render inertia: "contact-thanks"
   end
 

@@ -11,8 +11,12 @@ module XApi
   # media.write lets a post carry an image or a video. A grant made before
   # the house asked for it does not have it; granted_scopes records what X
   # actually granted, and media posting asks the owner to reconnect.
+  # X has since renamed the scope to `media` ("replaces deprecated alias
+  # media.write; existing media.write tokens continue to work", docs.x.com
+  # OAuth 2.0 scopes, seen 16 Dec 2026): asking for media.write now comes back
+  # granted as `media`. Either name is the permission.
   SCOPES = %w[tweet.write tweet.read users.read offline.access media.write].freeze
-  MEDIA_SCOPE = "media.write"
+  MEDIA_SCOPES = %w[media media.write].freeze
   # X's create-post schema: "At most 280 characters unless the account has
   # X Premium." users/me reports the tier in subscription_type (Basic,
   # Premium, PremiumPlus, None). Basic is not documented as allowing long
@@ -90,7 +94,7 @@ module XApi
   # house requested: X can grant less, and a refresh never adds a scope.
   def granted_scope?(scope) = granted_scopes.to_s.split.include?(scope)
 
-  def media_scope_granted? = granted_scope?(MEDIA_SCOPE)
+  def media_scope_granted? = MEDIA_SCOPES.any? { |scope| granted_scope?(scope) }
 
   # The connected user's X subscription tier, read from X with this token.
   # Raises XApi::Error when X cannot be asked or does not say.

@@ -55,6 +55,9 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "meta/muse-wonder" => [ "Meta", %w[none high] ],
       "meta/muse-spark-open" => [ "Meta", %w[none high] ],
       "meta/muse-ember" => [ "Meta", %w[none high] ],
+      "meta/muse-ember-1.1" => [ "Meta", %w[none high] ],
+      "mistralai/mistral-5-flash" => [ "Mistral", %w[none high] ],
+      "mistralai/mistral-5-nano" => [ "Mistral", %w[none high] ],
       "deepseek/deepseek-v4.1-flash-1017" => [ "DeepSeek", %w[none high] ],
       "deepseek/deepseek-v4.1-flash-1214" => [ "DeepSeek", %w[none high] ],
       "minimax/minimax-m4" => [ "MiniMax", %w[none high] ],
@@ -113,6 +116,20 @@ class ChatThinkingTest < ActiveSupport::TestCase
     %w[google/gemini-4-carbon google/gemini-4-argon].each do |sibling|
       assert_equal %w[low medium high], Chat.reasoning_effort_config(sibling)[:options].pluck(:value)
     end
+  end
+
+  test "Gemini Helium uses the Google group and five thinking levels including minimal" do
+    id = "google/gemini-helium"
+    entries = Chat::MODELS.select { |model| model[:model_id] == id }
+    assert_equal [ "Google" ], entries.pluck(:group)
+    assert_equal "Gemini Helium", entries.first[:label]
+    assert_equal "gemini-helium", Chat.provider_model_id(id)
+    assert Chat.supports_thinking?(id)
+    config = Chat.reasoning_effort_config(id)
+    assert_equal "Thinking level", config[:label]
+    assert_equal "high", config[:default]
+    assert_equal %w[minimal low medium high xhigh], config[:options].pluck(:value)
+    refute_includes Chat.reasoning_effort_config("google/gemini-4-hydrogen")[:options].pluck(:value), "minimal"
   end
 
   test "Inkling 2 Small is an OpenRouter-only Thinking Machines model with thinking controls" do

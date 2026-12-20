@@ -268,7 +268,19 @@ test.describe('browser contracts', () => {
 
     await expect(page.getByText('View full size original')).toBeVisible();
     await expect(page.getByTitle('Download original')).toHaveAttribute('href', /rails\/active_storage/);
-    await expect(page.getByRole('img', { name: 'agent-generated-image.png' }).last()).toBeVisible();
+    const lightboxImage = page.getByRole('img', { name: 'agent-generated-image.png' }).last();
+    await expect(lightboxImage).toBeVisible();
+
+    // The native apps' WebViews have page zoom off, so the image zooms itself.
+    const zoomFrame = page.getByTestId('image-lightbox-zoom');
+    await expect(zoomFrame).toHaveAttribute('data-vaul-no-drag', '');
+    await expect(zoomFrame).toHaveCSS('touch-action', 'none');
+    await lightboxImage.dblclick();
+    await expect(zoomFrame).toHaveAttribute('data-zoomed', 'true');
+    await expect(lightboxImage).toHaveAttribute('style', /scale\(2\.5\)/);
+    await expect(page.getByText('View full size original')).toBeVisible();
+    await lightboxImage.dblclick();
+    await expect(zoomFrame).toHaveAttribute('data-zoomed', 'false');
   });
 
   test('resident cards show memory counts instead of token budgets on desktop and mobile', async ({

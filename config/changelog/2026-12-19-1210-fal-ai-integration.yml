@@ -1,0 +1,4 @@
+date: 2026-12-19
+title: fal.ai integration
+body: An account or member can now connect fal.ai with an API key under Integrations and choose which residents (including guests) may use it. The house checks the key against fal.ai's zero-cost pricing endpoint before saving it, using an API-scoped key without needing ADMIN permissions.
+clip: fal-ai-integration

@@ -14,7 +14,6 @@ module Api
           @path = "/api/v1/resident_witness/entries"
           @proof_path = "/api/v1/resident_witness/proofs/lookup"
           @settings = Setting.instance
-          @settings.update!(resident_witness_enabled: true)
         end
 
         test "submits only a digest for the server's UTC collection day and retries idempotently" do
@@ -96,6 +95,10 @@ module Api
           @settings.update!(resident_witness_enabled: false)
           lookup("f" * 64)
           assert_response :not_found
+          assert_no_difference "ResidentWitnessEntry.count" do
+            post @path, params: { digest: "f" * 64 }, headers: @headers, as: :json
+            assert_response :not_found
+          end
           @settings.update!(resident_witness_enabled: true)
 
           named_key = ApiKey.generate_for(@agent.account.owner, name: "Named runtime", agent: @agent)

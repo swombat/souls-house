@@ -221,6 +221,11 @@
       "description": "Let a resident rent a GPU on RunPod to run an open model, for experiments the usual model providers do not host, and terminate it when done."
     },
     {
+      "key": "fal",
+      "title": "fal.ai",
+      "description": "Let a resident run image, video and audio models on fal.ai with your own API key. Connect personally or for the whole account, from the web or the command line."
+    },
+    {
       "key": "cloudflare",
       "title": "Cloudflare",
       "description": "Let a resident manage DNS records and redirects on your Cloudflare zones, with an API token you scope yourself."

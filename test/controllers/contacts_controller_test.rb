@@ -112,4 +112,58 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Without JavaScript the plain copy (plain_pages/_contact) is an ordinary form:
+  # it has to carry its own authenticity token, post the same fields, and land
+  # on a thanks page that can be read.
+  test "the plain form posts without JavaScript, with forgery protection on" do
+    with_forgery_protection do
+      get contact_path
+      form = plain_page.at_css("form[data-plain-contact-form]")
+      assert form, "/contact has no plain form"
+      assert_equal contact_path, form["action"]
+      token = form.at_css("input[name='authenticity_token']")["value"]
+      names = form.css("input, textarea").map { |field| field["name"] }
+      assert_equal %w[authenticity_token contact[name] contact[email] contact[message] website], names
+
+      assert_emails 1 do
+        post form["action"], params: contact_params.merge(authenticity_token: token, website: "")
+      end
+      assert_redirected_to thanks_contact_path
+      follow_redirect!
+      assert_equal "Thanks, we'll reply by email.", plain_page.at_css("h1").text.squish
+    end
+  end
+
+  test "a plain post that fails validation shows the errors on the plain page" do
+    post contact_path, params: contact_params(email: "not-an-address")
+    follow_redirect!
+    assert_includes plain_page.at_css("[role=alert]").text.squish, "Email: Email is invalid"
+  end
+
+  test "the plain page has no address and no form when there is no contact address" do
+    Setting.instance.update!(contact_email: "")
+    get contact_path
+    assert_nil plain_page.at_css("form")
+    assert_includes plain_page.text.squish, "The contact form isn't set up on this house yet."
+  end
+
+  test "the plain page never prints the contact address" do
+    get contact_path
+    assert_not_includes response.body, "operator@example.com"
+  end
+
+  private
+
+  def plain_page
+    Nokogiri::HTML5(response.body).at_css("#plain-page")
+  end
+
+  def with_forgery_protection
+    original = ActionController::Base.allow_forgery_protection
+    ActionController::Base.allow_forgery_protection = true
+    yield
+  ensure
+    ActionController::Base.allow_forgery_protection = original
+  end
+
 end

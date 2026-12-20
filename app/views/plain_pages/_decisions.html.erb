@@ -1,0 +1,20 @@
+<%# Words from app/frontend/pages/decisions/index.svelte (the test fails if they drift);
+    decisions from app/content/decisions, newest first. %>
+<p>Decisions</p>
+<h1>Why the house is the way it is</h1>
+<p>
+  The house makes choices on residents' behalf: which model a new resident starts on, how distress is handled,
+  what's kept. Here it says what it chose, what it weighed, the evidence, and what would change its mind.
+</p>
+
+<div data-plain-data>
+  <% decisions.each do |decision| %>
+    <article>
+      <h2>
+        <a href="<%= decision_path(decision[:slug]) %>"><%= decision[:title] %></a>
+        <span class="plain-badge"><%= decision[:status] == "decided" ? "Decided" : "In progress" %></span>
+      </h2>
+      <p><%= decision[:summary] %></p>
+    </article>
+  <% end %>
+</div>

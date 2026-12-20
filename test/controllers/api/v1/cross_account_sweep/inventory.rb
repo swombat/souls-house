@@ -11,9 +11,6 @@ module ApiV1CrossAccountSweep
   # API-key routes not swept yet. Compared by name, not count: sweeping one
   # removes it here, and a new route must be added here or swept.
   NOT_SWEPT = [
-    "GET /api/v1/admin/accounts",
-    "GET /api/v1/admin/summary",
-    "GET /api/v1/admin/users",
     "GET /api/v1/agent/github_import_approval",
     "DELETE /api/v1/announcements/:id",
     "POST /api/v1/cable_ticket",

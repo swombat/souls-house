@@ -15,6 +15,7 @@
     members = [],
     can_manage = false,
     can_invite_owner = false,
+    can_invite_admin = false,
     is_owner = false,
     current_user_id,
     pending_ownership_transfer = null,
@@ -29,6 +30,7 @@
         'members',
         'can_manage',
         'can_invite_owner',
+        'can_invite_admin',
         'is_owner',
         'pending_ownership_transfer',
         'personal_connections_count',
@@ -61,6 +63,11 @@
     if (confirm(`Remove ${member.display_name} from ${account.name}?`)) {
       router.delete(`/accounts/${account.id}/members/${member.id}`);
     }
+  }
+
+  function changeRole(member, role) {
+    if (role === member.role) return;
+    router.patch(`/accounts/${account.id}/members/${member.id}`, { role }, { preserveScroll: true });
   }
 
   function resendInvitation(member) {
@@ -134,11 +141,13 @@
       members={activeMembers}
       canManage={can_manage}
       canInviteOwner={can_invite_owner}
+      canInviteAdmin={can_invite_admin}
       currentUserId={current_user_id}
       bind:showInviteForm
       {formatDate}
       onInvite={handleInvite}
       onRemoveMember={removeMember}
+      onChangeRole={changeRole}
       onLeaveAccount={leaveAccount} />
 
     {#if pendingInvitations.length > 0}

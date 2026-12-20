@@ -23,6 +23,7 @@ class PagesController < ApplicationController
 
   def companion
     @link_preview = LinkPreview.for(:companion)
+    plain_page :companion, **companion_plain_locals
     render inertia: "companion"
   end
 
@@ -76,6 +77,7 @@ class PagesController < ApplicationController
 
   def self_host
     @link_preview = LinkPreview.for(:self_host)
+    plain_page :self_host, guide_url: "#{request.base_url}/self-host.md"
     render inertia: "self-host"
   end
 
@@ -133,12 +135,6 @@ class PagesController < ApplicationController
 
   private
 
-  # The page as plain HTML beside Inertia's root, for readers that don't run
-  # JavaScript (layouts/_plain_page, app/views/plain_pages/).
-  def plain_page(name, **locals)
-    @plain_page = { name:, locals: }
-  end
-
   def pricing_tier_json(tier)
     {
       id: tier.id,
@@ -158,6 +154,70 @@ class PagesController < ApplicationController
     return {} unless Setting.instance.new_residents_on_vm?
 
     { machine: tier.machine.slice(:vcpus, :ram_gb) }
+  end
+
+  def companion_plain_locals(settings = Setting.instance)
+    mac_url = settings.companion_mac_download_url.presence
+    mac_early = if settings.companion_mac_early_download_url.present? && settings.companion_mac_early_download_sha256.present?
+      { url: settings.companion_mac_early_download_url, sha: settings.companion_mac_early_download_sha256 }
+    end
+
+    linux_installer = if settings.companion_linux_installer_download_url.present? && settings.companion_linux_installer_download_sha256.present?
+      url = settings.companion_linux_installer_download_url
+      sha = settings.companion_linux_installer_download_sha256
+      command = if /\A[0-9a-f]{64}\z/i.match?(sha)
+        escaped_url = url.gsub("'", "'\\\\''")
+        %(f=$(mktemp) && (curl -fsSL --proto '=https' --tlsv1.2 -o "$f" '#{escaped_url}' && printf '%s  %s\\n' '#{sha.downcase}' "$f" | sha256sum -c --quiet && sh "$f"; rc=$?; rm -f "$f"; exit "$rc"))
+      end
+      { url:, sha:, command: }
+    end
+
+    linux_tarballs = [
+      { key: "amd64", label: "Linux x86-64", url: settings.companion_linux_amd64_download_url.presence, sha: settings.companion_linux_amd64_download_sha256.presence },
+      { key: "arm64", label: "Linux ARM64", url: settings.companion_linux_arm64_download_url.presence, sha: settings.companion_linux_arm64_download_sha256.presence }
+    ].select { |item| item[:url] && item[:sha] }
+
+    linux_offered = linux_installer.present? || linux_tarballs.any?
+
+    windows_items = [
+      { key: "amd64", label: "Windows 64-bit (x64)", url: settings.companion_windows_amd64_download_url.presence, sha: settings.companion_windows_amd64_download_sha256.presence },
+      { key: "arm64", label: "Windows ARM64", url: settings.companion_windows_arm64_download_url.presence, sha: settings.companion_windows_arm64_download_sha256.presence }
+    ].select { |item| item[:url] && item[:sha] }
+
+    windows_amd64_offered = windows_items.any? { |item| item[:key] == "amd64" }
+    windows_arm64_offered = windows_items.any? { |item| item[:key] == "arm64" }
+    windows_offered = windows_items.any?
+    windows_arch_label = if windows_amd64_offered && windows_arm64_offered
+      "x64 or ARM64"
+    elsif windows_amd64_offered
+      "x64"
+    else
+      "ARM64"
+    end
+
+    intro_platforms = if linux_offered && windows_offered
+      "Mac, Linux, or Windows computer"
+    elsif linux_offered
+      "Mac or Linux computer"
+    elsif windows_offered
+      "Mac or Windows computer"
+    else
+      "Mac"
+    end
+
+    {
+      site_name: settings.site_name,
+      mac_url:,
+      mac_early:,
+      linux_installer:,
+      linux_tarballs:,
+      linux_offered:,
+      windows_items:,
+      windows_offered:,
+      windows_arm64_offered:,
+      windows_arch_label:,
+      intro_platforms:
+    }
   end
 
 end

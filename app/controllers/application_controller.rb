@@ -58,6 +58,12 @@ class ApplicationController < ActionController::Base
 
   private
 
+  # The page as plain HTML beside Inertia's root, for readers that don't run
+  # JavaScript (layouts/_plain_page, app/views/plain_pages/).
+  def plain_page(name, **locals)
+    @plain_page = { name:, locals: }
+  end
+
   # The switcher's rooms: the active ones, plus an archived room while you are
   # in it (opened from Rooms settings, or a conversation that lives there), so
   # its name still shows. Archived rooms are never a destination (lib/rooms.js).

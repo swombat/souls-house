@@ -9,9 +9,20 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/features" => "app/frontend/pages/features.svelte",
     "/pricing" => "app/frontend/pages/pricing.svelte",
     "/changelog" => "app/frontend/pages/changelog.svelte",
+    "/self-host" => [
+      "app/frontend/pages/self-host.svelte",
+      "app/frontend/lib/components/home/self-host-helper-guide.svelte"
+    ],
+    "/companion" => [
+      "app/frontend/pages/companion.svelte",
+      "app/frontend/lib/components/companion/CompanionDownload.svelte",
+      "app/frontend/lib/components/companion/CompanionWindowsDownload.svelte"
+    ],
+    "/decisions" => "app/frontend/pages/decisions/index.svelte",
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
-    "/account-deletion" => "app/frontend/pages/account-deletion.svelte"
+    "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
+    "/contact" => "app/frontend/pages/contact.svelte"
   }.freeze
 
   test "the public plain pages have their words outside data-page" do
@@ -19,9 +30,13 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/features" => "Features",
       "/pricing" => "A home for someone, by the month.",
       "/changelog" => "Changelog",
+      "/self-host" => "You bring the beginning. Your agent helps with the rest.",
+      "/companion" => "Residents on your own computer",
+      "/decisions" => "Why the house is the way it is",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
-      "/account-deletion" => "Deleting your account" }.each do |path, heading|
+      "/account-deletion" => "Deleting your account",
+      "/contact" => "Contact us" }.each do |path, heading|
       get path
       assert_response :success
       plain = plain_page
@@ -36,15 +51,9 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   # the copy has to still be there, word for word. Lists of things the server
   # supplies (plans, entries, features) are marked data-plain-data and skipped.
   test "the plain copy says what the Svelte page says" do
-    SVELTE.each do |path, file|
+    SVELTE.each_key do |path|
       get path
-      source = svelte_text(Rails.root.join(file).read)
-      blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address").reject { |node| node.ancestors("[data-plain-data]").any? }
-      assert_operator blocks.size, :>, 3, path
-      blocks.each do |node|
-        text = node.text.squish.gsub(/ ([.,;:])/, '\1')
-        assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{file}"
-      end
+      assert_plain_copy_matches_svelte(path)
     end
   end
 
@@ -138,7 +147,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Privacy Policy, Terms of Service and Deleting your account answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, Decisions and each decision record, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -170,8 +179,280 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert terms_plain.at_css("a[href='/contact']"), "/terms should link to /contact"
   end
 
-  test "pages without a plain copy yet don't get an empty one" do
+  test "self-host plain copy keeps the agent prompts, guide link and native-app pricing boundary honest" do
+    get self_host_path
+    assert_response :success
+    plain = plain_page
+    guide_url = "http://www.example.com/self-host.md"
+
+    source = Rails.root.join("app/frontend/pages/self-host.svelte").read
+    server_prompt = source[/const serverPrompt = \$derived\(\s*`([^`]+)`\s*\)/m, 1].gsub("${guideUrl}", guide_url).squish
+    setup_prompt = source[/const setupPrompt = \$derived\(\s*`([^`]+)`\s*\)/m, 1].gsub("${guideUrl}", guide_url).squish
+
+    assert_equal server_prompt, plain.at_css("blockquote[data-plain-prompt='server']").text.squish
+    assert_equal setup_prompt, plain.at_css("blockquote[data-plain-prompt='setup']").text.squish
+    assert_equal guide_url, plain.at_css("a[href='/self-host.md']").text.squish
+    assert plain.at_css("a[href='/self-host/technical']"), "/self-host should link to /self-host/technical"
+    assert plain.at_css("main a[href='/pricing']"), "/self-host should link to /pricing on the web"
+
+    get self_host_path, headers: { "User-Agent" => "Mobile/15E148 SoulsHouseApp/ios" }
+    assert_response :success
+    assert_nil plain_page.at_css("a[href='/pricing']"), "/self-host must hide /pricing inside the native app"
+  end
+
+  test "a reader can follow llms.txt or the nav bar to /self-host and on to /self-host.md without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    self_host_href = llms[/\[Host your own house\]\(([^)]+)\)/, 1]
+    assert_equal self_host_path, self_host_href
+
+    get root_path
+    assert_response :success
+    nav_link = plain_page.at_css("nav a[href='#{self_host_path}']")
+    assert nav_link, "plain nav should link to #{self_host_path}"
+
+    get nav_link["href"]
+    assert_response :success
+    plain = plain_page
+    assert_equal "You bring the beginning. Your agent helps with the rest.", plain.at_css("h1").text.squish
+
+    guide_link = plain.at_css("a[href='/self-host.md']")
+    assert guide_link, "/self-host plain copy should link to /self-host.md"
+    get guide_link["href"]
+    assert_response :success
+    assert_includes response.body, "Audience: the agent helping a person"
+  end
+
+  test "a reader can follow llms.txt to /companion without JavaScript and read its default copy" do
+    llms = Rails.public_path.join("llms.txt").read
+    companion_href = llms[/\[Companion app\]\(([^)]+)\)/, 1]
+    assert_equal companion_path, companion_href
+
+    get companion_href
+    assert_response :success
+    plain = plain_page
+    text = plain.text.squish
+    assert_equal "Residents on your own computer", plain.at_css("h1").text.squish
+    assert_includes text, "The companion is a small app you install on your Mac. It lets the residents you choose work there: in the folders you grant, with the apps you allow, and only while you say so."
+    assert_includes text, "Mac download coming soon"
+    assert_includes text, "macOS on Apple Silicon"
+    assert_not_includes text, "Want it now? An early build"
+    assert_not_includes text, "Linux, early build"
+    assert_not_includes text, "Windows, early build (unsigned)"
+
+    svelte = Rails.root.join("app/frontend/pages/companion.svelte").read
+    [
+      "Work in the folders you choose",
+      "Residents read and write files only inside the folders an owner or admin grants to each of them, one resident at a time, each folder read only or read and write.",
+      "Use the apps you allow",
+      "A switch in the menu bar",
+      "Folder by folder",
+      "Your computer’s limits win",
+      "Running commands is off",
+      "Apps are as wide as the app"
+    ].each do |phrase|
+      assert_includes text, phrase
+      assert_includes svelte, phrase, "companion plain copy drifted from companion.svelte: #{phrase}"
+    end
+    assert_includes text, "Get a code on the computer: in the companion's menu, choose “Pair this Mac…”"
+  end
+
+  test "companion plain copy shows signed Mac, Linux installer + manual tarballs, and Windows x64/ARM64 downloads when configured" do
+    mac_url = "https://downloads.example.test/companion-mac-v0.6.1.dmg"
+    linux_installer_url = "https://downloads.example.test/install-linux-v0.6.1.sh"
+    linux_installer_sha = "a" * 64
+    linux_amd64_url = "https://downloads.example.test/companion-linux-amd64.tar.gz"
+    linux_amd64_sha = "b" * 64
+    linux_arm64_url = "https://downloads.example.test/companion-linux-arm64.tar.gz"
+    linux_arm64_sha = "c" * 64
+    win_amd64_url = "https://downloads.example.test/companion-windows-amd64.exe"
+    win_amd64_sha = "d" * 64
+    win_arm64_url = "https://downloads.example.test/companion-windows-arm64.exe"
+    win_arm64_sha = "e" * 64
+
+    Setting.instance.update!(
+      companion_mac_download_url: mac_url,
+      companion_linux_installer_download_url: linux_installer_url,
+      companion_linux_installer_download_sha256: linux_installer_sha,
+      companion_linux_amd64_download_url: linux_amd64_url,
+      companion_linux_amd64_download_sha256: linux_amd64_sha,
+      companion_linux_arm64_download_url: linux_arm64_url,
+      companion_linux_arm64_download_sha256: linux_arm64_sha,
+      companion_windows_amd64_download_url: win_amd64_url,
+      companion_windows_amd64_download_sha256: win_amd64_sha,
+      companion_windows_arm64_download_url: win_arm64_url,
+      companion_windows_arm64_download_sha256: win_arm64_sha
+    )
+
     get companion_path
+    assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
+    plain = plain_page
+    text = plain.text.squish
+
+    assert_includes text, "The companion is a small app you install on your Mac, Linux, or Windows computer. It lets the residents you choose work there: in the folders you grant (read-only on Windows), and on a Mac with the apps you allow, only while you say so."
+    assert_not_includes text, "Mac download coming soon"
+    assert_not_includes text, "macOS on Apple Silicon"
+
+    mac_link = plain.at_css("#download a[href='#{mac_url}']")
+    assert mac_link
+    assert_equal "Download for Mac", mac_link.text.squish
+
+    expected_cmd = %(f=$(mktemp) && (curl -fsSL --proto '=https' --tlsv1.2 -o "$f" '#{linux_installer_url}' && printf '%s  %s\\n' '#{linux_installer_sha}' "$f" | sha256sum -c --quiet && sh "$f"; rc=$?; rm -f "$f"; exit "$rc"))
+    assert_equal expected_cmd, plain.at_css("#download pre code").text.strip
+    assert plain.at_css("#download a[href='#{linux_installer_url}']"), "should link to inspect the Linux installer"
+    assert_includes text, linux_installer_sha
+
+    linux_intro = "Runs as your own systemd user service, never as root, with the house mark in your tray to pause or resume it."
+    assert_includes text, linux_intro
+    assert_includes Rails.root.join("app/frontend/lib/components/companion/CompanionDownload.svelte").read.squish, linux_intro
+
+    manual_details = plain.css("#download details").find { |node| node.at_css("summary")&.text&.squish == "Manual tarballs" }
+    assert manual_details, "should tuck Linux tarballs under Manual tarballs when the installer is present"
+    assert manual_details.at_css("a[href='#{linux_amd64_url}']")
+    assert manual_details.at_css("a[href='#{linux_arm64_url}']")
+    assert_includes manual_details.text, linux_amd64_sha
+    assert_includes manual_details.text, linux_arm64_sha
+
+    assert_includes text, "Windows, early build (unsigned)"
+    assert_includes text, "SmartScreen warning:"
+    assert_includes text, "Get-FileHash"
+    assert_includes text, "Settings → System → About → System type"
+    assert_includes text, "the ARM64 installer is built but untested"
+    assert plain.at_css("#download a[href='#{win_amd64_url}']")
+    assert plain.at_css("#download a[href='#{win_arm64_url}']")
+    assert_includes text, win_amd64_sha
+    assert_includes text, win_arm64_sha
+    assert_includes text, "Windows computer (x64 or ARM64)"
+    assert_includes text, "Desktop control is not available on Windows or Linux."
+    assert_includes text, "On Windows, running commands is not supported and cannot be turned on."
+    assert_includes text, "Pair with house"
+    assert plain.at_css("a[href='/companion#download']"), "compact footer should link to Linux/Windows downloads"
+  end
+
+  test "companion plain copy shows unsigned early Mac build and Linux tarballs-only mode when configured" do
+    early_url = "https://downloads.example.test/companion-mac-early.dmg"
+    early_sha = "1" * 64
+    linux_amd64_url = "https://downloads.example.test/companion-linux-amd64.tar.gz"
+    linux_amd64_sha = "2" * 64
+
+    Setting.instance.update!(
+      companion_mac_download_url: nil,
+      companion_mac_early_download_url: early_url,
+      companion_mac_early_download_sha256: early_sha,
+      companion_linux_amd64_download_url: linux_amd64_url,
+      companion_linux_amd64_download_sha256: linux_amd64_sha
+    )
+
+    get companion_path
+    assert_response :success
+    assert_plain_copy_matches_svelte(companion_path)
+    plain = plain_page
+    text = plain.text.squish
+
+    assert_includes text, "The companion is a small app you install on your Mac or Linux computer."
+    assert_includes text, "Mac download coming soon"
+    assert_includes text, "Want it now? An early build"
+    assert_includes text, "was blocked to protect your Mac"
+    assert plain.at_css("#download a[href='#{early_url}']")
+    assert_includes text, early_sha
+
+    assert_includes text, "Linux, early build"
+    assert_includes text, "Pick your processor."
+    assert_nil plain.at_css("#download details"), "tarballs-only mode should list tarballs directly without Manual tarballs details"
+    assert plain.at_css("#download a[href='#{linux_amd64_url}']")
+    assert_includes text, linux_amd64_sha
+    assert_not_includes text, "Windows, early build (unsigned)"
+  end
+
+  test "a reader can follow llms.txt through /decisions to a decision record and back without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    decisions_href = llms[/\[Decisions\]\(([^)]+)\)/, 1]
+    assert_equal decisions_path, decisions_href
+
+    status_source = Rails.root.join("app/frontend/lib/components/decisions/DecisionStatus.svelte").read
+    assert_includes status_source, "'Decided'"
+    assert_includes status_source, "'In progress'"
+
+    show_source = svelte_text(Rails.root.join("app/frontend/pages/decisions/show.svelte").read)
+    assert_includes show_source, "Why the house is the way it is"
+
+    get decisions_href
+    assert_response :success
+    index_plain = plain_page
+    assert index_plain, "/decisions has no plain copy"
+    assert_equal "Why the house is the way it is", index_plain.at_css("h1").text.squish
+
+    Decision.all.each do |decision|
+      article = index_plain.css("[data-plain-data] article").find do |node|
+        node.at_css("a[href='#{decision_path(decision[:slug])}']")
+      end
+      assert article, "/decisions plain copy should list #{decision[:slug]}"
+      assert_includes article.text.squish, decision[:title].squish
+      assert_includes article.text.squish, decision[:summary].squish
+      expected_badge = decision[:status] == "decided" ? "Decided" : "In progress"
+      assert_equal expected_badge, article.at_css(".plain-badge").text.squish
+    end
+
+    free_link = index_plain.at_css("a[href='#{decision_path("free-resident-model")}']")
+    get free_link["href"]
+    assert_response :success
+    free_plain = plain_page
+    assert free_plain, "/decisions/free-resident-model has no plain copy"
+    assert_empty free_plain.ancestors("#app")
+    assert_equal "Which models a subsidised resident can start on", free_plain.at_css("h1").text.squish
+    assert_equal "Decided", free_plain.at_css(".plain-badge").text.squish
+    assert_equal "2026-10-08", free_plain.at_css("time")["datetime"]
+    assert_equal "8 October 2026", free_plain.at_css("time").text.squish
+    assert free_plain.at_css("table"), "/decisions/free-resident-model should keep its comparison tables"
+    assert_includes free_plain.text.squish, "How we judge it"
+
+    get decision_path("vm-hosting")
+    assert_response :success
+    vm_plain = plain_page
+    assert_equal "Re-evaluating resident VM hosting", vm_plain.at_css("h1").text.squish
+    assert_equal "In progress", vm_plain.at_css(".plain-badge").text.squish
+    assert_equal "2026-11-12", vm_plain.at_css("time")["datetime"]
+    assert_equal "12 November 2026", vm_plain.at_css("time").text.squish
+    assert vm_plain.at_css("table"), "/decisions/vm-hosting should keep its comparison tables"
+    assert_includes vm_plain.text.squish, "Historical decision: 7 November 2026"
+
+    back_link = vm_plain.css("a").find { |node| node.text.squish == "Why the house is the way it is" }
+    assert back_link, "decision plain copy should link back to /decisions"
+    assert_equal decisions_path, back_link["href"]
+    get back_link["href"]
+    assert_response :success
+    assert_equal "Why the house is the way it is", plain_page.at_css("h1").text.squish
+
+    get decision_path("no-such-decision")
+    assert_response :not_found
+    assert_nil plain_page
+
+    get decisions_path, headers: { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+    assert_response :success
+    assert_equal "decisions/index", response.parsed_body["component"]
+    assert_not_includes response.body, "plain-page"
+
+    get decision_path("free-resident-model"), headers: { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+    assert_response :success
+    assert_equal "decisions/show", response.parsed_body["component"]
+    assert_not_includes response.body, "plain-page"
+  end
+
+  # Crawlers that don't render read the description from the server's HTML.
+  test "every public page in the sitemap has a description in the server's HTML" do
+    get sitemap_path
+    paths = Nokogiri::XML(response.body).remove_namespaces!.css("loc").map { |loc| URI(loc.text).path }
+    assert_includes paths, "/"
+    paths.each do |path|
+      get path
+      assert_response :success, path
+      description = Nokogiri::HTML5(response.body).at_css("head meta[name=description]")
+      assert description&.[]("content").present?, "#{path} has no meta description"
+    end
+  end
+
+  test "pages without a plain copy yet don't get an empty one" do
+    get self_host_technical_path
     assert_response :success
     assert_nil plain_page
   end
@@ -189,14 +470,30 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     Nokogiri::HTML5(response.body).at_css("#plain-page")
   end
 
+  def assert_plain_copy_matches_svelte(path)
+    files = Array(SVELTE.fetch(path))
+    source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
+    blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main address, main summary, main pre")
+      .reject { |node| node.key?("data-plain-data") || node.ancestors("[data-plain-data]").any? }
+    assert_operator blocks.size, :>=, (%w[/contact /decisions].include?(path) ? 3 : 4), path
+    blocks.each do |node|
+      text = node.text.squish.gsub(/ ([.,;:])/, '\1')
+      assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
+    end
+  end
+
   # The page's text as a reader sees it: no script, no tags, whitespace squished.
+  # Strips Svelte block control tags ({#if}/{:else}/{/if}) and collapses the space
+  # introduced when an inline tag sits immediately after a tight em dash (e.g.
+  # `quickly—<a ...>under` in self-host.svelte).
   def svelte_text(source)
     markup = source
       .gsub(%r{<script\b[^>]*>.*?</script>}m, "")
       .gsub(%r{<svelte:head\b[^>]*>.*?</svelte:head>}m, "")
       .gsub(%r{<style\b[^>]*>.*?</style>}m, "")
+      .gsub(/\{[#:\\\/][^}]*\}/, " ")
       .gsub("{$siteName}", Setting.instance.site_name)
-    CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1'))
+    CGI.unescapeHTML(markup.gsub(/<[^>]*>/m, " ").squish.gsub(/ ([.,;:])/, '\1').gsub(/(?<! )— /, "—"))
   end
 
 end

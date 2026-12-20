@@ -5,9 +5,14 @@
 # access to Sol 6.2, it should automatically fail forwards").
 #
 # The rules, from the build thread (JlRlKe) with Mira's review:
-# - Lineage is written down here, never guessed at dispatch. A model with no
-#   entry, or a line whose newer models are all off the list, keeps its pin
-#   and is refused visibly as before (ModelSelection, #1118).
+# - Lineage is written down here, never guessed at dispatch.
+# - A model with no entry, or a line whose newer models are all off the list,
+#   falls back to the resident's default (the seat is cleared, so it follows
+#   the default) with a house line saying so. Until 18 Dec this refused the
+#   turn instead (#1118); a one-resident room an app posted into then failed
+#   every message in 0.2 s for a day with only a system notice nobody read
+#   (Miriam, JdWDoj; Daniel in YmKggj: "do it"). A paid pin never falls back:
+#   it is a person's choice of a billed model, refused visibly as before.
 # - Forward only, within one line, and only to a model the resident may
 #   select (its default counts).
 # - Only the pin that has stopped working moves: this conversation's seat,
@@ -98,18 +103,25 @@ module Agents
       return model_id if model_id.blank? || model_id.to_s == agent.model_id.to_s
       return model_id if agent.switchable_model_ids.include?(model_id.to_s)
 
-      successor_for(agent, model_id) || model_id
+      successor_for(agent, model_id) || (falls_back?(model_id) ? agent.model_id : model_id)
     end
 
-    # A pin that has left the resident's list and has no successor on it.
-    # Its turn is refused before any provider is called, so the gates before
-    # the turn must let it through to that refusal (and its owner notice)
-    # rather than measure a model that will never run (Mira, JlRlKe).
+    # A pin that has left the resident's list and that nothing will move: only
+    # a paid pin now (every other one moves forward or falls back to the
+    # default). Its turn is refused before any provider is called, so the
+    # gates before the turn must let it through to that refusal (and its
+    # owner notice) rather than measure a model that will never run (Mira,
+    # JlRlKe).
     def self.unresolvable?(agent, model_id)
       return false if model_id.blank? || model_id.to_s == agent.model_id.to_s
       return false if agent.switchable_model_ids.include?(model_id.to_s)
 
-      successor_for(agent, model_id).nil?
+      successor_for(agent, model_id).nil? && !falls_back?(model_id)
+    end
+
+    # With no successor, any pin but a paid one falls back to the default.
+    def self.falls_back?(model_id)
+      !ResidentFallback::Selection.paid_model?(model_id)
     end
 
     # Call when a turn starts, before its model is resolved. Returns the Move
@@ -131,15 +143,21 @@ module Agents
       return unless pinned && off_list?(pinned)
 
       successor = self.class.successor_for(@agent, pinned)
-      return unless successor
+      return unless successor || self.class.falls_back?(pinned)
 
+      # nil: the seat follows the resident's default, as "Use resident
+      # default" leaves it, so a later change of default is followed too.
       ChatAgent.transaction do
         moved = ChatAgent.where(id: seat.id, model_id: pinned).update_all(model_id: successor)
         next unless moved == 1
 
         rhythm = repair_rhythm_seat(pinned, successor)
-        ConversationModelEvent.moved_forward!(seat: seat.reload, from_model_id: pinned, to_model_id: successor, rhythm: rhythm)
-        Move.new(from_model_id: pinned, to_model_id: successor, rhythm: rhythm)
+        if successor
+          ConversationModelEvent.moved_forward!(seat: seat.reload, from_model_id: pinned, to_model_id: successor, rhythm: rhythm)
+        else
+          ConversationModelEvent.fell_back_to_default!(seat: seat.reload, from_model_id: pinned, rhythm: rhythm)
+        end
+        Move.new(from_model_id: pinned, to_model_id: successor || @agent.model_id, rhythm: rhythm)
       end
     end
 

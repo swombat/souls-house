@@ -30,8 +30,11 @@ class CompanionOperation < ApplicationRecord
   # paths, OS messages, unknown words) is stored as the generic "failed".
   # The companion reports "protected" ahead of any other class for a path in
   # a protected subtree, so these codes never reveal what lies inside one.
+  # "clock" means the companion refused the operation because its deadline was
+  # out of range by the device's own clock: usually the computer's time is
+  # wrong (one was nine hours off), occasionally a very late delivery.
   SAFE_ERRORS = %w[denied cancelled deadline invalid unsupported unavailable changed failed
-    protected symlink not_found].freeze
+    protected symlink not_found clock].freeze
 
   belongs_to :companion_device
   belongs_to :agent

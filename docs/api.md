@@ -405,8 +405,9 @@ member. The web's `require_account_manager!` also admits any confirmed member.
 | --- | --- |
 | `GET /account` | member |
 | `PATCH /account` `{ name?, logo_colour? }` | member (rename: `accounts#update`); manager (logo colour: `accounts/interfaces#update`) |
-| `POST /account/invitations` `{ email, role }` | manager |
+| `POST /account/invitations` `{ email, role }` | manager; inviting as `admin` needs an owner or admin, as `owner` an owner (422) |
 | `POST /account/invitations/:membership_id/resend` | manager; pending invitations only (else 422) |
+| `PATCH /account/members/:membership_id` `{ role }` | owner or admin (else 403); owners set `owner`, `admin` or `member`; admins move people between `member` and `admin` only and can't change an owner; confirmed members only, not yourself, not the last owner (422). The response has `role`, `previous_role` and the `role_options` you may set; `GET /account` lists membership ids and roles |
 | `DELETE /account/members/:membership_id` | manager; not yourself, not the last owner (422) |
 | `DELETE /account/membership` | confirmed member; leave the selected account; cannot leave if you are the last owner (422) |
 | `GET`, `POST /account/notices` `{ body, expires_in_days }`; `DELETE /account/notices/:id` | member; days are 1, 3, 7, 14 or 30 (otherwise 7); delete ends the notice now |

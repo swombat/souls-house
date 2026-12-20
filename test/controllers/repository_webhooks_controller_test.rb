@@ -115,4 +115,18 @@ class RepositoryWebhooksControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, RepositoryDelivery.count
   end
 
+  test "a signed delivery without a delivery id or event, or with an overlong one, is 400 and records nothing" do
+    body = workflow_body
+    [ { guid: "" }, { guid: "g" * 101 }, { event: "" }, { event: "e" * 101 } ].each do |bad|
+      headers = signed_headers(body, event: "workflow_run", guid: "guid-ok").merge(
+        { "X-GitHub-Delivery" => bad[:guid], "X-GitHub-Event" => bad[:event] }.compact
+      )
+      assert_no_enqueued_jobs(only: RepositoryDeliveryJob) do
+        post repository_webhook_url(receiver_token: @repository.receiver_token), params: body, headers: headers
+      end
+      assert_response :bad_request, bad.inspect
+    end
+    assert_equal 0, RepositoryDelivery.count
+  end
+
 end

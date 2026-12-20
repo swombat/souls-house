@@ -1,0 +1,14 @@
+<%# One decision record, straight from its markdown file in app/content/decisions. %>
+<p><a href="<%= decisions_path %>">Why the house is the way it is</a></p>
+<article data-plain-data>
+  <header>
+    <h1><%= decision[:title] %></h1>
+    <p>
+      <span class="plain-badge"><%= decision[:status] == "decided" ? "Decided" : "In progress" %></span>
+      <time datetime="<%= decision[:date] %>"><%= Date.iso8601(decision[:date]).strftime("%-d %B %Y") %></time>
+    </p>
+  </header>
+  <%# Decision.render already runs Redcarpet with filter_html: true, safe_links_only: true, matching show.svelte's {@html}. %>
+  <%= raw(decision[:body_html]) %>
+</article>
+<p><a href="<%= decisions_path %>">Why the house is the way it is</a></p>

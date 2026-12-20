@@ -1,0 +1,3 @@
+date: "2026-12-16"
+title: "Contact us works without JavaScript"
+body: "The /contact page now serves its text and a working form in plain HTML, so app store reviewers, plain-HTTP readers and visitors whose scripts fail to load can read it and still send a message; the home page also gives crawlers its description."

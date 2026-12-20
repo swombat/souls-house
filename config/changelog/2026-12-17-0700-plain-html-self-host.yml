@@ -1,0 +1,3 @@
+date: "2026-12-17"
+title: "Host your own house is readable without JavaScript"
+body: "The /self-host page now serves its guide, install commands, agent prompts and link to /self-host.md in plain HTML, so plain-HTTP readers, agents and browsers without JavaScript can follow the setup paths directly."

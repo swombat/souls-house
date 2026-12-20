@@ -41,6 +41,19 @@ class ConversationModelEvent
     seat.chat.messages.create!(role: "system", content: content)
   end
 
+  # Agents::ModelSuccession found no newer model in the pin's line on the
+  # resident's list, so the seat now follows the resident's default.
+  def self.fell_back_to_default!(seat:, from_model_id:, rhythm: nil)
+    agent = seat.agent
+    from = Agent.label_for_model(from_model_id)
+    content = "#{agent.name}'s model in this conversation is now its default, #{agent.model_label}, " \
+      "because #{from} is no longer on #{agent.name}'s list of models for conversations " \
+      "and nothing newer in its line is."
+    content += " The rhythm \"#{rhythm.title}\" will use the default from now on too." if rhythm
+    content += " Choose another from #{agent.name}'s button to change it."
+    seat.chat.messages.create!(role: "system", content: content)
+  end
+
   def self.actor_label(by)
     case by
     when Agent then "#{by.name} (the resident)"

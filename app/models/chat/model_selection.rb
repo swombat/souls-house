@@ -287,6 +287,13 @@ module Chat::ModelSelection
 
     # Google
     {
+      model_id: "google/gemini-helium",
+      label: "Gemini Helium",
+      group: "Google",
+      provider_model_id: "gemini-helium",
+      thinking: { supported: true }
+    },
+    {
       model_id: "google/gemini-4-neon",
       label: "Gemini 4 Neon",
       group: "Google",
@@ -516,6 +523,8 @@ module Chat::ModelSelection
     { model_id: "amazon/ergo-1.0", label: "Amazon Ergo 1.0", group: "Amazon", thinking: { supported: true } },
 
     # Mistral
+    { model_id: "mistralai/mistral-5-flash", label: "Mistral 5 Flash", group: "Mistral", thinking: { supported: true } },
+    { model_id: "mistralai/mistral-5-nano", label: "Mistral 5 Nano", group: "Mistral", thinking: { supported: true } },
     { model_id: "mistralai/devstral-2512", label: "Devstral 2512", group: "Mistral" },
     { model_id: "mistralai/codestral-2508", label: "Codestral 2508", group: "Mistral" },
     { model_id: "mistralai/mistral-large-2512", label: "Mistral Large 2512", group: "Mistral" },
@@ -537,6 +546,7 @@ module Chat::ModelSelection
     { model_id: "meta/muse-wonder", label: "Muse Wonder", group: "Meta", thinking: { supported: true } },
     { model_id: "meta/muse-spark-open", label: "Muse Spark Open", group: "Meta", thinking: { supported: true } },
     { model_id: "meta/muse-ember", label: "Muse Ember", group: "Meta", thinking: { supported: true } },
+    { model_id: "meta/muse-ember-1.1", label: "Muse Ember 1.1", group: "Meta", thinking: { supported: true } },
     { model_id: "meta-llama/llama-4-maverick", label: "Llama 4 Maverick", group: "Meta" },
     { model_id: "meta-llama/llama-4-scout", label: "Llama 4 Scout", group: "Meta" },
     { model_id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B Instruct", group: "Meta" },
@@ -655,6 +665,11 @@ module Chat::ModelSelection
       default: "high",
       options: %i[low medium high xhigh]
     },
+    gemini_helium: {
+      label: "Thinking level",
+      default: "high",
+      options: %i[minimal low medium high xhigh]
+    },
     grok: {
       label: "Reasoning effort",
       default: "high",
@@ -770,6 +785,8 @@ module Chat::ModelSelection
         REASONING_PROFILES[:anthropic]
       when %r{\Agoogle/gemini-(?:3\.[5-8]-flash|3\.1-flash|3-flash)}
         REASONING_PROFILES[:gemini_full]
+      when "google/gemini-helium"
+        REASONING_PROFILES[:gemini_helium]
       when "google/gemini-4-hydrogen", "google/gemini-4-neon"
         REASONING_PROFILES[:gemini_hydrogen]
       when %r{\Agoogle/gemini-(?:4-carbon|4-argon|3\.1-pro|3-pro)}
@@ -778,7 +795,7 @@ module Chat::ModelSelection
         REASONING_PROFILES[:grok_multi_agent]
       when %r{\Ax-ai/grok-}
         REASONING_PROFILES[:grok]
-      when %r{\A(?:amazon|deepseek|inception|meta|moonshotai|minimax|qwen|thinkingmachines|xiaomi|z-ai)/}
+      when %r{\A(?:amazon|deepseek|inception|meta|mistralai|moonshotai|minimax|qwen|thinkingmachines|xiaomi|z-ai)/}
         REASONING_PROFILES[:thinking_mode] if supports_thinking?(model_id)
       end
     end

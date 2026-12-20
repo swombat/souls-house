@@ -202,9 +202,38 @@ RUNTIME_IMAGES_KEPT = 3
 LIST_TIMEOUT = 120
 
 
+def build_cache_bytes(builder):
+    """Include shared records, as in du's Total. Buildx rounds even JSON sizes,
+    so ask the local engine and Kamal's running BuildKit for raw bytes (#1380)."""
+    if builder == "default":
+        args = ["curl", "-q", "--fail", "--silent", "--noproxy", "*",
+                "--unix-socket", "/var/run/docker.sock",
+                "http://localhost/v1.47/system/df?type=build-cache"]
+        key = "Size"
+    else:
+        args = ["docker", "exec", KAMAL_BUILDER, "buildctl", "du", "--format", "{{json .}}"]
+        key = "size"
+    try:
+        result = subprocess.run(args, capture_output=True, timeout=15, check=True)
+        records = json.loads(result.stdout)
+        if builder == "default":
+            records = records["BuildCache"]
+        if not isinstance(records, list):
+            return None
+        total = 0
+        for record in records:
+            size = record[key]
+            if type(size) is not int or size < 0:
+                return None
+            total += size
+        return total
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
 def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
-    """Trim both caches to keep_gb each. Only under the deployment lock, so
-    no deploy is building. Returns {"default": outcome, "kamal": outcome},
+    """Request keep_gb per cache. Only under the deployment lock, so
+    no deploy is building. Report before/after bytes alongside the outcomes,
     each "ran" (the prune exited 0, which says nothing about what it freed:
     see trim), "failed", or for Kamal's builder "absent" (never created on
     this host, or removed) or "stopped" (BuildKit isn't running to ask)."""
@@ -212,15 +241,19 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
     if keep_gb < 1:
         raise ValueError("build cache limit must be at least 1 GB")
 
-    def ok(args):
-        try:
-            return subprocess.run(args, capture_output=True, text=True,
-                                  timeout=PRUNE_TIMEOUT).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            return False
+    outcomes = {}
 
-    outcomes = {"default": "ran" if ok(["docker", "builder", "prune", "--force",
-                                        "--max-used-space", f"{keep_gb}g"]) else "failed"}
+    def prune(builder, args):
+        before = build_cache_bytes(builder)
+        try:
+            ok = subprocess.run(args, capture_output=True, text=True,
+                                timeout=PRUNE_TIMEOUT).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        outcomes[builder] = "ran" if ok else "failed"
+        outcomes[builder + "_bytes"] = {"before": before, "after": build_cache_bytes(builder)}
+
+    prune("default", ["docker", "builder", "prune", "--force", "--max-used-space", f"{keep_gb}g"])
     try:
         state = subprocess.run(["docker", "container", "inspect", "--format", "{{.State.Running}}",
                                 KAMAL_BUILDER], capture_output=True, text=True, timeout=60)
@@ -233,8 +266,8 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
         outcomes["kamal"] = "stopped"
     else:
         # buildctl's limit is in MB.
-        outcomes["kamal"] = "ran" if ok(["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
-                                         "--keep-storage", str(keep_gb * 1000)]) else "failed"
+        prune("kamal", ["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
+                        "--keep-storage", str(keep_gb * 1000)])
     return outcomes
 
 
@@ -978,8 +1011,10 @@ class Worker:
         self.check_runtime_permissions(stock)
         self.run(["docker", "run", "--rm", "--network", "none",
                   "-v", f"{self.repo}:/source:ro", "-e", "CHAOS_TEST_BIN=/usr/local/bin/chaos",
-                  "--entrypoint", "python3", stock, "-m", "unittest", "discover",
-                  "-s", "/source/test", "-p", "runtime_config_test.py"], timeout=300)
+                  "-w", "/source/test", "--entrypoint", "python3", stock, "-m", "unittest",
+                  # The real-Chaos house provider smoke is skipped everywhere
+                  # else (CI has no Chaos binary); this is where it can run.
+                  "runtime_config_test", "house_inference_runtime_test"], timeout=300)
         # From here on, residents move to this source. A later Rails deploy
         # compares against it to decide whether they need another rebuild. A
         # roll that fails below is held for the operator; rebuilding the same
@@ -1103,6 +1138,12 @@ class Worker:
                 if result.get("result") in ("healthy", "current"):
                     pending.remove(entry)
                     atomic(self.directory / f"resident-{resident_id}.json", result)
+                    if result.get("dispatch_error"):
+                        # Healthy and rolled; only the wake for its waiting
+                        # turns failed, and the recurring dispatch covers that.
+                        self.log.write(f"resident {resident_id}: healthy, dispatch failed "
+                                       f"({result['dispatch_error']})\n")
+                        self.log.flush()
                     if entry["image"] == stock:
                         proven.append(resident_id)
                     self.report("resident healthy", resident_id=resident_id)
@@ -1654,6 +1695,9 @@ class Sweeper(Worker):
                             waiting.append(resident)
                         elif result.get("result") in ("healthy", "current"):
                             self.note(f"resident {resident['id']}: {result['result']}\n")
+                            if result.get("dispatch_error"):
+                                self.note(f"resident {resident['id']}: dispatch failed "
+                                          f"({result['dispatch_error']}); the recurring dispatch covers it\n")
                             if (resident.get("stock") and state.get("births_allowed", True)
                                     and not state["held"] and not state["births_image_moved"]
                                     and not state.get("births_alias_failed")):

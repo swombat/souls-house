@@ -129,7 +129,7 @@ module FieldItems
       integration_url: url_helpers.account_integrations_path(account, connect: "twitterapi_io"),
       house_available: FieldTweets.house_available_for?(account),
       daily_import_cap: FieldTweets.daily_import_cap,
-      account_monthly_usd_ceiling: Setting.instance.field_tweets_account_monthly_usd_ceiling.to_s,
+      account_monthly_usd_ceiling: FieldTweets.account_ceiling(account).to_s,
       poll_minutes: Setting.instance.field_tweets_poll_minutes
     }
   end

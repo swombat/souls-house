@@ -8,14 +8,18 @@
 # transient failures). A transient failure stays pending with a later
 # next_attempt_at. Until a row is fetched the message shows only its link.
 #
-# Parked: a pending row whose fetch was refused for the house key itself
-# (TwitterAPI.io's 401/402) or held back while that refusal's halt
-# stands. It spends no attempt and schedules no retry: a dead key isn't a
-# flaky post. FieldTweets.requeue_parked_cards! fetches them once it lifts.
+# Parked: a pending row waiting to be fetched again without spending an
+# attempt. Under TwitterAPI.io that meant a refused house key; since the move
+# to FxTwitter (no key) nothing parks a card except a one-off requeue, and
+# FieldTweets.requeue_parked_cards! fetches parked rows on its sweep.
 #
-# Who pays: the house's TwitterAPI.io key (Daniel, jXkbke: "accept the API
-# cost"), at most one call per post ever, since the id is unique and a fetch
-# is claimed before it is made.
+# Who pays: nobody. FxTwitter is free (TwitterAPI.io, which the house paid
+# for, shut down on 2026-12-19). Still at most one call per post, since the
+# id is unique and a fetch is claimed before it is made.
+#
+# Article: when the post is an X Article, or quotes one, its title and body
+# (article_tweet_id says which post it belongs to). Residents read it in
+# their transcript; the card doesn't show it.
 class TweetEmbed < ApplicationRecord
 
   STATES = %w[pending fetched missing failed].freeze
@@ -23,6 +27,7 @@ class TweetEmbed < ApplicationRecord
   MAX_ATTEMPTS = 5
   CLAIM_TTL = 5.minutes
   MEDIA_HOSTS = %w[pbs.twimg.com video.twimg.com].freeze
+  MAX_ARTICLE_TEXT = FxTwitter::MAX_ARTICLE_TEXT
 
   # x.com and twitter.com, with or without www. / mobile.; status paths only.
   HOSTS = %w[x.com twitter.com].flat_map { [ it, "www.#{it}", "mobile.#{it}" ] }.freeze
@@ -78,24 +83,28 @@ class TweetEmbed < ApplicationRecord
     claimed == 1
   end
 
-  # Record the provider's tweet hash (the /twitter/tweets shape, the same as
-  # advanced_search). Normalised by FieldTweet.attributes_from so a card and
-  # the Field read a post the same way.
+  # Record the provider's tweet hash (the TwitterAPI.io shape, which
+  # FxTwitter.shape produces). Normalised by FieldTweet.attributes_from so a
+  # card and the Field read a post the same way.
   def record_fetched!(tweet, now: Time.current)
     attrs = FieldTweet.attributes_from(tweet, fetched_at: now)
+    article, article_tweet_id = article_from(tweet)
     update!(
       state: "fetched", claimed_at: nil, last_error: nil, next_attempt_at: nil, parked_at: nil,
       attempts: attempts + 1,
       author_handle: attrs[:author_handle], author_name: attrs[:author_name],
       text: attrs[:text].to_s.first(FieldTweet::MAX_TEXT), posted_at: attrs[:posted_at], url: attrs[:url],
       media: self.class.safe_media(attrs[:media]), related: attrs[:related] || {},
-      is_quote: attrs[:is_quote], is_reply: attrs[:is_reply], fetched_at: now
+      is_quote: attrs[:is_quote], is_reply: attrs[:is_reply], fetched_at: now,
+      article_title: FxTwitter.clean(article&.dig("title")).first(300).presence,
+      article_text: FxTwitter.clean(article&.dig("text")).first(MAX_ARTICLE_TEXT).presence,
+      article_tweet_id: (article_tweet_id if article)
     )
   rescue FieldTweet::Invalid => e
     record_missing!(now: now, reason: e.message)
   end
 
-  def record_missing!(now: Time.current, reason: "TwitterAPI.io has no such post")
+  def record_missing!(now: Time.current, reason: "FxTwitter has no such post")
     update!(state: "missing", claimed_at: nil, attempts: attempts + 1, next_attempt_at: nil, parked_at: nil,
       last_error: reason.to_s.first(200), fetched_at: now)
   end
@@ -120,11 +129,6 @@ class TweetEmbed < ApplicationRecord
     update!(claimed_at: nil, next_attempt_at: nil, parked_at: parked_at || now, last_error: reason.to_s.first(200))
   end
 
-  # Let go of a claim without counting an attempt (no key to ask with).
-  def release!
-    update_columns(claimed_at: nil)
-  end
-
   def self.safe_media(list)
     Array(list).filter_map do |item|
       url = item["url"].to_s
@@ -145,6 +149,21 @@ class TweetEmbed < ApplicationRecord
       text: text, posted_at: posted_at&.iso8601, media: media, is_reply: is_reply,
       quoted: (related.presence if is_quote)
     }.compact
+  end
+
+  private
+
+  # The post's own article, else the article of the post it quotes.
+  # => [ { "title", "text" }, the id of the post it belongs to ] or nil.
+  def article_from(tweet)
+    own = tweet["article"]
+    return [ own, tweet["id"].to_s ] if own.is_a?(Hash) && own.values.any?(&:present?)
+
+    quoted = tweet["quoted_tweet"]
+    theirs = quoted.is_a?(Hash) ? quoted["article"] : nil
+    return [ theirs, FieldTweet.digits(quoted["id"]) ] if theirs.is_a?(Hash) && theirs.values.any?(&:present?)
+
+    nil
   end
 
 end

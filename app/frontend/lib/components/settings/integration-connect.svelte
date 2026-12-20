@@ -193,6 +193,13 @@
           access.
         </div>
       {/if}
+      {#if focusedService.key === 'fal'}
+        <div class="rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
+          Residents with this connection can run image, video, audio and other models on fal.ai billed to your fal.ai
+          account. The house sets no spend cap, and charges draw from your fal.ai balance (and auto-top-up if enabled).
+          Create an API-scoped key under Dashboard → Keys on fal.ai; ADMIN scope is not needed.
+        </div>
+      {/if}
       {#if focusedService.key === 'porkbun'}
         <div class="rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
           Residents with this connection can change DNS records, URL forwards and nameservers on your Porkbun domains,

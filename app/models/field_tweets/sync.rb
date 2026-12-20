@@ -38,7 +38,7 @@ module FieldTweets
     # The provider said there was more but gave nothing to ask for it with.
     class BrokenPage < StandardError
 
-      def initialize = super("TwitterAPI.io said there were more results but gave no usable cursor; the window stays open")
+      def initialize = super("The provider said there were more results but gave no usable cursor; the window stays open")
       def status = nil
       def funding? = false
       def transient? = true
@@ -59,8 +59,12 @@ module FieldTweets
       FieldTweetSource.live.where(state: "active").where("next_attempt_at IS NULL OR next_attempt_at <= ?", now)
     end
 
-    # client: ->(api_key) { an object with #search(query, cursor:) }
-    def initialize(source, client: ->(key) { TwitterApiIo.new(key) }, clock: -> { Time.current })
+    # client: ->(key, funding) { an object with #search(query, cursor:) }.
+    # The house pays through X; an account's own key is TwitterAPI.io's.
+    # A one-argument lambda (tests) is called with the key alone.
+    DEFAULT_CLIENT = ->(key, funding = "own") { FieldTweets.provider_for(funding).new(key) }
+
+    def initialize(source, client: DEFAULT_CLIENT, clock: -> { Time.current })
       @source = source
       @client_factory = client
       @clock = clock
@@ -112,6 +116,10 @@ module FieldTweets
           schedule!(now + FieldTweets.poll_interval)
           return :done
         end
+        trimmed = trim_to_reach!
+        return :inactive if trimmed == :inactive
+        next if trimmed == :expired
+
         if pages >= MAX_PAGES_PER_RUN
           schedule!(now + 1.minute)
           return :more
@@ -153,6 +161,30 @@ module FieldTweets
       end
     end
 
+    # X's recent search reaches back only so far (XSearch::SEARCH_REACH). What
+    # an open window can no longer reach is recorded as a gap; a window wholly
+    # out of reach is closed without asking (and without paying). A trimmed
+    # window keeps its new start and is paged from it again, since a cursor
+    # belongs to the query it came from. => :expired, :inactive or nil.
+    def trim_to_reach!
+      provider = FieldTweets.provider_for(@source.funding)
+      return nil unless provider.respond_to?(:reach_edge)
+      return nil if @source.window_since >= provider.reach_edge(now)
+
+      active_write do
+        edge = provider.trim_edge(now)
+        if @source.window_until <= edge
+          record_gap!(@source.window_since, @source.window_until)
+          complete_window!
+          :expired
+        else
+          record_gap!(@source.window_since, edge)
+          @source.update!(window_since: edge, window_cursor: nil, window_pages: 0)
+          nil
+        end
+      end
+    end
+
     def fetch_page!
       call = FieldTweets.reserve!(@source, retry_call: @source.failure_count.positive?, now: now, claimed_at: @claimed_at)
     rescue FieldTweets::InactiveSource
@@ -172,19 +204,27 @@ module FieldTweets
       end
 
       begin
-        page = client_for(call.funding, key).search(@source.query_for(@source.window_since, @source.window_until), cursor: @source.window_cursor)
+        query = @source.query_for(@source.window_since, @source.window_until, provider: FieldTweets.provider_for(call.funding))
+        page = client_for(call.funding, key).search(query, cursor: @source.window_cursor)
       rescue TwitterApiIo::Error => e
         call.fail!(e)
         return failed!(e, funding: call.funding)
       end
 
-      process_page!(page, call)
+      result = process_page!(page, call)
+      # The search was answered and is kept; X then refused the quoted-post
+      # lookup on the same key. That is a refused key: the house-halt path.
+      if page.respond_to?(:refusal) && page.refusal
+        return failed!(XSearch::Error.new("X refused the quoted-post lookup (#{page.refusal})", status: page.refusal), funding: call.funding)
+      end
+
+      result
     end
 
     # The key that pays is the one the reservation was made for.
     def client_for(funding, key)
       @clients ||= {}
-      @clients[[ funding, key ]] ||= @client_factory.call(key)
+      @clients[[ funding, key ]] ||= @client_factory.arity == 1 ? @client_factory.call(key) : @client_factory.call(key, funding)
     end
 
     def process_page!(page, call)
@@ -224,7 +264,7 @@ module FieldTweets
           @source.update!(failure_count: 0, last_success_at: fetched_at, state_reason: nil) if collecting? && result != :broken
         end
         call.settle!(returned: page.tweets.size, already_stored: page.tweets.size - fresh.size - rejected,
-          queued: fresh.size, rejected: rejected)
+          queued: fresh.size, rejected: rejected, charge: (page.charge_usd if page.respond_to?(:charge_usd)))
         result
       end
     end
@@ -283,7 +323,7 @@ module FieldTweets
         elsif error.transient?
           retry_later!("#{error.message}; trying again later")
         else
-          @source.needs_attention!("TwitterAPI.io rejected the search (#{error.status})")
+          @source.needs_attention!("#{FieldTweets.provider_name(funding)} rejected the search (#{error.status})")
         end
         :failed
       end

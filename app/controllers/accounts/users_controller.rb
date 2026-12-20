@@ -6,6 +6,7 @@ class Accounts::UsersController < ApplicationController
       members: -> { account_members_json },
       can_manage: current_account.manageable_by?(Current.user),
       can_invite_owner: current_account.owned_by?(Current.user),
+      can_invite_admin: current_account.role_manageable_by?(Current.user),
       is_owner: current_account.owned_by?(Current.user),
       current_user_id: Current.user.id,
       current_membership: -> { current_membership&.as_json(current_user: Current.user) },

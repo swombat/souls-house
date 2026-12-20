@@ -205,4 +205,137 @@ class HostDeployRestartTest < ActiveSupport::TestCase
     assert_not @agent.reload.active?
   end
 
+  # Everything a roll needs to pass every check; the block runs inside.
+  def verified_roll(&block)
+    sandbox = Minitest::Mock.new
+    sandbox.expect(:recreate!, true)
+    client = Minitest::Mock.new
+    client.expect(:turn_status, {status: 404, body: {"ledger_id" => "fixture"}}, [String])
+    docker_idle_and_mounts do
+      Agents::Sandbox.stub(:new, sandbox) do
+        Agents::Endpoint.stub(:url_for, "https://runtime.example.test") do
+          ChaosTriggerClient.stub(:new, client, &block)
+        end
+      end
+    end
+  end
+
+  # The roll's own resident, whose restore write (the one that puts the
+  # availability back after a verified roll) fails `times` times with `error`.
+  def resident_whose_restore_fails(error, times:)
+    failures = 0
+    @agent.define_singleton_method(:update!) do |attributes = {}, **keywords|
+      attributes = attributes.merge(keywords)
+      restoring = attributes.key?(:runtime_roll_started_at) &&
+        attributes[:runtime_roll_started_at].nil? && attributes[:active] == true
+      if restoring && failures < times
+        failures += 1
+        raise error, "fixture #{error.name}"
+      end
+      super(attributes)
+    end
+    @agent
+  end
+
+  def switched_off_notices
+    AuditLog.where(action: "resident_switched_off_by_roll", auditable: @agent)
+  end
+
+  # 16 Dec: a deadlock on the last write of a roll that had passed every
+  # check switched a healthy resident off and told its people so.
+  [ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout].each do |error|
+    test "a #{error.name.demodulize} on a verified roll's last write keeps the resident on, on the new image" do
+      resident = resident_whose_restore_fails(error, times: 1)
+      Agent.stub(:find, resident) do
+        verified_roll { assert_equal "healthy", run_script.fetch("result") }
+      end
+      @agent = Agent.find_by!(id: @agent.id)
+      assert @agent.active?
+      assert_not @agent.paused?
+      assert_equal "fixture:new", @agent.container_image, "the rollback took the image with it; the retry writes it back"
+      assert_nil @agent.runtime_roll_started_at
+      assert_empty switched_off_notices
+    end
+  end
+
+  test "a restore write that keeps failing past its tries fails the roll as before" do
+    resident = resident_whose_restore_fails(ActiveRecord::Deadlocked, times: 99)
+    Agent.stub(:find, resident) do
+      verified_roll { assert_raises(StandardError) { run_script } }
+    end
+    @agent = Agent.find_by!(id: @agent.id)
+    assert_not @agent.active?
+    assert @agent.paused?
+    assert_equal "fixture:new", @agent.container_image
+    assert_nil @agent.runtime_roll_started_at
+    assert_equal 1, switched_off_notices.count
+  end
+
+  test "a dispatch that raises after a verified roll is reported, not a switch-off" do
+    reported = []
+    Rails.error.stub(:report, ->(error, **) { reported << error }) do
+      ResidentTurnDispatchJob.stub(:perform_later, -> { raise "fixture queue down" }) do
+        verified_roll do
+          result = run_script
+          assert_equal "healthy", result.fetch("result")
+          assert_equal "RuntimeError", result.fetch("dispatch_error")
+        end
+      end
+    end
+    assert_equal ["fixture queue down"], reported.map(&:message)
+    assert @agent.reload.active?
+    assert_not @agent.paused?
+    assert_equal "fixture:new", @agent.container_image
+    assert_empty switched_off_notices
+  end
+
+  test "a dispatch that is not enqueued after a verified roll is reported, not a switch-off" do
+    reported = []
+    Rails.error.stub(:report, ->(error, **) { reported << error }) do
+      ResidentTurnDispatchJob.stub(:perform_later, false) do
+        verified_roll do
+          result = run_script
+          assert_equal "healthy", result.fetch("result")
+          assert_equal "not enqueued", result.fetch("dispatch_error")
+        end
+      end
+    end
+    assert_equal 1, reported.size
+    assert @agent.reload.active?
+    assert_empty switched_off_notices
+  end
+
+  test "a healthy roll's receipt carries no dispatch_error" do
+    verified_roll { assert_not run_script.key?("dispatch_error") }
+  end
+
+  # Mira on #1387: after the restore commits, nothing may switch the
+  # resident off, not a reporter that raises nor the pipe the receipt goes to.
+  test "a reporter that raises keeps the dispatch_error and the resident on" do
+    Rails.error.stub(:report, ->(*, **) { raise "fixture reporter down" }) do
+      ResidentTurnDispatchJob.stub(:perform_later, false) do
+        verified_roll do
+          assert_equal "not enqueued", run_script.fetch("dispatch_error")
+        end
+      end
+    end
+    assert @agent.reload.active?
+    assert_not @agent.paused?
+    assert_empty switched_off_notices
+  end
+
+  test "a broken pipe at the receipt after a committed roll never switches the resident off" do
+    main = TOPLEVEL_BINDING.receiver
+    main.stub(:puts, ->(*) { raise Errno::EPIPE }) do
+      verified_roll do
+        assert_raises(Errno::EPIPE) { load Rails.root.join("ops/deploy/roll-resident.rb") }
+      end
+    end
+    assert @agent.reload.active?
+    assert_not @agent.paused?
+    assert_equal "fixture:new", @agent.container_image
+    assert_nil @agent.runtime_roll_started_at
+    assert_empty switched_off_notices
+  end
+
 end
