@@ -10,11 +10,12 @@ vi.mock('@inertiajs/svelte', async (importOriginal) => {
 
 afterEach(() => page.set({ props: {} }));
 
-test('closed admission hides signup but keeps login and password recovery', () => {
+test('closed admission hides signup, says nothing about it, and keeps login and password recovery', () => {
   page.set({ props: { site_settings: { allow_signups: false } } });
   render(LoginForm);
   expect(screen.queryByRole('link', { name: 'Sign up' })).not.toBeInTheDocument();
-  expect(screen.getByText('New signups are currently closed.')).toBeVisible();
+  expect(screen.queryByText(/signups are currently closed/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Don't have an account/)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Forgot your password?' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
 });

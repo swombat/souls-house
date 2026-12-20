@@ -38,12 +38,10 @@
     <Input id="password" type="password" required bind:value={loginData.password} />
   </div>
 
-  <div class="text-center text-sm">
-    {#if $page.props?.site_settings?.allow_signups !== false}
+  {#if $page.props?.site_settings?.allow_signups !== false}
+    <div class="text-center text-sm">
       Don't have an account?
       <Link href={signupPath()} class="underline">Sign up</Link>
-    {:else}
-      New signups are currently closed.
-    {/if}
-  </div>
+    </div>
+  {/if}
 </Form>
