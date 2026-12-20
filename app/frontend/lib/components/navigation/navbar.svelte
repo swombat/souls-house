@@ -129,10 +129,14 @@
   }
 
   // Theme management
-  const currentTheme = $derived(currentUser?.preferences?.theme || $page.props?.theme_preference || 'system');
+  // Highlight follows the click: the save is a plain fetch, so the user prop keeps the page-load theme.
+  let chosenTheme = $state(null);
+  const savedTheme = $derived(currentUser?.preferences?.theme || $page.props?.theme_preference || 'system');
+  const currentTheme = $derived(chosenTheme ?? savedTheme);
 
   async function updateTheme(theme) {
     // Update UI immediately
+    chosenTheme = theme;
     if (theme === 'system') {
       resetMode();
     } else {
@@ -163,8 +167,6 @@
         logging.error('Error saving theme preference:', error);
       }
     }
-
-    // currentTheme will update automatically via derived
   }
 </script>
 
