@@ -118,6 +118,7 @@ class Admin::SettingsController < ApplicationController
       :billing_enabled,
       :free_trial_enabled,
       :paid_fallback_enabled,
+      :resident_witness_enabled,
       :field_ocr_enabled,
       :local_transcription_enabled,
       :field_ocr_daily_usd_ceiling,

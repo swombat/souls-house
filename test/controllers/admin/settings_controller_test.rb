@@ -32,6 +32,29 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert Setting.instance.show_usage_in_chat
   end
 
+  test "site admin can see and toggle resident witness, while omitted setting is preserved" do
+    sign_in @admin
+
+    get admin_settings_path
+    assert_response :success
+    assert_equal true, inertia_shared_props.fetch("setting").fetch("resident_witness_enabled")
+    assert Setting.instance.reload.resident_witness_enabled?
+
+    patch admin_settings_path, params: { setting: { resident_witness_enabled: false } }
+    assert_redirected_to admin_settings_path
+    assert_not Setting.instance.reload.resident_witness_enabled?
+
+    patch admin_settings_path, params: { setting: { site_name: "Still here" } }
+    assert_not Setting.instance.reload.resident_witness_enabled?
+
+    patch admin_settings_path, params: { setting: { resident_witness_enabled: true } }
+    assert_redirected_to admin_settings_path
+    assert Setting.instance.reload.resident_witness_enabled?
+
+    get admin_settings_path
+    assert_equal true, inertia_shared_props.fetch("setting").fetch("resident_witness_enabled")
+  end
+
   test "admin sets the contact form's address, and a bad one is refused" do
     sign_in @admin
     patch admin_settings_path, params: { setting: { contact_email: " operator@example.com " } }
