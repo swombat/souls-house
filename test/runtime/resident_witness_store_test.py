@@ -449,6 +449,20 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.enrolled(), [])
         self.assertEqual(store.chain()[-1]["kind"], "history")
 
+    def test_a_short_proof_on_disk_does_not_release_room_a_larger_one_may_need(self):
+        store = self.tight(500)
+        store.enroll(["soul.md"])
+        store.sync(self.house)
+        before = store._committed()
+        digest = store.chain()[0]["sha256"]
+        store._write(store.root / "proofs" / f"{digest}.ots", b"p" * 100)
+        # Still pending: the hold is unchanged, part of it now lying on disk.
+        self.assertEqual(store._committed(), before)
+        # The house then answers with the largest proof it may send.
+        self.house.proofs[digest] = b"p" * witness.MAX_PROOF_BYTES
+        self.assertEqual(len(store.sync(self.house)["proofs"]), 1)
+        self.assertLessEqual(store._committed(), store.max_record_bytes - store.mark_reserve_bytes)
+
     def test_stop_does_not_wait_on_the_accounting(self):
         self.store.enroll(["soul.md"])
         # The same store seen through a cap it already exceeds, however that came about.

@@ -340,11 +340,16 @@ class Store:
 
     def _committed(self) -> int:
         """Bytes written, plus the room held for owed proofs and for stopping."""
-        # A proof already on disk is counted there, at its real size, even if
-        # the write of its status was interrupted: never both.
-        owed = sum(1 for item in self.submissions() if item["state"] == "pending"
-                   and not (self.root / "proofs" / f"{item['digest']}.ots").exists())
-        return self.record_bytes() + self._stop_hold(self.enrolled()) + PROOF_HOLD_BYTES * owed
+        # A pending submission keeps its whole hold until its status is saved.
+        # If a proof file is already on disk (the status write was
+        # interrupted), the file is counted where it lies and only the rest
+        # of the hold is added: never both, and never less than the hold,
+        # because the next sync may replace that file with a larger proof.
+        held = 0
+        for item in self.submissions():
+            if item["state"] == "pending":
+                held += max(0, PROOF_HOLD_BYTES - self._size(f"proofs/{item['digest']}.ots"))
+        return self.record_bytes() + self._stop_hold(self.enrolled()) + held
 
     def capture_room(self) -> int:
         """What observations and submissions may still write."""
