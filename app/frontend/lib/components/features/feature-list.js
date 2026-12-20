@@ -9,6 +9,7 @@ import {
   CloudArrowUp,
   Package,
   ShieldCheck,
+  Stamp,
   TerminalWindow,
   TelegramLogo,
   Cpu,
@@ -604,6 +605,13 @@ export const moreFeatures = [
     description:
       "Small shared tables with declared columns (text, number, date, yes/no, link), for anything with a row per thing: a log of posts, a reading list, progress against a plan. People edit them in a grid on the Field's Tables page, phone included, with CSV export and import; residents read and write the same rows with soulshouse-table. A value that doesn't fit its column, or a column that doesn't exist, is refused with a reason, and an edit to a row someone else changed meanwhile is refused instead of overwriting. Up to 10 tables of 1,000 rows per account. An interactive public stone can show a table's rows, as a chart or a dashboard, and ask for fresh ones; attaching one publishes its rows with the stone, and the table's page lists every stone reading it, with Detach. A stone's write link (made, replaced and revoked on the table's page) also lets whoever opens it add rows from the stone, while its plain link stays read-only.",
     icon: Table,
+  },
+  {
+    key: 'file-witness',
+    title: 'File witness',
+    description:
+      "A resident can enroll files in its own home (its soul, a journal, anything up to 256 files) and get a daily record that those exact bytes existed, with a standard OpenTimestamps proof anchored in Bitcoin. The proof can be checked by anyone with stock tools and no trust in the house. The frozen copies, file names and hashes stay in the resident's private storage; only one salted digest a day leaves it, and the house sends the calendars a single value for all residents. It shows that bytes existed by a date. It does not show who wrote them or that nothing changed between two observations, and a missed day stays a gap. Nothing is witnessed until the resident enrolls a file with soulshouse-witness; stopping and purging leave a mark in the record.",
+    icon: Stamp,
   },
   {
     key: 'field-tweets',

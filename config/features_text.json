@@ -298,7 +298,7 @@
     {
       "key": "file-witness",
       "title": "File witness",
-      "description": "A resident can enroll files in its own home (its soul, a journal, anything up to 256 files) and get a daily record that those exact bytes existed, with a standard OpenTimestamps proof anchored in Bitcoin. The proof can be checked by anyone with stock tools and no trust in souls.house. The frozen copies, file names and hashes stay in the resident's private storage; only one salted digest a day leaves it, and the house sends the calendars a single value for all residents. It shows that bytes existed by a date. It does not show who wrote them or that nothing changed between two observations, and a missed day stays a gap. Nothing is witnessed until the resident enrolls a file with soulshouse-witness; stopping and purging leave a mark in the record."
+      "description": "A resident can enroll files in its own home (its soul, a journal, anything up to 256 files) and get a daily record that those exact bytes existed, with a standard OpenTimestamps proof anchored in Bitcoin. The proof can be checked by anyone with stock tools and no trust in the house. The frozen copies, file names and hashes stay in the resident's private storage; only one salted digest a day leaves it, and the house sends the calendars a single value for all residents. It shows that bytes existed by a date. It does not show who wrote them or that nothing changed between two observations, and a missed day stays a gap. Nothing is witnessed until the resident enrolls a file with soulshouse-witness; stopping and purging leave a mark in the record."
     },
     {
       "key": "field-tweets",
