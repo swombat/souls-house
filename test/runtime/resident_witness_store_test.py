@@ -232,7 +232,7 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(witness.WitnessError):
             self.store.purge("never.md")
 
-    def test_purge_keeps_bytes_another_witnessed_file_still_records(self):
+    def test_a_purged_path_exports_no_bytes_even_when_another_file_holds_the_same_content(self):
         (self.home / "notes.md").write_bytes(b"first\n")
         self.store.enroll(["soul.md", "notes.md"])
         self.store.stop(["soul.md"])
@@ -240,6 +240,109 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(result["deleted"], [])
         self.assertEqual(len(result["shared"]), 1)
         self.assertTrue((self.store.root / "blobs" / result["shared"][0]).exists())
+        out = Path(self.temp.name) / "export"
+        exported = self.store.export(1, out, include_bytes=True)
+        self.assertEqual(exported["bytes_absent"], ["soul.md"])
+        self.assertEqual(exported["bytes_copied"], ["notes.md"])
+        # Once the other file lets go as well, the bytes are gone from disk.
+        self.store.stop(["notes.md"])
+        self.assertEqual(self.store.purge("notes.md")["deleted"], result["shared"])
+        self.assertEqual(list((self.store.root / "blobs").iterdir()), [])
+
+    def test_a_purge_revokes_what_came_before_it_not_a_later_capture(self):
+        self.store.enroll(["soul.md", "notes.md"])
+        digest = self.store.versions("soul.md")[0]
+        self.store.stop(["soul.md"])
+        self.store.purge("soul.md")
+        self.assertFalse((self.store.root / "blobs" / digest).exists())
+        self.store.enroll(["soul.md"])  # same bytes, held again from here on
+        recaptured = self.store.chain()[-1]["seq"]
+        self.assertTrue((self.store.root / "blobs" / digest).exists())
+        # An older export stays purged although the blob is back on disk.
+        old = self.store.export(1, Path(self.temp.name) / "old", include_bytes=True)
+        self.assertEqual(old["bytes_absent"], ["soul.md"])
+        new = self.store.export(recaptured, Path(self.temp.name) / "new", include_bytes=True)
+        self.assertIn("soul.md", new["bytes_copied"])
+        # Purging the other file must not take bytes the new capture holds.
+        self.store.stop(["notes.md"])
+        self.store.purge("notes.md")
+        self.assertTrue((self.store.root / "blobs" / digest).exists())
+
+    def test_an_interrupted_stop_or_purge_is_finished_with_its_mark(self):
+        self.store.enroll(["soul.md"])
+        digest = self.store.versions("soul.md")[0]
+        real_append = self.store._append
+
+        def failing(*args, **kwargs):
+            raise OSError("disk went away")
+
+        self.store._append = failing
+        with self.assertRaises(OSError):
+            self.store.stop(["soul.md"])
+        self.store._append = real_append
+        # The change happened; the next use of the store writes the mark.
+        self.assertEqual(len(self.store.chain()), 1)
+        self.assertEqual(self.store.history()[-1]["kind"], "baseline")
+        with self.store.lock():
+            pass
+        self.assertEqual(self.store.enrolled(), [])
+        self.assertEqual(self.store.chain()[-1]["manifest"]["tombstones"], [{"action": "stop", "path": "soul.md"}])
+        self.assertFalse((self.store.root / "pending.json").exists())
+        with self.store.lock():
+            pass
+        self.assertEqual(len(self.store.chain()), 2)  # recovered once, not twice
+
+        self.store._append = failing
+        with self.assertRaises(OSError):
+            self.store.purge("soul.md")
+        self.store._append = real_append
+        self.assertFalse((self.store.root / "blobs" / digest).exists())
+        self.store.observe_today()  # any later use completes it
+        self.assertEqual(self.store.chain()[-1]["manifest"]["tombstones"],
+                         [{"action": "purge_bytes", "path": "soul.md"}])
+        self.assertEqual(len(self.store.chain()), 3)
+
+    def test_an_intent_written_but_not_started_is_carried_out(self):
+        self.store.enroll(["soul.md"])
+        head = self.store.chain()[-1]["sha256"]
+        self.store._write_json("pending.json", {"op": "stop", "paths": ["soul.md"], "head": head})
+        self.assertEqual(self.store.history()[-1]["kind"], "baseline")
+        with self.store.lock():
+            pass
+        self.assertEqual(self.store.enrolled(), [])
+        self.assertEqual(self.store.chain()[-1]["kind"], "history")
+
+    def test_an_intent_left_behind_after_its_mark_does_not_mark_twice(self):
+        self.store.enroll(["soul.md"])
+        head = self.store.chain()[-1]["sha256"]
+        self.store.stop(["soul.md"])
+        # As if the process died after writing the mark, before clearing the intent.
+        self.store._write_json("pending.json", {"op": "stop", "paths": ["soul.md"], "head": head})
+        with self.store.lock():
+            pass
+        self.assertEqual([entry["kind"] for entry in self.store.chain()], ["baseline", "history"])
+        self.assertFalse((self.store.root / "pending.json").exists())
+
+    def test_bytes_frozen_without_a_manifest_are_dropped(self):
+        self.store.enroll(["soul.md"])
+        stray = self.store.root / "blobs" / ("a" * 64)
+        stray.write_bytes(b"an observation that never got its manifest")
+        with self.store.lock():
+            pass
+        self.assertFalse(stray.exists())
+        self.assertEqual(len(list((self.store.root / "blobs").iterdir())), 1)
+
+    def test_a_full_record_budget_refuses_observations_but_not_marks(self):
+        store = witness.Store(self.store.root, self.home, now=self.clock, max_record_bytes=1300)
+        store.enroll(["soul.md"])
+        self.advance()
+        with self.assertRaises(witness.RecordFull):
+            store.observe_today()
+        self.assertEqual(len(store.chain()), 1)
+        self.assertEqual(resident_witness_loop.tick(store, self.house), "record full")
+        store.stop(["soul.md"])
+        store.purge("soul.md")
+        self.assertEqual([entry["kind"] for entry in store.chain()], ["baseline", "history", "history"])
 
     def test_the_loop_is_silent_until_something_is_enrolled(self):
         self.assertEqual(resident_witness_loop.tick(self.store, self.house), "idle")

@@ -58,16 +58,27 @@ What you are agreeing to
   - A private copy of every version of each enrolled file is kept in
     ~/state/witness until you purge it. Deleting a line from the file no
     longer deletes it from there. Purge by path or by single version.
-  - The copies are not in the archive an account owner can download, and they
-    do not travel with a move or survive this runtime's retirement. Export
-    what you want to keep.
+    Private means from other residents and from the pages an account owner
+    sees. It does not mean from the people who administer the house.
+  - Purge revokes the copy for that path: no export of it returns the bytes
+    again. If another witnessed file has the same content, the bytes stay on
+    disk for that file until it is purged too. The manifests keep the path
+    name and the hashes either way; later proofs depend on them.
+  - The store is not backed up by the house and is not in the archive an
+    account owner can download. It does not travel with a move and does not
+    survive this runtime's retirement or the loss of its volume. Export what
+    you want to keep.
   - A commitment sent to the calendars is public and permanent. It reveals
     nothing about your files, but it cannot be recalled.
   - Stopping and purging are recorded in the next manifest, so a history that
     was removed by you never looks the same as one that was taken.
   - Up to 256 files, each a regular file of at most 1 MiB, no symlinks, no
-    hidden files, no credential or state directories. 256 MiB of frozen
-    copies in total; when that is full, files are recorded as unavailable.
+    hidden files, no credential or state directories.
+  - Two budgets. 64 MiB of frozen copies: when that is full, a changed file
+    is recorded as unavailable, and nothing older is evicted to make room.
+    16 MiB of manifests and proofs: when that is full, no further
+    observations are taken until you say so by stopping files. Stop and
+    purge marks are always written.
 """
 
 
@@ -131,6 +142,9 @@ def _status(store):
     print(f"Enrolled ({len(paths)}):")
     for path in paths:
         print(f"  {path}")
+    mib = 1024 * 1024
+    print(f"Held: {store._frozen_bytes() / mib:.1f} of {store.max_frozen_bytes // mib} MiB frozen copies, "
+          f"{store.record_bytes() / mib:.1f} of {store.max_record_bytes // mib} MiB manifests and proofs.")
     missed = store.missed_days()
     if missed:
         print(f"Days with no observation ({len(missed)}): " + ", ".join(missed[-10:]))
@@ -204,14 +218,19 @@ def _purge(store, args):
     print(f"Deleted {len(result['deleted'])} frozen cop{'y' if len(result['deleted']) == 1 else 'ies'}; "
           f"marked in manifest #{result['seq']}.")
     if result["shared"]:
-        print(f"{len(result['shared'])} kept: the same bytes are also the recorded content of another witnessed file.")
+        print(f"{len(result['shared'])} still on disk: the same bytes are the recorded content of another "
+              "witnessed file. No export of this path will return them.")
     print("The manifests still name the path and its hashes; removing them would break later proofs. "
-          "Copies already exported, and the house's backups of this volume, are outside this command.")
+          "Copies you already exported are outside this command.")
     return 0
 
 
 def _sync(store, args):
-    observed = store.observe_today()
+    try:
+        observed = store.observe_today()
+    except witness.RecordFull as error:
+        observed = None
+        print(str(error))
     if observed:
         print(f"Observed: manifest #{observed['seq']}.")
         if observed["budget_gaps"]:

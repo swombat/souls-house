@@ -26,13 +26,21 @@ from resident_witness_capture import MAX_SAMPLE_BYTES, sample_file, validate_pat
 from resident_witness_manifest import MAX_PATHS, FileRecord, Tombstone, encode_manifest
 
 
-MAX_FROZEN_BYTES = 256 * 1024 * 1024
+# Two separate bounds, both shown to the resident before enrolling. Frozen
+# copies are the file contents; the record is manifests, proofs and notes.
+MAX_FROZEN_BYTES = 64 * 1024 * 1024
+MAX_RECORD_BYTES = 16 * 1024 * 1024
+MAX_GAP_NOTE_BYTES = 256 * 1024
 MAX_PROOF_BYTES = 32_768
 OBSERVATIONS = ("baseline", "daily")
 
 
 class WitnessError(Exception):
     """A refusal the resident should read; never carries file contents."""
+
+
+class RecordFull(WitnessError):
+    """The manifest and proof budget is spent: no further observations."""
 
 
 def default_root() -> Path:
@@ -65,11 +73,12 @@ def _sha256(data: bytes) -> str:
 
 class Store:
     def __init__(self, root: Path | None = None, home: Path | None = None, *, now=_now,
-                 max_frozen_bytes: int = MAX_FROZEN_BYTES):
+                 max_frozen_bytes: int = MAX_FROZEN_BYTES, max_record_bytes: int = MAX_RECORD_BYTES):
         self.root = Path(root) if root else default_root()
         self.home = Path(home) if home else default_home()
         self.now = now
         self.max_frozen_bytes = max_frozen_bytes
+        self.max_record_bytes = max_record_bytes
 
     # -- layout ---------------------------------------------------------
 
@@ -84,6 +93,7 @@ class Store:
         fd = os.open(self.root / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            self._recover()
             yield
         finally:
             os.close(fd)
@@ -151,10 +161,55 @@ class Store:
             unknown = [path for path in paths if path not in current]
             if unknown or not paths:
                 raise WitnessError("not enrolled: " + ", ".join(unknown or ["(nothing named)"]))
-            self._write_json("enrollment.json", {"paths": [path for path in current if path not in paths]})
-            return self._append(
-                "history", files=[], tombstones=tuple(Tombstone(path, "stop") for path in sorted(set(paths)))
-            )
+            return self._carry_out({"op": "stop", "paths": sorted(set(paths))})
+
+    # -- stop and purge: a change of custody never outlives its mark ----
+
+    def _carry_out(self, intent: dict) -> dict:
+        """Record the operation durably, then let recovery perform it.
+
+        The intent is written before anything changes. If the process dies at
+        any point after that, the next use of the store finishes the change
+        and writes the mark, so a stop or purge is never left unrecorded and a
+        mark never claims a deletion that did not happen.
+        """
+        chain = self.chain()
+        intent["head"] = chain[-1]["sha256"] if chain else None
+        self._write_json("pending.json", intent)
+        self._recover()
+        return self.chain_entry(-1)
+
+    def chain_entry(self, index: int) -> dict:
+        entry = self.chain()[index]
+        return {"seq": entry["seq"], "sha256": entry["sha256"], "kind": entry["kind"], "manifest": entry["manifest"]}
+
+    def _recover(self) -> None:
+        intent = self._read_json("pending.json", None)
+        if intent is not None:
+            if intent["op"] == "stop":
+                self._write_json("enrollment.json",
+                                 {"paths": [path for path in self.enrolled() if path not in intent["paths"]]})
+                tombstones = tuple(Tombstone(path, "stop") for path in intent["paths"])
+            else:
+                for digest in intent["delete"]:
+                    try:
+                        os.unlink(self.root / "blobs" / digest)
+                    except FileNotFoundError:
+                        pass
+                tombstones = (Tombstone(intent["path"], "purge_bytes", intent["version"]),)
+            chain = self.chain()
+            # Nothing else can be appended while an intent is outstanding, so
+            # an unchanged head means the mark is still owed.
+            if (chain[-1]["sha256"] if chain else None) == intent["head"]:
+                self._append("history", files=[], tombstones=tombstones)
+            os.unlink(self.root / "pending.json")
+        # Bytes no manifest records are custody nobody can see: an observation
+        # interrupted between freezing and writing its manifest. Drop them.
+        recorded = {row["sha256"] for entry in self.chain() for row in entry["manifest"]["files"]
+                    if row["status"] == "present"}
+        for blob in (self.root / "blobs").iterdir():
+            if blob.name not in recorded:
+                blob.unlink()
 
     # -- the chain ------------------------------------------------------
 
@@ -196,10 +251,28 @@ class Store:
     def _frozen_bytes(self) -> int:
         return sum(entry.stat().st_size for entry in (self.root / "blobs").iterdir() if entry.is_file())
 
+    def record_bytes(self) -> int:
+        """Manifests, proofs and notes: everything held that is not file content."""
+        total = 0
+        for directory in (self.root / "chain", self.root / "proofs"):
+            total += sum(entry.stat().st_size for entry in directory.iterdir() if entry.is_file())
+        for name in ("gaps.jsonl", "submissions.json", "enrollment.json"):
+            try:
+                total += (self.root / name).stat().st_size
+            except FileNotFoundError:
+                pass
+        return total
+
     def _observe(self, kind: str) -> dict:
         paths = self.enrolled()
         if not paths:
             raise WitnessError("nothing is enrolled")
+        # A manifest row is well under 512 bytes; refuse before freezing anything.
+        if self.record_bytes() + 512 * (len(paths) + 1) > self.max_record_bytes:
+            raise RecordFull(
+                f"the {self.max_record_bytes // (1024 * 1024)} MiB budget for manifests and proofs is full; "
+                "no observation was taken. Export what you need; stopping files makes later manifests smaller."
+            )
         started = self.now()
         used = self._frozen_bytes()
         records, gaps = [], []
@@ -219,7 +292,12 @@ class Store:
                 self._write(blob, observation.data)
                 used += len(observation.data)
             records.append(record)
-        if gaps:
+        try:
+            noted = (self.root / "gaps.jsonl").stat().st_size
+        except FileNotFoundError:
+            noted = 0
+        # The manifest itself records "unavailable"; the note only adds why.
+        if gaps and noted < MAX_GAP_NOTE_BYTES:
             with open(self.root / "gaps.jsonl", "a", encoding="utf-8") as handle:
                 os.fchmod(handle.fileno(), 0o600)
                 for gap in gaps:
@@ -261,19 +339,36 @@ class Store:
                     found.append(row["sha256"])
         return found
 
-    def _purged(self) -> set[tuple[str, str | None]]:
-        return {
-            (row["path"], row.get("version_sha256"))
-            for entry in self.chain()
+    @staticmethod
+    def _revocations(chain: list[dict], extra: tuple | None = None):
+        """Which observations a purge has revoked, by position in the chain.
+
+        A purge mark revokes matching observations written before it. An
+        observation taken afterwards (the file was enrolled again, say) is a
+        new holding and is not touched by an older mark.
+        """
+        marks = [
+            (entry["seq"], row["path"], row.get("version_sha256"))
+            for entry in chain
             for row in entry["manifest"].get("tombstones", [])
             if row["action"] == "purge_bytes"
-        }
+        ]
+        if extra:
+            marks.append(extra)
+
+        def revoked(seq: int, path: str, digest: str) -> bool:
+            return any(mark > seq and marked == path and version in (None, digest)
+                       for mark, marked, version in marks)
+
+        return revoked
 
     def purge(self, path: str, version: str | None = None) -> dict:
-        """Delete frozen bytes for one path, or one version of it, and mark it.
+        """Revoke the frozen copy of one path, or one version of it, and mark it.
 
         The manifests stay: they hold the path and the hashes, and removing
-        them would break the chain every later proof depends on.
+        them would break the chain every later proof depends on. Bytes that
+        another witnessed file still holds stay on disk for that file, but no
+        export of the purged path will return them.
         """
         with self.lock():
             versions = self.versions(path)
@@ -283,28 +378,19 @@ class Store:
                 raise WitnessError("that version was never recorded for this path")
             if path in self.enrolled() and version is None:
                 raise WitnessError("stop witnessing this file first, or it is frozen again at the next observation")
+            chain = self.chain()
+            revoked = self._revocations(chain, (chain[-1]["seq"] + 1, path, version))
+            still_held = {
+                row["sha256"]
+                for entry in chain
+                for row in entry["manifest"]["files"]
+                if row["status"] == "present" and not revoked(entry["seq"], row["path"], row["sha256"])
+            }
             targets = [version] if version else versions
-            purged = self._purged()
-            still_held = set()
-            for entry in self.chain():
-                for row in entry["manifest"]["files"]:
-                    if row["status"] != "present" or row["path"] == path:
-                        continue
-                    if (row["path"], None) in purged or (row["path"], row["sha256"]) in purged:
-                        continue
-                    still_held.add(row["sha256"])
-            deleted, shared = [], []
-            for digest in targets:
-                if digest in still_held:
-                    shared.append(digest)
-                    continue
-                try:
-                    os.unlink(self.root / "blobs" / digest)
-                    deleted.append(digest)
-                except FileNotFoundError:
-                    pass
-            result = self._append("history", files=[], tombstones=(Tombstone(path, "purge_bytes", version),))
-            result.update(deleted=deleted, shared=shared)
+            delete = [digest for digest in targets if digest not in still_held]
+            on_disk = [digest for digest in delete if (self.root / "blobs" / digest).exists()]
+            result = self._carry_out({"op": "purge", "path": path, "version": version, "delete": delete})
+            result.update(deleted=on_disk, shared=[digest for digest in targets if digest in still_held])
             return result
 
     # -- the house ------------------------------------------------------
@@ -415,11 +501,14 @@ class Store:
             copied, absent = [], []
             if include_bytes:
                 (destination / "files").mkdir(mode=0o700)
+                revoked = self._revocations(chain)
                 for row in chain[index]["manifest"]["files"]:
                     if row["status"] != "present":
                         continue
                     blob = self.root / "blobs" / row["sha256"]
-                    if blob.exists():
+                    # A purged observation stays purged even when the same
+                    # bytes are on disk for another file or a later capture.
+                    if blob.exists() and not revoked(chain[index]["seq"], row["path"], row["sha256"]):
                         self._write(destination / "files" / row["sha256"], blob.read_bytes())
                         copied.append(row["path"])
                     else:

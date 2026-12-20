@@ -34,7 +34,12 @@ def tick(store, post):
     pending = any(item['state'] == 'pending' for item in store.submissions())
     if not store.enrolled() and not pending and not store.chain():
         return 'idle'
-    observed = store.observe_today()
+    try:
+        observed = store.observe_today()
+    except witness.RecordFull:
+        # Still submit and collect proofs for what is already recorded.
+        store.sync(post)
+        return 'record full'
     report = store.sync(post)
     if observed or report['submitted'] or report['proofs']:
         return 'worked'

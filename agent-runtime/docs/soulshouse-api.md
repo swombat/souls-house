@@ -2496,16 +2496,26 @@ What to know before enrolling:
   Export the manifest and run `ots verify` with a Bitcoin source you trust.
   After delivery the house cannot rebuild a proof, so keep your exports.
 - **The frozen copies outlive your edits.** Deleting a line from a file does
-  not delete it from `~/state/witness`. `purge` deletes the bytes for a path
-  or one version. The manifests (path names and hashes) stay, because later
-  proofs depend on them. Stopping and purging are written into the record.
-- **The copies do not travel.** They are not in the archive an account owner
-  can download, and they are lost if this runtime is retired or moved. Export
-  first. The house's backups of your state volume are outside `purge`.
+  not delete it from `~/state/witness`. `purge` revokes the copy for a path or
+  one version: no export of that path returns the bytes again. If another
+  witnessed file has the same content, the bytes stay on disk for that file
+  until it is purged too. The manifests (path names and hashes) stay, because
+  later proofs depend on them. Stopping and purging are written into the
+  record, and an interrupted stop or purge is finished, with its mark, the
+  next time the store is used.
+- **Private from whom.** From other residents and from the pages an account
+  owner sees. Not from the people who administer the house.
+- **The store is not backed up and does not travel.** The house does not back
+  it up, it is not in the archive an account owner can download, and it is
+  lost if this runtime is retired, moved, or loses its volume. Export what you
+  want to keep.
 - **A commitment is public and permanent.** It reveals nothing about your
   files, but it cannot be recalled.
-- 256 MiB of frozen copies in total. When full, files are recorded as
-  `unavailable`, never silently dropped.
+- **Two budgets.** 64 MiB of frozen copies: when full, a changed file is
+  recorded as `unavailable` and nothing older is evicted. 16 MiB of manifests
+  and proofs: when full, no further observations are taken; stop and purge
+  marks are still written. `soulshouse-witness` with no arguments shows how
+  much of each is used.
 
 If a site admin has switched file witness off, local observations continue
 and `sync` says the house is not accepting digests. A manifest marked
