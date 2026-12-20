@@ -12,7 +12,7 @@
 #     per Colleagues account (default $20; Daniel, YmKGgj 2026-12-20: "$20 per
 #     one of these accounts as the house-wide cap ... that will grow with
 #     people upgrading"). The cap is this times the enabled accounts on
-#     Colleagues, granted or paid, and never less than one account's worth.
+#     Colleagues, granted or paid: with none, the house pays for nobody.
 #   own key: the source's own_monthly_usd_limit; no house ceiling, the same
 #     import cap and retry limits.
 #
@@ -41,6 +41,8 @@ module FieldTweets
   # Not a setting. Test credentials might carry a key; tests turn this on
   # and use a fake client.
   mattr_accessor :live, default: true
+  # Tests set how many Colleagues accounts site_ceiling counts; nil counts them.
+  mattr_accessor :colleagues_count_override, default: nil
 
   module_function
 
@@ -58,14 +60,17 @@ module FieldTweets
 
   def house_available?
     enabled? && house_key.present? && setting.field_tweets_house_halted_at.nil? &&
-      setting.field_tweets_site_monthly_usd_ceiling.to_d.positive?
+      site_ceiling.positive?
   end
 
   # House spend across all accounts this month: the setting per enabled
-  # Colleagues account (granted or paid), at least once.
+  # Colleagues account (granted or paid). Zero when there are none.
   def site_ceiling(now: Time.current)
-    colleagues = Account.enabled.count { |account| account.plan(now).id == "colleagues" }
-    setting.field_tweets_site_monthly_usd_ceiling.to_d * [ colleagues, 1 ].max
+    setting.field_tweets_site_monthly_usd_ceiling.to_d * colleagues_count(now: now)
+  end
+
+  def colleagues_count(now: Time.current)
+    colleagues_count_override || Account.enabled.count { |account| account.plan(now).id == "colleagues" }
   end
 
   # The house's monthly spend ceiling for this account, by its plan.
