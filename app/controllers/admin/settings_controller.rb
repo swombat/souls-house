@@ -124,6 +124,8 @@ class Admin::SettingsController < ApplicationController
       :field_tweets_enabled,
       :field_tweets_site_monthly_usd_ceiling,
       :field_tweets_account_monthly_usd_ceiling,
+      :field_tweets_partners_monthly_usd_ceiling,
+      :field_tweets_colleagues_monthly_usd_ceiling,
       :field_tweets_daily_import_cap,
       :field_tweets_poll_minutes,
       :logo

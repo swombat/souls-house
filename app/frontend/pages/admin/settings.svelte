@@ -105,6 +105,14 @@
       'setting[field_tweets_account_monthly_usd_ceiling]',
       form.field_tweets_account_monthly_usd_ceiling ?? 1
     );
+    formData.append(
+      'setting[field_tweets_partners_monthly_usd_ceiling]',
+      form.field_tweets_partners_monthly_usd_ceiling ?? 5
+    );
+    formData.append(
+      'setting[field_tweets_colleagues_monthly_usd_ceiling]',
+      form.field_tweets_colleagues_monthly_usd_ceiling ?? 10
+    );
     formData.append('setting[field_tweets_daily_import_cap]', form.field_tweets_daily_import_cap ?? 50);
     formData.append('setting[field_tweets_poll_minutes]', form.field_tweets_poll_minutes ?? 15);
     if (form.field_tweets_resume_house) formData.append('setting[field_tweets_resume_house]', 'true');
