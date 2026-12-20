@@ -6,6 +6,7 @@
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
   import PendingInvitationsCard from '$lib/components/accounts/PendingInvitationsCard.svelte';
   import TeamMembersCard from '$lib/components/accounts/TeamMembersCard.svelte';
+  import ResidentRolesCard from '$lib/components/accounts/ResidentRolesCard.svelte';
   import OwnershipTransferCard from '$lib/components/accounts/OwnershipTransferCard.svelte';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import { createDynamicSync } from '$lib/use-sync';
@@ -17,6 +18,8 @@
     can_invite_owner = false,
     can_invite_admin = false,
     is_owner = false,
+    residents = [],
+    can_change_resident_roles = false,
     current_user_id,
     pending_ownership_transfer = null,
     personal_connections_count = 0,
@@ -32,6 +35,8 @@
         'can_invite_owner',
         'can_invite_admin',
         'is_owner',
+        'residents',
+        'can_change_resident_roles',
         'pending_ownership_transfer',
         'personal_connections_count',
       ],
@@ -68,6 +73,11 @@
   function changeRole(member, role) {
     if (role === member.role) return;
     router.patch(`/accounts/${account.id}/members/${member.id}`, { role }, { preserveScroll: true });
+  }
+
+  function changeResidentRole(resident, role) {
+    if (role === resident.role) return;
+    router.patch(`/accounts/${account.id}/resident_roles/${resident.id}`, { role }, { preserveScroll: true });
   }
 
   function resendInvitation(member) {
@@ -157,6 +167,13 @@
         {formatDate}
         onResendInvitation={resendInvitation}
         onRemoveMember={removeMember} />
+    {/if}
+
+    {#if residents.length > 0}
+      <ResidentRolesCard
+        {residents}
+        canChangeRoles={can_change_resident_roles}
+        onChangeRole={changeResidentRole} />
     {/if}
   {/if}
 
