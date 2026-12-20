@@ -178,6 +178,11 @@
     ...(portability?.can_manage ? [{ id: 'portability', label: 'Export / Import', icon: CloudArrowUp }] : []),
   ]);
 
+  // What the admin switch was when this form was filled. A live refresh of
+  // `agent` (cable, preserveState) must not move it, or a stale form would
+  // read as the owner's change; a successful save moves it.
+  let adminBaseline = Boolean(agent.account_admin);
+
   let form = useForm({
     agent: {
       name: agent.name,
@@ -206,7 +211,7 @@
       subagent_models: agent.subagent_models || [],
       switchable_model_ids: agent.switchable_model_ids || [],
       resident_may_switch_model: agent.resident_may_switch_model || false,
-      account_admin: agent.account_admin || false,
+      account_admin: adminBaseline,
     },
   });
 
@@ -215,12 +220,17 @@
     $form.transform((data) => ({
       ...data,
       agent: agentSettingsPayload(data.agent, {
-        loadedAccountAdmin: agent.account_admin,
+        loadedAccountAdmin: adminBaseline,
         canManageAccountAdmin,
         canManageAllowanceBrake,
       }),
     }));
-    $form.patch(accountAgentPath(account.id, agent.id));
+    const sentAdmin = Boolean($form.agent.account_admin);
+    $form.patch(accountAgentPath(account.id, agent.id), {
+      onSuccess: () => {
+        adminBaseline = sentAdmin;
+      },
+    });
   }
 
   function sendTestNotification() {
