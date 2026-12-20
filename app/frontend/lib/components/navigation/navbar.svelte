@@ -129,9 +129,7 @@
   }
 
   // Theme management
-  // The menu's highlight follows the click, not the page props: the save below is a
-  // plain fetch, so the user prop keeps the theme the page was loaded with until the
-  // next Inertia visit. Without this the menu kept showing the old choice.
+  // Highlight follows the click: the save is a plain fetch, so the user prop keeps the page-load theme.
   let chosenTheme = $state(null);
   const savedTheme = $derived(currentUser?.preferences?.theme || $page.props?.theme_preference || 'system');
   const currentTheme = $derived(chosenTheme ?? savedTheme);
@@ -169,8 +167,6 @@
         logging.error('Error saving theme preference:', error);
       }
     }
-
-    // currentTheme will update automatically via derived
   }
 </script>
 
