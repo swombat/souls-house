@@ -26,10 +26,12 @@ module Api
           return render json: { error: "Provide role (member or admin)" }, status: :unprocessable_entity
         end
         chat = notice_chat!
-        previous_role = @member.role
+        previous_role = nil
 
         changed = Membership.transaction do
           next false unless @member.change_role_by!(current_api_agent, params[:role])
+
+          previous_role = @member.role_before_change
 
           if @member.role != previous_role
             audit(:change_member_role, @member, member_email: @member.user.email_address, from_role: previous_role, to_role: @member.role)
