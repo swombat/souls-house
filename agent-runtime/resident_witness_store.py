@@ -27,11 +27,18 @@ from resident_witness_manifest import MAX_PATHS, FileRecord, Tombstone, encode_m
 
 
 # Two separate bounds, both shown to the resident before enrolling. Frozen
-# copies are the file contents; the record is manifests, proofs and notes.
-MAX_FROZEN_BYTES = 64 * 1024 * 1024
+# copies are the file contents; the record is everything else in the store.
+MAX_FROZEN_BYTES = 16 * 1024 * 1024
 MAX_RECORD_BYTES = 16 * 1024 * 1024
+# The last part of the record budget is kept for stop and purge marks, so a
+# capture that has filled its share cannot crowd out the way to end custody.
+MARK_RESERVE_BYTES = 1024 * 1024
 MAX_GAP_NOTE_BYTES = 256 * 1024
 MAX_PROOF_BYTES = 32_768
+# A pending submission holds room for the largest proof it may be answered
+# with, plus the growth of its own row when its state changes.
+PROOF_HOLD_BYTES = MAX_PROOF_BYTES + 64
+SUBMISSION_ROW_BYTES = 512
 OBSERVATIONS = ("baseline", "daily")
 
 
@@ -40,7 +47,7 @@ class WitnessError(Exception):
 
 
 class RecordFull(WitnessError):
-    """The manifest and proof budget is spent: no further observations."""
+    """The record budget cannot take this write. Nothing was changed."""
 
 
 def default_root() -> Path:
@@ -73,12 +80,14 @@ def _sha256(data: bytes) -> str:
 
 class Store:
     def __init__(self, root: Path | None = None, home: Path | None = None, *, now=_now,
-                 max_frozen_bytes: int = MAX_FROZEN_BYTES, max_record_bytes: int = MAX_RECORD_BYTES):
+                 max_frozen_bytes: int = MAX_FROZEN_BYTES, max_record_bytes: int = MAX_RECORD_BYTES,
+                 mark_reserve_bytes: int = MARK_RESERVE_BYTES):
         self.root = Path(root) if root else default_root()
         self.home = Path(home) if home else default_home()
         self.now = now
         self.max_frozen_bytes = max_frozen_bytes
         self.max_record_bytes = max_record_bytes
+        self.mark_reserve_bytes = mark_reserve_bytes
 
     # -- layout ---------------------------------------------------------
 
@@ -86,6 +95,12 @@ class Store:
         for directory in (self.root, self.root / "chain", self.root / "blobs", self.root / "proofs"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(directory, 0o700)
+
+    def settle(self) -> None:
+        """Finish an interrupted stop or purge before a read reports on it."""
+        if (self.root / "pending.json").exists():
+            with self.lock():
+                pass
 
     @contextmanager
     def lock(self):
@@ -107,6 +122,7 @@ class Store:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, path)
+            self._sync_dir(path.parent)
         except BaseException:
             try:
                 os.unlink(temporary)
@@ -114,14 +130,33 @@ class Store:
                 pass
             raise
 
+    @staticmethod
+    def _sync_dir(directory: Path) -> None:
+        """Make a rename or unlink in this directory survive a host crash."""
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def _read_json(self, name: str, default):
         try:
             return json.loads((self.root / name).read_text("utf-8"))
         except FileNotFoundError:
             return default
 
+    @staticmethod
+    def _json(value) -> bytes:
+        return (json.dumps(value, indent=1, sort_keys=True) + "\n").encode("utf-8")
+
     def _write_json(self, name: str, value) -> None:
-        self._write(self.root / name, (json.dumps(value, indent=1, sort_keys=True) + "\n").encode("utf-8"))
+        self._write(self.root / name, self._json(value))
+
+    def _size(self, name: str) -> int:
+        try:
+            return (self.root / name).stat().st_size
+        except FileNotFoundError:
+            return 0
 
     # -- enrollment -----------------------------------------------------
 
@@ -152,8 +187,14 @@ class Store:
     def enroll(self, paths: list[str]) -> dict:
         with self.lock():
             total = self.check_paths(paths)
-            self._write_json("enrollment.json", {"paths": total})
-            return self._observe("baseline")
+            selection = self._json({"paths": total})
+            # The baseline comes first: if it is refused, the selection is
+            # exactly what it was. A crash between the two leaves a visible
+            # baseline for files that are not enrolled; enrolling again fixes it.
+            result = self._observe("baseline", paths=total,
+                                   also=max(0, len(selection) - self._size("enrollment.json")))
+            self._write(self.root / "enrollment.json", selection)
+            return result
 
     def stop(self, paths: list[str]) -> dict:
         with self.lock():
@@ -175,7 +216,18 @@ class Store:
         """
         chain = self.chain()
         intent["head"] = chain[-1]["sha256"] if chain else None
-        self._write_json("pending.json", intent)
+        # The mark is measured before anything changes. Its size at recovery
+        # is the same: only the timestamps differ, and they are fixed-width.
+        _, mark = self._encode("history", files=[], tombstones=self._tombstones(intent))
+        pending = self._json(intent)
+        if len(mark) + len(pending) > self.mark_room():
+            raise RecordFull(
+                "the record is completely full, including the space kept for stop and purge marks, so this "
+                "could not be marked and was not done. Nothing is being captured any more. What remains is "
+                f"to export what you want and delete {self.root}: that removes every frozen copy, manifest "
+                "and proof held here, and leaves no mark."
+            )
+        self._write(self.root / "pending.json", pending)
         self._recover()
         return self.chain_entry(-1)
 
@@ -183,26 +235,32 @@ class Store:
         entry = self.chain()[index]
         return {"seq": entry["seq"], "sha256": entry["sha256"], "kind": entry["kind"], "manifest": entry["manifest"]}
 
+    @staticmethod
+    def _tombstones(intent: dict) -> tuple:
+        if intent["op"] == "stop":
+            return tuple(Tombstone(path, "stop") for path in intent["paths"])
+        return (Tombstone(intent["path"], "purge_bytes", intent["version"]),)
+
     def _recover(self) -> None:
         intent = self._read_json("pending.json", None)
         if intent is not None:
             if intent["op"] == "stop":
                 self._write_json("enrollment.json",
                                  {"paths": [path for path in self.enrolled() if path not in intent["paths"]]})
-                tombstones = tuple(Tombstone(path, "stop") for path in intent["paths"])
             else:
                 for digest in intent["delete"]:
                     try:
                         os.unlink(self.root / "blobs" / digest)
                     except FileNotFoundError:
                         pass
-                tombstones = (Tombstone(intent["path"], "purge_bytes", intent["version"]),)
+                self._sync_dir(self.root / "blobs")
             chain = self.chain()
             # Nothing else can be appended while an intent is outstanding, so
             # an unchanged head means the mark is still owed.
             if (chain[-1]["sha256"] if chain else None) == intent["head"]:
-                self._append("history", files=[], tombstones=tombstones)
+                self._append("history", files=[], tombstones=self._tombstones(intent))
             os.unlink(self.root / "pending.json")
+            self._sync_dir(self.root)
         # Bytes no manifest records are custody nobody can see: an observation
         # interrupted between freezing and writing its manifest. Drop them.
         recorded = {row["sha256"] for entry in self.chain() for row in entry["manifest"]["files"]
@@ -232,8 +290,9 @@ class Store:
             })
         return entries
 
-    def _append(self, kind: str, *, files: list[FileRecord], tombstones: tuple = (),
-                started_at: datetime | None = None) -> dict:
+    def _encode(self, kind: str, *, files: list[FileRecord], tombstones: tuple = (),
+                started_at: datetime | None = None) -> tuple[int, bytes]:
+        """The next manifest's number and exact bytes, without writing it."""
         chain = self.chain()
         finished = self.now()
         data = encode_manifest(
@@ -244,7 +303,12 @@ class Store:
             files=files,
             tombstones=tombstones,
         )
-        seq = chain[-1]["seq"] + 1 if chain else 1
+        return (chain[-1]["seq"] + 1 if chain else 1), data
+
+    def _append(self, kind: str, **fields) -> dict:
+        return self._put(kind, *self._encode(kind, **fields))
+
+    def _put(self, kind: str, seq: int, data: bytes) -> dict:
         self._write(self.root / "chain" / f"{seq:06d}.json", data)
         return {"seq": seq, "sha256": _sha256(data), "kind": kind, "manifest": json.loads(data)}
 
@@ -252,30 +316,34 @@ class Store:
         return sum(entry.stat().st_size for entry in (self.root / "blobs").iterdir() if entry.is_file())
 
     def record_bytes(self) -> int:
-        """Manifests, proofs and notes: everything held that is not file content."""
+        """Everything held that is not file content, at its size on disk."""
         total = 0
         for directory in (self.root / "chain", self.root / "proofs"):
-            total += sum(entry.stat().st_size for entry in directory.iterdir() if entry.is_file())
-        for name in ("gaps.jsonl", "submissions.json", "enrollment.json"):
-            try:
-                total += (self.root / name).stat().st_size
-            except FileNotFoundError:
-                pass
-        return total
+            if directory.is_dir():
+                total += sum(entry.stat().st_size for entry in directory.iterdir() if entry.is_file())
+        return total + sum(self._size(name) for name in
+                           ("gaps.jsonl", "submissions.json", "enrollment.json", "pending.json"))
 
-    def _observe(self, kind: str) -> dict:
-        paths = self.enrolled()
+    def _committed(self) -> int:
+        """Bytes written, plus the room held for proofs that are still owed."""
+        return self.record_bytes() + PROOF_HOLD_BYTES * sum(
+            1 for item in self.submissions() if item["state"] == "pending")
+
+    def capture_room(self) -> int:
+        """What observations and submissions may still write."""
+        return self.max_record_bytes - self.mark_reserve_bytes - self._committed()
+
+    def mark_room(self) -> int:
+        """What a stop or purge mark may still write: capture's room and the reserve."""
+        return self.max_record_bytes - self._committed()
+
+    def _observe(self, kind: str, *, paths: list[str] | None = None, also: int = 0) -> dict:
+        paths = self.enrolled() if paths is None else paths
         if not paths:
             raise WitnessError("nothing is enrolled")
-        # A manifest row is well under 512 bytes; refuse before freezing anything.
-        if self.record_bytes() + 512 * (len(paths) + 1) > self.max_record_bytes:
-            raise RecordFull(
-                f"the {self.max_record_bytes // (1024 * 1024)} MiB budget for manifests and proofs is full; "
-                "no observation was taken. Export what you need; stopping files makes later manifests smaller."
-            )
         started = self.now()
         used = self._frozen_bytes()
-        records, gaps = [], []
+        records, gaps, frozen_now = [], [], []
         for path in paths:
             observation = sample_file(self.home, path, max_bytes=MAX_SAMPLE_BYTES)
             if observation.status != "present":
@@ -290,19 +358,35 @@ class Store:
                     gaps.append({"at": started.isoformat(), "path": path, "reason": "frozen-copy budget is full"})
                     continue
                 self._write(blob, observation.data)
+                frozen_now.append(blob)
                 used += len(observation.data)
             records.append(record)
-        try:
-            noted = (self.root / "gaps.jsonl").stat().st_size
-        except FileNotFoundError:
-            noted = 0
-        # The manifest itself records "unavailable"; the note only adds why.
-        if gaps and noted < MAX_GAP_NOTE_BYTES:
-            with open(self.root / "gaps.jsonl", "a", encoding="utf-8") as handle:
+        seq, data = self._encode(kind, files=records, started_at=started)
+        # The manifest itself records "unavailable"; the note only adds why,
+        # and only as many notes as fit under their own cap.
+        notes, allowance = b"", MAX_GAP_NOTE_BYTES - self._size("gaps.jsonl")
+        for gap in gaps:
+            line = (json.dumps(gap, sort_keys=True) + "\n").encode("utf-8")
+            if len(notes) + len(line) > allowance:
+                break
+            notes += line
+        # Charged at the size actually written, with room left for this
+        # manifest to be submitted and answered with a proof.
+        if len(data) + len(notes) + also + SUBMISSION_ROW_BYTES + PROOF_HOLD_BYTES > self.capture_room():
+            for blob in frozen_now:
+                blob.unlink()
+            raise RecordFull(
+                f"the {self.max_record_bytes // (1024 * 1024)} MiB budget for manifests and proofs has no room "
+                "for another observation; none was taken and nothing was changed. Stopping files makes later "
+                "manifests smaller but frees nothing already written. Export what you need."
+            )
+        if notes:
+            with open(self.root / "gaps.jsonl", "ab") as handle:
                 os.fchmod(handle.fileno(), 0o600)
-                for gap in gaps:
-                    handle.write(json.dumps(gap, sort_keys=True) + "\n")
-        result = self._append(kind, files=records, started_at=started)
+                handle.write(notes)
+                handle.flush()
+                os.fsync(handle.fileno())
+        result = self._put(kind, seq, data)
         result["budget_gaps"] = [gap["path"] for gap in gaps]
         return result
 
@@ -409,11 +493,20 @@ class Store:
             chain = self.chain()
             today = self.now().date().isoformat()
             known = {item["digest"] for item in submissions}
-            if chain and chain[-1]["sha256"] not in known and not any(item["day"] == today for item in submissions):
+            due = chain and chain[-1]["sha256"] not in known and not any(item["day"] == today for item in submissions)
+            if due and SUBMISSION_ROW_BYTES + PROOF_HOLD_BYTES > self.capture_room():
+                # A digest is only sent when its row and its proof can be kept.
+                report["house"] = "record full"
+            elif due:
                 head = chain[-1]
                 status, body = post("/api/v1/resident_witness/entries", {"digest": head["sha256"]})
                 if status in (200, 201) and isinstance(body, dict):
-                    item = {"day": str(body.get("day") or today), "digest": head["sha256"], "seq": head["seq"],
+                    day = body.get("day")
+                    try:
+                        day = date.fromisoformat(day).isoformat()
+                    except (TypeError, ValueError):
+                        day = today
+                    item = {"day": day, "digest": head["sha256"], "seq": head["seq"],
                             "state": "pending", "submitted_at": self.now().isoformat()}
                     submissions.append(item)
                     report["submitted"] = item

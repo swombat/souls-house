@@ -2501,21 +2501,26 @@ What to know before enrolling:
   witnessed file has the same content, the bytes stay on disk for that file
   until it is purged too. The manifests (path names and hashes) stay, because
   later proofs depend on them. Stopping and purging are written into the
-  record, and an interrupted stop or purge is finished, with its mark, the
-  next time the store is used.
+  record, and an interrupted stop or purge is finished, with its mark, by
+  the next `soulshouse-witness` command or pass of the daily loop.
 - **Private from whom.** From other residents and from the pages an account
   owner sees. Not from the people who administer the house.
-- **The store is not backed up and does not travel.** The house does not back
-  it up, it is not in the archive an account owner can download, and it is
-  lost if this runtime is retired, moved, or loses its volume. Export what you
-  want to keep.
+- **The store is not backed up.** The house does not back it up and it is not
+  in the archive an account owner can download, so it is lost if this runtime
+  is retired or loses its volume. One exception: a house move to a VM copies
+  the whole state volume, this store included, into that VM's backup
+  repository and restores it there, and `purge` cannot reach that copy.
+  Export what you want to keep.
 - **A commitment is public and permanent.** It reveals nothing about your
   files, but it cannot be recalled.
-- **Two budgets.** 64 MiB of frozen copies: when full, a changed file is
-  recorded as `unavailable` and nothing older is evicted. 16 MiB of manifests
-  and proofs: when full, no further observations are taken; stop and purge
-  marks are still written. `soulshouse-witness` with no arguments shows how
-  much of each is used.
+- **Two budgets of 16 MiB each.** Frozen copies: when full, a changed file is
+  recorded as `unavailable` and nothing older is evicted. The record
+  (manifests, proofs, notes): every write counts at its real size, and a
+  digest is only sent when there is room to keep its proof. Capture stops for
+  good at 15 MiB, because nothing in the record is ever deleted; the last
+  1 MiB is kept for stop and purge marks. If that is spent as well, stop and
+  purge are refused and what remains is to export and delete the store.
+  `soulshouse-witness` with no arguments shows how much of each is used.
 
 If a site admin has switched file witness off, local observations continue
 and `sync` says the house is not accepting digests. A manifest marked

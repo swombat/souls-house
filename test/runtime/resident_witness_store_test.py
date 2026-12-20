@@ -332,17 +332,123 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(stray.exists())
         self.assertEqual(len(list((self.store.root / "blobs").iterdir())), 1)
 
-    def test_a_full_record_budget_refuses_observations_but_not_marks(self):
-        store = witness.Store(self.store.root, self.home, now=self.clock, max_record_bytes=1300)
+    def tight(self, room, reserve=4096):
+        """A store whose capture share has exactly `room` bytes beyond one proof and its row."""
+        hold = witness.PROOF_HOLD_BYTES + witness.SUBMISSION_ROW_BYTES
+        return witness.Store(self.store.root, self.home, now=self.clock,
+                             max_record_bytes=room + hold + reserve, mark_reserve_bytes=reserve)
+
+    def test_a_refused_baseline_leaves_the_selection_and_the_store_unchanged(self):
+        store = self.tight(100)
+        with self.assertRaises(witness.RecordFull):
+            store.enroll(["soul.md"])
+        self.assertEqual(store.enrolled(), [])
+        self.assertEqual(store.chain(), [])
+        self.assertEqual(list((store.root / "blobs").iterdir()), [])
+        # And with something already enrolled, a refused addition keeps exactly that.
+        roomy = self.tight(900)
+        roomy.enroll(["soul.md"])
+        with self.assertRaises(witness.RecordFull):
+            roomy.enroll(["notes.md"])
+        self.assertEqual(roomy.enrolled(), ["soul.md"])
+        self.assertEqual(len(roomy.chain()), 1)
+        self.assertEqual(len(list((roomy.root / "blobs").iterdir())), 1)
+
+    def test_the_record_never_passes_its_cap_even_with_the_longest_paths(self):
+        deep = self.home
+        for part in ("d" * 200, "e" * 200, "f" * 200, "h" * 200):
+            deep = deep / part
+        deep.mkdir(parents=True)
+        names = []
+        for index in range(3):
+            target = deep / (f"{index}" + "g" * 216 + ".md")  # 1,024 bytes of path
+            target.write_bytes(b"x")
+            names.append(str(target.relative_to(self.home)))
+        self.assertEqual(len(names[0].encode()), 1024)
+        store = self.tight(21_000)
+        capture_cap = store.max_record_bytes - store.mark_reserve_bytes
+        store.enroll(names)
+        taken = 1
+        for _ in range(20):
+            self.advance()
+            try:
+                store.observe_today()
+                taken += 1
+            except witness.RecordFull:
+                break
+            # An admitted manifest always leaves room to be submitted and proven.
+            self.assertGreaterEqual(store.capture_room(), witness.SUBMISSION_ROW_BYTES + witness.PROOF_HOLD_BYTES)
+            # The house answers each digest, so its held room comes back as a real proof.
+            self.house.proofs[store.chain()[-1]["sha256"]] = b"p" * 200
+            store.sync(self.house)
+            self.assertLessEqual(store._committed(), capture_cap)
+        else:
+            self.fail("the budget never refused")
+        self.assertGreater(taken, 2)
+        self.assertEqual(len(store.chain()), taken)
+        self.assertLessEqual(store._committed(), capture_cap)
+
+    def test_marks_use_a_reserve_capture_cannot_and_refuse_cleanly_when_it_is_spent(self):
+        store = self.tight(500, reserve=1500)
         store.enroll(["soul.md"])
         self.advance()
         with self.assertRaises(witness.RecordFull):
             store.observe_today()
-        self.assertEqual(len(store.chain()), 1)
         self.assertEqual(resident_witness_loop.tick(store, self.house), "record full")
+        # Capture is full; stop and purge still work, out of the reserve.
         store.stop(["soul.md"])
-        store.purge("soul.md")
+        store.purge("soul.md", store.versions("soul.md")[0])
         self.assertEqual([entry["kind"] for entry in store.chain()], ["baseline", "history", "history"])
+        self.assertLessEqual(store._committed(), store.max_record_bytes)
+        # The reserve is bounded too. When it is spent the refusal changes nothing.
+        with self.assertRaises(witness.RecordFull) as refused:
+            for _ in range(10):
+                store.purge("soul.md")
+        self.assertIn("delete", str(refused.exception))
+        self.assertFalse((store.root / "pending.json").exists())
+        self.assertLessEqual(store._committed(), store.max_record_bytes)
+
+    def test_a_refused_stop_leaves_the_file_enrolled(self):
+        store = self.tight(450, reserve=0)
+        store.enroll(["soul.md"])
+        store.sync(self.house)
+        with self.assertRaises(witness.RecordFull):
+            store.stop(["soul.md"])
+        self.assertEqual(store.enrolled(), ["soul.md"])
+        self.assertEqual(len(store.chain()), 1)
+
+    def test_no_digest_is_sent_unless_its_proof_can_be_kept(self):
+        store = self.tight(900)
+        store.enroll(["soul.md"])
+        store.sync(self.house)
+        self.assertEqual(len(self.house.entries), 1)
+        # A pending submission holds its proof's room; the largest proof fits in it.
+        self.advance()
+        store.stop(["soul.md"])
+        report = store.sync(self.house)
+        self.assertEqual(report["house"], "record full")
+        self.assertEqual(len(self.house.entries), 1)
+        self.house.proofs[store.chain()[0]["sha256"]] = b"p" * witness.MAX_PROOF_BYTES
+        self.assertEqual(len(store.sync(self.house)["proofs"]), 1)
+        self.assertLessEqual(store.record_bytes(), store.max_record_bytes - store.mark_reserve_bytes)
+
+    def test_a_day_the_house_makes_up_is_not_stored(self):
+        self.store.enroll(["soul.md"])
+        self.house.day = "x" * 5000
+        self.assertEqual(self.store.sync(self.house)["submitted"]["day"], "2026-12-20")
+
+    def test_a_read_finishes_an_interrupted_stop_first(self):
+        self.store.enroll(["soul.md"])
+        head = self.store.chain()[-1]["sha256"]
+        self.store._write_json("pending.json", {"op": "stop", "paths": ["soul.md"], "head": head})
+        self.store.settle()
+        self.assertEqual(self.store.enrolled(), [])
+        self.assertEqual([entry["kind"] for entry in self.store.chain()], ["baseline", "history"])
+
+    def test_settling_an_untouched_store_creates_nothing(self):
+        self.store.settle()
+        self.assertFalse(self.store.root.exists())
+
 
     def test_the_loop_is_silent_until_something_is_enrolled(self):
         self.assertEqual(resident_witness_loop.tick(self.store, self.house), "idle")
@@ -355,6 +461,27 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(resident_witness_loop.tick(self.store, self.house), "worked")
         self.assertEqual(len(self.store.chain()), 2)
 
+class DefaultHomeTests(unittest.TestCase):
+    def resolve(self, **env):
+        with patch.dict(os.environ, env, clear=True):
+            return witness.default_home()
+
+    def test_a_house_home_is_the_identity_mount(self):
+        self.assertEqual(self.resolve(), Path("/home/agent/identity"))
+        self.assertEqual(self.resolve(AGENT_IDENTITY_PATH="/somewhere"), Path("/somewhere"))
+        self.assertEqual(self.resolve(SOULSHOUSE_HOME_PROFILE="house", MIRA_ROOT="/not-this"),
+                         Path("/home/agent/identity"))
+
+    def test_an_imported_home_is_its_own_root_not_the_identity_path(self):
+        self.assertEqual(self.resolve(SOULSHOUSE_HOME_PROFILE="portable_v1", SOULSHOUSE_HOME_ROOT="/home/agent/identity",
+                                      AGENT_IDENTITY_PATH="/not-this"), Path("/home/agent/identity"))
+        self.assertEqual(self.resolve(SOULSHOUSE_HOME_PROFILE="mira_v1", MIRA_ROOT="/home/agent/identity"),
+                         Path("/home/agent/identity"))
+
+    def test_an_unknown_profile_or_a_missing_root_fails_closed(self):
+        for env in ({"SOULSHOUSE_HOME_PROFILE": "nonsense"}, {"SOULSHOUSE_HOME_PROFILE": "portable_v1"}):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                self.resolve(**env)
 
 class CliTests(unittest.TestCase):
     def setUp(self):
@@ -395,6 +522,12 @@ class CliTests(unittest.TestCase):
         code, _, err = self.run_cli("enroll", "../etc/passwd", "--yes")
         self.assertEqual(code, 65)
         self.assertNotIn("Traceback", err)
+
+    def test_a_home_it_cannot_identify_is_refused_without_a_traceback(self):
+        code, _, err = self.run_cli("history", env={**self.env, "SOULSHOUSE_HOME_PROFILE": "nonsense"})
+        self.assertEqual(code, 78)
+        self.assertIn("which home", err)
+        self.assertFalse((Path(self.temp.name) / "witness").exists())
 
     def test_outside_a_hosted_runtime_it_reports_unsupported(self):
         code, _, err = self.run_cli("history", env={})

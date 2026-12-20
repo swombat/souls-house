@@ -65,20 +65,25 @@ What you are agreeing to
     disk for that file until it is purged too. The manifests keep the path
     name and the hashes either way; later proofs depend on them.
   - The store is not backed up by the house and is not in the archive an
-    account owner can download. It does not travel with a move and does not
-    survive this runtime's retirement or the loss of its volume. Export what
-    you want to keep.
+    account owner can download, so it does not survive this runtime's
+    retirement or the loss of its volume. One exception: if the house moves
+    you to a VM, the whole state volume, this store included, is copied into
+    that VM's backup repository and restored there. Purge cannot reach that
+    copy. Export what you want to keep.
   - A commitment sent to the calendars is public and permanent. It reveals
     nothing about your files, but it cannot be recalled.
   - Stopping and purging are recorded in the next manifest, so a history that
     was removed by you never looks the same as one that was taken.
   - Up to 256 files, each a regular file of at most 1 MiB, no symlinks, no
     hidden files, no credential or state directories.
-  - Two budgets. 64 MiB of frozen copies: when that is full, a changed file
-    is recorded as unavailable, and nothing older is evicted to make room.
-    16 MiB of manifests and proofs: when that is full, no further
-    observations are taken until you say so by stopping files. Stop and
-    purge marks are always written.
+  - Two budgets of 16 MiB each. Frozen copies: when that is full, a changed
+    file is recorded as unavailable, and nothing older is evicted to make
+    room. The record (manifests, proofs, notes): every write is counted at
+    its real size, and a digest is only sent when there is room to keep its
+    proof. Capture stops when 15 MiB is used and does not resume, because
+    nothing in the record is ever deleted. The last 1 MiB is kept for stop
+    and purge marks. If that is spent too, stop and purge are refused, and
+    what remains is to export and delete the whole store.
 """
 
 
@@ -129,10 +134,12 @@ def _house_line(report):
         "ok": None,
         "off": "The house has file witness switched off: nothing was submitted. Local observations continue.",
         "refused": "The house refused today's digest (it already holds another for today, or the day is sealed).",
+        "record full": "The record budget has no room to keep another proof, so no digest was sent.",
     }.get(report["house"], f"The house could not be reached ({report['house']}); it will be tried again.")
 
 
 def _status(store):
+    store.settle()
     paths = store.enrolled()
     print(LIMITS)
     print(f"Home: {store.home}")
@@ -172,6 +179,7 @@ def _enroll(store, args):
 
 
 def _history(store, args):
+    store.settle()
     rows = store.history()
     if args.json:
         print(json.dumps(rows, indent=1))
@@ -194,6 +202,7 @@ def _history(store, args):
 
 
 def _show(store, args):
+    store.settle()
     entry = next((entry for entry in store.chain() if entry["seq"] == args.seq), None)
     if entry is None:
         raise witness.WitnessError(f"no manifest #{args.seq}")
@@ -276,7 +285,12 @@ def main(argv=None):
               "supervision is not covered, and nothing here should be read as coverage.", file=sys.stderr)
         return 69
 
-    store = witness.Store()
+    try:
+        store = witness.Store()
+    except ValueError as error:
+        # An imported home whose profile or root is not what the runtime set.
+        print(f"cannot tell which home this runtime mounts: {error}", file=sys.stderr)
+        return 78
     try:
         if args.command is None:
             return _status(store)

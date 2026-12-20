@@ -65,6 +65,7 @@ class AgentRuntimeRedirectGuardTest < ActiveSupport::TestCase
     "soulshouse-witness" => { python: "import os, runpy, sys, tempfile; d = tempfile.mkdtemp(); " \
       "os.mkdir(d + '/home'); open(d + '/home/a.md', 'w').write('a'); " \
       "os.environ.update(SOULSHOUSE_WITNESS_DIR=d + '/w', AGENT_IDENTITY_PATH=d + '/home'); " \
+      "os.environ.pop('SOULSHOUSE_HOME_PROFILE', None); " \
       "sys.argv = ['soulshouse-witness', 'enroll', 'a.md', '--yes']; " \
       "runpy.run_path(os.path.join(os.environ['PYTHONPATH'], 'soulshouse-witness'), run_name='__main__')" },
     "soulshouse-computer" => { args: %w[list] },
