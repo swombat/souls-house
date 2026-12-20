@@ -135,7 +135,7 @@
       Posts from now on are brought in, not its history. Checked every {stream.poll_minutes} minutes, up to {stream.daily_import_cap}
       new tweets a day.
       {#if stream.funding === 'own'}
-        Paid by this account's TwitterAPI.io integration, up to the monthly limit above.
+        This account still uses TwitterAPI.io, which has shut down. Following won’t collect new posts.
       {:else if stream.house_available}
         Paid by the house, up to ${stream.account_monthly_usd_ceiling} a month.
       {:else}

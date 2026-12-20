@@ -132,7 +132,7 @@ class Admin::AccountsController < ApplicationController
     redirect_to admin_accounts_path(account_id: @account), notice: "Guest transcript access updated"
   end
 
-  # The house's TwitterAPI.io key, for an account without its own
+  # The house's X API key, for an account without its own
   # integration (FieldTweets.funding_for). Off for every account until
   # turned on here; the house ceilings still apply.
   def field_tweets_house_key
@@ -141,7 +141,7 @@ class Admin::AccountsController < ApplicationController
     FieldTweets.integration_changed!(@account)
     audit(:admin_update_field_tweets_house_key, @account, account_id: @account.id, field_tweets_house_key: enabled)
     redirect_back_or_to admin_accounts_path(account_id: @account),
-      notice: enabled ? "This account's tweet streams may use the house TwitterAPI.io key" : "This account's tweet streams no longer use the house key"
+      notice: enabled ? "This account's tweet streams may use the house X API key if no TwitterAPI.io key is connected" : "This account's tweet streams no longer use the house key"
   end
 
   # The house's ElevenLabs key, for an account without its own

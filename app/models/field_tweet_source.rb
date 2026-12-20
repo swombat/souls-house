@@ -99,7 +99,7 @@ class FieldTweetSource < ApplicationRecord
       funding: funding,
       own_monthly_usd_limit: own_monthly_usd_limit.to_s,
       state: display_state(now),
-      state_reason: state_reason,
+      state_reason: display_state_reason,
       connected_at: connected_at.iso8601,
       collected_through: checkpoint_at.iso8601,
       backlog: backlog_items.count,
@@ -109,6 +109,13 @@ class FieldTweetSource < ApplicationRecord
       imported_today: FieldTweets.imported_today(account, now: now),
       daily_import_cap: FieldTweets.daily_import_cap
     }
+  end
+
+  # Older streams can still carry the original setup or purchase advice.
+  def display_state_reason
+    return FieldTweets::NO_FUNDING if state_reason == "You need to set up a TwitterAPI.io integration first"
+
+    state_reason&.sub("Add credit on twitterapi.io, or replace the key under Integrations.", "TwitterAPI.io has shut down.")
   end
 
   # active is split for people: waiting (on an allowance, a budget, a retry

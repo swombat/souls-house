@@ -453,12 +453,22 @@ class FieldTweetsSyncTest < ActiveSupport::TestCase
     @source.reload
     assert_equal "needs_attention", @source.state
     assert_match(/refused the key in this account's TwitterAPI.io integration/, @source.state_reason)
+    assert_match(/has shut down/, @source.state_reason)
     assert_equal "own", FieldTweetCall.sole.funding
     assert_nil Setting.instance.field_tweets_house_halted_at
 
     travel 1.hour
     with_house_key { assert_equal :inactive, run_sync(@source, client) }
     assert_equal 1, client.calls.size
+  end
+
+  test "saved notices no longer recommend a purchase or setup, without rewriting the record" do
+    old = "TwitterAPI.io refused the key (402). Add credit on twitterapi.io, or replace the key under Integrations."
+    @source.update!(state_reason: old)
+    assert_equal "TwitterAPI.io refused the key (402). TwitterAPI.io has shut down.", @source.status_json[:state_reason]
+    assert_equal old, @source.reload.state_reason
+    @source.update!(state_reason: "You need to set up a TwitterAPI.io integration first")
+    assert_equal FieldTweets::NO_FUNDING, @source.status_json[:state_reason]
   end
 
   test "an own key collects even while house-paid collection is shut" do

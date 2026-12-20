@@ -47,6 +47,12 @@ function mount(initial = stream) {
   };
 }
 
+test('an unfunded stream explains the shutdown instead of selling a key', () => {
+  mount({ ...stream, source: null, funding: null });
+  expect(screen.getByTestId('tweet-stream-needs-integration')).toHaveTextContent('TwitterAPI.io has shut down');
+  expect(screen.getByText('View integrations')).toHaveAttribute('href', '/integrations');
+});
+
 test('manual status refresh requests only the snapshot and retains dirty controls', async () => {
   const component = mount();
   await editLimit('7.');
