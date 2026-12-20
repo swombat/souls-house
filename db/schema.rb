@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3253,7 +3253,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_100000) do
     t.datetime "field_ocr_enabled_at"
     t.decimal "field_ocr_daily_usd_ceiling", precision: 10, scale: 4, default: "1.0", null: false
     t.boolean "field_tweets_enabled", default: true, null: false
-    t.decimal "field_tweets_site_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
+    t.decimal "field_tweets_site_monthly_usd_ceiling", precision: 10, scale: 4, default: "20.0", null: false
     t.decimal "field_tweets_account_monthly_usd_ceiling", precision: 10, scale: 4, default: "1.0", null: false
     t.integer "field_tweets_daily_import_cap", default: 50, null: false
     t.integer "field_tweets_poll_minutes", default: 15, null: false
