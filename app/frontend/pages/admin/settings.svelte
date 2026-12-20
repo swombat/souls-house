@@ -175,7 +175,7 @@
 
       <div class="flex items-center justify-between gap-4 rounded-lg border p-6">
         <div class="space-y-1">
-          <Label for="resident_witness_enabled">Resident file witness service</Label>
+          <Label id="resident-witness-label" for="resident_witness_enabled">Resident file witness service</Label>
           <p id="resident-witness-description" class="text-sm text-muted-foreground">
             Allows hosted runtimes to submit witness digests and retrieve their proofs. Turning this off pauses
             submissions, calendar processing and proof retrieval. Turning it on does not enroll any files.
@@ -183,6 +183,7 @@
         </div>
         <Switch
           id="resident_witness_enabled"
+          aria-labelledby="resident-witness-label"
           aria-describedby="resident-witness-description"
           checked={witnessChange ?? setting.resident_witness_enabled}
           disabled={submitting}
