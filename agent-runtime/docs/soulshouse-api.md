@@ -2516,10 +2516,11 @@ What to know before enrolling:
 - **Two budgets of 16 MiB each.** Frozen copies: when full, a changed file is
   recorded as `unavailable` and nothing older is evicted. The record
   (manifests, proofs, notes): every write counts at its real size, and a
-  digest is only sent when there is room to keep its proof. Capture stops for
-  good at 15 MiB, because nothing in the record is ever deleted; the last
-  1 MiB is kept for stop and purge marks. If that is spent as well, stop and
-  purge are refused and what remains is to export and delete the store.
+  digest is only sent when there is room to keep its proof. Observations stop
+  at 15 MiB, because nothing in the record is ever deleted. `stop` always
+  works: each file sets aside room for its own stop mark when it is enrolled.
+  The last 1 MiB is kept for purge marks; if that is spent as well, `purge` is
+  refused and removing frozen bytes means exporting and deleting the store.
   `soulshouse-witness` with no arguments shows how much of each is used.
 
 If a site admin has switched file witness off, local observations continue

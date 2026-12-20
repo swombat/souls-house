@@ -30,9 +30,13 @@ from resident_witness_manifest import MAX_PATHS, FileRecord, Tombstone, encode_m
 # copies are the file contents; the record is everything else in the store.
 MAX_FROZEN_BYTES = 16 * 1024 * 1024
 MAX_RECORD_BYTES = 16 * 1024 * 1024
-# The last part of the record budget is kept for stop and purge marks, so a
-# capture that has filled its share cannot crowd out the way to end custody.
+# The last part of the record budget is kept for purge marks, so a capture
+# that has filled its share cannot crowd out the way to remove bytes.
 MARK_RESERVE_BYTES = 1024 * 1024
+# Stopping must never depend on shared room. Each enrolled file holds the
+# space for its own stop mark from the moment it is enrolled: the mark and
+# its intent each name the path once, around this much fixed framing.
+STOP_MARK_FRAME_BYTES = 1024
 MAX_GAP_NOTE_BYTES = 256 * 1024
 MAX_PROOF_BYTES = 32_768
 # A pending submission holds room for the largest proof it may be answered
@@ -191,8 +195,9 @@ class Store:
             # The baseline comes first: if it is refused, the selection is
             # exactly what it was. A crash between the two leaves a visible
             # baseline for files that are not enrolled; enrolling again fixes it.
-            result = self._observe("baseline", paths=total,
-                                   also=max(0, len(selection) - self._size("enrollment.json")))
+            grown = max(0, len(selection) - self._size("enrollment.json"))
+            held = self._stop_hold(set(total) - set(self.enrolled()))
+            result = self._observe("baseline", paths=total, also=grown + held)
             self._write(self.root / "enrollment.json", selection)
             return result
 
@@ -220,12 +225,15 @@ class Store:
         # is the same: only the timestamps differ, and they are fixed-width.
         _, mark = self._encode("history", files=[], tombstones=self._tombstones(intent))
         pending = self._json(intent)
-        if len(mark) + len(pending) > self.mark_room():
+        # A stop spends the room its own files have held since enrollment,
+        # so it cannot be refused. A purge draws on the shared reserve.
+        own = self._stop_hold(intent["paths"]) if intent["op"] == "stop" else 0
+        if len(mark) + len(pending) > self.mark_room() + own:
             raise RecordFull(
-                "the record is completely full, including the space kept for stop and purge marks, so this "
-                "could not be marked and was not done. Nothing is being captured any more. What remains is "
-                f"to export what you want and delete {self.root}: that removes every frozen copy, manifest "
-                "and proof held here, and leaves no mark."
+                "the record is full, including the space kept for purge marks, so this purge could not be "
+                "marked and was not done. Stopping still works for every enrolled file. To remove frozen "
+                f"bytes now, export what you want and delete {self.root}: that removes every frozen copy, "
+                "manifest and proof held here, and leaves no mark."
             )
         self._write(self.root / "pending.json", pending)
         self._recover()
@@ -324,17 +332,22 @@ class Store:
         return total + sum(self._size(name) for name in
                            ("gaps.jsonl", "submissions.json", "enrollment.json", "pending.json"))
 
+    @staticmethod
+    def _stop_hold(paths) -> int:
+        """Room kept so that each of these files can be stopped, even one at a time."""
+        return sum(STOP_MARK_FRAME_BYTES + 2 * len(json.dumps(path)) for path in paths)
+
     def _committed(self) -> int:
-        """Bytes written, plus the room held for proofs that are still owed."""
-        return self.record_bytes() + PROOF_HOLD_BYTES * sum(
-            1 for item in self.submissions() if item["state"] == "pending")
+        """Bytes written, plus the room held for owed proofs and for stopping."""
+        return (self.record_bytes() + self._stop_hold(self.enrolled()) + PROOF_HOLD_BYTES * sum(
+            1 for item in self.submissions() if item["state"] == "pending"))
 
     def capture_room(self) -> int:
         """What observations and submissions may still write."""
         return self.max_record_bytes - self.mark_reserve_bytes - self._committed()
 
     def mark_room(self) -> int:
-        """What a stop or purge mark may still write: capture's room and the reserve."""
+        """What a purge mark may still write: capture's room and the reserve."""
         return self.max_record_bytes - self._committed()
 
     def _observe(self, kind: str, *, paths: list[str] | None = None, also: int = 0) -> dict:

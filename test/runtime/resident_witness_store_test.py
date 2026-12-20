@@ -332,9 +332,10 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(stray.exists())
         self.assertEqual(len(list((self.store.root / "blobs").iterdir())), 1)
 
-    def tight(self, room, reserve=4096):
-        """A store whose capture share has exactly `room` bytes beyond one proof and its row."""
-        hold = witness.PROOF_HOLD_BYTES + witness.SUBMISSION_ROW_BYTES
+    def tight(self, room, reserve=4096, files=("soul.md",)):
+        """A store whose capture share has exactly `room` bytes beyond one proof,
+        its row, and the stop marks of `files`."""
+        hold = witness.PROOF_HOLD_BYTES + witness.SUBMISSION_ROW_BYTES + witness.Store._stop_hold(files)
         return witness.Store(self.store.root, self.home, now=self.clock,
                              max_record_bytes=room + hold + reserve, mark_reserve_bytes=reserve)
 
@@ -365,7 +366,7 @@ class StoreTests(unittest.TestCase):
             target.write_bytes(b"x")
             names.append(str(target.relative_to(self.home)))
         self.assertEqual(len(names[0].encode()), 1024)
-        store = self.tight(21_000)
+        store = self.tight(21_000, files=names)
         capture_cap = store.max_record_bytes - store.mark_reserve_bytes
         store.enroll(names)
         taken = 1
@@ -388,34 +389,50 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(store.chain()), taken)
         self.assertLessEqual(store._committed(), capture_cap)
 
-    def test_marks_use_a_reserve_capture_cannot_and_refuse_cleanly_when_it_is_spent(self):
+    def test_purge_marks_use_a_reserve_capture_cannot_and_refuse_cleanly_when_it_is_spent(self):
         store = self.tight(500, reserve=1500)
         store.enroll(["soul.md"])
         self.advance()
         with self.assertRaises(witness.RecordFull):
             store.observe_today()
         self.assertEqual(resident_witness_loop.tick(store, self.house), "record full")
-        # Capture is full; stop and purge still work, out of the reserve.
-        store.stop(["soul.md"])
-        store.purge("soul.md", store.versions("soul.md")[0])
-        self.assertEqual([entry["kind"] for entry in store.chain()], ["baseline", "history", "history"])
-        self.assertLessEqual(store._committed(), store.max_record_bytes)
+        # Capture is full; a purge still works, out of the reserve.
+        version = store.versions("soul.md")[0]
+        store.purge("soul.md", version)
+        self.assertEqual([entry["kind"] for entry in store.chain()], ["baseline", "history"])
         # The reserve is bounded too. When it is spent the refusal changes nothing.
         with self.assertRaises(witness.RecordFull) as refused:
             for _ in range(10):
-                store.purge("soul.md")
-        self.assertIn("delete", str(refused.exception))
+                store.purge("soul.md", version)
+        self.assertIn("Stopping still works", str(refused.exception))
         self.assertFalse((store.root / "pending.json").exists())
         self.assertLessEqual(store._committed(), store.max_record_bytes)
 
-    def test_a_refused_stop_leaves_the_file_enrolled(self):
-        store = self.tight(450, reserve=0)
-        store.enroll(["soul.md"])
+    def test_stop_takes_effect_even_when_every_shared_byte_is_spent(self):
+        files = ("soul.md", "notes.md")
+        store = self.tight(700, reserve=300, files=files)
+        store.enroll(list(files))
         store.sync(self.house)
+        version = store.versions("soul.md")[0]
         with self.assertRaises(witness.RecordFull):
-            store.stop(["soul.md"])
-        self.assertEqual(store.enrolled(), ["soul.md"])
-        self.assertEqual(len(store.chain()), 1)
+            for _ in range(10):
+                store.purge("soul.md", version)
+        marks = len(store.chain())
+        # What is left of the shared room is less than a stop mark needs.
+        self.assertLess(store.mark_room(), 374)
+        # One at a time, the costliest way: each file held room for its own mark.
+        store.stop(["soul.md"])
+        self.assertEqual(store.enrolled(), ["notes.md"])
+        store.stop(["notes.md"])
+        self.assertEqual(store.enrolled(), [])
+        self.assertEqual(len(store.chain()), marks + 2)
+        self.assertLessEqual(store._committed(), store.max_record_bytes)
+        # A short proof now gives back held room, and still nothing is captured.
+        self.house.proofs[store.chain()[0]["sha256"]] = b"p" * 100
+        self.advance()
+        self.assertEqual(len(store.sync(self.house)["proofs"]), 1)
+        self.assertIsNone(store.observe_today())
+        self.assertEqual(len(store.chain()), marks + 2)
 
     def test_no_digest_is_sent_unless_its_proof_can_be_kept(self):
         store = self.tight(900)

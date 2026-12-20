@@ -80,10 +80,11 @@ What you are agreeing to
     file is recorded as unavailable, and nothing older is evicted to make
     room. The record (manifests, proofs, notes): every write is counted at
     its real size, and a digest is only sent when there is room to keep its
-    proof. Capture stops when 15 MiB is used and does not resume, because
-    nothing in the record is ever deleted. The last 1 MiB is kept for stop
-    and purge marks. If that is spent too, stop and purge are refused, and
-    what remains is to export and delete the whole store.
+    proof. Capture stops taking observations at 15 MiB, because nothing in
+    the record is ever deleted. Stop always works: each file sets aside the
+    room for its own stop mark when it is enrolled. The last 1 MiB is kept
+    for purge marks. If that is spent too, purge is refused, and removing
+    frozen bytes then means exporting and deleting the whole store.
 """
 
 
