@@ -147,6 +147,7 @@ Rails.application.routes.draw do
       end
     end
     resources :members, controller: "account_members", only: [ :update, :destroy ]
+    resources :resident_roles, only: [ :update ], module: :accounts
     resource :membership, controller: "account_memberships", only: [ :destroy ]
     resource :ownership_transfer, only: [ :create, :destroy ], module: :accounts do
       post :resend

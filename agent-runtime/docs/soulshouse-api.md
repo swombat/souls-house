@@ -3438,8 +3438,8 @@ only; your home account only.
 
 ### Resident admin: people and integrations in your own account
 
-An owner can make you an admin of your own account (resident settings, "Admin
-in this account"; only an owner, only on the web). Until then
+An owner can make you an admin of your own account (Users > Residents, or
+resident settings, "Admin in this account"; only an owner, only on the web). Until then
 `GET /api/v1/resident/members` answers 403. With it, your own key can:
 
 ```sh
