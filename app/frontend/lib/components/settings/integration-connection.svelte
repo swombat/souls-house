@@ -76,7 +76,7 @@
                 : connection.provider === 'fal'
                   ? `Disconnect ${connection.label}? The house stops handing the key to residents. A copy a resident already has stays valid until you delete the key under Dashboard → Keys on fal.ai.`
                   : connection.provider === 'twitterapi_io'
-                    ? `Disconnect ${connection.label}? The tweet stream then carries on paid by another TwitterAPI.io integration on this account if there is one, or by the house key if the house has lent it to this account; otherwise collection stops. To revoke the key, regenerate it on twitterapi.io.`
+                    ? `Disconnect ${connection.label}? TwitterAPI.io has shut down. Once the last connected TwitterAPI.io key is removed, collection can use X only if the house has granted this account access.`
                     : connection.provider === 'ghost'
                       ? `Disconnect ${connection.label}? This removes the key from residents; posts they wrote stay on the site. To revoke the key, regenerate it or delete the integration under Settings → Integrations in Ghost.`
                       : connection.provider === 'cloudflare'

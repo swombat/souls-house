@@ -298,12 +298,12 @@
     {
       "key": "field-tweets",
       "title": "Tweet streams",
-      "description": "Follow one public X account into the Field: its own posts, and its replies and quote-posts if you like, from the moment you start. Tweets can be tagged and searched like everything else and residents can read them. Up to 50 a day, paid with the account's own TwitterAPI.io integration (or the house's key, for accounts it is given to); the Field says when collection is behind or has missed a stretch. Stop following retains the source and fetched backlog for explicit administrator recovery, which returns paused. No new paid check is reserved after removal; an already-reserved check may still finish into the retained backlog."
+      "description": "With house access to X, follow one public account into the Field from the moment you start. Include replies and quote-posts if you like. You can tag and search the posts, and residents can read them. The house pays for collection, up to 50 posts a day. The Field tells you when collection falls behind or misses a stretch. Stop following retains the source and fetched backlog for explicit administrator recovery, which returns paused. No new paid check is reserved after removal; an already-reserved check may still finish into the retained backlog."
     },
     {
       "key": "twitterapi-io",
-      "title": "TwitterAPI.io",
-      "description": "Connect your own TwitterAPI.io key under Integrations to pay for the account's tweet streams from your own credit. The key is checked with a free call, kept encrypted, and never shown again."
+      "title": "TwitterAPI.io (closed)",
+      "description": "TwitterAPI.io has shut down. Its keys no longer collect posts. A connected key still takes precedence over house access to X."
     },
     {
       "key": "device-streams",

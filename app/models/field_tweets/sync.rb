@@ -312,7 +312,7 @@ module FieldTweets
           else
             # Never the house's key instead: the account chose its own.
             @source.needs_attention!("TwitterAPI.io refused the key in this account's TwitterAPI.io integration (#{error.status}). " \
-              "Add credit on twitterapi.io, or replace the key under Integrations.")
+              "TwitterAPI.io has shut down. A replacement key won’t restore collection.")
           end
         elsif error.status == 400 && @source.window_cursor.present?
           # Most likely a cursor gone stale while the window waited: page the

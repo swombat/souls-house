@@ -910,15 +910,12 @@ module Services
           label: "API key",
           type: "password",
           placeholder: "",
-          help: "twitterapi.io: sign in, then copy the key from the dashboard. Top up credit there; the key spends it."
+          help: "TwitterAPI.io has shut down. You don’t need a key here for house-paid tweet streams."
         }
       ],
       runtime_notes: [
-        "Send the key as the X-API-Key header (credentials.api_key) to https://api.twitterapi.io. Never put it in a URL or a message.",
-        "Every call is billed to the account's TwitterAPI.io credit: $0.15 per 1,000 tweets returned, at least $0.00015 a call. " \
-        "GET /oapi/my/info is free and says how much credit is left. Search with /twitter/tweet/advanced_search " \
-        "(query, queryType=Latest, cursor); keep queries bounded and don't loop over pages without a reason.",
-        "The account's tweet stream in the Field already uses this key; don't build a second poller for the same handle."
+        "TwitterAPI.io has shut down. Buying credit or replacing the key won’t restore tweet collection. " \
+        "House-paid streams use X. Never put a key in a URL or a message."
       ],
       adapter_class: "Services::TwitterApiIoAdapter"
     )

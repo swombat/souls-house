@@ -24,7 +24,7 @@ class FieldTweetSourcesControllerTest < ActionDispatch::IntegrationTest
       post account_field_tweet_source_path(@account), params: { field_tweet_source: { handle: "danielt" } }
     end
     assert_nil @account.reload.field_tweet_source
-    assert_equal "You need to set up a TwitterAPI.io integration first.", flash[:alert]
+    assert_equal "Tweet collection requires house access to X.", flash[:alert]
   end
 
   test "with the account's integration a manager follows a handle; the key is never shown" do
@@ -60,6 +60,7 @@ class FieldTweetSourcesControllerTest < ActionDispatch::IntegrationTest
     post login_path, params: { email_address: users(:site_admin_user).email_address, password: "password123" }
     patch field_tweets_house_key_admin_account_path(@account), params: { account: { field_tweets_house_key: true } }
     assert @account.reload.field_tweets_house_key?
+    assert_match(/house X API key/, flash[:notice])
   end
 
   test "pause and resume keep saved collection work; stop following keeps imported tweets" do

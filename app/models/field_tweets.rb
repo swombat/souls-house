@@ -84,7 +84,7 @@ module FieldTweets
 
   def house_available_for?(account) = account.field_tweets_house_key? && house_available?
 
-  NO_FUNDING = "You need to set up a TwitterAPI.io integration first"
+  NO_FUNDING = "Tweet collection requires house access to X"
 
   # The account's own TwitterAPI.io connection, if it has a working one.
   def integration_for(account)

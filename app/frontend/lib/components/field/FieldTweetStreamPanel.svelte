@@ -59,13 +59,11 @@
     </div>
     {#if !stream.source && !stream.funding}
       <div class="space-y-2" data-testid="tweet-stream-needs-integration">
-        <p class="font-medium">You need to set up a TwitterAPI.io integration first.</p>
+        <p class="font-medium">Tweet collection isn’t available for this account.</p>
         <p class="text-sm text-muted-foreground">
-          Following an X handle reads its new posts through TwitterAPI.io, which charges for every check (about $0.15
-          per 1,000 posts, at least $0.00015 a call; an idle handle checked every {stream.poll_minutes} minutes costs about
-          $0.43 a month). Add your own TwitterAPI.io key and it pays for this account's tweets.
+          TwitterAPI.io has shut down. Only accounts with house access to X can collect new posts.
         </p>
-        <Button size="sm" href={stream.integration_url}>Set up TwitterAPI.io</Button>
+        <Button size="sm" href={stream.integration_url}>View integrations</Button>
       </div>
     {:else if stream.source}
       <div class="space-y-1 text-sm">
@@ -95,12 +93,12 @@
         {/if}
         <p class="text-muted-foreground">
           {#if stream.source.funding === 'own'}
-            Paid by this account's TwitterAPI.io integration.
+            This stream still uses TwitterAPI.io, which has shut down. It can’t collect new posts.
           {:else if stream.source.funding === 'house'}
             Paid by the house.
           {:else}
-            Nobody pays for collection right now: <a href={stream.integration_url} class="underline"
-              >set up a TwitterAPI.io integration</a> to start it again.
+            Collection needs house access to X. TwitterAPI.io has shut down.
+            <a href={stream.integration_url} class="underline">View integrations</a>
           {/if}
         </p>
       </div>

@@ -13,8 +13,8 @@
       and by default its own replies and quote-posts, searched every few minutes from the moment the handle is added.
       The house key is X's own API: $0.005 per post returned and $0.01 per user, nothing for a search that finds
       nothing, so a handle posting 25 times a day costs about $4 a month. It pays only for accounts granted it under
-      Site Admin → Accounts, within the ceilings below. An account with its own TwitterAPI.io integration (Settings →
-      Integrations) pays with that instead and is never paid for by the house, even when its key is refused.
+      Site Admin → Accounts, within the ceilings below. TwitterAPI.io has shut down, but a connected TwitterAPI.io key
+      still takes precedence and prevents the stream from using X.
     </CardDescription>
   </CardHeader>
   <CardContent class="space-y-4">
@@ -42,7 +42,7 @@
         <p class="text-sm text-muted-foreground">
           The house-wide cap is this times the accounts on Colleagues, granted or paid{status?.site_monthly_usd_cap
             ? ` (now $${status.site_monthly_usd_cap})`
-            : ''}. At 0, only accounts with their own integration are collected.
+            : ''}. At 0, house-paid collection stops.
         </p>
       </div>
       <div class="space-y-2">
@@ -124,8 +124,8 @@
           Collection paid by the house stopped on {new Date(status.house_halted_at).toLocaleString()}: {status.house_halt_reason}
         </p>
         <p class="mt-1 text-muted-foreground" data-testid="field-tweets-cards-waiting">
-          Field tweet streams the house pays for wait until it is resumed; tweet cards in conversations don't need the key.
-          Site admins are emailed when it stops.
+          Field tweet streams the house pays for wait until it is resumed; tweet cards in conversations don't need the
+          key. Site admins are emailed when it stops.
         </p>
         <label class="mt-2 flex items-center gap-2">
           <input type="checkbox" bind:checked={form.field_tweets_resume_house} />

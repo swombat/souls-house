@@ -29,7 +29,7 @@ export function serviceDescription(service) {
     return 'DNS records and redirects for your Cloudflare zones, with a scoped API token.';
   if (service.key === 'ghost') return 'Write articles on your Ghost blog: drafts by default, published when you ask.';
   if (service.key === 'twitterapi_io')
-    return "Pays for this account's tweet streams in the Field, from your own TwitterAPI.io credit.";
+    return 'TwitterAPI.io has shut down. Its keys can no longer collect posts for the Field.';
   return 'Direct external-service access for selected residents.';
 }
 

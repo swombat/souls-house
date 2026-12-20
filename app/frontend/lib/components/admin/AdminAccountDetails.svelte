@@ -223,19 +223,19 @@
     <CardHeader>
       <CardTitle>Tweet streams</CardTitle>
       <CardDescription>
-        Accounts pay for their tweet streams with their own TwitterAPI.io integration. Turn this on to let this account
-        use the house's key instead while it has none, within the house ceilings in Settings.
+        Let this account collect tweets through X within the house limits in Settings. A connected TwitterAPI.io key
+        takes precedence even though that service has shut down.
       </CardDescription>
     </CardHeader>
     <CardContent>
       <AdminAccountSwitch
         id={`field-tweets-house-key-${account.id}`}
-        label="Use the house TwitterAPI.io key"
+        label="Use the house X API key"
         checked={account.field_tweets_house_key}
         onCheckedChange={setTweetsHouseKey}>
         {account.field_tweets_own_integration
-          ? 'This account has its own integration, which pays first.'
-          : 'This account has no integration of its own.'}
+          ? 'This account’s connected TwitterAPI.io key blocks use of the house key.'
+          : 'This account has no connected TwitterAPI.io key.'}
       </AdminAccountSwitch>
     </CardContent>
   </Card>
