@@ -7,7 +7,7 @@
 
   const dispatch = createEventDispatcher();
 
-  let { canInviteOwner = false, canInviteAdmin = true } = $props();
+  let { canInviteOwner = false, canInviteAdmin = false } = $props();
 
   let email = $state('');
   let role = $state('member');

@@ -62,6 +62,8 @@ class Membership < ApplicationRecord
   # Who is changing this member's role (change_role_by!). The model refuses a
   # role change the actor may not make, whichever path saved it.
   attr_accessor :role_changed_by
+  # The role as change_role_by! found it under the lock, for the audit row.
+  attr_reader :role_before_change
   # Scoped internal replacement pointer used only inside AccountOwnershipTransfer#accept!
   # under account.with_lock so 1-seat accounts can atomically swap owners.
   attr_accessor :replacing_membership_id
@@ -298,17 +300,20 @@ class Membership < ApplicationRecord
   end
 
   # Changes the role under the account's lock, so two changes can't both see a
-  # second owner and leave none. Returns true when nothing needed changing.
+  # second owner and leave none. Returns true when the actor may set the role
+  # and it already was.
   def change_role_by!(actor, new_role)
     account.with_lock do
       reload
+      @role_before_change = role
       new_role = new_role.to_s
-      return true if new_role == role
-
+      # Refuse first: an actor who may not set this role gets the refusal even
+      # when it is already the member's role.
       if (refusal = role_change_refusal_for(actor, new_role))
         errors.add(:base, refusal)
         return false
       end
+      return true if new_role == role
 
       self.role = new_role
       self.role_changed_by = actor

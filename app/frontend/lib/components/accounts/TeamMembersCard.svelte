@@ -11,7 +11,7 @@
     members = [],
     canManage = false,
     canInviteOwner = false,
-    canInviteAdmin = true,
+    canInviteAdmin = false,
     currentUserId = null,
     showInviteForm = $bindable(false),
     formatDate,
@@ -86,7 +86,13 @@
                     aria-label={`Role for ${member.display_name}`}
                     data-testid="member-role-select"
                     value={member.role}
-                    onchange={(event) => onChangeRole(member, event.currentTarget.value)}>
+                    onchange={(event) => {
+                      const role = event.currentTarget.value;
+                      // Show the saved role until the server answers; a refused
+                      // change then leaves the control where it was.
+                      event.currentTarget.value = member.role;
+                      onChangeRole(member, role);
+                    }}>
                     {#each member.role_options as option (option)}
                       <option value={option}>{option}</option>
                     {/each}

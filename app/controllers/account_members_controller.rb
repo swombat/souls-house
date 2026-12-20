@@ -8,9 +8,8 @@ class AccountMembersController < ApplicationController
   # decides who may set what; owners and admins reach it from the Users page.
   def update
     @member = @account.memberships.find(params[:id])
-    previous_role = @member.role
-
     if @member.change_role_by!(Current.user, params[:role])
+      previous_role = @member.role_before_change
       if @member.role != previous_role
         audit(:change_member_role, @member,
               member_email: @member.user.email_address,
@@ -18,7 +17,7 @@ class AccountMembersController < ApplicationController
               to_role: @member.role)
       end
       redirect_to account_users_path(@account),
-        notice: "#{@member.display_name} is now #{@member.role == 'admin' ? 'an' : 'a'} #{@member.role}"
+        notice: "#{@member.display_name} is now #{@member.role == 'member' ? 'a' : 'an'} #{@member.role}"
     else
       redirect_to account_users_path(@account),
         alert: @member.errors.full_messages.to_sentence

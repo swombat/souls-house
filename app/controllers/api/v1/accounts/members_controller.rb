@@ -21,12 +21,12 @@ module Api
             return render json: { error: "Provide role (#{Membership::ROLES.join(', ')})" }, status: :unprocessable_entity
           end
 
-          previous_role = member.role
           unless member.change_role_by!(current_api_user, params[:role])
             status = member.account.role_manageable_by?(current_api_user) ? :unprocessable_entity : :forbidden
             return render json: { error: member.errors.full_messages.to_sentence, errors: member.errors.to_hash }, status: status
           end
 
+          previous_role = member.role_before_change
           if member.role != previous_role
             audit(:change_member_role, member, member_email: member.user.email_address, from_role: previous_role, to_role: member.role)
           end

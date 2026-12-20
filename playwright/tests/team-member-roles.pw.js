@@ -42,5 +42,7 @@ test('offers the roles the server allows and reports the pick', async ({ mount, 
 
   await select.selectOption('admin');
   await expect.poll(() => changes).toEqual([['b', 'admin']]);
+  // Until the server's answer refreshes the props, the control shows the saved role.
+  await expect(select).toHaveValue('member');
   await expect(page.getByText('owner', { exact: true })).toBeVisible();
 });

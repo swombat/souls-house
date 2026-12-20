@@ -205,6 +205,9 @@ module Api
 
         patch api_v1_account_member_path(memberships(:team_admin_member)), params: { role: "member" }, headers: @member_headers, as: :json
         assert_response :forbidden
+
+        patch api_v1_account_member_path(memberships(:team_owner)), params: { role: "owner" }, headers: @member_headers, as: :json
+        assert_response :forbidden, "a no-op is still refused to someone who may not set it"
         assert_equal "admin", memberships(:team_admin_member).reload.role
 
         patch api_v1_account_member_path(memberships(:team_owner)), params: { role: "admin" }, headers: @owner_headers, as: :json

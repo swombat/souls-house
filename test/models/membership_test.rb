@@ -428,6 +428,15 @@ class MembershipTest < ActiveSupport::TestCase
     assert_equal "owner", owner.reload.role
   end
 
+  test "a role it already has is still refused to someone who may not set it" do
+    owner = memberships(:team_owner)
+    assert_not owner.change_role_by!(users(:member), "owner")
+    assert_match(/permission/, owner.errors.full_messages.to_sentence)
+
+    assert_not memberships(:pending_team_invitation).change_role_by!(users(:owner), "member")
+    assert memberships(:team_member_user).change_role_by!(users(:owner), "member"), "an allowed no-op is fine"
+  end
+
   test "a plain member can't change roles" do
     target = memberships(:team_admin_member)
 

@@ -29,6 +29,7 @@ class AccountMembersControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to account_users_path(@account)
     assert_equal "admin", member.reload.role
     assert_equal "change_member_role", AuditLog.order(:id).last.action
+    assert_match(/is now an admin\z/, flash[:notice])
   end
 
   test "update refuses what the actor may not set" do
