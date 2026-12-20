@@ -626,6 +626,18 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "0.07", cost.dig(:components_usd, :cache_creation_input)
   end
 
+  test "Muse Glimmer 1.5 is priced from its third-party endpoints, cache writes at the input rate" do
+    cost = build_interaction(
+      provider: "openrouter", model: "meta/muse-glimmer-1.5",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "1.84", cost[:amount_usd]
+    assert_equal "0.04", cost.dig(:components_usd, :cache_read_input)
+    assert_equal "0.3", cost.dig(:components_usd, :cache_creation_input)
+  end
+
   test "Mistral 5 Flash and Nano are priced at Mistral's list preview rates" do
     flash = build_interaction(
       provider: "openrouter", model: "mistralai/mistral-5-flash",
