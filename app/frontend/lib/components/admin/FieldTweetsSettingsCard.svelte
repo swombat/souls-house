@@ -39,7 +39,7 @@
           step="0.01"
           required
           bind:value={form.field_tweets_site_monthly_usd_ceiling} />
-        <p class="text-sm text-muted-foreground">At 0, only accounts with their own integration are collected.</p>
+        <p class="text-sm text-muted-foreground">At 0, house-paid collection stops.</p>
       </div>
       <div class="space-y-2">
         <label for="field_tweets_account_monthly_usd_ceiling" class="font-medium"

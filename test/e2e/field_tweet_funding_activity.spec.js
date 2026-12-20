@@ -68,7 +68,7 @@ test('funding discovery updates no-source and paused panels without losing draft
     await limit.fill('9.');
     await page.getByLabel('Include its replies').uncheck();
     await mutate('unfund');
-    await expect(page.getByText('Nobody pays for collection right now:', { exact: false })).toBeVisible();
+    await expect(page.getByText('Collection needs house access to X. TwitterAPI.io has shut down.')).toBeVisible();
     await expect(page.getByTestId('field-tweet-stream-state')).toContainText('Paused');
     await mutate('fund');
     await expect(limit).toHaveValue('9.');

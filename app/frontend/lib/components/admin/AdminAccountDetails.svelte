@@ -234,8 +234,8 @@
         checked={account.field_tweets_house_key}
         onCheckedChange={setTweetsHouseKey}>
         {account.field_tweets_own_integration
-          ? 'This account has its own integration, which pays first.'
-          : 'This account has no integration of its own.'}
+          ? 'This account’s connected TwitterAPI.io key blocks use of the house key.'
+          : 'This account has no connected TwitterAPI.io key.'}
       </AdminAccountSwitch>
     </CardContent>
   </Card>
