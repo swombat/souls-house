@@ -17,11 +17,16 @@ module AgentSettingsParams
       :heartbeat_wakes_per_day, :session_idle_timeout_minutes, :session_max_age_minutes,
       :session_context_budget_tokens, :turn_timeout_minutes, :subagents_enabled, :plan_offer_enabled,
       :resident_may_switch_model, :allowance_brake_threshold_percent, :scheduled_wakes_essential,
+      :account_admin,
       subagent_models: [], switchable_model_ids: []
     )
 
     permitted.delete(:telegram_bot_token) if permitted[:telegram_bot_token].blank?
-    actor = respond_to?(:current_api_user, true) ? current_api_user : Current.user
+    api_request = respond_to?(:current_api_user, true)
+    actor = api_request ? current_api_user : Current.user
+    # Resident admin is an owner's call, made on the web: never over the API
+    # (so no key, a resident's or a person's, can grant it), never by an admin.
+    permitted.delete(:account_admin) if api_request || !(@agent && @agent.account.owned_by?(actor))
     unless @agent && Agents::AllowanceBrake.manageable_by?(@agent.account, actor)
       permitted.delete(:allowance_brake_threshold_percent)
       permitted.delete(:scheduled_wakes_essential)

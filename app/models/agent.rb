@@ -304,6 +304,13 @@ class Agent < ApplicationRecord
   encrypts :heartbeat_note
 
   scope :active, -> { where(active: true) }
+
+  # A resident an owner has made an admin of its own account (agents.account_admin,
+  # set on the web only). It acts as an admin there and nowhere else: never an
+  # owner, and never in an account it visits as a guest.
+  def account_admin_of?(account)
+    account_admin? && active? && account.present? && account_id == account.id
+  end
   scope :unpaused, -> { where(paused: false) }
   scope :by_name, -> { order(:name) }
   scope :for_resident_directory, -> {
@@ -334,7 +341,7 @@ class Agent < ApplicationRecord
                        :allowance_brake_threshold_percent, :scheduled_wakes_essential, :allowance_brake_status,
                        :session_context_budget_tokens, :turn_timeout_minutes,
                        :subagents_enabled?, :subagent_models, :plan_offer_enabled?,
-                       :switchable_model_ids, :resident_may_switch_model?,
+                       :switchable_model_ids, :resident_may_switch_model?, :account_admin?,
                   except: SENSITIVE_JSON_ATTRIBUTES do |hash, options|
     # Keep credentials out even if a caller supplies runtime serialization options
     # that would otherwise override the configured `except` list.

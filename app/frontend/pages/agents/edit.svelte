@@ -36,6 +36,7 @@
   import AgentSettingsPanel from '$lib/components/agents/AgentSettingsPanel.svelte';
   import AgentSubagentsPanel from '$lib/components/agents/AgentSubagentsPanel.svelte';
   import AgentPlanOfferPanel from '$lib/components/agents/AgentPlanOfferPanel.svelte';
+  import AgentAccountAdminPanel from '$lib/components/agents/AgentAccountAdminPanel.svelte';
   import AgentSettingsTabs from '$lib/components/agents/AgentSettingsTabs.svelte';
   import AgentInteractionsPanel from '$lib/components/agents/AgentInteractionsPanel.svelte';
   import AgentCostsPanel from '$lib/components/agents/AgentCostsPanel.svelte';
@@ -75,6 +76,7 @@
     can_decide_guest_access: canDecideGuestAccess = false,
     can_manage_provider_subscription: canManageProviderSubscription = false,
     can_manage_allowance_brake: canManageAllowanceBrake = false,
+    can_manage_account_admin: canManageAccountAdmin = false,
     can_manage_essential: canManageEssential = false,
     paid_fallback_url: paidFallbackUrl = null,
     hook_expectations_url: hookExpectationsUrl = null,
@@ -203,14 +205,22 @@
       subagent_models: agent.subagent_models || [],
       switchable_model_ids: agent.switchable_model_ids || [],
       resident_may_switch_model: agent.resident_may_switch_model || false,
+      account_admin: agent.account_admin || false,
     },
   });
 
   function updateAgent() {
     $form.agent.model_id = selectedModel;
     $form.transform((data) => {
-      if (canManageAllowanceBrake) return data;
-      const { allowance_brake_threshold_percent, scheduled_wakes_essential, ...settings } = data.agent;
+      let settings = data.agent;
+      if (!canManageAccountAdmin) {
+        const { account_admin, ...rest } = settings;
+        settings = rest;
+      }
+      if (!canManageAllowanceBrake) {
+        const { allowance_brake_threshold_percent, scheduled_wakes_essential, ...rest } = settings;
+        settings = rest;
+      }
       return { ...data, agent: settings };
     });
     $form.patch(accountAgentPath(account.id, agent.id));
@@ -305,6 +315,9 @@
               {/if}
             {/snippet}
           </AgentSettingsPanel>
+          {#if canManageAccountAdmin}
+            <AgentAccountAdminPanel bind:enabled={$form.agent.account_admin} agentName={agent.name} />
+          {/if}
           {#if paidFallbackUrl}
             <AgentPaidConversationModels url={paidFallbackUrl} agentName={agent.name} />
             <AgentPaidFallbackCard url={paidFallbackUrl} agentName={agent.name} />
