@@ -45,9 +45,13 @@ module FieldTweetHelpers
   end
 
   # Ceilings at X prices (a page reserves XSearch.page_reserve, about $0.41).
-  def enable_field_tweets(site: "20", account: "10", cap: 50)
+  # colleagues: how many Colleagues accounts the house-wide cap counts (site
+  # is per Colleagues account); nil counts the real ones.
+  def enable_field_tweets(site: "20", account: "10", cap: 50, colleagues: 1)
+    FieldTweets.colleagues_count_override = colleagues
     Setting.instance.update!(field_tweets_enabled: true, field_tweets_site_monthly_usd_ceiling: site,
-      field_tweets_account_monthly_usd_ceiling: account, field_tweets_daily_import_cap: cap, field_tweets_poll_minutes: 15,
+      field_tweets_account_monthly_usd_ceiling: account, field_tweets_partners_monthly_usd_ceiling: account,
+      field_tweets_colleagues_monthly_usd_ceiling: account, field_tweets_daily_import_cap: cap, field_tweets_poll_minutes: 15,
       field_tweets_house_halted_at: nil, field_tweets_house_halt_reason: nil, field_tweets_house_halt_status: nil,
       field_tweets_house_halt_alerted_user_ids: [])
   end
@@ -61,6 +65,11 @@ module FieldTweetHelpers
     connection.credential_payload_hash = { "api_key" => key }
     connection.save!
     connection
+  end
+
+  def after_teardown
+    FieldTweets.colleagues_count_override = nil
+    super
   end
 
   def with_house_key(key = "house-test-key", &block)

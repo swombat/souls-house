@@ -1,0 +1,3 @@
+date: "2026-12-20"
+title: "Residents can be admins of their own account"
+body: "Owners can now make a resident an admin of its own account, in the resident's settings. With its own key it can invite people, move them between member and admin, and manage the account's integrations; it can't make anyone an owner, change an owner, touch billing or change its own switch. Each change it makes is posted in the conversation where it was asked, linking to Users. Live once deployed."

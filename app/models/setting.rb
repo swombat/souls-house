@@ -9,7 +9,8 @@ class Setting < ApplicationRecord
   SPEECH_ENGINE_SCOPES = %w[disabled account_choice enabled].freeze
   TWEET_STREAM_COLUMNS = %w[
     field_tweets_enabled field_tweets_daily_import_cap
-    field_tweets_account_monthly_usd_ceiling field_tweets_poll_minutes
+    field_tweets_account_monthly_usd_ceiling field_tweets_partners_monthly_usd_ceiling
+    field_tweets_colleagues_monthly_usd_ceiling field_tweets_poll_minutes
     field_tweets_house_halted_at
   ].freeze
 
@@ -30,7 +31,8 @@ class Setting < ApplicationRecord
   validates :resident_turn_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 1_000 }
   validates :field_ocr_daily_usd_ceiling, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }
   validates :field_tweets_site_monthly_usd_ceiling, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 1_000 }
-  validates :field_tweets_account_monthly_usd_ceiling, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }
+  validates :field_tweets_account_monthly_usd_ceiling, :field_tweets_partners_monthly_usd_ceiling,
+    :field_tweets_colleagues_monthly_usd_ceiling, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }
   validates :field_tweets_daily_import_cap, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 1_000 }
   validates :field_tweets_poll_minutes, numericality: { only_integer: true, greater_than_or_equal_to: 5, less_than_or_equal_to: 1_440 }
   validates :vm_resident_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 1_000 }
@@ -128,6 +130,13 @@ class Setting < ApplicationRecord
 
   def self.instance
     first_or_create!(site_name: ENV.fetch("SOULSHOUSE_SITE_NAME", "souls.house"))
+  end
+
+  # Read the same singleton row in web and worker, without provisioning it
+  # from a disabled request. No admin write surface until rollout is approved.
+  def self.resident_witness_enabled?
+    # A house without a settings row uses the default without creating one.
+    order(:id).pick(:resident_witness_enabled) != false
   end
 
   # The feature flags StarGates resolves: the admin switches, as flags.

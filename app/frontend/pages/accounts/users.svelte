@@ -6,6 +6,7 @@
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
   import PendingInvitationsCard from '$lib/components/accounts/PendingInvitationsCard.svelte';
   import TeamMembersCard from '$lib/components/accounts/TeamMembersCard.svelte';
+  import ResidentRolesCard from '$lib/components/accounts/ResidentRolesCard.svelte';
   import OwnershipTransferCard from '$lib/components/accounts/OwnershipTransferCard.svelte';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import { createDynamicSync } from '$lib/use-sync';
@@ -15,7 +16,10 @@
     members = [],
     can_manage = false,
     can_invite_owner = false,
+    can_invite_admin = false,
     is_owner = false,
+    residents = [],
+    can_change_resident_roles = false,
     current_user_id,
     pending_ownership_transfer = null,
     personal_connections_count = 0,
@@ -29,7 +33,10 @@
         'members',
         'can_manage',
         'can_invite_owner',
+        'can_invite_admin',
         'is_owner',
+        'residents',
+        'can_change_resident_roles',
         'pending_ownership_transfer',
         'personal_connections_count',
       ],
@@ -61,6 +68,16 @@
     if (confirm(`Remove ${member.display_name} from ${account.name}?`)) {
       router.delete(`/accounts/${account.id}/members/${member.id}`);
     }
+  }
+
+  function changeRole(member, role) {
+    if (role === member.role) return;
+    router.patch(`/accounts/${account.id}/members/${member.id}`, { role }, { preserveScroll: true });
+  }
+
+  function changeResidentRole(resident, role) {
+    if (role === resident.role) return;
+    router.patch(`/accounts/${account.id}/resident_roles/${resident.id}`, { role }, { preserveScroll: true });
   }
 
   function resendInvitation(member) {
@@ -134,11 +151,13 @@
       members={activeMembers}
       canManage={can_manage}
       canInviteOwner={can_invite_owner}
+      canInviteAdmin={can_invite_admin}
       currentUserId={current_user_id}
       bind:showInviteForm
       {formatDate}
       onInvite={handleInvite}
       onRemoveMember={removeMember}
+      onChangeRole={changeRole}
       onLeaveAccount={leaveAccount} />
 
     {#if pendingInvitations.length > 0}
@@ -148,6 +167,13 @@
         {formatDate}
         onResendInvitation={resendInvitation}
         onRemoveMember={removeMember} />
+    {/if}
+
+    {#if residents.length > 0}
+      <ResidentRolesCard
+        {residents}
+        canChangeRoles={can_change_resident_roles}
+        onChangeRole={changeResidentRole} />
     {/if}
   {/if}
 

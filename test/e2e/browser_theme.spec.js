@@ -47,6 +47,14 @@ test('browser colour follows saved theme, live selection, reload and navigation'
       );
       await page.getByRole('menuitem', { name: new RegExp(`^${label} theme`) }).click();
       expect((await saved).ok()).toBe(true);
+      // The menu marks the theme just chosen, without a reload (it used to keep
+      // showing whichever theme the page loaded with).
+      if (!(await page.getByRole('menu').isVisible())) {
+        await page.getByRole('button', { name: 'User account menu' }).click();
+      }
+      await expect(page.getByRole('menuitem', { name: `${label} theme (selected)` })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toBeHidden();
     }
 
     await selectTheme('Light');

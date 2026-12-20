@@ -4,10 +4,15 @@
 # Limits (Setting, admin-editable):
 #   field_tweets_daily_import_cap: new tweets imported per account per UTC
 #     day (default 50). Over it, returned tweets wait in the backlog.
-#   field_tweets_account_monthly_usd_ceiling: house spend per account per
-#     UTC calendar month (default $1).
-#   field_tweets_site_monthly_usd_ceiling: house spend across all accounts
-#     (default $10).
+#   house spend per account per UTC calendar month, by the account's plan
+#     (Daniel, YmKGgj 2026-12-20): field_tweets_account_monthly_usd_ceiling
+#     for Companions (default $1), field_tweets_partners_monthly_usd_ceiling
+#     ($5) and field_tweets_colleagues_monthly_usd_ceiling ($10).
+#   field_tweets_site_monthly_usd_ceiling: house spend across all accounts,
+#     per Colleagues account (default $20; Daniel, YmKGgj 2026-12-20: "$20 per
+#     one of these accounts as the house-wide cap ... that will grow with
+#     people upgrading"). The cap is this times the enabled accounts on
+#     Colleagues, granted or paid: with none, the house pays for nobody.
 #   own key: the source's own_monthly_usd_limit; no house ceiling, the same
 #     import cap and retry limits.
 #
@@ -36,6 +41,8 @@ module FieldTweets
   # Not a setting. Test credentials might carry a key; tests turn this on
   # and use a fake client.
   mattr_accessor :live, default: true
+  # Tests set how many Colleagues accounts site_ceiling counts; nil counts them.
+  mattr_accessor :colleagues_count_override, default: nil
 
   module_function
 
@@ -53,7 +60,26 @@ module FieldTweets
 
   def house_available?
     enabled? && house_key.present? && setting.field_tweets_house_halted_at.nil? &&
-      setting.field_tweets_site_monthly_usd_ceiling.to_d.positive?
+      site_ceiling.positive?
+  end
+
+  # House spend across all accounts this month: the setting per enabled
+  # Colleagues account (granted or paid). Zero when there are none.
+  def site_ceiling(now: Time.current)
+    setting.field_tweets_site_monthly_usd_ceiling.to_d * colleagues_count(now: now)
+  end
+
+  def colleagues_count(now: Time.current)
+    colleagues_count_override || Account.enabled.count { |account| account.plan(now).id == "colleagues" }
+  end
+
+  # The house's monthly spend ceiling for this account, by its plan.
+  def account_ceiling(account)
+    case account.plan.id
+    when "colleagues" then setting.field_tweets_colleagues_monthly_usd_ceiling
+    when "partners" then setting.field_tweets_partners_monthly_usd_ceiling
+    else setting.field_tweets_account_monthly_usd_ceiling
+    end.to_d
   end
 
   def house_available_for?(account) = account.field_tweets_house_key? && house_available?
@@ -201,10 +227,10 @@ module FieldTweets
         raise LimitReached, "Tweet collection paid by the house is off" unless house_available_for?(account)
 
         house = FieldTweetCall.where(funding: "house")
-        if spent_this_month(house.where(account_id: source.account_id), now: now) + reserve > setting.field_tweets_account_monthly_usd_ceiling.to_d
+        if spent_this_month(house.where(account_id: source.account_id), now: now) + reserve > account_ceiling(account)
           raise LimitReached, "This account's tweet collection budget for the month is used up"
         end
-        if spent_this_month(house, now: now) + reserve > setting.field_tweets_site_monthly_usd_ceiling.to_d
+        if spent_this_month(house, now: now) + reserve > site_ceiling(now: now)
           raise LimitReached, "The house's tweet collection budget for the month is used up"
         end
       else
@@ -231,7 +257,10 @@ module FieldTweets
       house_halt_reason: setting.field_tweets_house_halt_reason,
       cards_waiting: TweetEmbed.parked.count,
       site_monthly_usd_ceiling: setting.field_tweets_site_monthly_usd_ceiling.to_s,
+      site_monthly_usd_cap: site_ceiling(now: now).to_s,
       account_monthly_usd_ceiling: setting.field_tweets_account_monthly_usd_ceiling.to_s,
+      partners_monthly_usd_ceiling: setting.field_tweets_partners_monthly_usd_ceiling.to_s,
+      colleagues_monthly_usd_ceiling: setting.field_tweets_colleagues_monthly_usd_ceiling.to_s,
       daily_import_cap: daily_import_cap,
       poll_minutes: setting.field_tweets_poll_minutes,
       house_spent_this_month: spent_this_month(house, now: now).to_s,

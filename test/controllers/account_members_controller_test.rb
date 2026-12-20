@@ -21,6 +21,27 @@ class AccountMembersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Member removed successfully", flash[:notice]
   end
 
+  test "update changes a member's role from the Users page, with an audit entry" do
+    member = memberships(:team_member_user)
+
+    patch account_member_path(@account, member), params: { role: "admin" }
+
+    assert_redirected_to account_users_path(@account)
+    assert_equal "admin", member.reload.role
+    assert_equal "change_member_role", AuditLog.order(:id).last.action
+    assert_match(/is now an admin\z/, flash[:notice])
+  end
+
+  test "update refuses what the actor may not set" do
+    member = memberships(:team_member_user)
+
+    patch account_member_path(@account, member), params: { role: "owner" }
+
+    assert_redirected_to account_users_path(@account)
+    assert_match(/Only an owner can make someone an owner/, flash[:alert])
+    assert_equal "member", member.reload.role
+  end
+
   test "destroy handles last owner error" do
     # Use team_single_user fixture which has only one owner
     single_account = accounts(:team_single_user)

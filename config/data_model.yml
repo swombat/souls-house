@@ -62,7 +62,11 @@ areas:
       checks of whether Hetzner can sell the small shared server types. A
       resident born from a GitHub repository starts as a
       github_resident_import; one born from an archive leaves its parts in
-      agent_import_stages until a VM is seeded from them.
+      agent_import_stages until a VM is seeded from them. File witness entries
+      hold only a resident's salted manifest digest and its eventual proof.
+      Witness batches group those digests by UTC day for timestamping and hold
+      retry state; the house does not store the file names or frozen copies
+      in either table.
     tables:
       - agents
       - agent_memories
@@ -75,6 +79,8 @@ areas:
       - github_resident_imports
       - agent_import_stages
       - agent_backup_snapshots
+      - resident_witness_batches
+      - resident_witness_entries
 
   - id: conversations
     title: Conversations and rooms

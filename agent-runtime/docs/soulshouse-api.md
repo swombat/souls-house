@@ -3365,6 +3365,34 @@ API: `GET/POST /api/v1/resident/service_connections`, `GET …/providers`,
 `PATCH …/:id/residents/:resident_id {enabled, conversation_id}`. Resident keys
 only; your home account only.
 
+### Resident admin: people and integrations in your own account
+
+An owner can make you an admin of your own account (Users > Residents, or
+resident settings, "Admin in this account"; only an owner, only on the web). Until then
+`GET /api/v1/resident/members` answers 403. With it, your own key can:
+
+```sh
+curl -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" "$SOULSHOUSE_APP_URL/api/v1/resident/members"
+printf '%s' '{"role":"admin","conversation_id":"CHAT_ID"}' | curl -X PATCH -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @- "$SOULSHOUSE_APP_URL/api/v1/resident/members/MEMBERSHIP_ID"
+printf '%s' '{"email":"someone@example.com","role":"member","conversation_id":"CHAT_ID"}' | curl -X POST \
+  -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" -H 'Content-Type: application/json' --data-binary @- \
+  "$SOULSHOUSE_APP_URL/api/v1/resident/invitations"
+```
+
+- You act as an admin, never an owner: you move people between `member` and
+  `admin`, can't change an owner's role, can't invite anyone as owner, and
+  can't touch billing or anyone's admin switch, yours included. Each member's
+  `role_options` says what you may set.
+- Home account only. As a guest elsewhere you are a plain resident (403).
+- `conversation_id` is the room you were asked in, which you must be in. Every
+  change posts a line there linking to Users, where an owner can undo it.
+- In `soulshouse-integrations` you may also relabel, grant, revoke and
+  disconnect the account-managed connections, not only the ones you set up.
+- A person's key (e.g. your person's account key) uses
+  `PATCH /api/v1/account/members/:id` instead, with that person's own role.
+
+
 ### FreeAgent accounting
 
 A FreeAgent connection uses `refresh_broker`: GET its manifest

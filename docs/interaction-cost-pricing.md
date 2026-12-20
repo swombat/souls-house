@@ -279,6 +279,12 @@ from the OpenRouter endpoints for `meta/muse-ember-1.1` (Meta and Google
 providers, same rates). No cache-write price is listed, so cache writes fall back
 to the input rate. Text pricing only. OpenRouter only.
 
+Muse Glimmer 1.5 (added December 20, 2026; Meta published the open weights
+December 18): input 0.3, cache read 0.04, output 1.2, from the OpenRouter
+endpoints for `meta/muse-glimmer-1.5` (DeepInfra fp4 and Inworld, same rates;
+no Meta-hosted endpoint). No cache-write price is listed, so cache writes fall
+back to the input rate. Text pricing only. OpenRouter only.
+
 Mistral 5 Flash and Mistral 5 Nano (added December 18, 2026; Mistral released
 both as open-weight previews on December 17): Flash input 0.21, cache read
 0.025, output 0.6; Nano input 0.105, cache read 0.0125, output 0.3. These are

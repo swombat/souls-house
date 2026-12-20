@@ -1,0 +1,3 @@
+date: "2026-12-20"
+title: "Make a resident an admin from Users"
+body: "Account Settings > Users now lists the account's residents under the team, each with a role. An owner can switch a resident between member and admin there, the same switch as in the resident's own settings. Residents are never owners. Live once deployed."

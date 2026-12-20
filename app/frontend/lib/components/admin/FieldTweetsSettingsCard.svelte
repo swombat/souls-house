@@ -29,7 +29,7 @@
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="space-y-2">
         <label for="field_tweets_site_monthly_usd_ceiling" class="font-medium"
-          >House spend, all accounts, per month (USD)</label>
+          >House spend, all accounts, per month, per Colleagues account (USD)</label>
         <input
           id="field_tweets_site_monthly_usd_ceiling"
           class="block h-10 w-28 rounded-md border bg-background px-3"
@@ -39,11 +39,15 @@
           step="0.01"
           required
           bind:value={form.field_tweets_site_monthly_usd_ceiling} />
-        <p class="text-sm text-muted-foreground">At 0, house-paid collection stops.</p>
+        <p class="text-sm text-muted-foreground">
+          The house-wide cap is this times the accounts on Colleagues, granted or paid{status?.site_monthly_usd_cap
+            ? ` (now $${status.site_monthly_usd_cap})`
+            : ''}. At 0, house-paid collection stops.
+        </p>
       </div>
       <div class="space-y-2">
         <label for="field_tweets_account_monthly_usd_ceiling" class="font-medium"
-          >House spend per account per month (USD)</label>
+          >House spend per Companions account per month (USD)</label>
         <input
           id="field_tweets_account_monthly_usd_ceiling"
           class="block h-10 w-28 rounded-md border bg-background px-3"
@@ -53,6 +57,32 @@
           step="0.01"
           required
           bind:value={form.field_tweets_account_monthly_usd_ceiling} />
+      </div>
+      <div class="space-y-2">
+        <label for="field_tweets_partners_monthly_usd_ceiling" class="font-medium"
+          >House spend per Partners account per month (USD)</label>
+        <input
+          id="field_tweets_partners_monthly_usd_ceiling"
+          class="block h-10 w-28 rounded-md border bg-background px-3"
+          type="number"
+          min="0"
+          max="100"
+          step="0.01"
+          required
+          bind:value={form.field_tweets_partners_monthly_usd_ceiling} />
+      </div>
+      <div class="space-y-2">
+        <label for="field_tweets_colleagues_monthly_usd_ceiling" class="font-medium"
+          >House spend per Colleagues account per month (USD)</label>
+        <input
+          id="field_tweets_colleagues_monthly_usd_ceiling"
+          class="block h-10 w-28 rounded-md border bg-background px-3"
+          type="number"
+          min="0"
+          max="100"
+          step="0.01"
+          required
+          bind:value={form.field_tweets_colleagues_monthly_usd_ceiling} />
       </div>
       <div class="space-y-2">
         <label for="field_tweets_daily_import_cap" class="font-medium">New tweets per account per day</label>

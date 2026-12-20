@@ -59,6 +59,15 @@ class Membership < ApplicationRecord
 
   # Track if we're being destroyed by parent
   attr_accessor :skip_owner_check
+  # Who is changing this member's role (change_role_by!). The model refuses a
+  # role change the actor may not make, whichever path saved it.
+  attr_accessor :role_changed_by
+  # The role as change_role_by! found it under the lock, for the audit row.
+  attr_reader :role_before_change
+  # A resident admin sending an invitation with its own key. The invitation
+  # is recorded as from the key's person, but the resident's authority is the
+  # one checked: it may invite members and admins, never owners.
+  attr_accessor :invited_by_resident
   # Scoped internal replacement pointer used only inside AccountOwnershipTransfer#accept!
   # under account.with_lock so 1-seat accounts can atomically swap owners.
   attr_accessor :replacing_membership_id
@@ -71,6 +80,9 @@ class Membership < ApplicationRecord
   }
   validate :enforce_personal_account_rules
   validate :inviter_may_grant_owner, on: :create
+  validate :inviter_may_grant_admin, on: :create
+  validate :role_change_permitted, on: :update, if: :will_save_change_to_role?
+  validate :keeps_a_confirmed_owner, on: :update, if: :will_save_change_to_role?
   validate :account_plan_allows_another_member, on: :create
   before_destroy :ensure_removable
 
@@ -153,6 +165,7 @@ class Membership < ApplicationRecord
       json[:can_remove] = removable_by?(viewer)
       json[:can_leave] = leavable_by?(viewer)
       json[:leave_refusal] = leave_refusal_for(viewer) if user_id == viewer.id
+      json[:role_options] = role_options_for(viewer)
     end
   end
 
@@ -260,6 +273,58 @@ class Membership < ApplicationRecord
     end
   end
 
+  # The roles `actor` may give this member, including the current one; empty
+  # when the actor can't change it at all. The web's role control and the API
+  # read this.
+  def role_options_for(actor)
+    return [] if role_change_refusal_for(actor, role)
+
+    ROLES.select { |candidate| candidate == role || role_change_refusal_for(actor, candidate).nil? }
+  end
+
+  # Why `actor` may not make this member `new_role`, or nil when they may.
+  # Owners may set any role. Admins may move people between member and admin
+  # only: they can't make an owner or change one. Nobody changes their own
+  # role here (an owner steps down by transferring or leaving), and the last
+  # owner stays an owner.
+  def role_change_refusal_for(actor, new_role)
+    new_role = new_role.to_s
+    return "Role must be one of #{ROLES.to_sentence(last_word_connector: ' or ')}" unless new_role.in?(ROLES)
+    return "You don't have permission to change roles in this account" unless account.role_manageable_by?(actor)
+    return "Personal accounts have a single owner" if account.personal?
+    return "Only confirmed members can have their role changed" unless confirmed?
+    return "You can't change your own role" if actor.is_a?(User) && user_id == actor.id
+
+    actor_is_owner = account.owned_by?(actor)
+    return "Only an owner can make someone an owner" if new_role == "owner" && !actor_is_owner
+    return "Only an owner can change an owner's role" if role_was_owner? && !actor_is_owner
+    return "Cannot demote the last owner" if role_was_owner? && new_role != "owner" && account.last_owner?
+
+    nil
+  end
+
+  # Changes the role under the account's lock, so two changes can't both see a
+  # second owner and leave none. Returns true when the actor may set the role
+  # and it already was.
+  def change_role_by!(actor, new_role)
+    account.with_lock do
+      reload
+      @role_before_change = role
+      new_role = new_role.to_s
+      # Refuse first: an actor who may not set this role gets the refusal even
+      # when it is already the member's role.
+      if (refusal = role_change_refusal_for(actor, new_role))
+        errors.add(:base, refusal)
+        return false
+      end
+      return true if new_role == role
+
+      self.role = new_role
+      self.role_changed_by = actor
+      save
+    end
+  end
+
   def resend_invitation!
     return false unless invitation_pending?
 
@@ -356,10 +421,45 @@ class Membership < ApplicationRecord
   # Any confirmed member may invite (Account#manageable_by?), but owner unlocks
   # billing, births and portability, so only an owner may hand it out.
   def inviter_may_grant_owner
-    return unless owner? && invited_by && account
+    return unless owner? && account
+    return errors.add(:base, "A resident can't invite someone as owner") if invited_by_resident
+    return unless invited_by
     return if account.owned_by?(invited_by)
 
     errors.add(:base, "Only an owner can invite someone as owner")
+  end
+
+  # Admin unlocks integrations, service connections and role changes, so a
+  # plain member may invite members but not admins.
+  def inviter_may_grant_admin
+    return unless role == "admin" && account
+    return if invited_by_resident && account.role_manageable_by?(invited_by_resident)
+    return unless invited_by
+    return if !invited_by_resident && account.role_manageable_by?(invited_by)
+
+    errors.add(:base, "Only an owner or admin can invite someone as admin")
+  end
+
+  # role_change_refusal_for, held by the model for any save that names who is
+  # changing the role.
+  def role_change_permitted
+    return unless role_changed_by
+
+    refusal = role_change_refusal_for(role_changed_by, role)
+    errors.add(:base, refusal) if refusal
+  end
+
+  # Whoever changes it, a confirmed owner can't stop being one if that leaves
+  # the account without a confirmed owner.
+  def keeps_a_confirmed_owner
+    return unless role_in_database == "owner" && role != "owner" && confirmed_at_in_database.present?
+    return if account.memberships.owners.confirmed.where.not(id: id).exists?
+
+    errors.add(:base, "Cannot demote the last owner")
+  end
+
+  def role_was_owner?
+    role_in_database == "owner"
   end
 
   # Companions is for one person (Billing::AccountPlan). A personal account

@@ -44,7 +44,10 @@ test('Users subscribes to account member props and renders active members and pe
     'members',
     'can_manage',
     'can_invite_owner',
+    'can_invite_admin',
     'is_owner',
+    'residents',
+    'can_change_resident_roles',
     'pending_ownership_transfer',
     'personal_connections_count',
   ]);
@@ -81,4 +84,39 @@ test('personal accounts show a conversion prompt instead of team member tables',
   expect(screen.queryByText(/Team Members/)).not.toBeInTheDocument();
   await fireEvent.click(screen.getByRole('button', { name: 'Convert to team account' }));
   expect(router.visit).toHaveBeenCalledWith('/accounts/personal/edit?convert=true');
+});
+
+const residents = [
+  { id: 'lume', name: 'Lume', icon: null, colour: 'orange', avatar_url: null, role: 'admin' },
+  { id: 'mira', name: 'Mira', icon: null, colour: 'blue', avatar_url: null, role: 'member' },
+];
+
+test('an owner changes a resident between member and admin, never owner', async () => {
+  router.patch.mockClear?.();
+  render(Users, { ...props, residents, can_change_resident_roles: true });
+  expect(screen.getByText('Residents (2)')).toBeInTheDocument();
+  const select = screen.getByLabelText('Role for Mira');
+  expect([...select.options].map((o) => o.value)).toEqual(['member', 'admin']);
+
+  await fireEvent.change(select, { target: { value: 'admin' } });
+  expect(router.patch).toHaveBeenCalledWith('/accounts/first/resident_roles/mira', { role: 'admin' }, { preserveScroll: true });
+  // The control shows the saved role until the server answers.
+  expect(select.value).toBe('member');
+});
+
+test('non-owners see residents with a badge and no control', () => {
+  render(Users, { ...props, residents, can_change_resident_roles: false });
+  expect(screen.getByText('Residents (2)')).toBeInTheDocument();
+  expect(screen.queryByTestId('resident-role-select')).not.toBeInTheDocument();
+  expect(screen.getByText('admin')).toBeInTheDocument();
+});
+
+test('no residents card on a personal account', () => {
+  render(Users, {
+    ...props,
+    account: { id: 'personal', name: 'Personal', personal: true, created_at: '2026-01-01' },
+    members: [],
+    residents: [],
+  });
+  expect(screen.queryByText(/Residents \(/)).not.toBeInTheDocument();
 });

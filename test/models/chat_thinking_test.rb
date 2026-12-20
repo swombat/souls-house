@@ -56,6 +56,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "meta/muse-spark-open" => [ "Meta", %w[none high] ],
       "meta/muse-ember" => [ "Meta", %w[none high] ],
       "meta/muse-ember-1.1" => [ "Meta", %w[none high] ],
+      "meta/muse-glimmer-1.5" => [ "Meta", %w[none high] ],
       "mistralai/mistral-5-flash" => [ "Mistral", %w[none high] ],
       "mistralai/mistral-5-nano" => [ "Mistral", %w[none high] ],
       "deepseek/deepseek-v4.1-flash-1017" => [ "DeepSeek", %w[none high] ],
