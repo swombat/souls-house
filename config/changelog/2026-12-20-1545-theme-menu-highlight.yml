@@ -1,3 +1,4 @@
 date: "2026-12-20"
 title: "The theme menu marks the theme you just picked"
 body: "Choosing Light, Dark or System in the account menu changed the colours but left the old choice highlighted until the page was reloaded. The highlight now moves with your click."
+clip: theme-menu-highlight

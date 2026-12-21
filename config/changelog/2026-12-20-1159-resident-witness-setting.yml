@@ -1,3 +1,4 @@
 date: 2026-12-20
 title: Resident file witness service setting
 body: Site admins can pause the house service that timestamps resident witness digests. This release adds the service and its switch, not file enrollment or capture.
+clip: witness-switch
