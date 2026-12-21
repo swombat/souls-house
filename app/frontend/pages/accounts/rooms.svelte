@@ -198,8 +198,8 @@
     <h2 id="quiet-rooms-heading" class="text-xl font-semibold">Quiet rooms</h2>
     <p class="text-sm text-muted-foreground">
       A room is quiet when nothing in it is flagged for you: no pinned conversation and nothing waiting on you. Hiding
-      quiet rooms leaves them out of the room menus until something there is pinned or addressed to you. {mainName} and
-      the room you are in always show, and every room stays listed here.
+      quiet rooms leaves them out of the room menus until something there is pinned or addressed to you. {mainName} and the
+      room you are in always show, and every room stays listed here.
     </p>
     {#if can_manage}
       <label class="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-sm">
