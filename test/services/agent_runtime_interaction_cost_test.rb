@@ -196,6 +196,27 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     end
   end
 
+  test "Opus 5.6 and Sonnet 5.6 are priced under catalogue, direct and dotted IDs" do
+    {
+      "anthropic/claude-opus-5.6" => [ %w[anthropic/claude-opus-5.6 claude-opus-5-6 claude-opus-5.6], "29.2", "5.0", "0.2" ],
+      "anthropic/claude-sonnet-5.6" => [ %w[anthropic/claude-sonnet-5.6 claude-sonnet-5-6 claude-sonnet-5.6], "14.6", "2.5", "0.1" ]
+    }.each do |pricing_model, (ids, total, creation, read)|
+      ids.each do |model|
+        cost = build_interaction(
+          model: model,
+          uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+          cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+        ).estimated_cost
+        assert_equal "estimated", cost[:status], model
+        assert_equal pricing_model, cost[:pricing_model], model
+        assert_equal total, cost[:amount_usd], model
+        assert_equal creation, cost.dig(:components_usd, :cache_creation_input), model
+        assert_equal read, cost.dig(:components_usd, :cache_read_input), model
+        assert_equal "2026-12-21", cost[:pricing_as_of], model
+      end
+    end
+  end
+
   test "Fable 5.2 is priced under catalogue, direct and dotted IDs, not as Fable 5" do
     assert_equal "claude-fable-5-2", Chat.provider_model_id("anthropic/claude-fable-5.2")
     [ "anthropic/claude-fable-5.2", "claude-fable-5-2", "claude-fable-5.2" ].each do |model|

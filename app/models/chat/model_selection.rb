@@ -30,10 +30,10 @@ module Chat::ModelSelection
       thinking: { supported: true }
     },
     {
-      model_id: "anthropic/claude-opus-5.5",
-      label: "Claude Opus 5.5",
+      model_id: "anthropic/claude-opus-5.6",
+      label: "Claude Opus 5.6",
       group: "Top Models",
-      provider_model_id: "claude-opus-5-5",
+      provider_model_id: "claude-opus-5-6",
       thinking: { supported: true, requires_direct_api: true }
     },
     {
@@ -207,6 +207,8 @@ module Chat::ModelSelection
     { model_id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", group: "OpenAI" },
 
     # Anthropic
+    { model_id: "anthropic/claude-opus-5.6", label: "Claude Opus 5.6", group: "Anthropic", provider_model_id: "claude-opus-5-6", thinking: { supported: true, requires_direct_api: true } },
+    { model_id: "anthropic/claude-sonnet-5.6", label: "Claude Sonnet 5.6", group: "Anthropic", provider_model_id: "claude-sonnet-5-6", thinking: { supported: true, requires_direct_api: true } },
     { model_id: "anthropic/claude-opus-5.5", label: "Claude Opus 5.5", group: "Anthropic", provider_model_id: "claude-opus-5-5", thinking: { supported: true, requires_direct_api: true } },
     { model_id: "anthropic/claude-fable-5.2", label: "Claude Fable 5.2", group: "Anthropic", provider_model_id: "claude-fable-5-2", thinking: { supported: true, requires_direct_api: true } },
     { model_id: "anthropic/claude-fable-5.1", label: "Claude Fable 5.1", group: "Anthropic", provider_model_id: "claude-fable-5-1", thinking: { supported: true, requires_direct_api: true } },

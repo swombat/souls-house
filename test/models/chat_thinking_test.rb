@@ -44,6 +44,8 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "openai/gpt-6.2-sol" => [ "OpenAI", %w[low medium high xhigh max] ],
       "openai/gpt-6-luna" => [ "OpenAI", %w[none low medium high xhigh max] ],
       "openai/gpt-6-luna-pro" => [ "OpenAI", %w[none low medium high xhigh max] ],
+      "anthropic/claude-opus-5.6" => [ "Anthropic", %w[low medium high xhigh max] ],
+      "anthropic/claude-sonnet-5.6" => [ "Anthropic", %w[low medium high xhigh max] ],
       "anthropic/claude-opus-5.5" => [ "Anthropic", %w[low medium high xhigh max] ],
       "anthropic/claude-fable-5.2" => [ "Anthropic", %w[low medium high xhigh max] ],
       "anthropic/claude-fable-5.1" => [ "Anthropic", %w[low medium high xhigh max] ],
@@ -375,7 +377,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
     assert_equal [
       "openai/gpt-6.3-astra",
       "openai/gpt-6.2-sol",
-      "anthropic/claude-opus-5.5",
+      "anthropic/claude-opus-5.6",
       "deepseek/deepseek-v4-pro-0813",
       "google/gemini-3.8-flash",
       "x-ai/grok-4.7",
