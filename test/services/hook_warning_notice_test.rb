@@ -216,6 +216,18 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
     assert_empty notices
   end
 
+  # Mira, #1420: an event already off before off_at existed keeps its
+  # boundary when switched back on.
+  test "an entry switched off before off_at existed keeps its boundary through expected" do
+    4.times { |i| at(@start + (i * 8).hours) { finish(broken, chat: nil) } }
+    legacy = @agent.reload.hook_expectations.merge("session_start" => { "state" => "off", "source" => "owner", "at" => (@start + 25.hours).iso8601 })
+    @agent.update_column(:hook_expectations, legacy)
+    at(@start + 26.hours) { @agent.set_hook_expectation!("session_start", "expected", source: "owner") }
+    assert_equal (@start + 25.hours + 1.second).iso8601(6), @agent.reload.hook_expectations.dig("session_start", "off_at")
+    assert_no_enqueued_emails { at(@start + 27.hours) { finish(broken, chat: nil) } }
+    assert_empty notices
+  end
+
   test "a resident that is switched off is not reported" do
     @agent.update_column(:active, false)
     5.times { |i| at(@start + (i * 6).hours) { finish(broken) } }

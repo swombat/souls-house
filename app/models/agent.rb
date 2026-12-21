@@ -46,7 +46,13 @@ class Agent < ApplicationRecord
       now = Time.current
       # When the event was last switched off survives switching it back on:
       # HookWarningNotice counts a streak only from after it (Mira, #1420).
-      off_at = state == "off" ? now.iso8601(6) : expectations.dig(event, "off_at")
+      # An entry switched off before off_at existed has only `at`, to the
+      # second: seed from it, the whole second counting as before (Mira).
+      previous = expectations[event] || {}
+      off_at = if state == "off" then now.iso8601(6)
+      elsif previous["off_at"].present? then previous["off_at"]
+      elsif previous["state"] == "off" && previous["at"].present? then (Time.iso8601(previous["at"]) + 1.second).iso8601(6)
+      end
       expectations[event] = { "state" => state, "source" => source.to_s, "at" => now.iso8601, "off_at" => off_at }.compact
       update!(hook_expectations: expectations)
     end
