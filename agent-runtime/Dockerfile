@@ -283,6 +283,7 @@ COPY --chmod=0755 soulshouse-appearance /usr/local/bin/soulshouse-appearance
 COPY --chmod=0755 soulshouse-avatar /usr/local/bin/soulshouse-avatar
 COPY --chmod=0755 soulshouse-voice /usr/local/bin/soulshouse-voice
 COPY --chmod=0755 soulshouse-quiet-reason /usr/local/bin/soulshouse-quiet-reason
+COPY --chmod=0755 soulshouse-download /usr/local/bin/soulshouse-download
 COPY --chmod=0755 soulshouse-heartbeat-note /usr/local/bin/soulshouse-heartbeat-note
 COPY --chmod=0755 soulshouse-reflex /usr/local/bin/soulshouse-reflex
 COPY --chmod=0755 soulshouse-commitment /usr/local/bin/soulshouse-commitment
