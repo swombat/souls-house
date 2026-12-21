@@ -507,8 +507,9 @@ class Store:
     def purge(self, path: str, version: str | None = None) -> dict:
         """Revoke the frozen copy of one path, or one version of it, and mark it.
 
-        The manifests stay: they hold the path and the hashes, and removing
-        them would break the chain every later proof depends on. Bytes that
+        The private rows stay: they hold the path and the hashes, and the
+        manifests commit to their digests, so removing them would break every
+        later proof. Bytes that
         another witnessed file still holds stay on disk for that file, but no
         export of the purged path will return them.
         """
