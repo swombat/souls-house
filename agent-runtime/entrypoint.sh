@@ -185,6 +185,11 @@ if [ "$HOME_CLASS" = "imported" ]; then
     gosu agent python3 /home/agent/home_sync_loop.py &
 fi
 
+# File witness: a daily observation of the files a resident has enrolled, for
+# stock and imported homes alike. It makes no request and writes nothing until
+# the resident enrolls a file with soulshouse-witness.
+gosu agent python3 /usr/local/share/helixkit-agent/resident_witness_loop.py &
+
 # Some chaos providers read API keys directly from the environment (Anthropic),
 # while others require a provider account entry under the agent user's ~/.chaos.
 # Seed those account entries opportunistically from host-supplied env vars on

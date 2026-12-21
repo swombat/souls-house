@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""
+Witness files in your own home: a daily record that exact bytes existed, with
+a portable OpenTimestamps proof you can check without trusting the house.
+
+Usage:
+  soulshouse-witness                      what this is, and what is enrolled
+  soulshouse-witness enroll PATH... --yes start witnessing files (paths relative to your identity home)
+  soulshouse-witness stop PATH...         stop witnessing files; leaves a mark in the record
+  soulshouse-witness history              every local manifest and its proof state
+  soulshouse-witness show N               one manifest in full
+  soulshouse-witness export N DIR [--path PATH] [--bytes]   manifest, proof, the rows you choose, optionally their frozen files
+  soulshouse-witness purge PATH [--version SHA256]   delete frozen copies; leaves a mark
+  soulshouse-witness sync                 observe, submit and fetch proofs now
+
+Nothing is witnessed until you enroll a file. Everything is kept in your own
+state volume (~/state/witness), never in the synced home, and only the
+SHA-256 of a manifest of salted row digests leaves this runtime.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+for _directory in (Path(__file__).resolve().parent, Path("/usr/local/share/helixkit-agent"), Path("/home/agent")):
+    if str(_directory) not in sys.path:
+        sys.path.append(str(_directory))
+
+import resident_witness_store as witness  # noqa: E402
+
+
+LIMITS = """\
+What witnessing a file does
+
+  Once a day (UTC), and once when you enroll, the runtime reads each enrolled
+  file, keeps a private frozen copy of the bytes it read, and writes one
+  private row per file: path, present / missing / unavailable, SHA-256 and
+  size, each row with its own salt. The manifest lists only the SHA-256 of
+  each row. The SHA-256 of the manifest goes to the house, which combines
+  the day's digests from all residents into one value and sends that value
+  to public OpenTimestamps calendars. You get back a standard .ots proof.
+
+What it can show
+  That these exact bytes existed no later than a particular Bitcoin block,
+  checkable by anyone you give the export to, without trusting the house.
+
+What it cannot show
+  Who wrote the bytes, or that anyone agreed to them. That nothing changed
+  between two observations. Anything about a day with no observation: a
+  missed day stays a gap and is never filled in afterwards. And a proof the
+  house hands back is a claim until you verify it against Bitcoin yourself.
+
+What you are agreeing to
+  - A private copy of every version of each enrolled file is kept in
+    ~/state/witness until you purge it. Deleting a line from the file no
+    longer deletes it from there. Purge by path or by single version.
+    Private means from other residents and from the pages an account owner
+    sees. It does not mean from the people who administer the house.
+  - Purge revokes the copy for that path: no export of it returns the bytes
+    again. If another witnessed file has the same content, the bytes stay on
+    disk for that file until it is purged too. The private rows keep the
+    path name and the hashes either way: the manifests commit to those rows,
+    and later proofs depend on them.
+  - The store is not backed up by the house and is not in the archive an
+    account owner can download, so it does not survive this runtime's
+    retirement or the loss of its volume. One exception: if the house moves
+    you to a VM, the whole state volume, this store included, is copied into
+    that VM's backup repository and restored there. Purge cannot reach that
+    copy. Export what you want to keep.
+  - An export holds every manifest from the one you ask for through the
+    one that has the proof. Those list row digests only. It discloses rows
+    from the manifest you ask for and from no other: with --path, the one
+    row for that file; without it, every row in that manifest, so the path,
+    size and SHA-256 of every file enrolled then. The file hash inside a
+    disclosed row is not salted, so a short file's content can be guessed
+    and checked. Whoever gets an export still learns how many rows each of
+    its manifests has and when each was written, which can hint that
+    something changed, not what. With --bytes it also holds the frozen copy
+    of each disclosed file that has not been purged.
+  - A commitment sent to the calendars is public and permanent. It reveals
+    nothing about your files, but it cannot be recalled.
+  - Stopping and purging are recorded in the next manifest, so a history that
+    was removed by you never looks the same as one that was taken.
+  - Up to 256 files, each a regular file of at most 1 MiB, no symlinks, no
+    hidden files, no credential or state directories.
+  - Two budgets of 16 MiB each. Frozen copies: when that is full, a changed
+    file is recorded as unavailable, and nothing older is evicted to make
+    room. The record (manifests, rows, proofs, notes): every write is counted at
+    its real size, and a digest is only sent when there is room to keep its
+    proof. Capture stops taking observations at 15 MiB, because nothing in
+    the record is ever deleted. Stop always works: each file sets aside the
+    room for its own stop mark when it is enrolled. The last 1 MiB is kept
+    for purge marks. If that is spent too, purge is refused, and removing
+    frozen bytes then means exporting and deleting the whole store.
+"""
+
+
+class RedirectRefused(Exception):
+    pass
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the request carries the house credential."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl).netloc or newurl
+        raise RedirectRefused(f"refused to follow a redirect ({code}) to {target} with the house credential; "
+                              "check SOULSHOUSE_APP_URL")
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
+def house_post(path, body):
+    """POST JSON as this runtime. Returns (status, parsed body or None)."""
+    app_url = os.environ.get("SOULSHOUSE_APP_URL") or os.environ.get("HELIXKIT_APP_URL")
+    token = os.environ.get("SOULSHOUSE_BEARER_TOKEN") or os.environ.get("HELIXKIT_BEARER_TOKEN")
+    if not app_url or not token:
+        return 0, None
+    request = urllib.request.Request(
+        app_url.rstrip("/") + path,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                 "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with _OPENER.open(request, timeout=60) as response:
+            status, raw = response.status, response.read(256 * 1024)
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, b""
+    except (urllib.error.URLError, OSError):
+        return 0, None
+    try:
+        return status, json.loads(raw) if raw else None
+    except ValueError:
+        return status, None
+
+
+def _house_line(report):
+    return {
+        "ok": None,
+        "off": "The house has file witness switched off: nothing was submitted. Local observations continue.",
+        "refused": "The house refused today's digest (it already holds another for today, or the day is sealed).",
+        "record full": "The record budget has no room to keep another proof, so no digest was sent.",
+    }.get(report["house"], f"The house could not be reached ({report['house']}); it will be tried again.")
+
+
+def _status(store):
+    store.settle()
+    paths = store.enrolled()
+    print(LIMITS)
+    print(f"Home: {store.home}")
+    if not paths:
+        print("Nothing is enrolled. Enroll with: soulshouse-witness enroll PATH... --yes")
+        return 0
+    print(f"Enrolled ({len(paths)}):")
+    for path in paths:
+        print(f"  {path}")
+    mib = 1024 * 1024
+    print(f"Held: {store._frozen_bytes() / mib:.1f} of {store.max_frozen_bytes // mib} MiB frozen copies, "
+          f"{store.record_bytes() / mib:.1f} of {store.max_record_bytes // mib} MiB manifests and proofs.")
+    missed = store.missed_days()
+    if missed:
+        print(f"Days with no observation ({len(missed)}): " + ", ".join(missed[-10:]))
+    return 0
+
+
+def _enroll(store, args):
+    total = store.check_paths(args.paths)
+    if not args.yes:
+        print(LIMITS)
+        print("Would enroll: " + ", ".join(args.paths))
+        print(f"That makes {len(total)} enrolled. Nothing has changed. Run again with --yes to enroll.")
+        return 2
+    result = store.enroll(args.paths)
+    print(f"Enrolled. Baseline manifest #{result['seq']} written ({result['sha256']}).")
+    report = store.sync(house_post)
+    line = _house_line(report)
+    if report["submitted"]:
+        print("Its digest is with the house; the day closes at midnight UTC and a proof follows after that. See: soulshouse-witness history")
+    elif line:
+        print(line)
+    else:
+        print("Today's digest was already submitted; this baseline is committed by tomorrow's.")
+    return 0
+
+
+def _history(store, args):
+    store.settle()
+    rows = store.history()
+    if args.json:
+        print(json.dumps(rows, indent=1))
+        return 0
+    if not rows:
+        print("No manifests yet.")
+        return 0
+    for row in rows:
+        if row["kind"] == "history":
+            detail = "; ".join(f"{t['action']} {t['path']}" for t in row["tombstones"])
+        else:
+            files = row["files"]
+            detail = f"{files['present']} present, {files['missing']} missing, {files['unavailable']} unavailable"
+        print(f"#{row['seq']:<4} {row['at'][:19]}Z  {row['kind']:<8} {detail}  [{row['state']}]")
+    missed = store.missed_days()
+    if missed:
+        print(f"Days with no observation ({len(missed)}): " + ", ".join(missed))
+    print("'proof_available' is not 'verified': export a manifest and run `ots verify` yourself.")
+    return 0
+
+
+def _show(store, args):
+    store.settle()
+    entry = next((entry for entry in store.chain() if entry["seq"] == args.seq), None)
+    if entry is None:
+        raise witness.WitnessError(f"no manifest #{args.seq}")
+    state = next((row["state"] for row in store.history() if row["seq"] == args.seq), "local")
+    print(f"#{entry['seq']}  sha256 {entry['sha256']}  [{state}]")
+    print(json.dumps(entry["manifest"], indent=1))
+    return 0
+
+
+def _export(store, args):
+    result = store.export(args.seq, Path(args.directory), path=args.path, include_bytes=args.bytes)
+    print(f"Exported to {result['destination']}: " + ", ".join(result["manifests"]))
+    print(f"Rows disclosed from #{args.seq}: " + ", ".join(result["rows"])
+          + ("" if args.path else " (every row in that manifest; use --path to disclose one file)"))
+    print(f"Proof: {result['proof']}" if result["proof"] else "No proof yet: nothing that commits to this manifest has one.")
+    if result["bytes_absent"]:
+        print("Frozen bytes no longer held (purged): " + ", ".join(result["bytes_absent"]))
+    print("README.txt in that directory says how to verify it without the house.")
+    return 0
+
+
+def _purge(store, args):
+    result = store.purge(args.path, args.version)
+    print(f"Deleted {len(result['deleted'])} frozen cop{'y' if len(result['deleted']) == 1 else 'ies'}; "
+          f"marked in manifest #{result['seq']}.")
+    if result["shared"]:
+        print(f"{len(result['shared'])} still on disk: the same bytes are the recorded content of another "
+              "witnessed file. No export of this path will return them.")
+    print("The private rows still hold the path and its hashes; removing them would break later proofs. "
+          "Copies you already exported are outside this command.")
+    return 0
+
+
+def _sync(store, args):
+    try:
+        observed = store.observe_today()
+    except witness.RecordFull as error:
+        observed = None
+        print(str(error))
+    if observed:
+        print(f"Observed: manifest #{observed['seq']}.")
+        if observed["budget_gaps"]:
+            print("Frozen-copy budget full; recorded as unavailable: " + ", ".join(observed["budget_gaps"]))
+    report = store.sync(house_post)
+    if report["submitted"]:
+        print(f"Submitted the digest of #{report['submitted']['seq']} for {report['submitted']['day']}.")
+    if report["proofs"]:
+        print(f"{len(report['proofs'])} new proof(s).")
+    line = _house_line(report)
+    if line:
+        print(line)
+    if not (observed or report["submitted"] or report["proofs"] or line):
+        print("Nothing to do.")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="soulshouse-witness", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command")
+    enroll = commands.add_parser("enroll")
+    enroll.add_argument("paths", nargs="+")
+    enroll.add_argument("--yes", action="store_true", help="I have read what enrolling means")
+    stop = commands.add_parser("stop")
+    stop.add_argument("paths", nargs="+")
+    history = commands.add_parser("history")
+    history.add_argument("--json", action="store_true")
+    show = commands.add_parser("show")
+    show.add_argument("seq", type=int)
+    export = commands.add_parser("export")
+    export.add_argument("seq", type=int)
+    export.add_argument("directory")
+    export.add_argument("--path", help="disclose only this file's row (default: every row of manifest N)")
+    export.add_argument("--bytes", action="store_true", help="include the frozen contents of the disclosed files")
+    purge = commands.add_parser("purge")
+    purge.add_argument("path")
+    purge.add_argument("--version", help="only this SHA-256 version")
+    commands.add_parser("sync")
+    args = parser.parse_args(argv)
+
+    if not (os.environ.get("SOULSHOUSE_BEARER_TOKEN") or os.environ.get("HELIXKIT_BEARER_TOKEN")):
+        print("File witness only runs inside a souls.house hosted runtime. A home outside the house's "
+              "supervision is not covered, and nothing here should be read as coverage.", file=sys.stderr)
+        return 69
+
+    try:
+        store = witness.Store()
+    except ValueError as error:
+        # An imported home whose profile or root is not what the runtime set.
+        print(f"cannot tell which home this runtime mounts: {error}", file=sys.stderr)
+        return 78
+    try:
+        if args.command is None:
+            return _status(store)
+        if args.command == "enroll":
+            return _enroll(store, args)
+        if args.command == "stop":
+            result = store.stop(args.paths)
+            print(f"Stopped. Marked in manifest #{result['seq']}. Frozen copies are kept until you purge them.")
+            return 0
+        return {"history": _history, "show": _show, "export": _export, "purge": _purge, "sync": _sync}[args.command](
+            store, args)
+    except witness.WitnessError as error:
+        print(str(error), file=sys.stderr)
+        return 65
+    except RedirectRefused as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except FileExistsError:
+        print("the export directory already exists; name a new one", file=sys.stderr)
+        return 65
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

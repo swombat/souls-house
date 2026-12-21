@@ -1,7 +1,14 @@
 """Versioned bytes committed by the resident file witness.
 
 Persist these bytes, not a reconstruction from parsed JSON. The digest sent to
-the house is SHA-256 of exactly these bytes; the salt and rows stay private.
+the house is SHA-256 of exactly the manifest bytes.
+
+Each file sample and each stop or purge mark is its own row, encoded with its
+own 256-bit salt. The manifest commits to the SHA-256 of each row and to
+nothing else about them, so one row can be shown alone: whoever receives it
+checks that its digest is listed, and learns nothing about the other rows
+except how many there are. The rows stay private until the resident chooses
+to disclose one.
 """
 
 import hashlib
@@ -57,6 +64,26 @@ class Tombstone:
         return record
 
 
+@dataclass(frozen=True)
+class Encoded:
+    """A manifest's committed bytes and the private rows it commits to."""
+
+    manifest: bytes
+    rows: tuple[bytes, ...]
+
+
+def encode_row(row: dict) -> bytes:
+    """One row as exact bytes: canonical JSON with a fresh salt, one line."""
+    if "salt" in row:
+        raise ValueError("a row brings no salt of its own")
+    salted = dict(row, salt=secrets.token_hex(32))
+    return (json.dumps(salted, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def row_digest(row: bytes) -> str:
+    return hashlib.sha256(row).hexdigest()
+
+
 def encode_manifest(
     *,
     kind: str,
@@ -65,8 +92,12 @@ def encode_manifest(
     previous_sha256: str | None,
     files: list[FileRecord],
     tombstones: tuple[Tombstone, ...] = (),
-) -> bytes:
-    """Encode one sample or local history event; never backfill a missed scan."""
+) -> Encoded:
+    """Encode one sample or local history event; never backfill a missed scan.
+
+    The kind stays private with the rows: the committed bytes do not say
+    whether a manifest holds samples or marks.
+    """
     if kind == "history":
         if files or not 1 <= len(tombstones) <= MAX_PATHS or len(set(tombstones)) != len(tombstones):
             raise ValueError("history needs 1 to 256 distinct tombstones, without file samples")
@@ -80,21 +111,38 @@ def encode_manifest(
         raise ValueError("observation cannot end before it starts")
     if previous_sha256 is not None and not _is_sha256(previous_sha256):
         raise ValueError("invalid previous manifest digest")
+    rows = tuple(
+        [encode_row(record.row()) for record in sorted(files, key=lambda record: record.path)]
+        + [
+            encode_row(record.row())
+            for record in sorted(tombstones, key=lambda record: (record.path, record.action, record.version_sha256 or ""))
+        ]
+    )
     manifest = {
         "format": FORMAT,
-        "kind": kind,
         "started_at": _utc_text(started_at),
         "finished_at": _utc_text(finished_at),
         "previous_sha256": previous_sha256,
-        "salt": secrets.token_hex(32),
-        "files": [record.row() for record in sorted(files, key=lambda record: record.path)],
+        "entries": sorted(row_digest(row) for row in rows),
     }
-    if tombstones:
-        manifest["tombstones"] = [
-            record.row()
-            for record in sorted(tombstones, key=lambda record: (record.path, record.action, record.version_sha256 or ""))
-        ]
-    return (json.dumps(manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+    data = (json.dumps(manifest, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+    return Encoded(data, rows)
+
+
+def open_rows(manifest: bytes, rows: list[bytes]) -> tuple[list[dict], list[dict]]:
+    """Check that these rows are exactly the ones a manifest commits to.
+
+    Returns the file rows and the mark rows, without their salts.
+    """
+    entries = json.loads(manifest)["entries"]
+    if sorted(row_digest(row) for row in rows) != entries:
+        raise ValueError("rows do not match the manifest's entries")
+    files, tombstones = [], []
+    for row in rows:
+        fields = json.loads(row)
+        fields.pop("salt")
+        (tombstones if "action" in fields else files).append(fields)
+    return files, tombstones
 
 
 def _utc_text(time: datetime) -> str:
