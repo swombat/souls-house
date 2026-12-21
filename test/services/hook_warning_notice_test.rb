@@ -112,20 +112,82 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
     assert_equal 1, notices.count, "the stale warned runs before the switch don't reopen it"
   end
 
-  test "after a switch-off, a different hook still failing is a new streak, counted from the switch" do
+  test "switching off one of two failing events keeps the notice open, and sends nothing more" do
     at(@start - 30.minutes) { finish(inventory(%w[session_start stop])) }
     5.times { |i| at(@start + (i * 6).hours) { finish(broken, chat: nil) } }
-    assert_includes notices.sole.data["warning"], "no stop hook is configured"
+    assert_equal %w[session_start stop], notices.sole.data["events"]
     at(@start + 25.hours) { @agent.set_hook_expectation!("session_start", "off", source: "owner") }
-    assert_equal "switched_off", clearances.sole.data["reason"]
+    assert_empty clearances, "stop is still failing"
 
-    assert_enqueued_emails 1 do
+    assert_no_enqueued_emails do
       5.times { |i| at(@start + 26.hours + (i * 6).hours) { finish(broken, chat: nil) } }
     end
-    renewed = notices.last
+    assert_equal 1, notices.count
+    at(@start + 60.hours) { @agent.set_hook_expectation!("stop", "off", source: "owner") }
+    assert_equal "switched_off", clearances.sole.data["reason"]
+  end
+
+  # Mira, #1420: JSON null is not SQL NULL, and HookPresence ignores it.
+  test "a run whose hooks report is JSON null is not a clean run" do
+    open_streak!
+    assert_no_enqueued_emails { at(@start + 26.hours) { finish(:null) } }
+    assert_empty clearances
+    assert HookWarningNotice.open_notice(@agent)
+  end
+
+  # Mira, #1420: a finished run whose check raised must not read as clean,
+  # for itself or for any later observation.
+  test "a run whose hook check raised is not checked, and can't clear the notice later" do
+    open_streak!
+    failed = nil
+    HookPresence.stub(:evaluate!, ->(_run) { raise "boom" }) do
+      at(@start + 26.hours) { failed = finish(healthy, reports: false) }
+    end
+    assert_nil failed.reload.hook_checked_at
+    assert_no_enqueued_emails { at(@start + 27.hours) { finish(nil) } }
+    assert_no_enqueued_emails { at(@start + 28.hours) { HookWarningNotice.observe!(@agent) } }
+    assert_empty clearances
+  end
+
+  # Reed, #1420: the boundary must survive switching the event back on.
+  test "off and back to expected: a later streak still gets its own notice" do
+    5.times { |i| at(@start + (i * 6).hours) { finish(broken, chat: nil) } }
+    at(@start + 25.hours) { @agent.set_hook_expectation!("session_start", "off", source: "owner") }
+    at(@start + 26.hours) { @agent.set_hook_expectation!("session_start", "expected", source: "owner") }
+
+    assert_enqueued_emails 1 do
+      5.times { |i| at(@start + 27.hours + (i * 6).hours) { finish(broken, chat: nil) } }
+    end
     assert_equal 2, notices.count
-    assert_equal 5, renewed.data["count"], "the runs before the switch named the event the owner acknowledged"
-    assert_equal "Chaos hooks: no stop hook is configured.", renewed.data["warning"]
+    assert_equal 5, notices.last.data["count"]
+  end
+
+  # Reed, #1420: only the events the warning names end it when switched off.
+  test "switching off an event the notice isn't about leaves it open" do
+    at(@start - 30.minutes) { finish(inventory(%w[session_start stop])) }
+    5.times { |i| at(@start + (i * 6).hours) { finish(inventory(%w[stop])) } }
+    assert_equal [ "session_start" ], notices.sole.data["events"]
+    assert_no_enqueued_emails do
+      at(@start + 25.hours) { @agent.set_hook_expectation!("stop", "off", source: "owner") }
+    end
+    assert_empty clearances
+    assert HookWarningNotice.open_notice(@agent)
+  end
+
+  # Reed, #1420: with the streak's first run gone, a clean run from before
+  # the stored start doesn't clear it.
+  test "a clean run older than the notice never clears it, even with its first run gone" do
+    open_streak!
+    AgentRuntimeInteraction.where(id: notices.sole.data["first_run_id"]).delete_all
+    assert_no_enqueued_emails { at(@start + 26.hours) { HookWarningNotice.observe!(@agent) } }
+    assert_empty clearances
+    at(@start + 27.hours) { finish(healthy) }
+    assert_equal "clean_run", clearances.sole.data["reason"]
+  end
+
+  test "a clean run with nothing open takes the fast path" do
+    run = at(@start) { finish(healthy) }
+    assert_no_queries_match(/FOR UPDATE|agent_runtime_interactions/) { HookWarningNotice.observe!(@agent, run: run) }
   end
 
   test "a resident that is switched off is not reported" do
@@ -139,9 +201,9 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
     mail = ResidentHealthMailer.hook_warning_open(notices.sole)
     text = mail.text_part.body.to_s
     assert_equal [ @agent.account.owner.email_address ], mail.to
-    assert_equal "#{@agent.name}'s Chaos hooks have been failing for a day", mail.subject
+    assert_equal "#{@agent.name}'s Chaos hooks have shown a warning for a day", mail.subject
     assert_includes text, "Since 14 December 2026, 07:00 CET"
-    assert_includes text, "no wake (session_start) hook is configured. That is 5 runs so far."
+    assert_includes text, "has carried a warning: 5 runs so far. The latest warning: no wake (session_start) hook is configured."
     assert_includes text, "switch that event off in the Chaos hooks card"
     assert_includes text, "tab=settings"
     assert_includes text, "tab=interactions"
@@ -174,12 +236,15 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
                                         "inactive_reason" => nil, "project_scoped" => true, "has_matcher" => false } } }
   end
 
-  def finish(hooks, chat: @chat)
+  # :null sends an explicit JSON null; nil leaves the key out. Errors the
+  # notice reports instead of raising fail the test unless `reports` is set.
+  def finish(hooks, chat: @chat, reports: true)
     run = AgentRuntimeInteraction.create!(agent: @agent, chat: chat, trigger_kind: "manual",
       session_id: "s-#{SecureRandom.hex(4)}", endpoint_url: "https://runtime.example.test", started_at: Time.current)
     telemetry = { "schema_version" => 1, "session" => { "outcome" => "resumed" } }
-    telemetry["hooks"] = hooks if hooks
-    run.record_result!(status: 200, body: { "status" => "ok", "returncode" => 0, "telemetry" => telemetry })
+    telemetry["hooks"] = hooks == :null ? nil : hooks unless hooks.nil?
+    record = -> { run.record_result!(status: 200, body: { "status" => "ok", "returncode" => 0, "telemetry" => telemetry }) }
+    reports ? assert_no_error_reported(&record) : record.call
     run
   end
 

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -496,8 +496,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
     t.text "hook_warning"
     t.jsonb "shown_message_ids", default: [], null: false
     t.bigint "requested_by_agent_id"
+    t.datetime "hook_checked_at"
     t.index ["agent_id", "chaos_session_id", "started_at"], name: "idx_runtime_interactions_agent_chaos_started"
     t.index ["agent_id", "created_at"], name: "index_agent_runtime_interactions_on_agent_id_and_created_at"
+    t.index ["agent_id", "finished_at", "id"], name: "idx_runtime_interactions_hook_checked", where: "(hook_checked_at IS NOT NULL)"
     t.index ["agent_id", "session_id", "started_at"], name: "idx_runtime_interactions_agent_session_started"
     t.index ["agent_id", "session_outcome", "started_at"], name: "idx_runtime_interactions_agent_outcome_started"
     t.index ["agent_id", "session_roll_reason", "started_at"], name: "idx_runtime_interactions_agent_roll_reason_started"

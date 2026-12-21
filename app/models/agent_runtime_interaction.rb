@@ -316,7 +316,7 @@ class AgentRuntimeInteraction < ApplicationRecord
   # jaMBVj: never let the hook check stand between a run and its result.
   def record_hook_presence
     HookPresence.evaluate!(self)
-    HookWarningNotice.observe!(agent)
+    HookWarningNotice.observe!(agent, run: self)
   rescue StandardError => error
     Rails.logger.warn("hook presence check failed for interaction #{id}: #{error.class}: #{error.message}")
     nil

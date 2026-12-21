@@ -77,7 +77,9 @@ class HookPresence
 
     observe!
     warning = warning_text
-    interaction.update_column(:hook_warning, warning) if interaction.hook_warning != warning
+    # One write for both: a run is either checked with its result, or not
+    # checked at all (HookWarningNotice reads only checked runs).
+    interaction.update_columns(hook_warning: warning, hook_checked_at: Time.current)
     warning
   end
 

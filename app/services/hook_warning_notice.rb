@@ -4,11 +4,12 @@
 # that only reaches an owner who opens the house. Miriam's wake hook failed on
 # 63 runs from 14 Dec with no notice of any kind.
 #
-# A streak is the resident's newest finished runs that reported their hooks,
-# all carrying a warning: it runs back to the newest reported run with no
-# warning. A run that reported nothing about hooks (an older Chaos build, a
-# run that never reached the shim) is neither warned nor clean, so it can
-# neither extend a streak nor end one. Hook A failing and then hook B is one
+# A streak is the resident's newest checked runs, all carrying a warning: it
+# runs back to the newest checked run with no warning. A run is checked when
+# HookPresence finished evaluating its hook report (`hook_checked_at`, written
+# with the warning in one update). A run with no report, one whose check
+# raised, or one still between its finish and its check is neither warned nor
+# clean: it can't extend a streak or end one (Mira, #1420). Hook A failing and then hook B is one
 # streak: the resident's hooks have been wrong all along, and the email
 # quotes the newest warning.
 #
@@ -18,9 +19,12 @@
 # latch; the email is sent only after it commits. The cleared email goes only
 # where an opening email went.
 #
-# Switching an event off ends the streak without claiming it was fixed: an
-# owner who acknowledged a removal on purpose is not told it was repaired.
-# The closing row records `switched_off` and no email is sent.
+# Switching off every event the notice warned about ends it without claiming
+# it was fixed: an owner who acknowledged a removal on purpose is not told it
+# was repaired. The closing row records `switched_off` and no email is sent.
+# A switch-off is also a boundary for the next streak (Reed, #1420): warnings
+# from before it may name the event just acknowledged, and a different hook
+# still failing afterwards is a new streak counted from the switch.
 #
 # Checked where the warning is written (after HookPresence.evaluate! on each
 # finished run, and after an owner switches an event off), not on a timer.
@@ -40,14 +44,19 @@ class HookWarningNotice
     AuditLog.where(action: OPENED, auditable: agent).where.not(id: ended).order(:id).last
   end
 
-  # Never raises into the caller: the hook check must not stand between a run
-  # and its result (jaMBVj).
-  def self.observe!(agent)
+  # Called after a run is checked (`run`), and after an owner switches an
+  # event off (no run). Never raises into the caller: the hook check must not
+  # stand between a run and its result (jaMBVj). Errors are reported, not
+  # only logged, so a test sees them (Reed, #1420).
+  def self.observe!(agent, run: nil)
     return unless agent
+    # The healthy path stays cheap: a clean run with nothing open decides
+    # nothing (Reed, #1420).
+    return if run && run.hook_warning.blank? && open_notice(agent).nil?
 
     new(agent).observe!
   rescue StandardError => error
-    Rails.logger.warn "[HookWarningNotice] agent #{agent&.id}: #{error.class}: #{error.message}"
+    Rails.error.report(error, handled: true, context: { agent_id: agent&.id })
     nil
   end
 
@@ -61,7 +70,7 @@ class HookWarningNotice
       clean = newest_clean
       if open
         off = switched_off(open)
-        next unless off.any? || (clean && after?(clean, open.data&.dig("first_run_id")))
+        next unless off.any? || (clean && after_opening?(clean, open))
 
         cleared!(open, clean, off)
       end
@@ -73,34 +82,51 @@ class HookWarningNotice
 
   private
 
-  def reported
-    @agent.agent_runtime_interactions.where.not(finished_at: nil)
-      .where("response_body -> 'telemetry' -> 'hooks' IS NOT NULL")
+  def checked
+    @agent.agent_runtime_interactions.where.not(finished_at: nil).where.not(hook_checked_at: nil)
   end
 
   def newest_clean
-    reported.where("COALESCE(hook_warning, '') = ''").order(finished_at: :desc, id: :desc).first
+    checked.where("COALESCE(hook_warning, '') = ''").order(finished_at: :desc, id: :desc).first
   end
 
-  def after?(run, other_id)
-    other = other_id && AgentRuntimeInteraction.find_by(id: other_id)
-    return true unless other
+  # A clean run counts against an open notice only if it finished after the
+  # streak's first warned run. If that run is gone, after the stored start;
+  # with neither, never (Reed, #1420): no "cleared" from a run older than the
+  # problem.
+  def after_opening?(run, open)
+    first = AgentRuntimeInteraction.find_by(id: open.data&.dig("first_run_id"))
+    return ([ run.finished_at, run.id ] <=> [ first.finished_at, first.id ]).positive? if first
 
-    ([ run.finished_at, run.id ] <=> [ other.finished_at, other.id ]).positive?
+    since = open.data&.dig("since")
+    since.present? && run.finished_at > Time.iso8601(since)
   end
 
   Streak = Data.define(:first, :newest, :count)
 
   def current_streak(clean)
-    warned = reported.where("COALESCE(hook_warning, '') <> ''")
+    warned = checked.where("COALESCE(hook_warning, '') <> ''")
     warned = warned.where("(finished_at, id) > (?, ?)", clean.finished_at, clean.id) if clean
-    # Switching an event off is a boundary too: warnings written before it
-    # may name the event the owner has just acknowledged.
-    warned = warned.where("finished_at > ?", last_switched_off_at) if last_switched_off_at
+    warned = warned.where("finished_at > ?", switch_boundary) if switch_boundary
     count = warned.count
     return if count.zero?
 
     Streak.new(first: warned.order(:finished_at, :id).first, newest: warned.order(finished_at: :desc, id: :desc).first, count: count)
+  end
+
+  # The latest switch-off: from the durable cleared rows, so switching the
+  # event back on can't erase it, and from the live expectations for one made
+  # with no notice open. An expectation's time is stored to the second, so
+  # the whole of that second counts as before the switch.
+  def switch_boundary
+    return @switch_boundary if defined?(@switch_boundary)
+
+    durable = AuditLog.where(action: CLEARED, auditable: @agent).where("data->>'reason' = 'switched_off'")
+      .pluck(Arel.sql("data->>'at'")).compact.map { |at| Time.iso8601(at) }
+    live = (@agent.hook_expectations || {}).values.filter_map do |entry|
+      Time.iso8601(entry["at"]) + 1.second if entry.is_a?(Hash) && entry["state"] == "off" && entry["at"].present?
+    end
+    @switch_boundary = (durable + live).max
   end
 
   def worth_saying?(streak)
@@ -116,37 +142,41 @@ class HookWarningNotice
 
   def opened!(streak)
     emailed = @agent.account.owner.present?
-    expected = HookPresence::EVENTS.select { |event| (@agent.hook_expectations || {}).dig(event, "state") == "expected" }
     row = AuditLog.create!(user: nil, account: @agent.account, action: OPENED, auditable: @agent,
-      data: { first_run_id: streak.first.id, run_id: streak.newest.id, since: streak.first.finished_at.iso8601,
-              count: streak.count, warning: streak.newest.hook_warning, events: expected, emailed: emailed })
+      data: { first_run_id: streak.first.id, run_id: streak.newest.id, since: streak.first.finished_at.iso8601(6),
+              count: streak.count, warning: streak.newest.hook_warning, events: warned_events(streak.newest),
+              emailed: emailed })
     after_commit { ResidentHealthMailer.hook_warning_open(row).deliver_later } if emailed
   end
 
+  # The events the newest warning is about, not every expected event (Reed,
+  # #1420): switching off an unrelated event must not end this notice.
+  def warned_events(run)
+    presence = HookPresence.new(run)
+    presence.report ? presence.expected_events.select { |event| presence.problems_for(event).any? } : []
+  end
+
   def cleared!(open, clean, off)
+    switched = off.any?
     row = AuditLog.create!(user: nil, account: @agent.account, action: CLEARED, auditable: @agent,
-      data: { notice_id: open.id, run_id: clean&.id, at: (off.any? ? Time.current : clean.finished_at).iso8601,
-              reason: off.any? ? "switched_off" : "clean_run", switched_off: off })
-    return if off.any?
+      data: { notice_id: open.id, run_id: (clean.id unless switched),
+              at: (switched ? Time.current : clean.finished_at).iso8601(6),
+              reason: switched ? "switched_off" : "clean_run", switched_off: off })
+    return if switched
 
     if open.data&.dig("emailed") == true && @agent.account.owner
       after_commit { ResidentHealthMailer.hook_warning_cleared(open, row).deliver_later }
     end
   end
 
-  # Events that were expected when the notice opened and have been switched
-  # off since.
+  # Every event the notice warned about is switched off now. Empty unless all
+  # are: one acknowledged, another still failing, keeps the notice open.
   def switched_off(open)
-    Array(open.data&.dig("events")).select do |event|
-      (@agent.hook_expectations || {}).dig(event, "state") == "off"
-    end
-  end
+    events = Array(open.data&.dig("events"))
+    return [] if events.empty?
 
-  def last_switched_off_at
-    return @last_switched_off_at if defined?(@last_switched_off_at)
-
-    @last_switched_off_at = (@agent.hook_expectations || {}).values
-      .filter_map { |entry| entry.is_a?(Hash) && entry["state"] == "off" && entry["at"].present? ? Time.iso8601(entry["at"]) : nil }.max
+    states = events.map { |event| (@agent.hook_expectations || {}).dig(event, "state") }
+    states.all?("off") ? events : []
   end
 
   # See ScheduledRunFailureNotice#after_commit (Mira, #799 review).

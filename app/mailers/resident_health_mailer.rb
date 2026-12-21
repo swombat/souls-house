@@ -101,16 +101,18 @@ class ResidentHealthMailer < ApplicationMailer
     @count = data["count"].to_i
     @warning = data["warning"].to_s.delete_prefix("Chaos hooks: ").delete_suffix(".")
     @settings_url = edit_account_agent_url(@account, @agent, tab: "settings")
-    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks have been failing for a day")
+    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks have shown a warning for a day")
   end
 
-  # Sent only when a run came back clean after an emailed notice; an event the
-  # owner switched off ends the notice without this email.
+  # Sent only when a checked run came back with no warning after an emailed
+  # notice; switching the events off ends the notice without this email. It
+  # says what was seen, not that hooks fired: a run can report its hooks
+  # without saying whether each one ran (Mira, #1420).
   def hook_warning_cleared(notice, cleared)
     load(notice)
     @since = format_time(notice.data&.dig("since"))
     @at = format_time(cleared.data&.dig("at"))
-    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks are working again")
+    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks no longer show a warning")
   end
 
   # A resident's provider subscription sign-in was marked expired (#844).
