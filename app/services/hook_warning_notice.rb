@@ -4,12 +4,13 @@
 # that only reaches an owner who opens the house. Miriam's wake hook failed on
 # 63 runs from 14 Dec with no notice of any kind.
 #
-# A streak is the resident's newest checked runs, all carrying a warning: it
-# runs back to the newest checked run with no warning. A run is checked when
-# HookPresence finished evaluating its hook report (`hook_checked_at`, written
-# with the warning in one update). A run with no report, one whose check
-# raised, or one still between its finish and its check is neither warned nor
-# clean: it can't extend a streak or end one (Mira, #1420). Hook A failing and then hook B is one
+# A streak is the resident's newest checked runs, all warned by their own
+# check: it runs back to the newest checked run whose check found nothing. That
+# result is `hook_check_warned`, written once with the run's mark; a recheck
+# after a switch-off moves the yellow mark but never this. A run with no
+# report, one whose check raised, or one still between its finish and its
+# check is neither warned nor clean: it can't extend a streak or end one
+# (Mira, #1420). Hook A failing and then hook B is one
 # streak: the resident's hooks have been wrong all along, and the email
 # quotes the newest warning.
 #
@@ -52,7 +53,7 @@ class HookWarningNotice
     return unless agent
     # The healthy path stays cheap: a clean run with nothing open decides
     # nothing (Reed, #1420).
-    return if run && run.hook_warning.blank? && open_notice(agent).nil?
+    return if run && run.hook_check_warned == false && open_notice(agent).nil?
 
     new(agent).observe!
   rescue StandardError => error
@@ -83,11 +84,11 @@ class HookWarningNotice
   private
 
   def checked
-    @agent.agent_runtime_interactions.where.not(finished_at: nil).where.not(hook_checked_at: nil)
+    @agent.agent_runtime_interactions.where.not(finished_at: nil).where.not(hook_check_warned: nil)
   end
 
   def newest_clean
-    checked.where("COALESCE(hook_warning, '') = ''").order(finished_at: :desc, id: :desc).first
+    checked.where(hook_check_warned: false).order(finished_at: :desc, id: :desc).first
   end
 
   # A clean run counts against an open notice only if it finished after the
@@ -105,7 +106,7 @@ class HookWarningNotice
   Streak = Data.define(:first, :newest, :count)
 
   def current_streak(clean)
-    warned = checked.where("COALESCE(hook_warning, '') <> ''")
+    warned = checked.where(hook_check_warned: true)
     warned = warned.where("(finished_at, id) > (?, ?)", clean.finished_at, clean.id) if clean
     warned = warned.where("finished_at > ?", switch_boundary) if switch_boundary
     count = warned.count
@@ -114,17 +115,21 @@ class HookWarningNotice
     Streak.new(first: warned.order(:finished_at, :id).first, newest: warned.order(finished_at: :desc, id: :desc).first, count: count)
   end
 
-  # The latest switch-off: from the durable cleared rows, so switching the
-  # event back on can't erase it, and from the live expectations for one made
-  # with no notice open. An expectation's time is stored to the second, so
-  # the whole of that second counts as before the switch.
+  # The latest switch-off: from each expectation's `off_at`, which survives
+  # switching the event back on, and from the durable switched-off rows.
+  # Expectations written before `off_at` existed have only `at`, to the
+  # second, so the whole of that second counts as before the switch.
   def switch_boundary
     return @switch_boundary if defined?(@switch_boundary)
 
     durable = AuditLog.where(action: CLEARED, auditable: @agent).where("data->>'reason' = 'switched_off'")
       .pluck(Arel.sql("data->>'at'")).compact.map { |at| Time.iso8601(at) }
     live = (@agent.hook_expectations || {}).values.filter_map do |entry|
-      Time.iso8601(entry["at"]) + 1.second if entry.is_a?(Hash) && entry["state"] == "off" && entry["at"].present?
+      next unless entry.is_a?(Hash)
+
+      if entry["off_at"].present? then Time.iso8601(entry["off_at"])
+      elsif entry["state"] == "off" && entry["at"].present? then Time.iso8601(entry["at"]) + 1.second
+      end
     end
     @switch_boundary = (durable + live).max
   end

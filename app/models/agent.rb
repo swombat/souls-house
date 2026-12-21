@@ -43,7 +43,11 @@ class Agent < ApplicationRecord
 
     with_lock do
       expectations = (hook_expectations || {}).deep_dup
-      expectations[event] = { "state" => state, "source" => source.to_s, "at" => Time.current.iso8601 }
+      now = Time.current
+      # When the event was last switched off survives switching it back on:
+      # HookWarningNotice counts a streak only from after it (Mira, #1420).
+      off_at = state == "off" ? now.iso8601(6) : expectations.dig(event, "off_at")
+      expectations[event] = { "state" => state, "source" => source.to_s, "at" => now.iso8601, "off_at" => off_at }.compact
       update!(hook_expectations: expectations)
     end
     # Only switching off clears marks at once; switching an event to expected

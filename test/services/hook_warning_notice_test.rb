@@ -143,7 +143,7 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
     HookPresence.stub(:evaluate!, ->(_run) { raise "boom" }) do
       at(@start + 26.hours) { failed = finish(healthy, reports: false) }
     end
-    assert_nil failed.reload.hook_checked_at
+    assert_nil failed.reload.hook_check_warned
     assert_no_enqueued_emails { at(@start + 27.hours) { finish(nil) } }
     assert_no_enqueued_emails { at(@start + 28.hours) { HookWarningNotice.observe!(@agent) } }
     assert_empty clearances
@@ -188,6 +188,32 @@ class HookWarningNoticeTest < ActiveSupport::TestCase
   test "a clean run with nothing open takes the fast path" do
     run = at(@start) { finish(healthy) }
     assert_no_queries_match(/FOR UPDATE|agent_runtime_interactions/) { HookWarningNotice.observe!(@agent, run: run) }
+  end
+
+  # Mira, #1420: a switch-off rewrites old chat runs' marks; that is a
+  # settings edit, not a run that came back clean.
+  test "a switch-off that rewrites a chat run's mark doesn't clear a notice still failing on another event" do
+    at(@start - 30.minutes) { finish(inventory(%w[session_start stop])) }
+    5.times { |i| at(@start + (i * 6).hours) { finish(broken) } }
+    at(@start + 25.hours) { finish(inventory(%w[stop])) }
+    assert_equal %w[session_start stop], notices.sole.data["events"]
+
+    assert_no_enqueued_emails do
+      at(@start + 26.hours) { @agent.set_hook_expectation!("session_start", "off", source: "owner") }
+      at(@start + 27.hours) { finish(broken) }
+    end
+    assert_nil @agent.agent_runtime_interactions.where(chat: @chat).order(:finished_at).second_to_last.hook_warning,
+               "the yellow mark moved"
+    assert_empty clearances
+  end
+
+  # Mira, #1420: the boundary survives switching back on with no notice open.
+  test "off and back to expected before any notice: the next warned run starts a new count" do
+    4.times { |i| at(@start + (i * 8).hours) { finish(broken, chat: nil) } }
+    at(@start + 25.hours) { @agent.set_hook_expectation!("session_start", "off", source: "owner") }
+    at(@start + 26.hours) { @agent.set_hook_expectation!("session_start", "expected", source: "owner") }
+    assert_no_enqueued_emails { at(@start + 27.hours) { finish(broken, chat: nil) } }
+    assert_empty notices
   end
 
   test "a resident that is switched off is not reported" do
