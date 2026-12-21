@@ -26,6 +26,9 @@ class ApplicationController < ActionController::Base
         reply_attention: -> { ReplyExpectation.summary_for(Current.user, account: current_account, chat: @chat) },
         room_activity: -> { RoomActivity.summary_for(current_account) },
         room_chat_counts: -> { RoomChatCounts.summary_for(current_account, viewer: Current.user) },
+        # nil unless the account hides quiet rooms; with reply_attention's rooms
+        # it decides which rooms the menus leave out (RoomPins).
+        room_pins: -> { RoomPins.summary_for(current_account, viewer: Current.user) },
         expired_subscriptions: -> { ExpiredProviderSubscriptions.summary_for(Current.user) },
         pending_invitations: -> { PendingInvitations.summary_for(Current.user) },
         theme_preference: Current.user&.theme || cookies[:theme],

@@ -19,6 +19,7 @@
         'rooms',
         'current_room',
         'room_chat_counts',
+        'room_pins',
       ],
     });
   });

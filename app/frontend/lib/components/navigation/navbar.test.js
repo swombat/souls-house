@@ -28,7 +28,11 @@ test('navbar watches all confirmed accounts, keeps stable subscriptions and remo
   const accountCalls = () => subscribe.mock.calls.filter(([model]) => model === 'Account');
   expect(accountCalls()).toEqual([
     ['Account', 'two', ['accounts', 'expired_subscriptions']],
-    ['Account', 'one', ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts']],
+    [
+      'Account',
+      'one',
+      ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts', 'room_pins'],
+    ],
   ]);
   expect(subscribe).toHaveBeenCalledWith('ReplyAttention', 'me', [
     'reply_attention',
@@ -50,7 +54,11 @@ test('navbar watches all confirmed accounts, keeps stable subscriptions and remo
   await tick();
   for (const unsubscribe of initialAccountUnsubscribers) expect(unsubscribe).toHaveBeenCalledOnce();
   expect(accountCalls().slice(-2)).toEqual([
-    ['Account', 'two', ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts']],
+    [
+      'Account',
+      'two',
+      ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts', 'room_pins'],
+    ],
     ['Account', 'one', ['accounts', 'expired_subscriptions']],
   ]);
 
@@ -60,7 +68,7 @@ test('navbar watches all confirmed accounts, keeps stable subscriptions and remo
   expect(accountCalls().at(-1)).toEqual([
     'Account',
     'one',
-    ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts'],
+    ['accounts', 'expired_subscriptions', 'account', 'is_account_admin', 'room_chat_counts', 'room_pins'],
   ]);
   const lastAccountIndex = subscribe.mock.calls.findLastIndex(([model]) => model === 'Account');
   const last = subscribe.mock.results[lastAccountIndex].value;
@@ -103,7 +111,7 @@ test('room navigation watches only the active account, even empty, without resub
   await tick();
   const roomCalls = () => subscribe.mock.calls.filter(([model]) => model === 'RoomNavigation');
   expect(roomCalls()).toEqual([
-    ['RoomNavigation', 'one', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts']],
+    ['RoomNavigation', 'one', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts', 'room_pins']],
   ]);
   const firstIndex = subscribe.mock.calls.findIndex(([model]) => model === 'RoomNavigation');
   const firstCleanup = subscribe.mock.results[firstIndex].value;
@@ -117,8 +125,8 @@ test('room navigation watches only the active account, even empty, without resub
   await tick();
   expect(firstCleanup).toHaveBeenCalledOnce();
   expect(roomCalls()).toEqual([
-    ['RoomNavigation', 'one', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts']],
-    ['RoomNavigation', 'two', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts']],
+    ['RoomNavigation', 'one', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts', 'room_pins']],
+    ['RoomNavigation', 'two', ['rooms', 'current_room', 'main_room_name', 'room_chat_counts', 'room_pins']],
   ]);
   const secondIndex = subscribe.mock.calls.findLastIndex(([model]) => model === 'RoomNavigation');
   const secondCleanup = subscribe.mock.results[secondIndex].value;

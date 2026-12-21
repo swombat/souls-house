@@ -39,6 +39,7 @@
     updateAttentionSync(subs);
   });
 
+  const ROOM_COUNTS = ['room_chat_counts', 'room_pins']; // room totals and quiet-room pins, on both streams
   const updateSubscriptionSync = createDynamicSync();
   $effect(() => {
     const subs = {};
@@ -49,7 +50,7 @@
         subs[`Account:${account.id}`] = ['accounts', 'expired_subscriptions'];
         if (account.id === $page.props?.account?.id) {
           // Chat changes notify Account; room totals follow them on every page.
-          subs[`Account:${account.id}`].push('account', 'is_account_admin', 'room_chat_counts');
+          subs[`Account:${account.id}`].push('account', 'is_account_admin', ...ROOM_COUNTS);
         }
       }
     }
@@ -62,7 +63,7 @@
     const subs = {};
     // Watch even an empty account: its first room turns Chats into a menu.
     if ($page.props?.user?.id && accountId) {
-      subs[`RoomNavigation:${accountId}`] = ['rooms', 'current_room', 'main_room_name', 'room_chat_counts'];
+      subs[`RoomNavigation:${accountId}`] = ['rooms', 'current_room', 'main_room_name', ...ROOM_COUNTS];
     }
     updateRoomNavigationSync(subs);
   });

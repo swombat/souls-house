@@ -240,3 +240,75 @@ test.describe('touch', () => {
     await page.screenshot({ path: 'tmp/rooms-settings-phone.png', fullPage: true });
   });
 });
+
+test('hiding quiet rooms: a room with no pin and nothing waiting leaves the menus, with a line to the Rooms page', async ({
+  mount,
+  page,
+}) => {
+  const more = [...rooms, { id: 'gardenRm', name: 'Garden' }, { id: 'oldRm', name: 'Old' }];
+  const component = await mount(RoomsHarness, {
+    props: { account, rooms: more, current_room: 'main', waiting: { lifeRm: 1 }, pins: { gardenRm: 1 } },
+  });
+  const trigger = component.getByTestId('room-switcher');
+  await trigger.hover();
+  const panel = component.getByTestId('room-hover-switcher-panel');
+  await expect(panel.getByRole('link', { name: /Life/ })).toBeVisible();
+  await expect(panel.getByRole('link', { name: /Garden/ })).toBeVisible();
+  await expect(panel.getByRole('link', { name: /^Dev/ })).toHaveCount(0);
+  await expect(panel.getByRole('link', { name: /^Old/ })).toHaveCount(0);
+  await expect(panel.getByRole('link', { name: 'Main' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'All chats' })).toBeVisible();
+  await expect(panel.getByTestId('quiet-rooms')).toHaveText('2 quiet rooms');
+  await expect(panel.getByTestId('quiet-rooms')).toHaveAttribute('href', '/accounts/acc/rooms');
+  await page.screenshot({ path: 'tmp/rooms-quiet-hover-switcher.png' });
+  await page.mouse.move(600, 600);
+
+  await component.getByTestId('nav-chat-rooms').click();
+  await expect(page.getByRole('menuitem', { name: /^Dev/ })).toHaveCount(0);
+  await expect(page.getByTestId('quiet-rooms')).toHaveText('2 quiet rooms');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'tmp/rooms-quiet-nav-menu.png' });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+
+  await expect(component.getByTestId('hide-quiet-rooms')).toBeChecked();
+  await component.getByTestId('quiet-rooms-setting').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'tmp/rooms-quiet-setting.png', fullPage: true });
+});
+
+test('the room you are in shows even when it is quiet', async ({ mount, page }) => {
+  const component = await mount(RoomsHarness, {
+    props: { account, rooms, current_room: 'devRm', waiting: {}, pins: {} },
+  });
+  await component.getByTestId('room-switcher').hover();
+  const panel = component.getByTestId('room-hover-switcher-panel');
+  await expect(panel.getByRole('link', { name: /^Dev/ })).toBeVisible();
+  await expect(panel.getByRole('link', { name: /^Life/ })).toHaveCount(0);
+  await expect(panel.getByTestId('quiet-rooms')).toHaveText('1 quiet room');
+});
+
+test.describe('quiet rooms on a phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('the room picker lists only Main, All chats and the current room when every other room is quiet, and its quiet line opens Rooms', async ({
+    mount,
+    page,
+  }) => {
+    const visited = [];
+    await page.route('**/accounts/acc/rooms', (route) => {
+      visited.push(new URL(route.request().url()).pathname);
+      route.fulfill({ status: 204, body: '' });
+    });
+    const component = await mount(RoomsHarness, {
+      props: { account, rooms, current_room: 'devRm', waiting: {}, pins: {} },
+    });
+    await component.getByTestId('new-chat-room').tap();
+    await expect(page.getByRole('option')).toHaveText(['Main', 'Dev', 'All chats']);
+    const quiet = page.getByTestId('quiet-rooms');
+    await expect(quiet).toHaveText('1 quiet room');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: 'tmp/rooms-quiet-phone-picker.png' });
+    await quiet.tap();
+    await expect.poll(() => visited).toEqual(['/accounts/acc/rooms']);
+  });
+});

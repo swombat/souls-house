@@ -7,6 +7,7 @@ class Accounts::RoomsController < ApplicationController
     render inertia: "accounts/rooms", props: {
       account: current_account.as_json,
       can_manage: current_account.manageable_by?(Current.user),
+      hide_quiet_rooms: current_account.hide_quiet_rooms?,
       main_count: counts.fetch(nil, 0),
       main_room: -> { current_account.main_room_json },
       rooms: -> { current_account.rooms.map(&:directory_json) },
