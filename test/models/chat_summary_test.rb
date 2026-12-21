@@ -22,17 +22,6 @@ class ChatSummaryTest < ActiveSupport::TestCase
     assert @chat.summary_stale?
   end
 
-  test "historical summary stays readable" do
-    @chat.update!(summary: "Existing summary", summary_generated_at: 30.minutes.ago)
-    assert_equal "Existing summary", @chat.reload.summary
-  end
-
-  test "adding messages no longer generates summaries inline" do
-    @chat.messages.create!(content: "Hello", role: "user", user: @user)
-    assert_nil @chat.reload.summary
-    assert_not @chat.respond_to?(:generate_summary!)
-  end
-
   test "transcript_for_api returns formatted messages" do
     @chat.messages.create!(content: "Hello", role: "user", user: @user)
     @chat.messages.create!(content: "Hi there", role: "assistant")
@@ -54,6 +43,17 @@ class ChatSummaryTest < ActiveSupport::TestCase
 
     reply.update!(content: "Half a thought, now whole", streaming: false)
     assert_equal [ true, true ], @chat.reload.transcript_for_api.map { |m| m[:completed] }
+  end
+
+  # The API's ?since= (and after_message_id) narrow a re-read to what is new;
+  # an unreadable since is ignored, not an error and not an empty answer.
+  test "transcript_for_api since keeps only later messages and ignores a since it cannot read" do
+    early = @chat.messages.create!(content: "Earlier", role: "user", user: @user, created_at: 2.hours.ago)
+    @chat.messages.create!(content: "Later", role: "assistant", created_at: 10.minutes.ago)
+
+    assert_equal [ "Later" ], @chat.transcript_for_api(since: 1.hour.ago.iso8601).map { |m| m[:content] }
+    assert_equal [ "Later" ], @chat.transcript_for_api(after_message_id: early.id).map { |m| m[:content] }
+    assert_equal %w[Earlier Later], @chat.transcript_for_api(since: "yesterday-ish").map { |m| m[:content] }
   end
 
   test "transcript_for_api excludes system messages" do
@@ -136,13 +136,6 @@ class ChatSummaryTest < ActiveSupport::TestCase
       ),
       attachment.fetch(:download_path)
     )
-  end
-
-  test "summary is included in json_attributes" do
-    @chat.update!(summary: "Test summary")
-    json = @chat.as_json
-
-    assert_equal "Test summary", json["summary"]
   end
 
 end

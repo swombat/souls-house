@@ -59,6 +59,14 @@ class RepositoryWatchTest < ActiveSupport::TestCase
     assert_raises(RepositoryWatch::Refused) { arm_watch(expires_in: "soon") }
   end
 
+  test "a lifetime reads minutes, hours, days or seconds, five minutes to seven days inclusive" do
+    { "90m" => 90.minutes, "36h" => 36.hours, "7d" => 7.days, "5m" => 5.minutes, "3600" => 1.hour }.each do |given, lifetime|
+      watch = arm_watch(expires_in: given)
+      assert_in_delta lifetime.from_now, watch.expires_at, 5, given
+    end
+    assert_raises(RepositoryWatch::Refused) { arm_watch(expires_in: "4m") }
+  end
+
   test "a short sha is accepted only if GitHub resolves it to one full sha" do
     watch = arm_watch(filter: { "head_sha" => SHA.first(7) }, github: FakeGithub.new(commit: SHA))
     assert_equal SHA, watch.head_sha

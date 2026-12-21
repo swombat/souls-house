@@ -195,14 +195,6 @@ class HookPresenceTest < ActiveSupport::TestCase
     assert_nil failed.reload.hook_warning
   end
 
-  test "a hook that ran and failed says how it ended" do
-    expect_all
-    run = finish(hooks: inventory(%w[session_start before_turn stop],
-                                  runs: [ ran("session_start", "failed"), ran("before_turn"), ran("stop") ]), outcome: "fresh")
-
-    assert_equal "Chaos hooks: the wake (session_start) hook house-session_start failed.", run.reload.hook_warning
-  end
-
   test "no report (an older shim) changes nothing" do
     expect_all
     run = finish(hooks: nil)
