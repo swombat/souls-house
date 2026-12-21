@@ -522,7 +522,7 @@ GEM
       mermaid (>= 0.1)
       state_machines (>= 0.304.0)
       state_machines-diagram (>= 0.4.0)
-    stripe (21.1.0)
+    stripe (22.0.0)
       bigdecimal
       logger
     thor (1.5.0)
@@ -689,7 +689,7 @@ DEPENDENCIES
   state_machines (~> 0.306.0)
   state_machines-activerecord (~> 0.305.0)
   state_machines-mermaid (~> 0.4.0)
-  stripe (~> 21.1)
+  stripe (~> 22.0)
   throttle_machines
   thruster
   tzinfo-data
