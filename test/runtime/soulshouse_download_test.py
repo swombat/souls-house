@@ -54,14 +54,15 @@ class DownloadTest(unittest.TestCase):
         self.addCleanup(stop)
         return f"http://127.0.0.1:{server.server_port}"
 
-    def download(self, path):
+    def download(self, path, *, legacy=False):
+        env = {"PATH": os.environ["PATH"],
+               "HELIXKIT_APP_URL": self.app if legacy else self.storage,
+               "HELIXKIT_BEARER_TOKEN": TOKEN if legacy else "wrong-token"}
+        if not legacy:
+            env.update(SOULSHOUSE_APP_URL=self.app, SOULSHOUSE_BEARER_TOKEN=TOKEN)
         return subprocess.run(
             [str(CLI), path, "-o", str(self.output)],
-            env={
-                "PATH": os.environ["PATH"],
-                "SOULSHOUSE_APP_URL": self.app,
-                "SOULSHOUSE_BEARER_TOKEN": TOKEN,
-            },
+            env=env,
             capture_output=True,
             timeout=10,
         )
@@ -91,6 +92,21 @@ class DownloadTest(unittest.TestCase):
                 self.assertEqual(self.requests, [
                     ("app", "GET", FIELD_FILE, f"Bearer {TOKEN}"),
                     (name, "GET", SIGNED, None),
+                ])
+
+    def test_field_audio_with_legacy_environment(self):
+        for kind in ("recordings", "songs"):
+            with self.subTest(kind=kind):
+                self.requests.clear()
+                path = f"/api/v1/field/{kind}/abc123/audio"
+                self.routes["app", path] = (302, {"Location": self.storage + SIGNED}, b"")
+                self.routes["storage", SIGNED] = (200, {}, BINARY)
+                result = self.download(path, legacy=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.output.read_bytes(), BINARY)
+                self.assertEqual(self.requests, [
+                    ("app", "GET", path, f"Bearer {TOKEN}"),
+                    ("storage", "GET", SIGNED, None),
                 ])
 
     def test_second_redirect_is_not_followed_and_errors_do_not_leak(self):

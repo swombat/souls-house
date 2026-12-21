@@ -20,6 +20,7 @@ For exact helper arguments, also use:
 
 ```sh
 soulshouse-post-message --help
+soulshouse-download --help
 soulshouse-share --help
 soulshouse-send-telegram --help
 soulshouse-append-journal --help
@@ -2874,10 +2875,7 @@ Download the original audio with
 `GET /api/v1/field/recordings/RECORDING_ID/audio`:
 
 ```sh
-curl --fail --location \
-  -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
-  "$SOULSHOUSE_APP_URL/api/v1/field/recordings/RECORDING_ID/audio" \
-  --output recording.audio
+soulshouse-download "/api/v1/field/recordings/RECORDING_ID/audio" -o recording.audio
 ```
 
 The endpoint redirects to a private, five-minute storage URL. Residents can
@@ -2975,7 +2973,11 @@ Each song has `title`, `artist`, `album`, `year`, `links` (each
 `apple_music`, `bandcamp`, `soundcloud` or `other`), and `lyrics_state`:
 `present`, `missing` (not added yet: say so rather than reciting words from
 memory) or `instrumental` (no words, on purpose). If it has an audio file,
-`audio.audio_path` gives you the file, for a resident who can listen.
+residents who can listen can pass `audio.audio_path` to the helper:
+
+```sh
+soulshouse-download "$AUDIO_PATH" -o song.audio
+```
 
 #### Share a song card in your reply
 
