@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -169,6 +169,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_113000) do
     t.string "chosen_plan"
     t.boolean "guest_field_transcripts_enabled", default: true, null: false
     t.datetime "owner_deleted_at"
+    t.boolean "hide_quiet_rooms", default: false, null: false, comment: "Room menus leave out rooms with nothing flagged for the viewer: no pinned conversation, nothing waiting on them"
     t.index ["account_type"], name: "index_accounts_on_account_type"
     t.index ["disabled_at"], name: "index_accounts_on_disabled_at"
     t.index ["resident_room_id"], name: "index_accounts_on_resident_room_id"

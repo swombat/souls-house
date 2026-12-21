@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { ALL, MAIN, destinations, roomName, roomsPath, views, waitingIn, workingIn } from './rooms';
+import {
+  ALL,
+  MAIN,
+  destinations,
+  quietRoomIds,
+  quietRoomsLabel,
+  roomName,
+  roomsPath,
+  shownViews,
+  views,
+  waitingIn,
+  workingIn,
+} from './rooms';
 
 const rooms = [
   { id: 'abc', name: 'Life' },
@@ -50,5 +62,23 @@ describe('rooms', () => {
 
   it('builds the room selection path', () => {
     expect(roomsPath('acc', 'all')).toBe('/accounts/acc/chats?room=all');
+  });
+
+  it('leaves out no room while the account does not hide quiet rooms', () => {
+    expect(quietRoomIds(rooms, { pins: null, attention: { rooms: {} }, current: MAIN })).toEqual([]);
+    expect(shownViews(rooms, 'Main', { pins: undefined }).map((r) => r.id)).toEqual([MAIN, 'abc', 'def', ALL]);
+  });
+
+  it('hides a room with nothing pinned and nothing waiting on you, never Main, All chats or the current room', () => {
+    const more = [...rooms, { id: 'ghi', name: 'Garden' }, { id: 'old', name: 'Old', archived: true }];
+    const flags = { pins: { def: 1 }, attention: { rooms: { ghi: 2 } }, current: MAIN };
+    expect(quietRoomIds(more, flags)).toEqual(['abc']);
+    expect(shownViews(more, 'Main', flags).map((r) => r.id)).toEqual([MAIN, 'def', 'ghi', ALL]);
+    expect(quietRoomIds(more, { ...flags, current: 'abc' })).toEqual([]);
+  });
+
+  it('names the quiet rooms line', () => {
+    expect(quietRoomsLabel(1)).toBe('1 quiet room');
+    expect(quietRoomsLabel(3)).toBe('3 quiet rooms');
   });
 });

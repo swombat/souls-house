@@ -18,6 +18,28 @@ export function views(rooms = [], mainName = 'Main') {
   return [...destinations(rooms, mainName), { id: ALL, name: 'All chats' }];
 }
 
+// The rooms the menus leave out when the account hides quiet rooms: nothing
+// pinned in it (RoomPins) and nothing waiting on you there (reply attention).
+// Main, All chats and the room you are in always show. pins is null while the
+// account's switch is off, and then nothing is left out.
+export function quietRoomIds(rooms = [], { attention, pins, current } = {}) {
+  if (!pins) return [];
+  return rooms
+    .filter((room) => !room.archived && room.id !== current)
+    .filter((room) => !(pins[room.id] > 0) && waitingIn(room.id, attention) === 0)
+    .map((room) => room.id);
+}
+
+// views(), less the quiet rooms.
+export function shownViews(rooms = [], mainName = 'Main', flags = {}) {
+  const quiet = new Set(quietRoomIds(rooms, flags));
+  return views(rooms, mainName).filter((option) => !quiet.has(option.id));
+}
+
+export function quietRoomsLabel(count) {
+  return count === 1 ? '1 quiet room' : `${count} quiet rooms`;
+}
+
 export function roomName(key, rooms = [], mainName = 'Main') {
   if (key === ALL) return 'All chats';
   const room = rooms.find((room) => room.id === key);

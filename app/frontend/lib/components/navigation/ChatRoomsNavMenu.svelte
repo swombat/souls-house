@@ -6,7 +6,7 @@
   import { cn } from '$lib/utils.js';
   import RoomWorkingSpinner from '$lib/components/chat/RoomWorkingSpinner.svelte';
   import RoomChatCount from '$lib/components/chat/RoomChatCount.svelte';
-  import { views, visitRoom, waitingIn, workingIn, chatsIn, ALL } from '$lib/rooms';
+  import { shownViews, quietRoomIds, quietRoomsLabel, visitRoom, waitingIn, workingIn, chatsIn, ALL } from '$lib/rooms';
 
   // The navbar's Chats entry once an account has rooms. Activity elsewhere is
   // shown inside the menu only, never on the closed trigger.
@@ -18,6 +18,9 @@
   const attention = $derived($page.props.reply_attention);
   const activity = $derived($page.props.room_activity);
   const counts = $derived($page.props.room_chat_counts);
+  const flags = $derived({ attention, pins: $page.props.room_pins, current });
+  const options = $derived(shownViews(rooms, mainName, flags));
+  const quietCount = $derived(quietRoomIds(rooms, flags).length);
 </script>
 
 <DropdownMenu.Root>
@@ -28,7 +31,7 @@
     <CaretDown size={12} />
   </DropdownMenu.Trigger>
   <DropdownMenu.Content align="start" class="w-52">
-    {#each views(rooms, mainName) as option (option.id)}
+    {#each options as option (option.id)}
       {@const waiting = option.id === ALL ? 0 : waitingIn(option.id, attention)}
       {@const working = workingIn(option.id, activity)}
       {#if option.id === ALL}
@@ -50,6 +53,15 @@
       </DropdownMenu.Item>
     {/each}
     <DropdownMenu.Separator />
+    {#if quietCount > 0}
+      <DropdownMenu.Item
+        onclick={() => router.visit(`/accounts/${accountId}/rooms`)}
+        class="text-xs text-muted-foreground"
+        title="Rooms with nothing pinned and nothing waiting on you"
+        data-testid="quiet-rooms">
+        {quietRoomsLabel(quietCount)}
+      </DropdownMenu.Item>
+    {/if}
     <DropdownMenu.Item
       onclick={() => router.visit(`/accounts/${accountId}/rooms`)}
       class="text-muted-foreground"
