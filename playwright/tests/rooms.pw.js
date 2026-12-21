@@ -266,8 +266,10 @@ test('hiding quiet rooms: a room with no pin and nothing waiting leaves the menu
   await component.getByTestId('nav-chat-rooms').click();
   await expect(page.getByRole('menuitem', { name: /^Dev/ })).toHaveCount(0);
   await expect(page.getByTestId('quiet-rooms')).toHaveText('2 quiet rooms');
+  await page.waitForTimeout(400);
   await page.screenshot({ path: 'tmp/rooms-quiet-nav-menu.png' });
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
 
   await expect(component.getByTestId('hide-quiet-rooms')).toBeChecked();
   await component.getByTestId('quiet-rooms-setting').scrollIntoViewIfNeeded();
@@ -304,6 +306,7 @@ test.describe('quiet rooms on a phone', () => {
     await expect(page.getByRole('option')).toHaveText(['Main', 'Dev', 'All chats']);
     const quiet = page.getByTestId('quiet-rooms');
     await expect(quiet).toHaveText('1 quiet room');
+    await page.waitForTimeout(400);
     await page.screenshot({ path: 'tmp/rooms-quiet-phone-picker.png' });
     await quiet.tap();
     await expect.poll(() => visited).toEqual(['/accounts/acc/rooms']);
