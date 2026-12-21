@@ -3,6 +3,7 @@
   import RoomsPage from '../app/frontend/pages/accounts/rooms.svelte';
   import RoomSwitcher from '../app/frontend/lib/components/chat/RoomSwitcher.svelte';
   import ChatRoomsNavMenu from '../app/frontend/lib/components/navigation/ChatRoomsNavMenu.svelte';
+  import NewChatRoomPicker from '../app/frontend/lib/components/chat/NewChatRoomPicker.svelte';
 
   let {
     account,
@@ -14,6 +15,7 @@
     main_room = { id: null, name: 'Main', description: null },
     model_residents = [],
     room_model_defaults = [],
+    pins = null,
   } = $props();
 
   page.set({
@@ -24,6 +26,7 @@
       main_room_name: main_room.name,
       reply_attention: { rooms: waiting },
       room_activity: working,
+      room_pins: pins,
       flash: {},
       errors: {},
     },
@@ -35,6 +38,7 @@
 
 <div class="p-4 border-b" data-testid="switcher-box"><RoomSwitcher accountId={account.id} /></div>
 <div class="p-4 border-b" data-testid="nav-box"><ChatRoomsNavMenu accountId={account.id} /></div>
+<div class="p-4 border-b" data-testid="picker-box"><NewChatRoomPicker accountId={account.id} /></div>
 <RoomsPage
   {account}
   {rooms}
@@ -44,4 +48,5 @@
   {resident_room_id}
   {model_residents}
   {room_model_defaults}
+  hide_quiet_rooms={pins !== null}
   can_manage={true} />

@@ -1,8 +1,8 @@
 <script>
-  import { page } from '@inertiajs/svelte';
+  import { page, router } from '@inertiajs/svelte';
   import * as Select from '$lib/components/shadcn/select/index.js';
   import RoomChatCount from './RoomChatCount.svelte';
-  import { shownViews, roomName, visitRoom, chatsIn } from '$lib/rooms';
+  import { shownViews, quietRoomIds, quietRoomsLabel, roomName, visitRoom, chatsIn } from '$lib/rooms';
 
   // The mobile shortcut to the same active room as the sidebar.
   let { accountId } = $props();
@@ -13,9 +13,14 @@
   const counts = $derived($page.props.room_chat_counts);
   // The same rooms as the sidebar's switcher, quiet ones left out when the
   // account hides them (the Rooms page still lists every room).
-  const options = $derived(
-    shownViews(rooms, mainName, { attention: $page.props.reply_attention, pins: $page.props.room_pins, current })
-  );
+  const flags = $derived({ attention: $page.props.reply_attention, pins: $page.props.room_pins, current });
+  const options = $derived(shownViews(rooms, mainName, flags));
+  const quietCount = $derived(quietRoomIds(rooms, flags).length);
+
+  function openRoomsPage(event) {
+    event.preventDefault();
+    router.visit(`/accounts/${accountId}/rooms`);
+  }
 </script>
 
 {#if rooms.length > 0}
@@ -34,6 +39,14 @@
             </span>
           </Select.Item>
         {/each}
+        {#if quietCount > 0}
+          <a
+            href="/accounts/{accountId}/rooms"
+            onclick={openRoomsPage}
+            data-testid="quiet-rooms"
+            class="block rounded-sm px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >{quietRoomsLabel(quietCount)}</a>
+        {/if}
       </Select.Content>
     </Select.Root>
   </div>

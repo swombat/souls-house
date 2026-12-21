@@ -23,8 +23,7 @@ class RoomPinsTest < ActiveSupport::TestCase
     assert_nil RoomPins.summary_for(nil)
   end
 
-  test "counts conversations whose tag keeps them on top, per room, Main as its own key" do
-    before = RoomPins.summary_for(@account).fetch("main", 0)
+  test "counts conversations whose tag keeps them on top, per room; Main always shows, so isn't counted" do
     2.times { |i| chat("Pinned #{i}", room: @room, tag: @on_top) }
     chat("Pinned in Main", tag: @on_top)
     chat("Untagged", room: @quiet)
@@ -32,7 +31,7 @@ class RoomPinsTest < ActiveSupport::TestCase
 
     pins = RoomPins.summary_for(@account)
     assert_equal 2, pins[@room.to_param]
-    assert_equal before + 1, pins["main"]
+    assert_nil pins["main"]
     assert_nil pins[@quiet.to_param], "a room with no pin has no key, so the menus treat it as quiet"
   end
 
@@ -47,8 +46,13 @@ class RoomPinsTest < ActiveSupport::TestCase
     secret = chat("Secret", room: @room, tag: @on_top)
     secret.update_columns(private: true)
 
-    assert_nil RoomPins.summary_for(@account, viewer: users(:existing_user))[@room.to_param]
+    outsider = users(:existing_user)
+    assert_nil RoomPins.summary_for(@account, viewer: outsider)[@room.to_param]
     assert_nil RoomPins.summary_for(@account)[@room.to_param]
+
+    insider = users(:regular_user)
+    secret.chat_participants.create!(user: insider, source: "creator")
+    assert_equal 1, RoomPins.summary_for(@account, viewer: insider)[@room.to_param]
   end
 
 end
