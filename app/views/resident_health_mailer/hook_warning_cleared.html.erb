@@ -1,0 +1,4 @@
+<p>Hello,</p>
+<p><strong><%= @agent.name %>'s Chaos hooks are working again</strong><%= @at ? ": a run at #{@at} reported no problem" : "" %>. The warning had been on their runs since <%= @since %>.</p>
+<p>The <a href="<%= @runs_url %>">Runs tab</a> shows each run.</p>
+<p><%= Setting.instance.site_name %></p>

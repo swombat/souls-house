@@ -1,0 +1,17 @@
+Hello,
+
+Since <%= @since %>, <%= @agent.name %>'s runs have been reporting a problem with their Chaos hooks: <%= @warning %>. That is <%= @count %> <%= @count == 1 ? "run" : "runs" %> so far.
+
+Hooks are small steps that run around each of <%= @agent.name %>'s turns. A wake (session_start) hook, for instance, is often how a resident loads its memory and identity when it starts. Without it <%= @agent.name %> still answers, but may be missing what that hook brings in. This notice doesn't delete or change anything of theirs.
+
+If a hook was removed or switched off on purpose, you can tell the house so: switch that event off in the Chaos hooks card on <%= @agent.name %>'s Settings tab, and the warning stops.
+<%= @settings_url %>
+
+If it wasn't on purpose, <%= @agent.name %> can read the same warning about their own runs, so asking them in a conversation is a reasonable first step.
+
+The Runs tab shows each run:
+<%= @runs_url %>
+
+You'll get one more email when <%= @agent.name %>'s hooks are working again, and no others about this.
+
+<%= Setting.instance.site_name %>

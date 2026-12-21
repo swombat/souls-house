@@ -1,0 +1,8 @@
+Hello,
+
+<%= @agent.name %>'s Chaos hooks are working again<%= @at ? ": a run at #{@at} reported no problem" : "" %>. The warning had been on their runs since <%= @since %>.
+
+The Runs tab shows each run:
+<%= @runs_url %>
+
+<%= Setting.instance.site_name %>

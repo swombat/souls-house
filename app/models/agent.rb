@@ -48,7 +48,11 @@ class Agent < ApplicationRecord
     end
     # Only switching off clears marks at once; switching an event to expected
     # waits for the next run, so old warnings never gain a newly expected event.
-    HookPresence.reevaluate_warned!(self) if state == "off"
+    return unless state == "off"
+
+    HookPresence.reevaluate_warned!(self)
+    # A streak the owner just acknowledged ends here, without a "fixed" email.
+    HookWarningNotice.observe!(self)
   end
 
   belongs_to :account
