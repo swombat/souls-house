@@ -19,15 +19,16 @@
 class PendingWake < ApplicationRecord
 
   EXPIRY = 6.hours
-  # How the rows a wake's decision depends on are locked, here, at a handoff's
-  # claim and when the run is reserved. It still waits for, and holds off, any
-  # update or delete of the row: a discard, an archive, a pause. What it lets
-  # through is FOR KEY SHARE, which a foreign key takes on the row it points
-  # at. FOR UPDATE would block that too, and other transactions need it for
-  # rows they never name: when one updates a row it has already written,
-  # Postgres checks all of that row's foreign keys again. A resident posting
-  # in one room deadlocked that way with a wake deciding in another
-  # (December 2026; WakeLockDeadlockTest).
+  # How every path that wakes a resident in a room locks the room and the
+  # resident (and, where it does, the account and the message): a post that
+  # tags, asking, holding, releasing, reserving and claiming. It still waits
+  # for, and holds off, any update or delete of the row: a discard, an
+  # archive, a pause. What it lets through is FOR KEY SHARE, which a foreign
+  # key takes on the row it points at. FOR UPDATE would block that too, and
+  # other transactions need it for rows they never name: when one updates a
+  # row it has already written, Postgres checks all of that row's foreign keys
+  # again. A resident posting in one room deadlocked that way with a wake
+  # deciding in another (December 2026; WakeLockDeadlockTest).
   DECISION_LOCK = "FOR NO KEY UPDATE"
   # How soon a wake held for a settling VM resident is looked at again.
   REMOTE_RECHECK = 15.seconds

@@ -49,7 +49,7 @@ class BusyRunRetryJob < ApplicationJob
     requests = sources_of(busy)
     return if requests.empty?
 
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       return unless chat.agent_seated_for_request?(agent.id, busy.response_requested_at || busy.created_at)
 
       requests.each do |request|

@@ -92,7 +92,7 @@ class MessageHandoff < ApplicationRecord
     recipients = recipient_ids_for(message, explicit_ids: explicit_ids, tags: tags)
     return [] if recipients.empty?
 
-    chat.lock!
+    chat.lock!(PendingWake::DECISION_LOCK)
     cap = chat.account.resident_handoff_cap
     # Stalled-thread sweeper wakes share this budget (StalledThreadWake).
     counted = counted_since_last_human_message(chat) + StalledThreadWake.wakes_in_chain(chat).count
@@ -177,7 +177,7 @@ class MessageHandoff < ApplicationRecord
   # The job's work: knock for this request once. Idempotent under the chat
   # lock; anything but a pending request returns without effect.
   def dispatch!
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       reload
       next unless pending?
       next deliver! if delivered_by?(chat.agent_transcript_cursor(recipient_agent))

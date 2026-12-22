@@ -47,7 +47,7 @@ class FollowThroughCheckJob < ApplicationJob
   def act!(interaction, check, verdict, boundary)
     chat = interaction.chat
     chat.transaction do
-      chat.lock!
+      chat.lock!(PendingWake::DECISION_LOCK)
       interaction.lock!
       next if interaction.follow_through_checked_at?
       next unless chat.agent_seated_for_request?(interaction.agent_id, interaction.response_requested_at || interaction.created_at)
@@ -75,7 +75,7 @@ class FollowThroughCheckJob < ApplicationJob
     # Paused means "don't wake me"; a nudge must not route around it. Read it
     # fresh under a row lock, so a pause during inference wins and a pause
     # can't land between this check and the reservation.
-    agent = interaction.agent.lock!
+    agent = interaction.agent.lock!(PendingWake::DECISION_LOCK)
     return if agent.paused? || !agent.eligible_for_conversation?
     return if chat.agent_runtime_interactions.where(agent: agent).where.not(follow_through_of_id: nil)
       .where("created_at > ?", interaction.started_at).exists?

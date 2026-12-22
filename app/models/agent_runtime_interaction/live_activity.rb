@@ -205,8 +205,8 @@ module AgentRuntimeInteraction::LiveActivity
   # it is still within RhythmTidy::CACHE_WINDOW of the turn it continues. Otherwise it is cancelled, not deferred: the
   # question is asked once. Lock order: chat, agent, then this interaction.
   def claim_rhythm_tidy!(occurrence)
-    chat.with_lock do
-      agent.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
+      agent.with_lock(PendingWake::DECISION_LOCK) do
         tidy = RhythmTidy.new(occurrence)
         refused = agent.paused? || tidy.refusal_reason(except: self) || tidy.past_cache_window? ||
           Agents::AllowanceBrake.interaction_reason(self)
@@ -225,7 +225,7 @@ module AgentRuntimeInteraction::LiveActivity
   # lands first and stops the run, or lands after the claim. Lock order:
   # agent, then this interaction.
   def claim_stalled_sweep!
-    agent.with_lock do
+    agent.with_lock(PendingWake::DECISION_LOCK) do
       next claim_dispatch_unchecked! unless StalledThreadWake.refusal_reason(chat: chat, agent: agent)
 
       with_lock do
@@ -242,8 +242,8 @@ module AgentRuntimeInteraction::LiveActivity
   # the resident's here since the failure, caps not reached. Checked under
   # the room's lock, then the resident's, then this run's.
   def claim_provider_retry!
-    chat.with_lock do
-      agent.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
+      agent.with_lock(PendingWake::DECISION_LOCK) do
         next claim_dispatch_unchecked! unless ProviderEdgeRetry.new(provider_retry_of).refusal_reason(agent, woken: self)
 
         with_lock do

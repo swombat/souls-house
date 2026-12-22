@@ -58,16 +58,9 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     # 15 Dec 2026: a run's result locks the resident to record its hooks, then
     # updates the run a second time, which checks the run's room.
     test "a #{decision} does not deadlock with a run recording its result" do
-      run = AgentRuntimeInteraction.reserve!(agent: @resident, chat: @chat)
-      run.update!(execution_state: "running", dispatch_claimed_at: Time.current)
-      @resident.update!(hook_expectations: { "stop" => { "state" => "expected", "source" => "owner" } })
+      run = running_run
       prepare(decision)
-      first do
-        finishing = AgentRuntimeInteraction.find(run.id)
-        pause = method(:pause)
-        finishing.define_singleton_method(:update_column) { |*args| pause.call; super(*args) }
-        finishing.with_lock { finishing.record_result!(status: 200, body: finished_body) }
-      end
+      first { record_result_pausing_after_hooks(run) }
 
       then_decide { send(decision) }
 
@@ -103,6 +96,42 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
       assert_decided(decision)
       assert Commitment.exists?(source_chat: @chat)
     end
+  end
+
+  # Asking for a resident who is just finishing here holds a wake for them,
+  # and that row points at the resident. Every way to ask takes the room first.
+  {
+    "a tag" => -> { MessageHandoff.find(@handoff.id).dispatch! },
+    "a knock" => -> { Chat.find(@chat.id).request_agent_response!(Agent.find(@resident.id), requested_by: "Reviewer", requester_agent: Agent.find(@sibling.id)) },
+    "ask all" => -> { Chat.find(@chat.id).request_all_agents_response!(requested_by: "Reviewer", requester_agent: Agent.find(@sibling.id), except_agent_ids: [ @sibling.id ]) },
+    "a due commitment" => -> { Commitment.find(@commitment.id).send(:wake!) }
+  }.each do |name, ask|
+    test "#{name} for a resident whose run is recording its result does not deadlock" do
+      run = running_run
+      prepare(:claim)
+      @commitment = Commitment.create!(agent: @resident, source_chat: @chat, text: "Look again", due_at: 1.hour.from_now)
+      @commitment.update_columns(status: "activated", activation_chat_id: @chat.id)
+      first { record_result_pausing_after_hooks(run) }
+
+      AgentRuntimeInteraction.stub(:live_activity_enabled?, true) { then_decide { instance_exec(&ask) } }
+
+      assert_equal "completed", run.reload.execution_state
+      assert PendingWake.open.exists?(chat: @chat, agent: @resident), "the request was lost"
+    end
+  end
+
+  # The tagging post itself writes that row, in the transaction that saves it.
+  test "a post that tags a resident whose run is recording its result does not deadlock" do
+    run = running_run
+    first { record_result_pausing_after_hooks(run) }
+
+    post = then_decide do
+      Chat.find(@chat.id).messages.create!(role: "assistant", agent: Agent.find(@sibling.id),
+        content: "Your turn", handoff_recipient_ids: [ @resident.id ])
+    end
+
+    assert_equal "completed", run.reload.execution_state
+    assert_equal [ @resident.id ], MessageHandoff.where(message: post).pluck(:recipient_agent_id)
   end
 
   # Releasing a wake reserves a run, which locks the room and the resident
@@ -172,6 +201,28 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     end
   end
 
+  # With live activity off the run is a bare job, and the queue is another
+  # database. A transaction killed after asking must take the job with it, or
+  # the retry asks twice (Mira, #1434).
+  test "a knock killed after it asked leaves no job behind, and its retry asks once" do
+    prepare(:claim)
+    handoff = MessageHandoff.find(@handoff.id)
+    kills = 1
+    handoff.define_singleton_method(:update!) do |*args, **attributes|
+      raise ActiveRecord::Deadlocked, "deadlock detected" if (kills -= 1) >= 0
+
+      super(*args, **attributes)
+    end
+
+    AgentRuntimeInteraction.stub(:live_activity_enabled?, false) do
+      assert_no_enqueued_jobs(only: ManualAgentResponseJob) do
+        assert_raises(ActiveRecord::Deadlocked) { handoff.dispatch! }
+      end
+      assert_enqueued_jobs(1, only: ManualAgentResponseJob) { handoff.dispatch! }
+    end
+    assert_equal "triggered", handoff.reload.status
+  end
+
   test "a handoff's knock killed by a deadlock is tried again" do
     prepare(:claim)
     @handoff.define_singleton_method(:dispatch!) { raise ActiveRecord::Deadlocked, "deadlock detected" }
@@ -235,6 +286,20 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     pause = method(:pause)
     message.define_singleton_method(:record_chat_message_time) { pause.call; super() }
     message.save!
+  end
+
+  def running_run
+    @resident.update!(hook_expectations: { "stop" => { "state" => "expected", "source" => "owner" } })
+    AgentRuntimeInteraction.reserve!(agent: @resident, chat: @chat).tap do |run|
+      run.update!(execution_state: "running", dispatch_claimed_at: Time.current)
+    end
+  end
+
+  def record_result_pausing_after_hooks(run)
+    finishing = AgentRuntimeInteraction.find(run.id)
+    pause = method(:pause)
+    finishing.define_singleton_method(:update_column) { |*args| pause.call; super(*args) }
+    finishing.with_lock { finishing.record_result!(status: 200, body: finished_body) }
   end
 
   def commit_pausing_before_announcement(resident)

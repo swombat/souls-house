@@ -110,7 +110,7 @@ class Message < ApplicationRecord
   def record_chat_message_time
     return if skip_chat_activity
 
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       if chat.last_message_at.nil? || created_at > chat.last_message_at
         chat.update!(last_message_at: created_at)
       end
@@ -170,7 +170,7 @@ class Message < ApplicationRecord
   private :trigger_single_resident_response
 
   def trigger_single_resident_directly
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       return unless chat.respondable?
 
       resident = chat.sole_resident
