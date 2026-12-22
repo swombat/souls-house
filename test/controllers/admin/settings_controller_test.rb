@@ -331,6 +331,42 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert_nil Setting.instance.reload.companion_mac_download_url
   end
 
+  test "a site admin sets and clears the phone apps' store links, each only on its own store" do
+    sign_in @admin
+    ios = "https://apps.apple.com/app/souls-house/id6844099599"
+    android = "https://play.google.com/store/apps/details?id=house.souls.app"
+
+    patch admin_settings_path, params: { setting: { ios_app_url: " #{ios} ", android_app_url: android } }
+    assert_equal [ ios, android ], Setting.instance.reload.values_at(:ios_app_url, :android_app_url)
+
+    get companion_path
+    assert_equal ios, inertia_shared_props.dig("site_settings", "ios_app_url")
+    assert_equal android, inertia_shared_props.dig("site_settings", "android_app_url")
+
+    [ android, "http://apps.apple.com/app/id6844099599", "https://apps.apple.com.evil.test/app/id6844099599",
+      "https://apps.apple.com/us/developer/someone/id123", "https://x@apps.apple.com/app/id1", "not an address" ].each do |bad|
+      patch admin_settings_path, params: { setting: { ios_app_url: bad } }
+      assert_equal ios, Setting.instance.reload.ios_app_url, bad
+    end
+    [ ios, "https://play.google.com/store/apps/dev?id=1", "https://play.google.com.evil.test/store/apps/details?id=a.b",
+      "https://play.google.com/store/apps/details?hl=en#id=house.souls", "https://play.google.com/store/apps/details?referrer=id=house.souls",
+      "https://play.google.com/store/apps/details?id=" ].each do |bad|
+      patch admin_settings_path, params: { setting: { android_app_url: bad } }
+      assert_equal android, Setting.instance.reload.android_app_url, bad
+    end
+
+    [ "https://apps.apple.com/gb/app/souls-house/id6844099599?mt=8", "https://apps.apple.com/app/id6844099599" ].each do |good|
+      patch admin_settings_path, params: { setting: { ios_app_url: good } }
+      assert_equal good, Setting.instance.reload.ios_app_url
+    end
+    with_language = "https://play.google.com/store/apps/details?hl=en&id=house.souls.app"
+    patch admin_settings_path, params: { setting: { android_app_url: with_language } }
+    assert_equal with_language, Setting.instance.reload.android_app_url
+
+    patch admin_settings_path, params: { setting: { ios_app_url: "", android_app_url: "" } }
+    assert_equal [ nil, nil ], Setting.instance.reload.values_at(:ios_app_url, :android_app_url)
+  end
+
   test "a non-admin cannot set the companion download address" do
     sign_in @user
     patch admin_settings_path, params: { setting: { companion_mac_download_url: "https://example.com/c.zip" } }

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_064500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3311,6 +3311,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
     t.boolean "resident_witness_enabled", default: true, null: false
     t.decimal "field_tweets_partners_monthly_usd_ceiling", precision: 10, scale: 4, default: "5.0", null: false
     t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
+    t.string "ios_app_url", limit: 500
+    t.string "android_app_url", limit: 500
   end
 
   create_table "speech_charges", force: :cascade do |t|
