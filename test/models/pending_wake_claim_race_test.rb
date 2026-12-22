@@ -30,6 +30,7 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     PendingWake.where(chat: @chat).delete_all
     AgentRuntimeInteraction.where(chat: @chat).update_all(message_dispatch_id: nil)
     MessageDispatch.where(chat: @chat).delete_all
+    MessageHandoff.where(chat: @chat).delete_all
     AgentRuntimeInteraction.where(chat: @chat).delete_all
     Message.where(chat: @chat).delete_all
     @chat.destroy!
@@ -109,7 +110,46 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     assert_equal "queued", wake.released_interaction.execution_state
   end
 
+  # One post tags two residents: the free one's run claims while the busy
+  # one's request is being held. The claim locks the message and then the
+  # chat; holding the request has the chat and then points a row at the same
+  # message. In production Postgres broke that deadlock by killing one side,
+  # and the tag was lost (22 Dec 2026, erAyxY).
+  test "a claim does not deadlock with a wake being held for the same message" do
+    run = released_run
+
+    assert_equal true, holding_a_wake_during { AgentRuntimeInteraction.find(run.id).claim_dispatch! }
+    assert run.reload.dispatch_claimed_at
+  end
+
+  test "a handoff's claim does not deadlock with a wake being held for the same message" do
+    post = @chat.messages.create!(role: "assistant", agent: @sibling, content: "Over to you both")
+    handoff = MessageHandoff.create!(message: post, chat: @chat, requester_agent: @sibling,
+      recipient_agent: @resident, source: "tag")
+    @message = post
+
+    refusal = holding_a_wake_during do
+      MessageHandoff.transaction { MessageHandoff.find(handoff.id).claim_refusal_reason }
+    end
+    assert_nil refusal
+  end
+
   private
+
+  # Hold the chat as MessageHandoff#dispatch! does, run the claim until it
+  # blocks on the chat (it has the message by then), and only then queue the
+  # other resident's wake for that message. Returns the claim's result.
+  def holding_a_wake_during(&claim)
+    withdrawing do
+      chat = Chat.find(@chat.id)
+      chat.lock!
+      @after_block = -> { PendingWake.queue!(chat: chat, agent: Agent.find(@sibling.id), requested_by: "a tag", message: Message.find(@message.id)) }
+    end
+    result = decide(&claim)
+    @threads.each { |thread| thread.join(5) }
+    assert PendingWake.open.exists?(chat: @chat, agent: @sibling), "the other resident's request was lost"
+    result
+  end
 
   # A wake released into a reserved, unclaimed run.
   def released_run
@@ -130,6 +170,7 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
         write.call
         written << true
         @release.pop
+        @after_block&.call
       end
     rescue StandardError => error
       written << error
