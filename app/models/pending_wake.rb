@@ -122,8 +122,14 @@ class PendingWake < ApplicationRecord
   # queue! and reserve! hold). Then the account (disable), the resident
   # (pause), the requesters' memberships (removal) and room seats (a
   # knocking resident removed).
+  #
+  # The messages are locked FOR NO KEY UPDATE, which still waits for a
+  # discard, an edit or a delete. A plain FOR UPDATE would also block the
+  # foreign-key check of a row that points at the message, and queue! writes
+  # one while it holds the chat: a post that tags two residents, one free and
+  # one busy, deadlocked with itself and lost a request.
   def lock_revocation_rows!
-    Message.where(id: sources.where.not(message_id: nil).select(:message_id)).order(:id).lock.load
+    Message.where(id: sources.where.not(message_id: nil).select(:message_id)).order(:id).lock("FOR NO KEY UPDATE").load
     chat.lock!
     Account.where(id: chat.account_id).lock.load
     self.agent = Agent.lock.find(agent_id)
