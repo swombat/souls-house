@@ -72,6 +72,7 @@
     formData.append('setting[allow_agents]', form.allow_agents);
     formData.append('setting[show_usage_in_chat]', form.show_usage_in_chat);
     formData.append('setting[safeguard_conversations_enabled]', form.safeguard_conversations_enabled ?? false);
+    formData.append('setting[phone_calls_enabled]', form.phone_calls_enabled ?? true);
     formData.append('setting[reflexes_scope]', form.reflexes_scope ?? 'disabled');
     formData.append('setting[voice_mode_scope]', form.voice_mode_scope ?? 'account_choice');
     formData.append('setting[speech_engine_scope]', form.speech_engine_scope ?? 'disabled');

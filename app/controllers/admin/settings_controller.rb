@@ -90,6 +90,7 @@ class Admin::SettingsController < ApplicationController
       :allow_agents,
       :show_usage_in_chat,
       :safeguard_conversations_enabled,
+      :phone_calls_enabled,
       :follow_through_scope,
       :reflexes_scope,
       :voice_mode_scope,

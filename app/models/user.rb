@@ -35,6 +35,8 @@ class User < ApplicationRecord
     foreign_key: :approved_by_id, dependent: :nullify
   has_many :conversation_drafts, dependent: :destroy
   has_many :device_streams, foreign_key: :subject_user_id, dependent: :destroy
+  has_many :phone_calls, dependent: :nullify
+  has_many :linked_phone_numbers, dependent: :destroy
 
   # Integrations
   has_one :oura_integration, dependent: :destroy

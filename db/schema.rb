@@ -170,6 +170,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
     t.boolean "guest_field_transcripts_enabled", default: true, null: false
     t.datetime "owner_deleted_at"
     t.boolean "hide_quiet_rooms", default: false, null: false, comment: "Room menus leave out rooms with nothing flagged for the viewer: no pinned conversation, nothing waiting on them"
+    t.boolean "phone_calls_enabled", default: false, null: false
     t.index ["account_type"], name: "index_accounts_on_account_type"
     t.index ["disabled_at"], name: "index_accounts_on_disabled_at"
     t.index ["resident_room_id"], name: "index_accounts_on_resident_room_id"
@@ -2143,6 +2144,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
     t.index ["kind", "subject", "sampled_at"], name: "index_house_samples_on_kind_and_subject_and_sampled_at"
   end
 
+  create_table "linked_phone_numbers", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "number", limit: 510, null: false
+    t.string "label", limit: 60
+    t.string "status", default: "pending", null: false
+    t.string "failure"
+    t.string "attempt_name"
+    t.text "validation_code"
+    t.string "call_sid"
+    t.string "caller_id_sid"
+    t.datetime "requested_at", null: false
+    t.datetime "verified_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["number"], name: "index_linked_phone_numbers_on_held_number", unique: true, where: "((status)::text <> 'failed'::text)"
+    t.index ["user_id", "number"], name: "index_linked_phone_numbers_on_user_id_and_number", unique: true
+  end
+
   create_table "linkedin_posts", force: :cascade do |t|
     t.bigint "service_connection_id", null: false
     t.bigint "agent_id", null: false
@@ -2543,6 +2562,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
     t.index ["chat_id", "agent_id"], name: "index_pending_wakes_one_open_per_resident_room", unique: true, where: "((released_at IS NULL) AND (dropped_at IS NULL))"
     t.index ["chat_id"], name: "index_pending_wakes_on_chat_id"
     t.index ["released_interaction_id"], name: "index_pending_wakes_on_released_interaction_id"
+  end
+
+  create_table "phone_calls", force: :cascade do |t|
+    t.bigint "user_id"
+    t.bigint "linked_phone_number_id"
+    t.string "kind", null: false
+    t.string "to_number", limit: 510, null: false
+    t.string "from_number", limit: 510
+    t.string "callback_token", null: false
+    t.string "twilio_sid"
+    t.string "status", default: "requested", null: false
+    t.integer "duration"
+    t.string "sip_response_code"
+    t.string "error_code"
+    t.string "error_message"
+    t.string "displayed"
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["callback_token"], name: "index_phone_calls_on_callback_token", unique: true
+    t.index ["created_at"], name: "index_phone_calls_on_created_at"
+    t.index ["linked_phone_number_id"], name: "index_phone_calls_on_linked_phone_number_id"
+    t.index ["to_number", "created_at"], name: "index_phone_calls_on_to_number_and_created_at"
+    t.index ["user_id", "created_at"], name: "index_phone_calls_on_user_id_and_created_at"
   end
 
   create_table "phone_location_shares", force: :cascade do |t|
@@ -3313,6 +3356,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
     t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
     t.string "ios_app_url", limit: 500
     t.string "android_app_url", limit: 500
+    t.boolean "phone_calls_enabled", default: true, null: false
     t.text "charter_operators"
     t.date "charter_operators_updated_on"
   end
@@ -4071,6 +4115,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
   add_foreign_key "house_inference_grants", "agents"
   add_foreign_key "house_inference_grants", "users"
   add_foreign_key "house_samples", "agents", on_delete: :cascade
+  add_foreign_key "linked_phone_numbers", "users"
   add_foreign_key "linkedin_posts", "agents"
   add_foreign_key "linkedin_posts", "agents", column: "resolved_by_agent_id"
   add_foreign_key "linkedin_posts", "service_connections"
@@ -4124,6 +4169,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
   add_foreign_key "pending_wakes", "agent_runtime_interactions", column: "released_interaction_id", on_delete: :nullify
   add_foreign_key "pending_wakes", "agents", on_delete: :cascade
   add_foreign_key "pending_wakes", "chats", on_delete: :cascade
+  add_foreign_key "phone_calls", "linked_phone_numbers", on_delete: :nullify
+  add_foreign_key "phone_calls", "users"
   add_foreign_key "phone_location_shares", "accounts", on_delete: :cascade
   add_foreign_key "phone_location_shares", "companion_devices", on_delete: :cascade
   add_foreign_key "phone_photo_requests", "accounts", on_delete: :cascade

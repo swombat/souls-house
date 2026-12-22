@@ -3868,6 +3868,40 @@ export const userDeletionPath = /*#__PURE__*/ __route({"format":{}}, [2,[7,"/"],
 
 /**
  * Generates rails route to
+ * /user/phone_numbers(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneNumbersPath = /*#__PURE__*/ __route({"format":{}}, [2,[7,"/"],[2,[6,"user"],[2,[7,"/"],[2,[6,"phone_numbers"],[1,[2,[8,"."],[3,"format"]]]]]]]);
+
+/**
+ * Generates rails route to
+ * /user/phone_numbers/:id(.:format)
+ * @param {any} id
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneNumberPath = /*#__PURE__*/ __route({"id":{"r":true},"format":{}}, [2,[7,"/"],[2,[6,"user"],[2,[7,"/"],[2,[6,"phone_numbers"],[2,[7,"/"],[2,[3,"id"],[1,[2,[8,"."],[3,"format"]]]]]]]]]);
+
+/**
+ * Generates rails route to
+ * /user/phone_calls(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneCallsPath = /*#__PURE__*/ __route({"format":{}}, [2,[7,"/"],[2,[6,"user"],[2,[7,"/"],[2,[6,"phone_calls"],[1,[2,[8,"."],[3,"format"]]]]]]]);
+
+/**
+ * Generates rails route to
+ * /user/phone_calls/:id(.:format)
+ * @param {any} id
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneCallPath = /*#__PURE__*/ __route({"id":{"r":true},"format":{}}, [2,[7,"/"],[2,[6,"user"],[2,[7,"/"],[2,[6,"phone_calls"],[2,[7,"/"],[2,[3,"id"],[1,[2,[8,"."],[3,"format"]]]]]]]]]);
+
+/**
+ * Generates rails route to
  * /user(.:format)
  * @param {object | undefined} options
  * @returns {string} route path
