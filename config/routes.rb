@@ -89,6 +89,7 @@ Rails.application.routes.draw do
     scope module: :users do
       resource :password, only: [ :edit, :update ]
       resource :avatar, only: %i[update destroy]
+      resource :browser_timezone, only: :create
       resource :deletion, only: %i[show create]
       resources :phone_numbers, only: %i[index create update destroy]
       resources :phone_calls, only: %i[create update]
