@@ -15,7 +15,14 @@ from opentimestamps.core.notary import BitcoinBlockHeaderAttestation, PendingAtt
 from opentimestamps.core.serialize import BytesDeserializationContext, DeserializationError, StreamSerializationContext
 from opentimestamps.core.timestamp import Timestamp
 
-from resident_witness_calendar import CALENDARS, CalendarError, submit_root, upgrade_pending
+from resident_witness_calendar import (
+    CALENDARS,
+    MAX_COMMITMENT_BYTES,
+    ROOT_BYTES,
+    CalendarError,
+    submit_root,
+    upgrade_pending,
+)
 from resident_witness_ots import detached_proof, prepare_batch
 
 
@@ -59,7 +66,9 @@ def _advance(timestamp: Timestamp, calendar: str) -> None:
         for message, attestation in timestamp.all_attestations()
         if isinstance(attestation, PendingAttestation) and attestation.uri == calendar
     }
-    if not 1 <= len(pending) <= MAX_PENDING_COMMITMENTS or any(len(message) != 32 for message in pending):
+    if not 1 <= len(pending) <= MAX_PENDING_COMMITMENTS or any(
+        not ROOT_BYTES <= len(message) <= MAX_COMMITMENT_BYTES for message in pending
+    ):
         raise ValueError("invalid pending calendar commitments")
 
     def visit(node: Timestamp) -> None:

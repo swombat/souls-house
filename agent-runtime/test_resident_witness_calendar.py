@@ -49,6 +49,26 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(request.data, ROOT)
         self.assertNotIn("Authorization", request.headers)
 
+    def test_upgrade_asks_for_a_calendar_commitment_longer_than_the_root(self):
+        # alice and bob hand back 44 bytes: time, digest, tag.
+        commitment = b"t" * 4 + ROOT + b"m" * 8
+        self.opener.open.side_effect = urllib.error.HTTPError(CALENDARS[0], 404, "", {}, io.BytesIO())
+        self.assertIsNone(upgrade_pending(CALENDARS[0], commitment))
+        request = self.opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, CALENDARS[0] + "/timestamp/" + commitment.hex())
+        self.assertEqual(request.get_method(), "GET")
+
+    def test_message_lengths_are_bounded_before_any_request(self):
+        for call, message in (
+            (submit_root, b"x" * 44),
+            (submit_root, b"x" * 31),
+            (upgrade_pending, b"x" * 31),
+            (upgrade_pending, b"x" * 65),
+        ):
+            with self.subTest(call=call.__name__, length=len(message)), self.assertRaises(ValueError):
+                call(CALENDARS[0], message)
+        self.opener.open.assert_not_called()
+
     def test_upgrade_404_is_still_pending_and_other_errors_are_redacted(self):
         for status in (404, 302):
             self.opener.open.side_effect = urllib.error.HTTPError(
