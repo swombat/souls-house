@@ -69,10 +69,8 @@ class Setting < ApplicationRecord
   # listing on its own store: these are public links under the house's name.
   normalizes :ios_app_url, :android_app_url, with: ->(url) { url.strip.presence }
   validates :ios_app_url, :android_app_url, length: { maximum: 500 }
-  validates :ios_app_url, allow_nil: true,
-    format: { with: %r{\Ahttps://apps\.apple\.com/(?:[^\s?#]+/)?id\d+(?:[?#]\S*)?\z}, message: "must be an https://apps.apple.com/…/id… address" }
-  validates :android_app_url, allow_nil: true,
-    format: { with: %r{\Ahttps://play\.google\.com/store/apps/details\?\S*\bid=[\w.]+\S*\z}, message: "must be an https://play.google.com/store/apps/details?id=… address" }
+  validate :ios_app_url_is_an_app_store_listing, if: :ios_app_url
+  validate :android_app_url_is_a_play_listing, if: :android_app_url
   validates :safeguard_owner_notice_threshold,
     numericality: { only_integer: true, greater_than_or_equal_to: 1 }
   validates :logo, content_type: [ :png, :jpg, :gif, :webp, :svg ],
@@ -185,6 +183,31 @@ class Setting < ApplicationRecord
 
   def invalidate_voice_mode
     self.class.current_transaction.after_commit { VoiceModeInvalidationJob.perform_later }
+  end
+
+  # apps.apple.com/app/id1, /us/app/name/id1: an app, not a developer's page.
+  def ios_app_url_is_an_app_store_listing
+    uri = store_uri(ios_app_url, host: "apps.apple.com")
+    return if uri&.path&.match?(%r{\A/(?:[a-z]{2}/)?app/(?:[^/]+/)?id\d+/?\z})
+
+    errors.add(:ios_app_url, "must be an app's address on https://apps.apple.com, such as /app/name/id123")
+  end
+
+  def android_app_url_is_a_play_listing
+    uri = store_uri(android_app_url, host: "play.google.com")
+    ids = URI.decode_www_form(uri.query.to_s).filter_map { |key, value| value if key == "id" } if uri
+    return if uri&.path == "/store/apps/details" && ids.one? && ids.first.match?(/\A[A-Za-z]\w*(?:\.[A-Za-z]\w*)+\z/)
+
+    errors.add(:android_app_url, "must be an app's address on https://play.google.com, such as /store/apps/details?id=house.souls.app")
+  rescue ArgumentError # a query that isn't form encoded
+    errors.add(:android_app_url, "must be an app's address on https://play.google.com")
+  end
+
+  def store_uri(address, host:)
+    uri = URI.parse(address)
+    uri if uri.is_a?(URI::HTTPS) && uri.host == host && uri.port == 443 && uri.userinfo.nil?
+  rescue URI::InvalidURIError
+    nil
   end
 
   def companion_early_download_pair
