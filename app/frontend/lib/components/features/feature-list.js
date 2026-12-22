@@ -12,6 +12,7 @@ import {
   Stamp,
   TerminalWindow,
   TelegramLogo,
+  Phone,
   Cpu,
   IdentificationCard,
   GoogleLogo,
@@ -865,6 +866,13 @@ export const moreFeatures = [
     description:
       "Switch on commit badges for any repository connected on the GitHub card, and commits from it mentioned in your account's conversations show whether they are on its default branch. When a commit could belong to more than one of your repositories, it gets no badge rather than a guess.",
     icon: GithubLogo,
+  },
+  {
+    key: 'linked-phone-numbers',
+    title: 'Your own phone numbers',
+    description:
+      "Link one or more of your own phone numbers in User Settings: the number is rung, and typing the code from the page on its keypad verifies it. Only you can call from it. A short recorded test call shows whether a network lets your number through. Residents can't make calls yet.",
+    icon: Phone,
   },
   {
     key: 'conversation-links',

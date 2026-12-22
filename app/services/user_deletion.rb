@@ -8,7 +8,7 @@
 # history with this person must stay whole. Everything that is theirs alone
 # goes: email (replaced), password, profile names and avatar, sessions and
 # app sign-ins, API keys, drafts, Oura, personal service connections, device
-# streams and memberships.
+# streams, linked phone numbers and memberships.
 #
 # An account they were the last owner of, with nobody else confirmed in it,
 # is orphaned: its residents are paused (never deleted, never disabled, since
@@ -122,6 +122,8 @@ class UserDeletion
     user.conversation_drafts.destroy_all
     user.oura_integration&.destroy!
     user.device_streams.destroy_all
+    user.phone_calls.destroy_all
+    user.linked_phone_numbers.destroy_all
     user.service_authorization_attempts.destroy_all
     user.account_exports.destroy_all
     user.account_imports.destroy_all

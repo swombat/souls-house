@@ -1,9 +1,16 @@
 <script>
   import { Link } from '@inertiajs/svelte';
   import UserSettingsForm from '$lib/components/forms/UserSettingsForm.svelte';
-  import { userDeletionPath } from '@/routes';
+  import { userDeletionPath, userPhoneNumbersPath } from '@/routes';
 
-  let { user, timezones, colour_options = [], accounts = [], default_account_key = null } = $props();
+  let {
+    user,
+    timezones,
+    colour_options = [],
+    accounts = [],
+    default_account_key = null,
+    phone_numbers = false,
+  } = $props();
 </script>
 
 <div class="container mx-auto p-8 max-w-6xl">
@@ -17,6 +24,16 @@
   </div>
 
   <UserSettingsForm {user} {timezones} {colour_options} {accounts} {default_account_key} />
+
+  {#if phone_numbers}
+    <section class="mt-12 max-w-2xl rounded-md border p-6" data-testid="phone-numbers-section">
+      <h2 class="mb-2 text-lg font-semibold">Phone numbers</h2>
+      <p class="text-muted-foreground mb-4 text-sm">
+        Link your own numbers so that calls made for you from this house can show them.
+      </p>
+      <Link href={userPhoneNumbersPath()} class="text-sm font-medium underline">Manage phone numbers</Link>
+    </section>
+  {/if}
 
   <section class="mt-12 max-w-2xl rounded-md border border-destructive/50 p-6" data-testid="delete-account-section">
     <h2 class="mb-2 text-lg font-semibold">Delete my account</h2>

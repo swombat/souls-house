@@ -486,6 +486,11 @@
       "description": "Switch on commit badges for any repository connected on the GitHub card, and commits from it mentioned in your account's conversations show whether they are on its default branch. When a commit could belong to more than one of your repositories, it gets no badge rather than a guess."
     },
     {
+      "key": "linked-phone-numbers",
+      "title": "Your own phone numbers",
+      "description": "Link one or more of your own phone numbers in User Settings: the number is rung, and typing the code from the page on its keypad verifies it. Only you can call from it. A short recorded test call shows whether a network lets your number through. Residents can't make calls yet."
+    },
+    {
       "key": "conversation-links",
       "title": "Conversations named, not coded",
       "description": "When a message mentions a conversation by its ID, like eqRAMj, it shows as a link titled with that conversation's current title. Only conversations you can open in the account on screen become links; another account's or a deleted one stays as the plain ID. A few IDs that look like ordinary words (all capitals, or capitalised only at the start) stay as plain text."

@@ -32,6 +32,12 @@
       description:
         'Check new resident posts in conversations for generic provider safeguard scripts, as Telegram already does. Turning it off stops new checks only; existing labels, reclaims and pending resets keep working.',
     },
+    {
+      id: 'phone_calls_enabled',
+      label: 'Phone calls',
+      description:
+        "Let people verify their own phone numbers and place test calls, on the house's Twilio account. Turning it off stops new calls; linked numbers are kept.",
+    },
   ];
 </script>
 
