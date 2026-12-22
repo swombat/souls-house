@@ -48,7 +48,7 @@ class TelegramGroupNoticeJob < ApplicationJob
       text += if limit.zero?
         "\n\nBots are allowed in this group, but the account \"#{account.name}\" has set #{agent.name} to answer bots 0 times in a row, so for now #{agent.name} answers only people."
       else
-        "\n\nOther bots can also wake #{agent.name} by mentioning #{handle} or replying to it. #{senders} These answers use the owner's account allowance too. #{agent.name} can answer bots #{limit} #{limit == 1 ? "time" : "times"} in a row; a message from a person lets her continue."
+        "\n\nOther bots can also wake #{agent.name} by mentioning #{handle} or replying to it. #{senders} These answers use the owner's account allowance too. #{agent.name} can answer bots #{limit} #{limit == 1 ? "time" : "times"} in a row; a message from a person starts the count again."
       end
     end
     text
@@ -58,7 +58,7 @@ class TelegramGroupNoticeJob < ApplicationJob
     limit = group.bot_wake_limit
     return "#{group.agent.name} is set not to answer bots in this group's account, so #{group.agent.name} answers only people here." if limit.zero?
 
-    "#{group.agent.name} has answered bots #{limit} #{limit == 1 ? "time" : "times"} in a row; a message from a person lets her continue."
+    "#{group.agent.name} has answered bots #{limit} #{limit == 1 ? "time" : "times"} in a row; a message from a person starts the count again."
   end
 
 end

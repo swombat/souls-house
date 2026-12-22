@@ -30,8 +30,9 @@ class AgentStorageUsageJobTest < ActiveJob::TestCase
   end
 
   test "periodic collector queues hosted agents only" do
-    agent = agents(:research_assistant)
+    agent, unhosted = agents(:research_assistant), agents(:code_reviewer)
     agent.update_columns(runtime: "offline", uuid: SecureRandom.uuid)
+    unhosted.update_columns(runtime: "visiting", uuid: SecureRandom.uuid)
     assert_enqueued_with(job: AgentStorageUsageJob, args: [ agent.id ]) do
       CollectAgentStorageUsageJob.perform_now
     end
