@@ -84,8 +84,8 @@ class ProviderEdgeRetry
 
     chat = failed.chat
     chat.transaction do
-      chat.lock!
-      agent = failed.agent.lock!
+      chat.lock!(PendingWake::DECISION_LOCK)
+      agent = failed.agent.lock!(PendingWake::DECISION_LOCK)
       refusal = refusal_reason(agent)
       next refusal if refusal
 

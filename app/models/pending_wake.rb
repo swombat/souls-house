@@ -19,6 +19,22 @@
 class PendingWake < ApplicationRecord
 
   EXPIRY = 6.hours
+  # How the paths that wake a resident in a room lock the room and the
+  # resident (and, where they do, the account and the message): a post that
+  # tags, asking, holding, releasing, reserving and claiming. It still waits
+  # for, and holds off, any update or delete of the row: a discard, an
+  # archive, a pause. What it lets through is FOR KEY SHARE, which a foreign
+  # key takes on the row it points at. FOR UPDATE would block that too, and
+  # other transactions need it for rows they never name: when one updates a
+  # row it has already written, Postgres checks all of that row's foreign keys
+  # again. A resident posting in one room deadlocked that way with a wake
+  # deciding in another (December 2026; WakeLockDeadlockTest).
+  #
+  # So it does not wait for a row being inserted that points at this one. A
+  # path that must see such a row, or may delete the room, keeps FOR UPDATE
+  # from the start: a resident's first conversation (Agents::FirstConversation),
+  # a rhythm tidy (RhythmTidyCheckJob) and the resident archive endpoint.
+  DECISION_LOCK = "FOR NO KEY UPDATE"
   # How soon a wake held for a settling VM resident is looked at again.
   REMOTE_RECHECK = 15.seconds
 
@@ -123,16 +139,14 @@ class PendingWake < ApplicationRecord
   # (pause), the requesters' memberships (removal) and room seats (a
   # knocking resident removed).
   #
-  # The messages are locked FOR NO KEY UPDATE, which still waits for a
-  # discard, an edit or a delete. A plain FOR UPDATE would also block the
-  # foreign-key check of a row that points at the message, and queue! writes
-  # one while it holds the chat: a post that tags two residents, one free and
-  # one busy, deadlocked with itself and lost a request.
+  # Strength matters too: see DECISION_LOCK. The reservation that follows a
+  # release locks the chat and the resident again and must not ask for more,
+  # or it would wait on a row these locks had let through.
   def lock_revocation_rows!
-    Message.where(id: sources.where.not(message_id: nil).select(:message_id)).order(:id).lock("FOR NO KEY UPDATE").load
-    chat.lock!
-    Account.where(id: chat.account_id).lock.load
-    self.agent = Agent.lock.find(agent_id)
+    Message.where(id: sources.where.not(message_id: nil).select(:message_id)).order(:id).lock(DECISION_LOCK).load
+    chat.lock!(DECISION_LOCK)
+    Account.where(id: chat.account_id).lock(DECISION_LOCK).load
+    self.agent = Agent.lock(DECISION_LOCK).find(agent_id)
     user_ids = sources.where.not(user_id: nil).select(:user_id)
     Membership.where(account_id: chat.account_id, user_id: user_ids).order(:id).lock.load
     requester_ids = sources.where.not(requester_agent_id: nil).select(:requester_agent_id)

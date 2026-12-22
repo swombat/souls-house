@@ -79,7 +79,7 @@ class StalledThreadWake
     return if @sweep.would_wake_agent_ids.empty?
 
     @chat.transaction do
-      @chat.lock!
+      @chat.lock!(PendingWake::DECISION_LOCK)
       @sweep.lock!
       next unless current_last_message_id == @sweep.message_id
 
@@ -118,7 +118,7 @@ class StalledThreadWake
   private
 
   def consider(agent, account)
-    agent.lock!
+    agent.lock!(PendingWake::DECISION_LOCK)
     reason = self.class.refusal_reason(chat: @chat, agent: agent)
     return hold(agent, reason) if reason
     return hold(agent, "loop_cap") if loop_cap_reached?(account)

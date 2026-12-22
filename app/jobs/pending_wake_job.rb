@@ -18,6 +18,11 @@ class PendingWakeJob < ApplicationJob
   DELAY = 2.seconds
 
   queue_as :default
+
+  # Killed to break a deadlock, it did nothing, and nothing else asks again
+  # soon: the request would wait or lapse.
+  retry_on ActiveRecord::Deadlocked, wait: 1.second, attempts: 3
+
   limits_concurrency to: 1, key: ->(chat_id, agent_id) { "pending-wake-#{chat_id}-#{agent_id}" }
 
   def perform(chat_id, agent_id)

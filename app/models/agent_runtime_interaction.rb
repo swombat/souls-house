@@ -167,12 +167,12 @@ class AgentRuntimeInteraction < ApplicationRecord
       # Legacy conversation transport still admits under the same room lock as
       # live reservations and seat removal; never hold it across the network.
       if trigger_kind == "conversation" && requested_at
-        chat.lock!
+        chat.lock!(PendingWake::DECISION_LOCK)
         raise ArgumentError, "Conversation unavailable" unless chat.respondable? && chat.manual_responses?
         raise Chat::ParticipantChanged, "Resident's conversation seat has changed" unless chat.agent_seated_for_request?(agent.id, requested_at)
         raise Chat::AlreadyResponding, "#{agent.name} is already responding" if chat.agent_response_active?(agent)
       end
-      agent.with_lock do
+      agent.with_lock(PendingWake::DECISION_LOCK) do
         raise Agent::RuntimeAvailability::Unavailable, "Resident is inactive" unless agent.active?
         if Agents::RemoteRuntime.refresh_pending?(agent)
           raise Agent::RuntimeAvailability::Unavailable, "Resident is restarting with new credentials"
