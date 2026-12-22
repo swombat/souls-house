@@ -126,8 +126,10 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
     assert_nil import.preview["destination_refusal"]
     assert_equal 1, import.preview.dig("field", "files")
 
-    assert_no_enqueued_jobs(only: WAKE_JOBS) do
-      import = run_import(import)
+    assert_no_difference [ "PendingWake.count", "MessageDispatch.count" ] do
+      assert_no_enqueued_jobs(only: WAKE_JOBS) do
+        import = run_import(import)
+      end
     end
     assert_equal "imported", import.status, import.error
 
@@ -176,8 +178,10 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
     import = previewed_import(bytes)
     assert_operator import.preview["conversations"], :>=, 1
 
-    assert_no_enqueued_jobs(only: [ *WAKE_JOBS, GenerateTitleJob ]) do
-      import = run_import(import)
+    assert_no_difference [ "PendingWake.count", "MessageDispatch.count" ] do
+      assert_no_enqueued_jobs(only: [ *WAKE_JOBS, GenerateTitleJob ]) do
+        import = run_import(import)
+      end
     end
     assert_equal "imported", import.status, import.error
     chat = @destination.chats.find_by!(title: "Plans")
