@@ -227,10 +227,10 @@ class MessageHandoff < ApplicationRecord
   # waited for and one already committed is seen. The caller holds a
   # transaction.
   def claim_refusal_reason
-    Message.where(id: message_id).lock("FOR NO KEY UPDATE").load
-    chat.lock!
-    Account.where(id: chat.account_id).lock.load
-    Agent.where(id: recipient_agent_id).lock.load
+    Message.where(id: message_id).lock(PendingWake::DECISION_LOCK).load
+    chat.lock!(PendingWake::DECISION_LOCK)
+    Account.where(id: chat.account_id).lock(PendingWake::DECISION_LOCK).load
+    Agent.where(id: recipient_agent_id).lock(PendingWake::DECISION_LOCK).load
     ChatAgent.where(chat_id: chat_id, agent_id: [ recipient_agent_id, requester_agent_id ].compact).order(:id).lock.load
 
     return "discarded" if message.reload.discarded?
