@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { Input } from '$lib/components/shadcn/input/index.js';
   import { Label } from '$lib/components/shadcn/label/index.js';
+  import { usd } from '$lib/pricing.js';
 
   // The parent keys this form by account and source. The captured identity
   // also guards detached handlers and late responses from the previous form.
@@ -137,7 +138,7 @@
       {#if stream.funding === 'own'}
         This account still uses TwitterAPI.io, which has shut down. Following won’t collect new posts.
       {:else if stream.house_available}
-        Paid by the house, up to ${stream.account_monthly_usd_ceiling} a month.
+        Paid by the house, up to {usd(stream.account_monthly_usd_ceiling)} a month.
       {:else}
         Collection paid by the house is paused right now, so nothing will be collected until it resumes.
       {/if}
