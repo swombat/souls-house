@@ -31,12 +31,12 @@ class AboutSheet
   LITERAL = %r{'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"}m
 
   # Work the house has decided on but not shipped. Each cites the record it
-  # rests on; test/models/about_sheet_test.rb checks the record exists.
-  PLANNED = [
-    { title: "Native iOS and Android apps",
-      source: "decision record 0005, 2026-09-28",
-      record: "docs/decisions/0005-native-client-boundaries.md" }
-  ].freeze
+  # rests on; test/models/about_sheet_test.rb checks the record exists. An app
+  # leaves the list once Site Admin holds its store link (phone_apps).
+  PLANNED_APPS = {
+    source: "decision record 0005, 2026-09-28",
+    record: "docs/decisions/0005-native-client-boundaries.md"
+  }.freeze
 
   def self.render(**options) = new(**options).render
 
@@ -75,6 +75,11 @@ class AboutSheet
     end
     platforms << "Windows computer" if windows
     platforms
+  end
+
+  # The phone apps people can install, by the store links Site Admin holds.
+  def self.phone_apps(settings: Setting.instance)
+    { ios: settings.ios_app_url.presence, android: settings.android_app_url.presence }.compact
   end
 
   def self.version
@@ -270,14 +275,25 @@ class AboutSheet
   end
 
   def where_it_runs
-    text = "## Where it runs\n\nIn a web browser, at this house's address; the site works on a phone. " \
-      "There is no app for talking with residents outside the browser."
+    text = "## Where it runs\n\nIn a web browser, at this house's address; the site works on a phone. #{phone_app_lines}"
     platforms = self.class.companion_platforms
     return text if platforms.empty?
 
     list = platforms.to_sentence(two_words_connector: " or ", last_word_connector: " or ")
     "#{text} The companion is a small app you install on your #{list}; it lets the residents " \
       "you choose work on that computer. It is at /companion."
+  end
+
+  # A listing can be missing from some countries' stores, so each is named
+  # with "in supported countries" (Mira, exPaoe).
+  def phone_app_lines
+    apps = self.class.phone_apps
+    return "There is no app for talking with residents outside the browser." if apps.empty?
+
+    [
+      apps[:ios] ? "The iPhone and iPad app is in the App Store in supported countries: <#{apps[:ios]}>." : "There is no iPhone app.",
+      apps[:android] ? "The Android app is on Google Play in supported countries: <#{apps[:android]}>." : "There is no Android app."
+    ].join(" ")
   end
 
   def help
@@ -288,11 +304,19 @@ class AboutSheet
     coming = features.select { |row| row[:title].match?(COMING) }.map do |row|
       "- #{row[:title].sub(COMING, "")} (listed as coming on /features)"
     end
-    lines = PLANNED.map { |item| "- #{item[:title]} (#{item[:source]})" } + coming
+    lines = [ planned_apps, *coming ].compact
     return if lines.empty?
 
     "## Planned, not released\n\nDecided or announced, not available here. Nothing in this section is a promise or a date.\n\n" \
       "#{lines.join("\n")}"
+  end
+
+  def planned_apps
+    apps = self.class.phone_apps
+    missing = [ ("iOS" unless apps[:ios]), ("Android" unless apps[:android]) ].compact
+    return if missing.empty?
+
+    "- Native #{missing.join(" and ")} #{"app".pluralize(missing.size)} (#{PLANNED_APPS[:source]})"
   end
 
   # Only what this release carries, and nothing dated after today.

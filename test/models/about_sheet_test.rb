@@ -208,8 +208,38 @@ class AboutSheetTest < ActiveSupport::TestCase
     assert_includes all_three, "install on your Mac, Linux computer or Windows computer;"
   end
 
-  test "every planned item cites a record that exists" do
-    AboutSheet::PLANNED.each { |item| assert Rails.root.join(item[:record]).file?, item[:record] }
+  IOS_APP = "https://apps.apple.com/app/souls-house/id6844099599".freeze
+  ANDROID_APP = "https://play.google.com/store/apps/details?id=house.souls.app".freeze
+
+  def sheet_with_apps(ios: nil, android: nil)
+    Setting.instance.update!(ios_app_url: ios, android_app_url: android)
+    text = sheet(billing_open: false)
+    [ text[/## Where it runs.*?(?=\n## )/m], text[/## Planned, not released.*?(?=\n## )/m].to_s ]
+  end
+
+  test "a store link names that app, and the other stays planned" do
+    where, planned = sheet_with_apps(ios: IOS_APP)
+    assert_includes where, "The iPhone and iPad app is in the App Store in supported countries: <#{IOS_APP}>."
+    assert_includes where, "There is no Android app."
+    refute_includes where, "outside the browser"
+    assert_includes planned, "- Native Android app (decision record 0005"
+    refute_includes planned, "iOS"
+
+    where, planned = sheet_with_apps(android: ANDROID_APP)
+    assert_includes where, "The Android app is on Google Play in supported countries: <#{ANDROID_APP}>."
+    assert_includes where, "There is no iPhone app."
+    assert_includes planned, "- Native iOS app (decision record 0005"
+    refute_includes planned, "Android"
+  end
+
+  test "with both apps out, no app is planned" do
+    where, planned = sheet_with_apps(ios: IOS_APP, android: ANDROID_APP)
+    refute_includes where, "There is no"
+    refute_includes planned, "Native"
+  end
+
+  test "the planned apps cite a record that exists" do
+    assert Rails.root.join(AboutSheet::PLANNED_APPS[:record]).file?
   end
 
   test "reads the live feature list, the home page summary and the plan taglines" do
