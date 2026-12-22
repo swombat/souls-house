@@ -14,6 +14,11 @@ CALENDARS = (
     "https://bob.btc.calendar.opentimestamps.org",
 )
 MAX_RESPONSE_BYTES = 16_384
+# A submitted root is a SHA-256. What a calendar hands back to be upgraded is
+# its own commitment, longer than the root: alice and bob return 44 bytes
+# (a 4-byte time, the 32-byte digest, an 8-byte tag).
+ROOT_BYTES = 32
+MAX_COMMITMENT_BYTES = 64
 TIMEOUT_SECONDS = 5
 
 
@@ -29,8 +34,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _request(calendar: str, message: bytes, *, submit: bool) -> Timestamp | None:
     if calendar not in CALENDARS:
         raise ValueError("calendar is not allowlisted")
-    if type(message) is not bytes or len(message) != 32:
-        raise ValueError("calendar commitment must be 32 bytes")
+    if type(message) is not bytes:
+        raise ValueError("calendar message must be bytes")
+    if submit and len(message) != ROOT_BYTES:
+        raise ValueError("submitted root must be 32 bytes")
+    if not ROOT_BYTES <= len(message) <= MAX_COMMITMENT_BYTES:
+        raise ValueError("calendar commitment has an unsupported length")
     path = "/digest" if submit else "/timestamp/" + message.hex()
     request = urllib.request.Request(
         calendar + path,
