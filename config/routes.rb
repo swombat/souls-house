@@ -852,14 +852,6 @@ Rails.application.routes.draw do
 
   get "service_authorizations/callback", to: "service_authorizations#callback", as: :service_authorization_callback
 
-  # GitHub integration (OAuth + repo selection + settings)
-  resource :github_integration, only: %i[show create update destroy], controller: "github_integration" do
-    get :callback
-    get :select_repo
-    post :save_repo
-    post :sync
-  end
-
   # X/Twitter integration (OAuth 2.0 with PKCE)
   resource :x_integration, only: %i[show create update destroy], controller: "x_integration" do
     get :callback

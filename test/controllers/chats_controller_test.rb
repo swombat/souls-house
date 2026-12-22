@@ -726,17 +726,15 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     assert_response :redirect
   end
 
-  test "should create agent chat with message without triggering plain AI response" do
+  test "should create agent chat with message" do
     agent = agents(:research_assistant)
 
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs only: AiResponseJob do
-          post account_chats_path(@account), params: {
-            message: "Hello agent",
-            agent_ids: [ agent.to_param ]
-          }
-        end
+        post account_chats_path(@account), params: {
+          message: "Hello agent",
+          agent_ids: [ agent.to_param ]
+        }
       end
     end
 
@@ -755,13 +753,11 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
 
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs only: AiResponseJob do
-          post account_chats_path(@account), params: {
-            message: "Please analyze this image",
-            files: [ file ],
-            agent_ids: [ agent.to_param ]
-          }
-        end
+        post account_chats_path(@account), params: {
+          message: "Please analyze this image",
+          files: [ file ],
+          agent_ids: [ agent.to_param ]
+        }
       end
     end
 
@@ -785,13 +781,11 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
 
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs only: AiResponseJob do
-          post account_chats_path(@account), params: {
-            message: "", # Empty message content
-            files: [ file ],
-            agent_ids: [ agent.to_param ]
-          }
-        end
+        post account_chats_path(@account), params: {
+          message: "", # Empty message content
+          files: [ file ],
+          agent_ids: [ agent.to_param ]
+        }
       end
     end
 

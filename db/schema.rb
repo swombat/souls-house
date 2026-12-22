@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_040000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2021,19 +2021,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_110000) do
     t.index ["account_id"], name: "index_field_voices_on_account_id"
     t.index ["created_by_type", "created_by_id"], name: "index_field_voices_on_created_by"
     t.index ["user_id"], name: "index_field_voices_on_user_id"
-  end
-
-  create_table "github_integrations", force: :cascade do |t|
-    t.text "access_token"
-    t.bigint "account_id", null: false
-    t.datetime "commits_synced_at"
-    t.datetime "created_at", null: false
-    t.boolean "enabled", default: true, null: false
-    t.string "github_username"
-    t.jsonb "recent_commits", default: []
-    t.string "repository_full_name"
-    t.datetime "updated_at", null: false
-    t.index ["account_id"], name: "index_github_integrations_on_account_id", unique: true
   end
 
   create_table "github_resident_imports", force: :cascade do |t|
@@ -4064,7 +4051,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_110000) do
   add_foreign_key "field_voiceprints", "field_voices"
   add_foreign_key "field_voices", "accounts"
   add_foreign_key "field_voices", "users", on_delete: :nullify
-  add_foreign_key "github_integrations", "accounts"
   add_foreign_key "github_resident_imports", "accounts"
   add_foreign_key "github_resident_imports", "service_connections"
   add_foreign_key "github_resident_imports", "users", column: "approved_by_id"

@@ -15,11 +15,9 @@ module Api
       end
 
       test "creates a single-resident conversation even with an explicit model" do
-        assert_no_enqueued_jobs(only: AiResponseJob) do
-          post api_v1_conversations_url,
-               params: { title: "Test Chat", message: "Hello!", agent_ids: [ @agent1.to_param ], model_id: "openai/gpt-4o" },
-               headers: { "Authorization" => "Bearer #{@token}" }
-        end
+        post api_v1_conversations_url,
+             params: { title: "Test Chat", message: "Hello!", agent_ids: [ @agent1.to_param ], model_id: "openai/gpt-4o" },
+             headers: { "Authorization" => "Bearer #{@token}" }
         assert_response :created
 
         json = JSON.parse(response.body)

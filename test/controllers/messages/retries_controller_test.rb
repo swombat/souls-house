@@ -23,10 +23,11 @@ class Messages::RetriesControllerTest < ActionDispatch::IntegrationTest
     @chat.messages.create!(user: @user, role: "user", content: "Original question")
     failed_message = @chat.messages.create!(role: "assistant", content: "Partial response")
 
-    post message_retry_path(failed_message), as: :json
+    assert_no_enqueued_jobs only: [ MessageDispatchJob, AllAgentsResponseJob, ManualAgentResponseJob ] do
+      post message_retry_path(failed_message), as: :json
+    end
     assert_response :conflict
 
-    assert_no_enqueued_jobs only: AiResponseJob
     assert_equal "Partial response", failed_message.reload.content
     assert_equal "inline_runtime_retired", response.parsed_body["code"]
   end
