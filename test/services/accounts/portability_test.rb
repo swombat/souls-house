@@ -8,6 +8,8 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
 
   include ActiveJob::TestHelper
 
+  WAKE_JOBS = [ MessageDispatchJob, AllAgentsResponseJob, ManualAgentResponseJob, MessageHandoffJob ].freeze
+
   setup do
     @user = users(:user_1)
     @source = accounts(:personal_account)
@@ -124,7 +126,7 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
     assert_nil import.preview["destination_refusal"]
     assert_equal 1, import.preview.dig("field", "files")
 
-    assert_no_enqueued_jobs(only: [ AiResponseJob, MessageHandoffJob ]) do
+    assert_no_enqueued_jobs(only: WAKE_JOBS) do
       import = run_import(import)
     end
     assert_equal "imported", import.status, import.error
@@ -174,7 +176,7 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
     import = previewed_import(bytes)
     assert_operator import.preview["conversations"], :>=, 1
 
-    assert_no_enqueued_jobs(only: [ AiResponseJob, MessageHandoffJob, GenerateTitleJob ]) do
+    assert_no_enqueued_jobs(only: [ *WAKE_JOBS, GenerateTitleJob ]) do
       import = run_import(import)
     end
     assert_equal "imported", import.status, import.error

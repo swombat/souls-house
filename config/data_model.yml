@@ -335,7 +335,6 @@ areas:
       - repository_deliveries
       - repository_watches
       - repository_watch_deliveries
-      - github_integrations
       - oura_integrations
       - x_integrations
       - x_posting_grants

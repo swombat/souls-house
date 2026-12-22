@@ -104,7 +104,6 @@ class Account < ApplicationRecord
   has_many :service_authorization_attempts, dependent: :destroy
   has_many :transcription_glossary_terms, dependent: :delete_all
   has_many :account_practices, dependent: :delete_all
-  has_one :github_integration
   has_one :x_integration
 
   # Validations (Rails-only, no SQL constraints!)
@@ -419,10 +418,6 @@ class Account < ApplicationRecord
 
   def members_count
     memberships.confirmed.count
-  end
-
-  def github_commits_context
-    github_integration&.commits_context
   end
 
   def ai_api_key(provider)
