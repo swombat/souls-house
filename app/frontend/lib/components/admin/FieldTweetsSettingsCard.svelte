@@ -1,6 +1,7 @@
 <script>
   import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/shadcn/card';
   import { Switch } from '$lib/components/shadcn/switch';
+  import { usd } from '$lib/pricing.js';
 
   let { form, status = {} } = $props();
 </script>
@@ -41,7 +42,7 @@
           bind:value={form.field_tweets_site_monthly_usd_ceiling} />
         <p class="text-sm text-muted-foreground">
           The house-wide cap is this times the accounts on Colleagues, granted or paid{status?.site_monthly_usd_cap
-            ? ` (now $${status.site_monthly_usd_cap})`
+            ? ` (now ${usd(status.site_monthly_usd_cap)})`
             : ''}. At 0, house-paid collection stops.
         </p>
       </div>

@@ -53,6 +53,11 @@ test('an unfunded stream explains the shutdown instead of selling a key', () => 
   expect(screen.getByText('View integrations')).toHaveAttribute('href', '/integrations');
 });
 
+test('the house ceiling reads as money, however the server writes the decimal', () => {
+  mount({ ...stream, source: null, funding: 'house', account_monthly_usd_ceiling: '1.0' });
+  expect(screen.getByText(/Paid by the house, up to \$1 a month\./)).toBeInTheDocument();
+});
+
 test('manual status refresh requests only the snapshot and retains dirty controls', async () => {
   const component = mount();
   await editLimit('7.');
