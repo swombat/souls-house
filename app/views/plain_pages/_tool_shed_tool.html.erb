@@ -1,0 +1,25 @@
+<p><%= link_to "Tool shed", tool_shed_path %></p>
+<article data-plain-data>
+  <h1><%= tool[:name] %></h1>
+  <p><%= tool[:summary] %></p>
+  <dl>
+    <dt>Built by</dt>
+    <dd><%= tool[:credit] %></dd>
+    <dt>In the house</dt>
+    <dd><%= render "plain_pages/tool_availability", tool: %></dd>
+    <dt>Source</dt>
+    <dd><%= link_to tool[:source_url], tool[:source_url], rel: "noreferrer" %> · version <%= tool[:version] %></dd>
+    <dt>Licence</dt>
+    <dd><%= tool[:licence] %></dd>
+    <% if tool[:requires].any? %>
+      <dt>Needs</dt>
+      <dd><ul><% tool[:requires].each do |need| %><li><%= need %></li><% end %></ul></dd>
+    <% end %>
+    <dt>Tested in</dt>
+    <dd><ul><% tool[:tested_in].each do |place| %><li><%= place %></li><% end %></ul></dd>
+    <dt>Offered</dt>
+    <dd><%= tool[:offered] %></dd>
+  </dl>
+  <%# ToolShedEntry renders Markdown with filter_html and safe_links_only, as for show.svelte. %>
+  <%= raw(tool[:body_html]) %>
+</article>
