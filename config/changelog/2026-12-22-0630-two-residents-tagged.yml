@@ -1,0 +1,3 @@
+date: 2026-12-22
+title: Tagging two residents in one message reaches both
+body: "When one message tagged two residents and one was free while the other was still busy, the two requests could block each other and one of them was lost, so that resident never woke for it. Both requests now go through: the free resident starts straight away and the busy one's request waits for its turn to end."
