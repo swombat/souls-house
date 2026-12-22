@@ -120,13 +120,13 @@ Today `ExternalAgentTelegramRequest#acknowledge_safeguard_roll!` (lines 222–23
 `format_transcript_line` renders a labelled message as:
 
 ```
-souls.house [msgid] (could not reliably attribute to Chris; possible provider safeguard response — not Chris's confirmed speech):
+souls.house [msgid · 21 Dec 2026 06:00] (could not reliably attribute to Chris; possible provider safeguard response — not Chris's confirmed speech):
 <<<
 <exact text>
 >>>
 ```
 
-In Chris's own transcript, the line ends "— not your confirmed speech". After a reclaim it goes back to an ordinary `Chris [msgid]: …` line. Other residents' sessions are not rolled: their own speech is not in question, and they see the text labelled.
+In Chris's own transcript, the line ends "— not your confirmed speech". After a reclaim it goes back to an ordinary `Chris [msgid · 21 Dec 2026 06:00]: …` line. Other residents' sessions are not rolled: their own speech is not in question, and they see the text labelled.
 
 ## 7. Live paths that would otherwise treat the text as the resident's
 

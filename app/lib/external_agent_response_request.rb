@@ -641,6 +641,7 @@ class ExternalAgentResponseRequest
       LIVE SOULS.HOUSE TRANSCRIPT FROM DATABASE:
       message_count_included: 0
       messages_omitted_before_window: #{omitted_count}
+      #{transcript_time_lines(messages)}
 
       BEGIN LIVE SOULS.HOUSE TRANSCRIPT FROM DATABASE
       _No messages yet._
@@ -653,6 +654,7 @@ class ExternalAgentResponseRequest
       LIVE SOULS.HOUSE TRANSCRIPT FROM DATABASE:
       message_count_included: #{messages.length}
       messages_omitted_before_window: #{omitted_count}
+      #{transcript_time_lines(messages)}
 
       BEGIN LIVE SOULS.HOUSE TRANSCRIPT FROM DATABASE
       #{lines.join(TRANSCRIPT_SEPARATOR)}
@@ -690,7 +692,9 @@ class ExternalAgentResponseRequest
 
     # IDs distinguish stored turns from ordinary "Name:" addresses in a body
     # and let residents verify attribution through the conversation API.
-    line = "#{speaker} [#{message.obfuscated_id}]: #{message.content.to_s.strip}"
+    # The time sits with the ID as metadata, never as a prefix to the name:
+    # residents once copied leading timestamps into their own replies.
+    line = "#{speaker} [#{line_reference(message)}]: #{message.content.to_s.strip}"
     if (summary = message.rich_ui_summary)
       line += "\n#{summary}"
     end
@@ -715,6 +719,49 @@ class ExternalAgentResponseRequest
     TEXT
   end
 
+  # "joyaqX · 21 Dec 2026 06:00": a full date on every line, so a delta of one
+  # message still says which day it is from.
+  def line_reference(message)
+    "#{message.obfuscated_id} · #{transcript_time(message.created_at)}"
+  end
+
+  def transcript_time(time)
+    time.in_time_zone(transcript_zone).strftime("%-d %b %Y %H:%M")
+  end
+
+  # The owner's zone, as commitments use, so every line in a shared room reads
+  # the same whoever asked.
+  def transcript_zone
+    @transcript_zone ||= ActiveSupport::TimeZone[chat.account.owner&.timezone.presence || "UTC"] || ActiveSupport::TimeZone["UTC"]
+  end
+
+  # Names the zone once for the block, and says how long the newest human
+  # message has waited. A resident woken after a long idle otherwise reads the
+  # request as being as old as the gap.
+  def transcript_time_lines(messages)
+    now = Time.current
+    lines = [ "Current time: #{transcript_time(now)} (#{transcript_zone.tzinfo.identifier}; message times below use this timezone)" ]
+    if (newest = messages.reverse_each.find { |message| human_message?(message) })
+      lines << "Newest human message below: #{newest.obfuscated_id}, #{age_in_words(now - newest.created_at)} old at this wake"
+    end
+    lines.join("\n")
+  end
+
+  def human_message?(message)
+    message.role == "user" && message.user_id.present? && message.agent_id.nil? &&
+      message.companion_device_id.nil? && !message.safeguard_labelled?
+  end
+
+  def age_in_words(seconds)
+    minutes = [ seconds.to_i / 60, 0 ].max
+    hours, spare_minutes = minutes.divmod(60)
+    return "less than a minute" if minutes.zero?
+    return "#{minutes} #{"minute".pluralize(minutes)}" if hours.zero?
+    return "#{hours} h #{spare_minutes} min" if hours < 48
+
+    "#{hours / 24} days"
+  end
+
   # Linked X posts read once per turn, however often a line is formatted.
   def linked_posts
     @linked_posts ||= TranscriptLinkedPosts.new
@@ -726,7 +773,7 @@ class ExternalAgentResponseRequest
     resident = message.agent&.name || "the resident"
     whose = message.agent_id == agent.id ? "your" : "#{resident}'s"
     <<~TEXT.strip
-      souls.house [#{message.obfuscated_id}] (could not reliably attribute to #{resident}; possible provider safeguard response — not #{whose} confirmed speech):
+      souls.house [#{line_reference(message)}] (could not reliably attribute to #{resident}; possible provider safeguard response — not #{whose} confirmed speech):
       <<<
       #{message.content.to_s.strip}
       >>>
@@ -861,7 +908,6 @@ class ExternalAgentResponseRequest
       "Post replies by piping stdin to `soulshouse-post-message #{chat.to_param}`; avoid the double-quoted message argument because the shell can substitute `$` and backticks. Stdout is diagnostic only.",
       quiet_reason_text,
       response_expectation_text,
-      "Current time: #{Time.current.iso8601}",
       delta_transcript_context
     ]
     parts << "Initiation reason: #{initiation_reason}" if initiation_reason.present?
@@ -880,6 +926,7 @@ class ExternalAgentResponseRequest
       LIVE SOULS.HOUSE TRANSCRIPT DELTA FROM DATABASE:
       messages_after_cursor: #{cursor_label}
       message_count_included: #{messages.length}
+      #{transcript_time_lines(messages)}
 
       BEGIN LIVE SOULS.HOUSE TRANSCRIPT DELTA FROM DATABASE
       #{lines.any? ? lines.join("\n\n") : "_No new messages._"}
