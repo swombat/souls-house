@@ -71,9 +71,10 @@ class PhoneCall < ApplicationRecord
       where(created_at: ...KEPT_FOR.ago).or(where(user_id: nil, created_at: ...WINDOW.ago)).delete_all
     end
 
-    # Writes the row for a call about to be asked for, or refuses. Anything in
-    # the block commits with it.
-    def admit!(user:, kind:, to:, from: nil, linked_phone_number: nil)
+    # Writes the row for a call about to be asked for, or refuses. The block
+    # says which linked number it is for: it runs once admitted, under the
+    # lock, and commits with the row.
+    def admit!(user:, kind:, to:, from: nil)
       raise Refused, UNAVAILABLE unless available_to?(user)
 
       transaction do
@@ -83,8 +84,7 @@ class PhoneCall < ApplicationRecord
         raise Refused, "That number has been called #{PER_NUMBER} times in a day. Try again tomorrow." if recent.where(to_number: to).count >= PER_NUMBER
         raise Refused, "This house has made all the calls it allows in a day. Try again tomorrow." if recent.count >= PER_HOUSE
 
-        yield if block_given?
-        create!(user: user, kind: kind, to_number: to, from_number: from, linked_phone_number: linked_phone_number)
+        create!(user: user, kind: kind, to_number: to, from_number: from, linked_phone_number: yield)
       end
     end
 
@@ -92,11 +92,12 @@ class PhoneCall < ApplicationRecord
     # number. The number shown is read from the record, never from a request.
     def test!(linked_phone_number:, to:, client: TwilioClient.new)
       to = PhoneNumberFormat.normalize(to) or raise Refused, PhoneNumberFormat::HELP
-      raise Refused, "That number isn't verified yet." unless linked_phone_number.verified?
       raise Refused, "Call a different phone from the one you're calling as." if to == linked_phone_number.number
 
-      call = admit!(user: linked_phone_number.user, kind: "test", to: to, from: linked_phone_number.number,
-        linked_phone_number: linked_phone_number)
+      call = admit!(user: linked_phone_number.user, kind: "test", to: to, from: linked_phone_number.number) do
+        raise Refused, "That number isn't verified yet." unless linked_phone_number.reload.verified?
+        linked_phone_number
+      end
       call.place!(client)
       call
     end
@@ -129,8 +130,11 @@ class PhoneCall < ApplicationRecord
 
     answer = client.call(twilio_sid)
     now = known_status(answer["status"]) or return
-    update!(status: now, duration: answer["duration"].presence,
-      finished_at: (Time.current if FINISHED.include?(now)))
+    with_lock do
+      # A slower answer never reopens a call another poll saw end.
+      next if finished_at
+      update!(status: now, duration: answer["duration"].presence, finished_at: (Time.current if FINISHED.include?(now)))
+    end
   rescue TwilioClient::Error => error
     Rails.logger.warn("[PhoneCall] refresh failed: #{error.class} #{error.code}")
   end

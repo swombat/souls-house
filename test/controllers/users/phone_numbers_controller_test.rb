@@ -68,6 +68,18 @@ class Users::PhoneNumbersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "with calling off, the page asks Twilio nothing" do
+    @user.linked_phone_numbers.create!(number: "+34600111222", status: "pending", call_sid: "CA1", requested_at: Time.current)
+    @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "ringing")
+    Account.update_all(phone_calls_enabled: false)
+
+    get user_phone_numbers_path
+
+    assert_response :success
+    assert_not inertia_shared_props["available"]
+    assert_not_requested :any, /twilio/
+  end
+
   test "a site admin switches an account's calling on; nobody else can" do
     account = accounts(:team_account)
     account.update!(phone_calls_enabled: false)

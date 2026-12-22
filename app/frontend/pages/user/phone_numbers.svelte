@@ -10,7 +10,8 @@
 
   // The person's own phone numbers, each verified by a call from Twilio, and
   // test calls that show one of them. While a call is going on the page asks
-  // again every few seconds; the server asks Twilio.
+  // again every few seconds; the server asks Twilio. Neither does once calling
+  // is switched off.
   let { available = false, numbers = [], calls = [] } = $props();
 
   let number = $state('');
@@ -21,12 +22,15 @@
 
   const verified = $derived(numbers.filter((entry) => entry.status === 'verified'));
   const chosen = $derived(verified.some((entry) => entry.id === from) ? from : (verified[0]?.id ?? ''));
-  const working = $derived(numbers.some((entry) => entry.status === 'pending') || calls.some((call) => call.open));
+  const working = $derived(
+    available && (numbers.some((entry) => entry.status === 'pending') || calls.some((call) => call.open))
+  );
 
   let timer;
   $effect(() => {
     clearInterval(timer);
-    if (working) timer = setInterval(() => router.reload({ only: ['numbers', 'calls'], preserveUrl: true }), 3000);
+    if (working)
+      timer = setInterval(() => router.reload({ only: ['available', 'numbers', 'calls'], preserveUrl: true }), 3000);
   });
   onDestroy(() => clearInterval(timer));
 

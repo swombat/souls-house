@@ -41,6 +41,19 @@ test('a number being rung shows its code and the page keeps asking until it sett
   expect(screen.getByText('Make a test call')).toBeInTheDocument();
 });
 
+test('the page stops asking once calling is switched off', async () => {
+  vi.useFakeTimers();
+  const reload = vi.spyOn(router, 'reload').mockImplementation(() => {});
+  const numbers = [{ ...verified, status: 'pending', code: '123456' }];
+  const { rerender } = render(PhoneNumbers, { available: true, numbers, calls: [{ ...call, open: true }] });
+  await vi.advanceTimersByTimeAsync(3100);
+  expect(reload.mock.calls[0][0].only).toContain('available');
+
+  await rerender({ available: false, numbers, calls: [{ ...call, open: true }] });
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
 test('a test call sends the id of the number to show, not the number', async () => {
   const post = vi.spyOn(router, 'post').mockImplementation(() => {});
   render(PhoneNumbers, { available: true, numbers: [verified] });

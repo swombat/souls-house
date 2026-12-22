@@ -7,13 +7,14 @@ class Users::PhoneNumbersController < ApplicationController
   def index
     numbers = Current.user.linked_phone_numbers.order(:id).to_a
     calls = Current.user.phone_calls.where(kind: "test").order(id: :desc).limit(RECENT_CALLS).to_a
-    if TwilioClient.configured?
+    available = PhoneCall.available_to?(Current.user)
+    if available
       numbers.each(&:refresh!)
       calls.each(&:refresh!)
     end
 
     render inertia: "user/phone_numbers", props: {
-      available: PhoneCall.available_to?(Current.user),
+      available: available,
       numbers: numbers.map(&:page_json),
       calls: calls.map(&:page_json)
     }

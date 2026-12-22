@@ -77,6 +77,31 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
     assert LinkedPhoneNumber.find(stale.id).pending?
   end
 
+  test "two retries at once ring once and leave one code" do
+    number = pending_number
+    number.update!(status: "failed", failure: "unanswered")
+    twilio_rings(number.number, code: "222222", sid: "CA2")
+    admit = PhoneCall.method(:admit!)
+    first = true
+    # The other retry runs whole just before this one gets the lock.
+    overtaken = lambda do |**args, &block|
+      if first
+        first = false
+        LinkedPhoneNumber.link!(user: users(:user_1), number: number.number)
+      end
+      admit.unbind.bind_call(PhoneCall, **args, &block)
+    end
+
+    error = PhoneCall.stub(:admit!, overtaken) do
+      assert_raises(LinkedPhoneNumber::Refused) { LinkedPhoneNumber.link!(user: @user, number: number.number) }
+    end
+
+    assert_match(/being called already/, error.message)
+    assert_requested :post, "#{TWILIO}/OutgoingCallerIds.json", times: 1
+    assert_equal 1, PhoneCall.count
+    assert_equal [ "222222", "CA2" ], [ number.reload.validation_code, number.call_sid ]
+  end
+
   test "a number someone else holds is refused and never rung" do
     linked_number(@other)
 

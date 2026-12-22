@@ -23,6 +23,19 @@ class PhoneCallTest < ActiveSupport::TestCase
     assert_equal [ "completed", 12, false ], [ call.status, call.duration, call.open? ]
   end
 
+  test "a slow poll doesn't reopen a call another poll saw end" do
+    call = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "ringing")
+    slow = Object.new
+    slow.define_singleton_method(:call) do |_sid|
+      PhoneCall.find(call.id).update!(status: "completed", duration: 12, finished_at: Time.current)
+      { "status" => "ringing" }
+    end
+    call.refresh!(client: slow)
+    assert_equal [ "completed", 12 ], [ call.status, call.duration ]
+    assert_equal "completed", call.reload.status
+    assert call.finished_at
+  end
+
   test "the message names the house, escaped" do
     Setting.instance.update!(site_name: "Ann & Bob <House>")
     twilio_places(sid: "CA9")

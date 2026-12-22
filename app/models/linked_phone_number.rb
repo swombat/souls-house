@@ -65,18 +65,10 @@ class LinkedPhoneNumber < ApplicationRecord
       number = PhoneNumberFormat.normalize(number) or raise Refused, PhoneNumberFormat::HELP
       release_stale_hold(number, client)
 
-      record = user.linked_phone_numbers.find_or_initialize_by(number: number)
-      raise Refused, "That number is already verified." if record.verified?
-      raise Refused, "That number is being called already." if record.pending? && record.persisted?
-      raise Refused, "#{PER_PERSON} numbers is the most one person can link." if record.new_record? && user.linked_phone_numbers.count >= PER_PERSON
-
-      record.assign_attributes(status: "pending", failure: nil, validation_code: nil, call_sid: nil, caller_id_sid: nil,
-        verified_at: nil, requested_at: Time.current, attempt_name: new_attempt_name(number))
-      record.label = label if label.present?
-      raise Refused, record.errors.full_messages.to_sentence unless record.valid?
-
-      call = PhoneCall.admit!(user: user, kind: "verification", to: number) { record.save! }
-      call.update!(linked_phone_number: record)
+      # Read and claimed under the admission lock, so that a double submit
+      # rings once.
+      call = PhoneCall.admit!(user: user, kind: "verification", to: number) { claim!(user, number, label) }
+      record = call.linked_phone_number
       record.ring!(call, client)
       record
     rescue ActiveRecord::RecordNotUnique
@@ -98,6 +90,20 @@ class LinkedPhoneNumber < ApplicationRecord
     end
 
     private
+
+    def claim!(user, number, label)
+      record = user.linked_phone_numbers.find_or_initialize_by(number: number)
+      raise Refused, "That number is already verified." if record.verified?
+      raise Refused, "That number is being called already." if record.pending? && record.persisted?
+      raise Refused, "#{PER_PERSON} numbers is the most one person can link." if record.new_record? && user.linked_phone_numbers.count >= PER_PERSON
+
+      record.assign_attributes(status: "pending", failure: nil, validation_code: nil, call_sid: nil, caller_id_sid: nil,
+        verified_at: nil, requested_at: Time.current, attempt_name: new_attempt_name(number))
+      record.label = label if label.present?
+      raise Refused, record.errors.full_messages.to_sentence unless record.valid?
+
+      record.tap(&:save!)
+    end
 
     def sign(nonce, number)
       key = Rails.application.key_generator.generate_key("linked-phone-number-attempt", 32)
@@ -187,6 +193,8 @@ class LinkedPhoneNumber < ApplicationRecord
     with_lock do
       update!(attributes) if pending? && [ requested_at, call_sid ] == asked
     end
+  rescue ActiveRecord::RecordNotFound
+    nil # removed meanwhile
   end
 
 end
