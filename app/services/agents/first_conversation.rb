@@ -138,8 +138,8 @@ module Agents
     # returns false.
     def claim(interaction)
       chat = interaction.chat or return false
-      chat.with_lock(PendingWake::DECISION_LOCK) do
-        agent.with_lock(PendingWake::DECISION_LOCK) do
+      chat.with_lock do
+        agent.with_lock do
           next false unless agent.first_conversation_greeting == "sent" && agent.first_conversation_interaction_id == interaction.id
           next false if person_first(chat)
           if refusal
@@ -158,8 +158,8 @@ module Agents
       return agent.with_lock { skip!(:skipped) } if chat.nil?
 
       interaction = nil
-      outcome = chat.with_lock(PendingWake::DECISION_LOCK) do
-        agent.with_lock(PendingWake::DECISION_LOCK) do
+      outcome = chat.with_lock do
+        agent.with_lock do
           next :not_owed unless agent.first_conversation_greeting == "owed"
           next skip!(:skipped) if agent.birth_committed_at < GIVE_UP_AFTER.ago || agent.first_conversation_attempts >= MAX_ATTEMPTS
           if (person = person_first(chat))

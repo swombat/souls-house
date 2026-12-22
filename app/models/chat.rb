@@ -647,7 +647,7 @@ class Chat < ApplicationRecord
   def queue_wakes_for_busy!(busy_agents, requested_by:, message:)
     return [] if busy_agents.empty?
 
-    with_lock do
+    with_lock(PendingWake::DECISION_LOCK) do
       busy_agents.each do |agent|
         PendingWake.queue!(chat: self, agent: agent, requested_by: requested_by, message: message)
       end

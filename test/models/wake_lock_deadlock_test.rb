@@ -27,7 +27,8 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     @resume&.push(true)
     @threads&.each { |thread| thread.join(5) }
     Account.where(id: @account.id).update_all(disabled_at: nil)
-    chats = [ @chat, @elsewhere ].compact
+    Agent.where(id: @resident.id).update_all(first_conversation_chat_id: nil, first_conversation_interaction_id: nil)
+    chats = Chat.where(id: [ @chat, @elsewhere, @theirs, @occurrence&.chat ].compact.map(&:id)).to_a
     PendingWake.where(chat: chats).delete_all
     MessageHandoff.where(chat: chats).delete_all
     Commitment.where(source_chat: chats).delete_all
@@ -37,6 +38,7 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     AgentRuntimeInteraction.where(chat: chats).delete_all
     Message.where(chat: chats).delete_all
     chats.each(&:destroy!)
+    @rhythm&.destroy!
     [ @resident, @sibling ].compact.each(&:destroy!)
   end
 
@@ -104,6 +106,7 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     "a tag" => -> { MessageHandoff.find(@handoff.id).dispatch! },
     "a knock" => -> { Chat.find(@chat.id).request_agent_response!(Agent.find(@resident.id), requested_by: "Reviewer", requester_agent: Agent.find(@sibling.id)) },
     "ask all" => -> { Chat.find(@chat.id).request_all_agents_response!(requested_by: "Reviewer", requester_agent: Agent.find(@sibling.id), except_agent_ids: [ @sibling.id ]) },
+    "a post while they are busy" => -> { Chat.find(@chat.id).queue_wakes_for_busy!([ Agent.find(@resident.id) ], requested_by: "a message", message: Message.find(@message.id)) },
     "a due commitment" => -> { Commitment.find(@commitment.id).send(:wake!) }
   }.each do |name, ask|
     test "#{name} for a resident whose run is recording its result does not deadlock" do
@@ -174,6 +177,60 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
   end
 
   # Any other deadlock: the claim rolled back whole, so it is made again, once.
+  # The greeting's room is deleted if the person spoke first elsewhere, so a
+  # message being posted in it has to be waited for from the start.
+  # So does the conversation a person is just starting.
+  {
+    "reserving" => -> { Agents::FirstConversation.new(Agent.find(@resident.id)).wake! },
+    "claiming" => -> { Agents::FirstConversation.new(Agent.find(@resident.id)).claim(@run) { flunk "the greeting started" } }
+  }.each do |step, greet|
+    test "#{step} a greeting waits for a person posting in its room, and keeps the room" do
+      owe_greeting(step)
+      first { person_posts_pausing_after_insert(@elsewhere) }
+
+      then_decide(must_wait: true) { instance_exec(&greet) }
+
+      assert Message.exists?(chat: @elsewhere, user: @user, content: "Meanwhile"), "the person's message was lost"
+      assert_equal "skipped", @resident.reload.first_conversation_greeting
+    end
+
+    test "#{step} a greeting waits for a person starting their own conversation" do
+      @message.destroy!
+      owe_greeting(step)
+      first do
+        @theirs = room("Theirs")
+        @theirs.messages.create!(role: "user", user: @user, content: "Hello")
+        pause
+      end
+
+      then_decide(must_wait: true) { instance_exec(&greet) }
+
+      assert_equal [ "skipped", @theirs.id ], @resident.reload.values_at(:first_conversation_greeting, :first_conversation_chat_id)
+    end
+  end
+
+  # A commitment flags a rhythm's run, so nobody is asked to tidy it away.
+  test "reserving a rhythm tidy waits for a commitment being written in the room" do
+    finished_rhythm_run
+    first { commit_and_pause(@occurrence.chat) }
+
+    then_decide(must_wait: true) { RhythmTidyCheckJob.perform_now(@occurrence.id) }
+
+    assert @occurrence.reload.tidy_asked_at
+    assert_nil @occurrence.tidy_interaction
+  end
+
+  test "claiming a rhythm tidy waits for a commitment being written in the room" do
+    finished_rhythm_run
+    RhythmTidyCheckJob.perform_now(@occurrence.id)
+    wake = @occurrence.reload.tidy_interaction
+    first { commit_and_pause(@occurrence.chat) }
+
+    then_decide(must_wait: true) { AgentRuntimeInteraction.find(wake.id).claim_dispatch! }
+
+    assert_equal "cancelled", wake.reload.execution_state
+  end
+
   test "a claim killed by a deadlock is made again" do
     run = AgentRuntimeInteraction.reserve!(agent: @resident, chat: @chat)
     killed_claims(run, 1)
@@ -288,6 +345,14 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     message.save!
   end
 
+  # A post's first two statements: its own row, then the room's. Between them
+  # only its foreign key holds the room.
+  def person_posts_pausing_after_insert(chat)
+    Message.insert!({ chat_id: chat.id, user_id: @user.id, role: "user", content: "Meanwhile" })
+    pause
+    Chat.find(chat.id).touch
+  end
+
   def running_run
     @resident.update!(hook_expectations: { "stop" => { "state" => "expected", "source" => "owner" } })
     AgentRuntimeInteraction.reserve!(agent: @resident, chat: @chat).tap do |run|
@@ -300,6 +365,38 @@ class WakeLockDeadlockTest < ActiveSupport::TestCase
     pause = method(:pause)
     finishing.define_singleton_method(:update_column) { |*args| pause.call; super(*args) }
     finishing.with_lock { finishing.record_result!(status: 200, body: finished_body) }
+  end
+
+  # @resident's greeting in @elsewhere: still owed, or reserved as @run.
+  def owe_greeting(step)
+    greeting = { first_conversation_chat: @elsewhere, first_conversation_greeting: "owed", birth_committed_at: Time.current }
+    if step == "claiming"
+      @run = AgentRuntimeInteraction.reserve!(agent: @resident, chat: @elsewhere)
+      greeting.merge!(first_conversation_greeting: "sent", first_conversation_interaction: @run)
+    end
+    @resident.update!(greeting)
+  end
+
+  # A scheduled rhythm run whose opening round has just ended.
+  def finished_rhythm_run
+    [ @resident, @sibling ].each do |agent|
+      agent.update!(uuid: SecureRandom.uuid_v7, endpoint_url: "https://agent.example.com",
+        trigger_bearer_token: "tr_valid", health_state: "healthy")
+    end
+    @rhythm = Rhythm.create!(account: @account, creator: @user, title: "Field notes", opening: "What came in?",
+      cadence: "daily", time_of_day: "09:00", timezone: "UTC", agents: [ @resident, @sibling ])
+    @occurrence = @rhythm.fire!(manual: true, request_key: "tidy").occurrence
+    @occurrence.update_columns(manual: false, request_key: nil)
+    MessageDispatchJob.perform_now(@occurrence.message_dispatch)
+    @occurrence.message_dispatch.runtime_interactions.each do |run|
+      run.update_columns(dispatch_claimed_at: 1.minute.ago)
+      run.finish_execution!("completed")
+    end
+  end
+
+  def commit_and_pause(chat)
+    Commitment.create!(agent: Agent.find(@resident.id), source_chat: Chat.find(chat.id), text: "Look again", due_at: 1.hour.from_now)
+    pause
   end
 
   def commit_pausing_before_announcement(resident)

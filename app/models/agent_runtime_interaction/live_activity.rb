@@ -204,8 +204,10 @@ module AgentRuntimeInteraction::LiveActivity
   # resident isn't paused or past its allowance brake (never essential), and
   # it is still within RhythmTidy::CACHE_WINDOW of the turn it continues. Otherwise it is cancelled, not deferred: the
   # question is asked once. Lock order: chat, agent, then this interaction.
+  # The chat takes the full lock: a commitment being written here flags the
+  # run, and only its foreign key says so until it commits.
   def claim_rhythm_tidy!(occurrence)
-    chat.with_lock(PendingWake::DECISION_LOCK) do
+    chat.with_lock do
       agent.with_lock(PendingWake::DECISION_LOCK) do
         tidy = RhythmTidy.new(occurrence)
         refused = agent.paused? || tidy.refusal_reason(except: self) || tidy.past_cache_window? ||

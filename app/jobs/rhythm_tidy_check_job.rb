@@ -24,7 +24,9 @@ class RhythmTidyCheckJob < ApplicationJob
 
     chat = occurrence.chat
     chat.transaction do
-      chat.lock!(PendingWake::DECISION_LOCK)
+      # The full lock, as in claim_rhythm_tidy!: it waits for a commitment
+      # being written here.
+      chat.lock!
       occurrence.lock!
       next unless occurrence.tidy_asked_at.nil?
 

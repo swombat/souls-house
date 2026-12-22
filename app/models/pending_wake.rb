@@ -19,8 +19,8 @@
 class PendingWake < ApplicationRecord
 
   EXPIRY = 6.hours
-  # How every path that wakes a resident in a room locks the room and the
-  # resident (and, where it does, the account and the message): a post that
+  # How the paths that wake a resident in a room lock the room and the
+  # resident (and, where they do, the account and the message): a post that
   # tags, asking, holding, releasing, reserving and claiming. It still waits
   # for, and holds off, any update or delete of the row: a discard, an
   # archive, a pause. What it lets through is FOR KEY SHARE, which a foreign
@@ -29,6 +29,11 @@ class PendingWake < ApplicationRecord
   # row it has already written, Postgres checks all of that row's foreign keys
   # again. A resident posting in one room deadlocked that way with a wake
   # deciding in another (December 2026; WakeLockDeadlockTest).
+  #
+  # So it does not wait for a row being inserted that points at this one. A
+  # path that must see such a row, or may delete the room, keeps FOR UPDATE
+  # from the start: a resident's first conversation (Agents::FirstConversation),
+  # a rhythm tidy (RhythmTidyCheckJob) and the resident archive endpoint.
   DECISION_LOCK = "FOR NO KEY UPDATE"
   # How soon a wake held for a settling VM resident is looked at again.
   REMOTE_RECHECK = 15.seconds
