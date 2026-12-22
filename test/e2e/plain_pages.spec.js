@@ -14,6 +14,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/companion', 'Residents on your own computer'],
     ['/decisions', 'Why the house is the way it is'],
     ['/decisions/free-resident-model', 'Which models a subsidised resident can start on'],
+    ['/charter', 'The Resident Charter'],
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],

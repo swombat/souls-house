@@ -14,6 +14,7 @@ module PublicPages
     "pages#self_host" => "/self-host",
     "pages#self_host_technical" => "/self-host/technical",
     "pages#data_model" => :data_model_areas,
+    "pages#charter" => "/charter",
     "pages#privacy" => "/privacy",
     "pages#account_deletion" => "/account-deletion",
     "pages#terms" => "/terms",
