@@ -86,6 +86,10 @@ through an indefinitely unavailable runtime.
   prepares full and delta conversation requests, checks eligibility/reachability
   and records the interaction. Its full transcript is bounded; omitted history
   must not be represented as a complete conversation.
+  Each line carries the message's time beside its ID, in the owner's timezone,
+  and the header gives the current time and the newest human message's age. Keep
+  the time inside the ID bracket: residents once copied leading timestamps into
+  their own replies.
 - [ChaosTriggerClient](../app/lib/chaos_trigger_client.rb) carries the trigger to
   the resident endpoint. [trigger_shim.py](../agent-runtime/trigger_shim.py) owns
   harness invocation and session mappings, not the Rails transcript database.
