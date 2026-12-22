@@ -130,6 +130,7 @@ test('two open glossaries follow terms and built-in names while preserving draft
       'reply_attention',
       'room_activity',
       'room_chat_counts',
+      'room_pins',
       'rooms',
       'current_room',
       'main_room_name',

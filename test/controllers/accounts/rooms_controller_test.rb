@@ -229,4 +229,24 @@ class Accounts::RoomsControllerTest < ActionDispatch::IntegrationTest
     assert_not room.reload.archived?
   end
 
+  test "a manager switches on hiding quiet rooms here; only then do pages carry room pins" do
+    room = @account.rooms.create!(name: "Workshop")
+    on_top = @account.visual_tags.create!(label: "Now", icon: "Star", colour: "amber", pins_to_top: true)
+    @account.chats.create!(title: "Pinned", model_id: "openrouter/auto", room: room, visual_tag: on_top)
+    inertia = { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+
+    get account_rooms_path(@account), headers: inertia
+    assert_equal false, inertia_shared_props["hide_quiet_rooms"]
+    assert_nil inertia_shared_props["room_pins"]
+
+    patch account_path(@account), params: { account: { hide_quiet_rooms: true } }
+    assert_redirected_to account_rooms_path(@account)
+    assert @account.reload.hide_quiet_rooms?
+
+    get account_rooms_path(@account), headers: inertia
+    assert_equal true, inertia_shared_props["hide_quiet_rooms"]
+    assert_equal 1, inertia_shared_props.fetch("room_pins")[room.to_param]
+  end
+
+
 end

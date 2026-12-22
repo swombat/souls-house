@@ -360,6 +360,12 @@ class ProcessTelegramGroupUpdateJobTest < ActiveSupport::TestCase
     end
     assert_equal 0, group.reload.bot_wake_streak
     assert_not group.telegram_messages.sole.addressed?
+
+    person = group_message("@group_bot hi", mention_entity("@group_bot hi"))
+    assert_enqueued_with(job: TelegramAgentTriggerJob) do
+      ProcessTelegramUpdateJob.perform_now(@agent, person)
+    end
+    assert group.telegram_messages.find_by!(telegram_message_id: 10).addressed?
   end
 
   test "a streak already past a newly lowered limit is capped, not wedged, and a person resets it" do

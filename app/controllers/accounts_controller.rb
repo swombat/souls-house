@@ -102,6 +102,9 @@ class AccountsController < ApplicationController
     eleven_labs_api_key plan_offer_enabled show_chat_codes show_room_chat_counts
   ].freeze
 
+  # The settings on the Rooms page that save here too, and go back there.
+  ROOM_SETTINGS = %w[hide_quiet_rooms].freeze
+
   # A Features change goes back to Features rather than to General, where
   # only the name is edited now. Only fields this person may change count, so
   # an ignored Features field from a non-manager doesn't pick the page.
@@ -113,6 +116,7 @@ class AccountsController < ApplicationController
     end
     return account_path(@account) unless @account.manageable_by?(Current.user)
 
+    return account_rooms_path(@account) if submitted.keys.map(&:to_s).intersect?(ROOM_SETTINGS)
     submitted.keys.map(&:to_s).intersect?(FEATURE_SETTINGS) ? account_features_path(@account) : account_path(@account)
   end
 
@@ -146,7 +150,7 @@ class AccountsController < ApplicationController
   def account_params
     permitted = [ :name ]
     if @account.manageable_by?(Current.user)
-      permitted.push(*FEATURE_SETTINGS.map(&:to_sym))
+      permitted.push(*FEATURE_SETTINGS.map(&:to_sym), *ROOM_SETTINGS.map(&:to_sym))
     end
     permitted << :guest_field_transcripts_enabled if @account.owned_by?(Current.user)
     params.require(:account).permit(permitted)

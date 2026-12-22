@@ -185,11 +185,15 @@ RUN case "${TARGETARCH}" in \
 # (1.5.29), a resumed conversation whose model left the catalog falls back to
 # an available model instead of failing (1.5.28), and a non-retryable quota
 # error fails at once instead of being retried as a rate limit (1.5.28).
+# 1.6.1 (21 Dec 2026): print mode no longer leaves background tasks running and
+# parent pipes held open after a cancellation or stream error, and headless
+# runs no longer open /dev/tty or spawn tmux for terminal probes at startup.
+# 1.6.0's shared `agy server` defaults to off, so bare `-p` stays standalone.
 # Build ids come from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/releases
-ARG ANTIGRAVITY_VERSION=1.5.30
-ARG ANTIGRAVITY_BUILD=6546581994995712
-ARG ANTIGRAVITY_AMD64_SHA512=de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868
-ARG ANTIGRAVITY_ARM64_SHA512=9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83
+ARG ANTIGRAVITY_VERSION=1.6.1
+ARG ANTIGRAVITY_BUILD=5833254750781440
+ARG ANTIGRAVITY_AMD64_SHA512=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
+ARG ANTIGRAVITY_ARM64_SHA512=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474
 RUN case "${TARGETARCH}" in \
       amd64) artifact=cli_linux_x64.tar.gz; platform=linux-x64; checksum="${ANTIGRAVITY_AMD64_SHA512}" ;; \
       arm64) artifact=cli_linux_arm64.tar.gz; platform=linux-arm; checksum="${ANTIGRAVITY_ARM64_SHA512}" ;; \
@@ -283,6 +287,7 @@ COPY --chmod=0755 soulshouse-appearance /usr/local/bin/soulshouse-appearance
 COPY --chmod=0755 soulshouse-avatar /usr/local/bin/soulshouse-avatar
 COPY --chmod=0755 soulshouse-voice /usr/local/bin/soulshouse-voice
 COPY --chmod=0755 soulshouse-quiet-reason /usr/local/bin/soulshouse-quiet-reason
+COPY --chmod=0755 soulshouse-download /usr/local/bin/soulshouse-download
 COPY --chmod=0755 soulshouse-heartbeat-note /usr/local/bin/soulshouse-heartbeat-note
 COPY --chmod=0755 soulshouse-reflex /usr/local/bin/soulshouse-reflex
 COPY --chmod=0755 soulshouse-commitment /usr/local/bin/soulshouse-commitment

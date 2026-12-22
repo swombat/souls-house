@@ -4,7 +4,18 @@
   import * as Select from '$lib/components/shadcn/select/index.js';
   import RoomWorkingSpinner from './RoomWorkingSpinner.svelte';
   import RoomChatCount from './RoomChatCount.svelte';
-  import { views, roomName, roomsPath, visitRoom, waitingIn, workingIn, chatsIn, ALL } from '$lib/rooms';
+  import {
+    shownViews,
+    quietRoomIds,
+    quietRoomsLabel,
+    roomName,
+    roomsPath,
+    visitRoom,
+    waitingIn,
+    workingIn,
+    chatsIn,
+    ALL,
+  } from '$lib/rooms';
 
   // The sidebar's room switcher. It shows the same selection as the navbar's
   // Chats menu: one navigation state, stored on the server per account.
@@ -19,6 +30,9 @@
   const attention = $derived($page.props.reply_attention);
   const activity = $derived($page.props.room_activity);
   const counts = $derived($page.props.room_chat_counts);
+  const flags = $derived({ attention, pins: $page.props.room_pins, current });
+  const options = $derived(shownViews(rooms, mainName, flags));
+  const quietCount = $derived(quietRoomIds(rooms, flags).length);
 
   const CLOSE_DELAY_MS = 200;
   let hoverOpen = $state(false);
@@ -61,6 +75,14 @@
   }
 
   $effect(() => () => clearTimeout(closeTimer));
+
+  // Quiet rooms are still a click away: the Rooms page lists and links them all.
+  function openRoomsPage(event) {
+    closeNow();
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    router.visit(`/accounts/${accountId}/rooms`);
+  }
 </script>
 
 {#snippet badges(key)}
@@ -73,6 +95,18 @@
         title="{waiting} waiting on you">{waiting}</span>
     {/if}
   </span>
+{/snippet}
+
+{#snippet quietLine()}
+  {#if quietCount > 0}
+    <a
+      href="/accounts/{accountId}/rooms"
+      onclick={openRoomsPage}
+      data-testid="quiet-rooms"
+      title="Rooms with nothing pinned and nothing waiting on you"
+      class="block rounded-sm px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+      >{quietRoomsLabel(quietCount)}</a>
+  {/if}
 {/snippet}
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && closeNow()} />
@@ -92,7 +126,7 @@
       <span class="truncate">{roomName(current, rooms, mainName)}</span>
     </Select.Trigger>
     <Select.Content sideOffset={4}>
-      {#each views(rooms, mainName) as option (option.id)}
+      {#each options as option (option.id)}
         <Select.Item value={option.id} label={option.name}>
           <span class="flex w-full items-center justify-between gap-3">
             <span class="flex min-w-0 items-center gap-2">
@@ -103,13 +137,14 @@
           </span>
         </Select.Item>
       {/each}
+      {@render quietLine()}
     </Select.Content>
   </Select.Root>
   {#if hoverOpen}
     <!-- pt-1 bridges the gap under the name so the pointer can travel into the list without it closing. -->
     <div class="absolute left-0 top-full z-50 pt-1" data-testid="room-hover-switcher-panel">
       <div class="w-56 max-w-[80vw] rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-        {#each views(rooms, mainName) as option (option.id)}
+        {#each options as option (option.id)}
           {@const selected = option.id === current}
           <a
             href={roomsPath(accountId, option.id)}
@@ -124,6 +159,7 @@
             <span class="ml-auto">{@render badges(option.id)}</span>
           </a>
         {/each}
+        {@render quietLine()}
       </div>
     </div>
   {/if}

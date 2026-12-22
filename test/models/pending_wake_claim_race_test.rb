@@ -30,6 +30,7 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     PendingWake.where(chat: @chat).delete_all
     AgentRuntimeInteraction.where(chat: @chat).update_all(message_dispatch_id: nil)
     MessageDispatch.where(chat: @chat).delete_all
+    MessageHandoff.where(chat: @chat).delete_all
     AgentRuntimeInteraction.where(chat: @chat).delete_all
     Message.where(chat: @chat).delete_all
     @chat.destroy!
@@ -109,7 +110,46 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     assert_equal "queued", wake.released_interaction.execution_state
   end
 
+  # One post tags two residents: the free one's run claims while the busy
+  # one's request is being held. The claim locks the message and then the
+  # chat; holding the request has the chat and then points a row at the same
+  # message. In production Postgres broke that deadlock by killing one side,
+  # and the tag was lost (22 Dec 2026, erAyxY).
+  test "a claim does not deadlock with a wake being held for the same message" do
+    run = released_run
+
+    assert_equal true, holding_a_wake_during { AgentRuntimeInteraction.find(run.id).claim_dispatch! }
+    assert run.reload.dispatch_claimed_at
+  end
+
+  test "a handoff's claim does not deadlock with a wake being held for the same message" do
+    post = @chat.messages.create!(role: "assistant", agent: @sibling, content: "Over to you both")
+    handoff = MessageHandoff.create!(message: post, chat: @chat, requester_agent: @sibling,
+      recipient_agent: @resident, source: "tag")
+    @message = post
+
+    refusal = holding_a_wake_during do
+      MessageHandoff.transaction { MessageHandoff.find(handoff.id).claim_refusal_reason }
+    end
+    assert_nil refusal
+  end
+
   private
+
+  # Hold the chat as MessageHandoff#dispatch! does, run the claim until it
+  # blocks on the chat (it has the message by then), and only then queue the
+  # other resident's wake for that message. Returns the claim's result.
+  def holding_a_wake_during(&claim)
+    withdrawing do
+      chat = Chat.find(@chat.id)
+      chat.lock!
+      @after_block = -> { PendingWake.queue!(chat: chat, agent: Agent.find(@sibling.id), requested_by: "a tag", message: Message.find(@message.id)) }
+    end
+    result = decide(&claim)
+    @threads.each { |thread| thread.join(5) }
+    assert PendingWake.open.exists?(chat: @chat, agent: @sibling), "the other resident's request was lost"
+    result
+  end
 
   # A wake released into a reserved, unclaimed run.
   def released_run
@@ -128,8 +168,9 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     in_thread do
       ActiveRecord::Base.transaction do
         write.call
-        written << true
+        written << backend_pid
         @release.pop
+        @after_block&.call
       end
     rescue StandardError => error
       written << error
@@ -137,19 +178,22 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     result = written.pop(timeout: 10)
     raise result if result.is_a?(Exception)
 
-    assert_equal true, result, "the withdrawal never wrote"
+    assert_kind_of Integer, result, "the withdrawal never wrote"
+    @holder = result
   end
 
   # Run the decision on another connection; it must block on the withdrawal.
   # Then let the withdrawal commit and return the decision's result.
   def decide(&decision)
     results = Queue.new
+    started = Queue.new
     in_thread do
+      started << backend_pid
       results << decision.call
     rescue StandardError => error
       results << error
     end
-    wait_for_blocked(1)
+    wait_for_blocked(started.pop(timeout: 10), @holder)
     @release.push(true)
     result = results.pop(timeout: 10)
     raise result if result.is_a?(Exception)
@@ -163,18 +207,22 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     thread
   end
 
-  def wait_for_blocked(count, timeout: 5)
+  # Named by backend, not counted: parallel test workers share one Postgres,
+  # and another worker's lock wait must not open this barrier.
+  def wait_for_blocked(waiter, holder, timeout: 5)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    loop do
-      waiting = ActiveRecord::Base.uncached do
-        ActiveRecord::Base.connection.select_value(
-          "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')"
-        ).to_i
-      end
-      break if waiting >= count
-      flunk "expected the decision to block on the withdrawal; saw #{waiting} blocked" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    until blocked?(waiter, holder)
+      flunk "expected the decision to block on the withdrawal" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       sleep 0.02
     end
   end
+
+  def blocked?(waiter, holder)
+    ActiveRecord::Base.uncached do
+      ActiveRecord::Base.connection.select_value("SELECT #{Integer(holder)} = ANY(pg_blocking_pids(#{Integer(waiter)}))")
+    end
+  end
+
+  def backend_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
 
 end

@@ -130,7 +130,7 @@ In Chris's own transcript, the line ends "— not your confirmed speech". After 
 
 ## 7. Live paths that would otherwise treat the text as the resident's
 
-This audit covers live code only. `ConsolidateConversationJob`, `GenerateAgentSummaryJob` and `AiResponseJob` are no-op compatibility shells, and nothing here revives them.
+This audit covers live code only.
 
 - **Voice.** `Message#voice_available` (assistant and `agent.voiced?`) would read the script aloud in the resident's own voice, which is the strongest attribution there is. It returns false while a message is labelled. `Messages::VoicesController` and `GenerateVoiceJob` refuse labelled messages on the server too, so a stale client can't get round it.
 - **Follow-through check.** `FollowThroughCheck#run_messages` excludes labelled messages, so the house never nudges a resident about a step only the script "promised".

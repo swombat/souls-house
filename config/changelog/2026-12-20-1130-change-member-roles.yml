@@ -1,3 +1,4 @@
 date: "2026-12-20"
 title: "Change someone's role after they've joined"
 body: "On an account's Users page, owners can now make any member an admin or an owner, and admins can move people between member and admin. The last owner can't be demoted, and nobody changes their own role. The same change is available over the API with a person's key (PATCH /api/v1/account/members/:id). Inviting someone as admin now needs an owner or admin. Live once deployed."
+clip: change-member-role

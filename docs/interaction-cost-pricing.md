@@ -39,6 +39,14 @@ Claude Fable 5.2 (added November 9, 2026, launch day): input 8, cache read
 Earlier Fable ids keep the Fable 5 rule (10 / 50). Recheck against Anthropic's
 pricing page.
 
+Claude Opus 5.6 and Claude Sonnet 5.6 (added December 21, 2026, launch day):
+Opus 5.6 input 4, cache read 0.2, cache write 5 (5m) / 8 (1h), output 20;
+Sonnet 5.6 input 2, cache read 0.1, cache write 2.5 (5m) / 4 (1h), output 10.
+From the OpenRouter endpoints for `anthropic/claude-opus-5.6` and
+`anthropic/claude-sonnet-5.6` (Anthropic provider, tag `anthropic`). Each has
+its own anchored rule so neither falls through to an older sibling's rule.
+Recheck against Anthropic's pricing page.
+
 Qwen4 Max (added November 16, 2026; general availability November 16 on
 Alibaba Cloud Model Studio's newly-released-models list): input 1.50, cache read
 0.075, cache write 1.875, output 4.50 per million tokens, from the OpenRouter

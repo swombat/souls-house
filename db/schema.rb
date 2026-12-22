@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_064500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -169,6 +169,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
     t.string "chosen_plan"
     t.boolean "guest_field_transcripts_enabled", default: true, null: false
     t.datetime "owner_deleted_at"
+    t.boolean "hide_quiet_rooms", default: false, null: false, comment: "Room menus leave out rooms with nothing flagged for the viewer: no pinned conversation, nothing waiting on them"
     t.index ["account_type"], name: "index_accounts_on_account_type"
     t.index ["disabled_at"], name: "index_accounts_on_disabled_at"
     t.index ["resident_room_id"], name: "index_accounts_on_resident_room_id"
@@ -2024,19 +2025,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
     t.index ["user_id"], name: "index_field_voices_on_user_id"
   end
 
-  create_table "github_integrations", force: :cascade do |t|
-    t.text "access_token"
-    t.bigint "account_id", null: false
-    t.datetime "commits_synced_at"
-    t.datetime "created_at", null: false
-    t.boolean "enabled", default: true, null: false
-    t.string "github_username"
-    t.jsonb "recent_commits", default: []
-    t.string "repository_full_name"
-    t.datetime "updated_at", null: false
-    t.index ["account_id"], name: "index_github_integrations_on_account_id", unique: true
-  end
-
   create_table "github_resident_imports", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "service_connection_id", null: false
@@ -3325,6 +3313,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
     t.boolean "resident_witness_enabled", default: true, null: false
     t.decimal "field_tweets_partners_monthly_usd_ceiling", precision: 10, scale: 4, default: "5.0", null: false
     t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
+    t.string "ios_app_url", limit: 500
+    t.string "android_app_url", limit: 500
   end
 
   create_table "speech_charges", force: :cascade do |t|
@@ -4065,7 +4055,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_070000) do
   add_foreign_key "field_voiceprints", "field_voices"
   add_foreign_key "field_voices", "accounts"
   add_foreign_key "field_voices", "users", on_delete: :nullify
-  add_foreign_key "github_integrations", "accounts"
   add_foreign_key "github_resident_imports", "accounts"
   add_foreign_key "github_resident_imports", "service_connections"
   add_foreign_key "github_resident_imports", "users", column: "approved_by_id"

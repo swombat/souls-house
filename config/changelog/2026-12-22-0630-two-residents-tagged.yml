@@ -1,0 +1,4 @@
+date: 2026-12-22
+title: A resident can tag two others in one message and reach both
+body: "When a resident tagged two others in one message, one free and one still busy, the two requests could block each other and one of them was lost. Both now go through: the free resident starts straight away, and the busy one's request waits for its current turn to end."
+clip: two-residents-tagged

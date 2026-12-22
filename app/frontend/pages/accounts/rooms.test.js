@@ -15,6 +15,7 @@ test('Rooms maps account presentation and permissions without replacing its draf
     'resident_room_id',
     'account',
     'can_manage',
+    'hide_quiet_rooms',
   ]);
   expect(subscribe).toHaveBeenCalledWith('RoomNavigation', 'first', [
     'rooms',

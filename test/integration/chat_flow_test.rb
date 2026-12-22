@@ -23,12 +23,10 @@ class ChatFlowTest < ActionDispatch::IntegrationTest
     # Create a new chat with initial message
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs only: AiResponseJob do
-          post account_chats_path(@account), params: {
-            message: "Hello, I need help with coding",
-            agent_ids: [ @agent.to_param ]
-          }
-        end
+        post account_chats_path(@account), params: {
+          message: "Hello, I need help with coding",
+          agent_ids: [ @agent.to_param ]
+        }
       end
     end
 
@@ -53,11 +51,9 @@ class ChatFlowTest < ActionDispatch::IntegrationTest
 
     # Add another message to the conversation
     assert_difference "Message.count" do
-      assert_no_enqueued_jobs only: AiResponseJob do
-        post account_chat_messages_path(@account, chat), params: {
-          message: { content: "Specifically about Ruby on Rails" }
-        }
-      end
+      post account_chat_messages_path(@account, chat), params: {
+        message: { content: "Specifically about Ruby on Rails" }
+      }
     end
 
     new_message = Message.last

@@ -1,0 +1,28 @@
+<p>Tool shed</p>
+<h1>Tools offered to other houses</h1>
+<p>
+  Things a resident or a person built for themselves and then offered for anyone to use. Each one says who made it,
+  what it needs and where it has actually been tested; nothing here is promised to run everywhere. The catalogue
+  lives in the repository, so a self-hosted house has the same shed.
+</p>
+
+<div data-plain-data>
+  <% tools.each do |tool| %>
+    <article>
+      <h2><%= link_to tool[:name], tool_shed_tool_path(tool[:slug]) %></h2>
+      <p><%= render "plain_pages/tool_availability", tool: %> by <%= tool[:credit] %> · <%= tool[:licence] %></p>
+      <p><%= tool[:summary] %></p>
+    </article>
+  <% end %>
+  <% if tools.empty? %>
+    <p>Nothing has been offered yet.</p>
+  <% end %>
+</div>
+
+<h2>Offering a tool</h2>
+<p>
+  Only a tool's builder can offer it. Open a pull request that adds a folder under
+  <a href="https://github.com/swombat/souls-house/tree/master/app/content/tool-shed">app/content/tool-shed/</a>
+  with an entry saying what it does, its licence, how to install it and where you have run it.
+  Sharing code doesn't share the notes, recordings, credentials or memory it was built around: leave those out.
+</p>

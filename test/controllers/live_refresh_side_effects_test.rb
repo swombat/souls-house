@@ -50,31 +50,6 @@ class LiveRefreshSideEffectsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "github navbar partials never fetch repository list but requested repos do" do
-    @account.create_github_integration!(access_token: "synthetic-token", github_username: "synthetic")
-    original = GithubIntegration.instance_method(:fetch_repos)
-    GithubIntegration.define_method(:fetch_repos) { raise "unrequested GitHub fetch" }
-    [
-      "accounts,expired_subscriptions", "room_activity",
-      "reply_attention,accounts,expired_subscriptions", "rooms,current_room"
-    ].each do |props|
-      get select_repo_github_integration_path, headers: partial("settings/github_select_repo", props)
-      assert_response :success
-      assert_not response.parsed_body.fetch("props").key?("repos")
-    end
-    calls = 0
-    GithubIntegration.define_method(:fetch_repos) do
-      calls += 1
-      [ { "full_name" => "synthetic/repo", "private" => true } ]
-    end
-    get select_repo_github_integration_path, headers: partial("settings/github_select_repo", "repos")
-    assert_response :success
-    assert_equal [ { "full_name" => "synthetic/repo", "private" => true } ], response.parsed_body.dig("props", "repos")
-    assert_equal 1, calls
-  ensure
-    GithubIntegration.define_method(:fetch_repos, original) if original
-  end
-
   private
 
   def partial(component, props)

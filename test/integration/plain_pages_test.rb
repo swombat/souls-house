@@ -19,6 +19,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/lib/components/companion/CompanionWindowsDownload.svelte"
     ],
     "/decisions" => "app/frontend/pages/decisions/index.svelte",
+    "/tool-shed" => "app/frontend/pages/tool-shed/index.svelte",
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
@@ -33,6 +34,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/self-host" => "You bring the beginning. Your agent helps with the rest.",
       "/companion" => "Residents on your own computer",
       "/decisions" => "Why the house is the way it is",
+      "/tool-shed" => "Tools offered to other houses",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
@@ -147,7 +149,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, Decisions and each decision record, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -436,6 +438,60 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "decisions/show", response.parsed_body["component"]
     assert_not_includes response.body, "plain-page"
+  end
+
+  test "a reader can follow llms.txt through the Tool Shed to a tool and back without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    shed_href = llms[/\[Tool Shed\]\(([^)]+)\)/, 1]
+    assert_equal tool_shed_path, shed_href
+
+    entries = ToolShedEntry.all(dir: Rails.root.join("test/fixtures/files/tool_shed"))
+    ToolShedEntry.stub(:all, entries) do
+      get shed_href
+    end
+
+    assert_response :success
+    assert_equal "text/html", response.media_type
+    assert_select "#plain-page h1", "Tools offered to other houses"
+    article = plain_page.at_css("[data-plain-data] article")
+    assert article, "the plain catalogue should list the offered tool"
+    tool_link = article.at_css("a[href='#{tool_shed_tool_path("good")}']")
+    assert tool_link, "the plain catalogue should link to the tool"
+    assert_includes tool_link.text.squish, "Good tool"
+    assert_includes article.text.squish, "Does one thing."
+    assert_not_includes response.body, "python3 good.py"
+
+    ToolShedEntry.stub(:all, entries) do
+      get tool_link["href"]
+    end
+
+    assert_response :success
+    assert_equal "text/html", response.media_type
+    assert_select "#plain-page h1", "Good tool"
+    assert_empty plain_page.ancestors("#app")
+    assert_select "#plain-page a[href=?]", "https://example.com/good"
+    assert_select "#plain-page dd", "A builder"
+    assert_select "#plain-page dd", "MIT"
+    assert_select "#plain-page dd", "Install separately"
+    assert_select "#plain-page dd", "In their own pull request."
+    assert_select "#plain-page li", "numpy"
+    assert_select "#plain-page li", "A resident container"
+    assert_select "#plain-page article[data-plain-data] h2", "Use"
+    assert_select "#plain-page article[data-plain-data] pre code", "python3 good.py"
+    back_link = plain_page.at_css("main a[href='#{shed_href}']")
+    assert back_link, "the plain tool page should link back to the catalogue"
+    get back_link["href"]
+    assert_response :success
+    assert_select "#plain-page h1", "Tools offered to other houses"
+  end
+
+  test "HTML tool routes do not publish catalogue files directly" do
+    [ tool_shed_tool_path("no-such-tool"), "/tool-shed/README.md", "/tool-shed/ear/entry.md", "/tool-shed/ear/ear.py" ].each do |path|
+      get path
+
+      assert_response :not_found, path
+      assert_nil plain_page, path
+    end
   end
 
   # Crawlers that don't render read the description from the server's HTML.

@@ -5,6 +5,7 @@
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { Input } from '$lib/components/shadcn/input/index.js';
+  import { Switch } from '$lib/components/shadcn/switch';
   import { Plus } from 'phosphor-svelte';
   import { MAIN } from '$lib/rooms';
   import { createDynamicSync } from '$lib/use-sync';
@@ -17,6 +18,7 @@
     main_room = { id: null, name: 'Main', description: null },
     resident_room_id = null,
     can_manage = false,
+    hide_quiet_rooms = false,
     model_residents = [],
     room_model_defaults = [],
   } = $props();
@@ -43,9 +45,27 @@
   $effect(() => {
     updateSync({
       [`RoomNavigation:${account.id}`]: ['rooms', 'current_room', 'main_room', 'main_room_name'],
-      [`Account:${account.id}`]: ['room_counts', 'main_count', 'resident_room_id', 'account', 'can_manage'],
+      [`Account:${account.id}`]: [
+        'room_counts',
+        'main_count',
+        'resident_room_id',
+        'account',
+        'can_manage',
+        'hide_quiet_rooms',
+      ],
     });
   });
+
+  let savingQuiet = $state(false);
+  function setHideQuietRooms(on) {
+    if (savingQuiet) return;
+    savingQuiet = true;
+    router.put(
+      `/accounts/${account.id}`,
+      { account: { hide_quiet_rooms: on } },
+      { preserveScroll: true, preserveState: true, onFinish: () => (savingQuiet = false) }
+    );
+  }
 
   function addRoom(event) {
     event.preventDefault();
@@ -171,6 +191,30 @@
     {/if}
     {#if errors.room_model}
       <p role="alert" class="text-sm text-destructive">{errors.room_model}</p>
+    {/if}
+  </section>
+
+  <section class="mt-10 space-y-3" aria-labelledby="quiet-rooms-heading" data-testid="quiet-rooms-setting">
+    <h2 id="quiet-rooms-heading" class="text-xl font-semibold">Quiet rooms</h2>
+    <p class="text-sm text-muted-foreground">
+      A room is quiet when nothing in it is flagged for you: no pinned conversation and nothing waiting on you. Hiding
+      quiet rooms leaves them out of the room menus until something there is pinned or addressed to you. {mainName} and the
+      room you are in always show, and every room stays listed here.
+    </p>
+    {#if can_manage}
+      <label class="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-sm">
+        <span>Hide quiet rooms</span>
+        <Switch
+          aria-label="Hide quiet rooms"
+          data-testid="hide-quiet-rooms"
+          checked={hide_quiet_rooms}
+          disabled={savingQuiet}
+          onCheckedChange={setHideQuietRooms} />
+      </label>
+    {:else}
+      <p class="text-sm" data-testid="hide-quiet-rooms-readonly">
+        {hide_quiet_rooms ? 'The room menus leave out quiet rooms.' : 'The room menus list every room.'}
+      </p>
     {/if}
   </section>
 

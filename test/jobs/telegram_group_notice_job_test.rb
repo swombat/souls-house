@@ -32,7 +32,7 @@ class TelegramGroupNoticeJobTest < ActiveSupport::TestCase
     @group.update!(answers_bots: true)
     account.update!(telegram_bot_wake_limit: 12)
     assert_includes TelegramGroupNoticeJob.text_for(@group.reload), "12 times in a row"
-    assert_equal "A < B & C has answered bots 12 times in a row; a message from a person lets her continue.",
+    assert_equal "A < B & C has answered bots 12 times in a row; a message from a person starts the count again.",
       TelegramGroupNoticeJob.bot_cap_text_for(@group)
 
     account.update!(telegram_bot_wake_limit: 1)
@@ -68,7 +68,7 @@ class TelegramGroupNoticeJobTest < ActiveSupport::TestCase
 
   test "cap notice is escaped for Telegram and kept as a house message" do
     @group.update!(answers_bots: true, bot_wake_streak: 3, bot_cap_notice_message_id: 123)
-    expected = "A < B & C has answered bots 3 times in a row; a message from a person lets her continue."
+    expected = "A < B & C has answered bots 3 times in a row; a message from a person starts the count again."
     send_message = ->(chat_id, text) {
       assert_equal @group.telegram_chat_id, chat_id
       assert_equal ERB::Util.html_escape(expected), text

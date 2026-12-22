@@ -223,10 +223,11 @@ class MessageHandoff < ApplicationRecord
 
   # Why the run this request woke at once should not start now, or nil.
   # Locks what a withdrawal writes, in PendingWake#lock_revocation_rows!'s
-  # order, so a discard, pause, archive or removal in flight is waited for
-  # and one already committed is seen. The caller holds a transaction.
+  # order and strength, so a discard, pause, archive or removal in flight is
+  # waited for and one already committed is seen. The caller holds a
+  # transaction.
   def claim_refusal_reason
-    Message.where(id: message_id).lock.load
+    Message.where(id: message_id).lock("FOR NO KEY UPDATE").load
     chat.lock!
     Account.where(id: chat.account_id).lock.load
     Agent.where(id: recipient_agent_id).lock.load

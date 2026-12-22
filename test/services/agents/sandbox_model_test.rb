@@ -38,6 +38,8 @@ module Agents
         "openai/gpt-6.2-astra" => [ "openai", "gpt-6.2-astra" ],
         "openai/gpt-6.2-sol" => [ "openai", "gpt-6.2-sol" ],
         "openai/gpt-6-luna" => [ "openai", "gpt-6-luna" ],
+        "anthropic/claude-opus-5.6" => [ "anthropic", "claude-opus-5-6" ],
+        "anthropic/claude-sonnet-5.6" => [ "anthropic", "claude-sonnet-5-6" ],
         "anthropic/claude-opus-5.5" => [ "anthropic", "claude-opus-5-5" ],
         "anthropic/claude-fable-5.2" => [ "anthropic", "claude-fable-5-2" ],
         "anthropic/claude-fable-5.1" => [ "anthropic", "claude-fable-5-1" ],

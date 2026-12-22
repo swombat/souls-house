@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Download one conversation attachment, Field file or Field audio path."""
+
+import argparse
+from contextlib import closing, contextmanager
+import http.client
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+from urllib.parse import urljoin, urlsplit
+
+
+DOWNLOAD = re.compile(
+    r"/api/v1/(?:conversations/[A-Za-z0-9_-]+/messages/[A-Za-z0-9_-]+/attachments/[0-9]+"
+    r"|field/files/[A-Za-z0-9_-]+/download"
+    r"|field/(?:recordings|songs)/[A-Za-z0-9_-]+/audio)"
+)
+
+
+@contextmanager
+def get(url, headers):
+    # http.client makes exactly one request. No redirect, cookie or netrc policy.
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
+        raise ValueError
+    connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    with closing(connection(url.hostname, url.port, timeout=60)) as client:
+        target = url.path or "/"
+        if url.query:
+            target += "?" + url.query
+        client.request("GET", target, headers=headers)
+        with client.getresponse() as response:
+            yield response
+
+
+def save(response, output):
+    if response.status != 200:
+        raise ValueError
+    expected = response.length
+    tmp = tempfile.NamedTemporaryFile(dir=output.parent, delete=False)
+    try:
+        with tmp:
+            shutil.copyfileobj(response, tmp)
+            if expected is not None and tmp.tell() != expected:
+                raise ValueError
+        os.replace(tmp.name, output)
+    except BaseException:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
+
+
+def download(path, output):
+    if not DOWNLOAD.fullmatch(path):
+        sys.exit("Expected a conversation attachment, Field file or Field audio path")
+    house = urlsplit(os.getenv("SOULSHOUSE_APP_URL") or os.environ["HELIXKIT_APP_URL"])
+    token = os.getenv("SOULSHOUSE_BEARER_TOKEN") or os.environ["HELIXKIT_BEARER_TOKEN"]
+    if house.path not in ("", "/") or house.query or house.fragment or not token:
+        raise ValueError
+    source = house._replace(path=path)
+    with get(source, {"Authorization": "Bearer " + token}) as response:
+        if response.status == 200:
+            return save(response, output)
+        location = response.getheader("Location")
+        if response.status not in (301, 302, 303, 307, 308) or not location:
+            raise ValueError
+        storage = urlsplit(urljoin(source.geturl(), location))
+    if storage.scheme != "https" and not (
+        house.scheme == "http" and storage.hostname == house.hostname
+    ):
+        raise ValueError
+    with get(storage, {}) as response:
+        save(response, output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("download_path")
+    parser.add_argument("-o", "--output", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        download(args.download_path, args.output)
+    except Exception:
+        # Even exception text can contain signed URLs or untrusted response data.
+        sys.exit("Download failed; check the path, permissions and destination")

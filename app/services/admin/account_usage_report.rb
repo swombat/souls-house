@@ -220,11 +220,9 @@ module Admin
             .map { |access| access.agent.name }
         }
       end
-      [ [ "GitHub commits", @account.github_integration ], [ "X posting", @account.x_integration ] ].each do |label, integration|
-        next unless integration
-
+      if (integration = @account.x_integration)
         rows << {
-          provider: label, label: label, scope: "account",
+          provider: "X posting", label: "X posting", scope: "account",
           status: !integration.enabled? ? "disabled" : (integration.connected? ? "connected" : "disconnected"),
           agents: []
         }

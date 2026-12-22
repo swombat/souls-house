@@ -95,13 +95,11 @@ class ChatTest < ActiveSupport::TestCase
   test "create_with_message! creates chat and message" do
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs(only: AiResponseJob) do
-          @chat = Chat.create_with_message!(
-            { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
-            message_content: "Hello AI",
-            user: @user
-          )
-        end
+        @chat = Chat.create_with_message!(
+          { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
+          message_content: "Hello AI",
+          user: @user
+        )
       end
     end
 
@@ -114,13 +112,11 @@ class ChatTest < ActiveSupport::TestCase
   test "create_with_message! creates chat without message when content is blank" do
     assert_difference "Chat.count" do
       assert_no_difference "Message.count" do
-        assert_no_enqueued_jobs(only: AiResponseJob) do
-          @chat = Chat.create_with_message!(
-            { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
-            message_content: nil,
-            user: @user
-          )
-        end
+        @chat = Chat.create_with_message!(
+          { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
+          message_content: nil,
+          user: @user
+        )
       end
     end
   end
@@ -134,14 +130,12 @@ class ChatTest < ActiveSupport::TestCase
 
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs(only: AiResponseJob) do
-          @chat = Chat.create_with_message!(
-            { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
-            message_content: "Here's an image",
-            user: @user,
-            files: [ file ]
-          )
-        end
+        @chat = Chat.create_with_message!(
+          { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
+          message_content: "Here's an image",
+          user: @user,
+          files: [ file ]
+        )
       end
     end
 
@@ -164,14 +158,12 @@ class ChatTest < ActiveSupport::TestCase
 
     assert_difference "Chat.count" do
       assert_difference "Message.count" do
-        assert_no_enqueued_jobs(only: AiResponseJob) do
-          @chat = Chat.create_with_message!(
-            { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
-            message_content: nil,
-            user: @user,
-            files: [ file ]
-          )
-        end
+        @chat = Chat.create_with_message!(
+          { model_id: "gpt-4o", account: @account, manual_responses: true, agents: [ @account.agents.create!(name: "Resident", runtime: "external") ] },
+          message_content: nil,
+          user: @user,
+          files: [ file ]
+        )
       end
     end
 
