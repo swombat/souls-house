@@ -109,6 +109,7 @@ class Admin::SettingsController < ApplicationController
       :companion_windows_arm64_download_url,
       :companion_windows_arm64_download_sha256,
       :ios_app_url,
+      :charter_operators,
       :android_app_url,
       :stalled_sweep_minutes,
       :stalled_sweep_wake,

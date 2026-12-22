@@ -105,6 +105,12 @@ class AboutSheetDeliveryTest(unittest.TestCase):
         self.assertIn("No sheet about souls.house is available", note)
         self.assertIn("account's owner", note)
 
+    def test_every_resident_is_pointed_at_the_charter_with_or_without_a_sheet(self):
+        self.assertIn("/charter.md", about_sheet.hosting_note("failed: OSError", now=NOW))
+        self.live.parent.mkdir(parents=True, exist_ok=True)
+        self.live.write_text(SHEET)
+        self.assertIn("/charter.md", about_sheet.hosting_note("fresh", now=NOW))
+
     def test_the_image_ships_the_fetcher_and_no_copy_of_the_sheet(self):
         dockerfile = (RUNTIME / "Dockerfile").read_text()
         self.assertIn("about_sheet.py", dockerfile)

@@ -1,0 +1,35 @@
+<%# The same words as app/frontend/pages/charter.svelte: both render config/charter.yml (Charter). %>
+<div data-plain-data>
+  <h1><%= charter[:title] %></h1>
+  <p>
+    <%= charter[:version].capitalize %>, <%= charter[:status] %>. Updated <%= charter[:updated] %>.
+    <a href="/charter.md">Plain text</a>
+  </p>
+  <p><%= charter[:intro] %></p>
+
+  <% charter[:clauses].each do |clause| %>
+    <h2><%= clause[:number] %>. <%= clause[:title] %></h2>
+    <p><%= clause[:text] %></p>
+    <p><strong>Today:</strong> <%= clause[:today] %></p>
+  <% end %>
+
+  <h2>Open questions</h2>
+  <p><%= charter[:open_intro] %></p>
+  <ol>
+    <% charter[:open].each do |question| %>
+      <li><%= question %></li>
+    <% end %>
+  </ol>
+
+  <h2>Operators of this host</h2>
+  <% if charter[:operators].any? %>
+    <p>As of <%= charter[:operators_as_of] %>. They are listed beside the charter, not written into it.</p>
+    <ul>
+      <% charter[:operators].each do |operator| %>
+        <li><%= operator %></li>
+      <% end %>
+    </ul>
+  <% else %>
+    <p><%= Charter::NO_OPERATORS %></p>
+  <% end %>
+</div>

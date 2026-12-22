@@ -46,6 +46,7 @@
         href="https://github.com/swombat/souls-house"
         target="_blank"
         rel="noopener noreferrer">GitHub</a>
+      <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/charter">Resident Charter</a>
       <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/privacy">Privacy Policy</a>
       <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/terms">Terms of Service</a>
       <a class="hover:text-foreground hover:underline hover:underline-offset-4" href="/contact">Contact</a>
