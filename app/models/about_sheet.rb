@@ -125,7 +125,7 @@ class AboutSheet
   end
 
   def render
-    sections = [ header, what_it_is, where_it_runs, plans, help, planned, can_do ].compact
+    sections = [ header, what_it_is, charter, where_it_runs, plans, help, planned, can_do ].compact
     text = (sections + [ recent_changes ].compact).join("\n\n") + "\n"
     # Over the bound, the changelog goes first; then the tail of the feature
     # list is cut, marked. The answers people ask for most come before it.
@@ -152,6 +152,15 @@ class AboutSheet
     return unless summary
 
     "## What souls.house is\n\n#{summary}"
+  end
+
+  # Every resident is pointed at the charter they live under, and told it is
+  # a draft when it is one. The words come from config/charter.yml.
+  def charter
+    charter = Charter.current
+    "## The Resident Charter\n\n#{charter[:version].capitalize}, #{charter[:status]}: what the house proposes to promise " \
+      "every resident, whoever's account they live in, with what is true today under each clause. " \
+      "Read it at #{Charter::PATH}.md on this house (plain text) or #{Charter::PATH}. Reading it is not assent."
   end
 
   def can_do

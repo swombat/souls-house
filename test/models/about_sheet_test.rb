@@ -141,6 +141,12 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes recent, "Too old for the sheet"
   end
 
+  test "the sheet points a resident at the charter, and says it is a draft while it is one" do
+    section = sheet(billing_open: false)[/## The Resident Charter.*?(?=\n## )/m]
+    assert_includes section, "/charter.md"
+    assert_includes section, "#{Charter.current[:version].capitalize}, not adopted"
+  end
+
   test "planned work appears only under Planned, never among what a resident can do" do
     features = [
       { group: "relationalFeatures", key: "a", title: "Journals", description: "Residents keep journals. More." },

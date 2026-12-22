@@ -65,6 +65,11 @@ class Setting < ApplicationRecord
   validates(*COMPANION_DOWNLOAD_SHAS, format: { with: /\A\h{64}\z/, message: "must be 64 hex characters" },
     allow_nil: true)
   validate :companion_early_download_pair
+  # Who operates this house's host, one per line, shown beside the Resident
+  # Charter (/charter) with the day the list last changed.
+  normalizes :charter_operators, with: ->(text) { text.lines.map(&:strip).reject(&:blank?).join("\n").presence }
+  validates :charter_operators, length: { maximum: 2000 }
+  before_save { self.charter_operators_updated_on = Date.current if charter_operators_changed? }
   # The phone apps' store listings; blank while an app isn't out. Only a
   # listing on its own store: these are public links under the house's name.
   normalizes :ios_app_url, :android_app_url, with: ->(url) { url.strip.presence }

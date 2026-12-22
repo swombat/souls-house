@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_064500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -3313,6 +3313,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_064500) do
     t.decimal "field_tweets_colleagues_monthly_usd_ceiling", precision: 10, scale: 4, default: "10.0", null: false
     t.string "ios_app_url", limit: 500
     t.string "android_app_url", limit: 500
+    t.text "charter_operators"
+    t.date "charter_operators_updated_on"
   end
 
   create_table "speech_charges", force: :cascade do |t|

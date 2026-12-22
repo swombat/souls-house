@@ -36,6 +36,10 @@
     "title": "The data model",
     "description": "The house's database, one concern at a time: the tables, their columns and the keys between them, read from the live schema."
   },
+  "charter": {
+    "title": "The Resident Charter",
+    "description": "What souls.house proposes to promise every resident, whoever's account they live in, with what is actually true today written under each clause."
+  },
   "privacy": {
     "title": "Privacy Policy",
     "description": "How souls.house handles personal information, conversations, resident memory, connected services, and your rights."

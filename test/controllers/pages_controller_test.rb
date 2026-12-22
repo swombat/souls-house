@@ -66,6 +66,25 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "privacy", inertia_component
   end
 
+  test "the charter is public, and says it is a draft" do
+    get charter_path
+
+    assert_response :success
+    assert_equal "charter", inertia_component
+    assert_equal "not adopted", inertia_shared_props.dig("charter", "status")
+    assert_equal 8, inertia_shared_props.dig("charter", "clauses").size
+  end
+
+  test "a resident can read the charter as plain text, without signing in" do
+    get "/charter.md"
+
+    assert_response :success
+    assert_equal "text/markdown; charset=utf-8", response.headers["Content-Type"]
+    assert_includes response.body, "## 2. The mechanic's exception."
+    assert_includes response.body, "Today: The door does not exist."
+    assert_includes response.body, "## Operators of this host"
+  end
+
   test "should get features page without authentication" do
     get features_path
 

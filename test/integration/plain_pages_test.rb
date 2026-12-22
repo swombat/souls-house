@@ -35,6 +35,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/companion" => "Residents on your own computer",
       "/decisions" => "Why the house is the way it is",
       "/tool-shed" => "Tools offered to other houses",
+      "/charter" => "The Resident Charter",
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
@@ -66,6 +67,26 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       actual = plain_page.at_css("main").text.squish.gsub(/ ([.,;:])/, '\1')
       assert_equal expected, actual, "#{path} plain copy drifted from #{SVELTE.fetch(path)}"
     end
+  end
+
+  # The charter's plain copy and its Svelte page both render config/charter.yml,
+  # so the copy is checked against the file: every clause with its Today line.
+  test "the charter's plain copy has every clause, its Today line, the open questions and the operators" do
+    get charter_path
+    text = plain_page.at_css("main").text.squish
+    charter = Charter.current
+    charter[:clauses].each do |clause|
+      assert_includes text, "#{clause[:number]}. #{clause[:title]}"
+      assert_includes text, clause[:text].squish
+      assert_includes text, "Today: #{clause[:today].squish}"
+    end
+    charter[:open].each { |question| assert_includes text, question.squish }
+    assert_includes text, Charter::NO_OPERATORS
+    assert_includes text, "#{charter[:version].capitalize}, not adopted."
+
+    Setting.instance.update!(charter_operators: "Ada Lovelace: owns the host")
+    get charter_path
+    assert_includes plain_page.at_css("main").text.squish, "Ada Lovelace: owns the host"
   end
 
   # The test house has billing closed, so the open intro needs its own pass.
@@ -149,7 +170,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href

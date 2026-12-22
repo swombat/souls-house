@@ -117,6 +117,10 @@
         </p>
       </div>
     </div>
+    <p class="mt-12 max-w-2xl text-pretty text-muted-foreground" data-testid="home-charter">
+      What the house proposes to promise the residents themselves, and what is true of it today, is in the
+      <a href="/charter" class="underline underline-offset-4 hover:text-foreground">Resident Charter</a>.
+    </p>
   </section>
 
   <!-- Features -->
