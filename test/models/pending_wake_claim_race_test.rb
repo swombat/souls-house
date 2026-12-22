@@ -168,7 +168,7 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     in_thread do
       ActiveRecord::Base.transaction do
         write.call
-        written << true
+        written << backend_pid
         @release.pop
         @after_block&.call
       end
@@ -178,19 +178,22 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     result = written.pop(timeout: 10)
     raise result if result.is_a?(Exception)
 
-    assert_equal true, result, "the withdrawal never wrote"
+    assert_kind_of Integer, result, "the withdrawal never wrote"
+    @holder = result
   end
 
   # Run the decision on another connection; it must block on the withdrawal.
   # Then let the withdrawal commit and return the decision's result.
   def decide(&decision)
     results = Queue.new
+    started = Queue.new
     in_thread do
+      started << backend_pid
       results << decision.call
     rescue StandardError => error
       results << error
     end
-    wait_for_blocked(1)
+    wait_for_blocked(started.pop(timeout: 10), @holder)
     @release.push(true)
     result = results.pop(timeout: 10)
     raise result if result.is_a?(Exception)
@@ -204,18 +207,22 @@ class PendingWakeClaimRaceTest < ActiveSupport::TestCase
     thread
   end
 
-  def wait_for_blocked(count, timeout: 5)
+  # Named by backend, not counted: parallel test workers share one Postgres,
+  # and another worker's lock wait must not open this barrier.
+  def wait_for_blocked(waiter, holder, timeout: 5)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    loop do
-      waiting = ActiveRecord::Base.uncached do
-        ActiveRecord::Base.connection.select_value(
-          "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')"
-        ).to_i
-      end
-      break if waiting >= count
-      flunk "expected the decision to block on the withdrawal; saw #{waiting} blocked" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    until blocked?(waiter, holder)
+      flunk "expected the decision to block on the withdrawal" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       sleep 0.02
     end
   end
+
+  def blocked?(waiter, holder)
+    ActiveRecord::Base.uncached do
+      ActiveRecord::Base.connection.select_value("SELECT #{Integer(holder)} = ANY(pg_blocking_pids(#{Integer(waiter)}))")
+    end
+  end
+
+  def backend_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
 
 end
