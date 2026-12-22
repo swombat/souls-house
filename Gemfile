@@ -62,7 +62,7 @@ gem "image_processing", "~> 2.3.1"
 gem "ruby-vips", "~> 2.3.0"
 
 # Resource-limited PDF reads and page rendering in the native worker.
-gem "imprimatur", "0.9.1"
+gem "imprimatur", "0.10.0"
 
 # Use Amazon S3 for Active Storage in production
 gem "aws-sdk-s3", require: false
