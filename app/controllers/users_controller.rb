@@ -6,7 +6,7 @@ class UsersController < ApplicationController
       colour_options: Profile::VALID_CHAT_COLOURS,
       accounts: Current.user.confirmed_accounts.map { |account| { id: account.to_param, name: account.name } },
       default_account_key: Current.user.default_account_key,
-      phone_numbers: PhoneCall.available? || Current.user.linked_phone_numbers.exists?
+      phone_numbers: PhoneCall.available_to?(Current.user) || Current.user.linked_phone_numbers.exists?
     }
   end
 

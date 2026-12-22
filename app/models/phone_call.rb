@@ -15,8 +15,9 @@ class PhoneCall < ApplicationRecord
   PER_PERSON = 12
   PER_NUMBER = 5
   PER_HOUSE = 60
-  # Rows hold other people's numbers; they go after this.
+  # Rows hold other people's numbers; they go after this (PurgeJob).
   KEPT_FOR = 90.days
+  UNAVAILABLE = "Calling isn't available to you on this house.".freeze
   # Advisory lock namespace ("call" in ASCII): the limits are counted and the
   # row written one at a time.
   LOCK = 1_667_329_132
@@ -33,7 +34,7 @@ class PhoneCall < ApplicationRecord
   # The network's own code comes on a callback just after the call ends.
   CALLBACK_GRACE = 15.seconds
 
-  belongs_to :user
+  belongs_to :user, optional: true # none once the person deleted their account
   belongs_to :linked_phone_number, optional: true
 
   encrypts :to_number, deterministic: true
@@ -50,14 +51,33 @@ class PhoneCall < ApplicationRecord
       TwilioClient.configured? && Setting.instance.phone_calls_enabled?
     end
 
+    # Calls are on the house's money, so a site admin gives them to accounts
+    # one at a time; a confirmed member of one has them.
+    def available_to?(user)
+      available? && user.confirmed_accounts.exists?(phone_calls_enabled: true)
+    end
+
+    # The person's account is being deleted. What says who they were goes now;
+    # the last day's rows stay, ownerless, so deleting an account never hands
+    # back a number's or the house's limit.
+    def disown!(user)
+      calls = where(user: user)
+      calls.where(created_at: ...WINDOW.ago).delete_all
+      calls.update_all(user_id: nil, linked_phone_number_id: nil, from_number: nil, displayed: nil,
+        twilio_sid: nil, error_message: nil, updated_at: Time.current)
+    end
+
+    def purge!
+      where(created_at: ...KEPT_FOR.ago).or(where(user_id: nil, created_at: ...WINDOW.ago)).delete_all
+    end
+
     # Writes the row for a call about to be asked for, or refuses. Anything in
     # the block commits with it.
     def admit!(user:, kind:, to:, from: nil, linked_phone_number: nil)
-      raise Refused, "Calling isn't available on this house." unless available?
+      raise Refused, UNAVAILABLE unless available_to?(user)
 
       transaction do
         connection.execute("SELECT pg_advisory_xact_lock(#{LOCK})")
-        where(created_at: ...KEPT_FOR.ago).delete_all
         recent = where(created_at: WINDOW.ago..)
         raise Refused, "That's #{PER_PERSON} calls in a day, the most one person can make here. Try again tomorrow." if recent.where(user: user).count >= PER_PERSON
         raise Refused, "That number has been called #{PER_NUMBER} times in a day. Try again tomorrow." if recent.where(to_number: to).count >= PER_NUMBER

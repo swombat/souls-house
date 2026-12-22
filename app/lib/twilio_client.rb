@@ -39,12 +39,12 @@ class TwilioClient
     request(Net::HTTP::Post, "OutgoingCallerIds.json", "PhoneNumber" => number, "FriendlyName" => friendly_name)
   end
 
-  # The verified caller ID for exactly this number, or nil. except: one that
-  # was just deleted and may still be listed.
-  def caller_id_sid(number, except: nil)
+  # The verified caller IDs for exactly this number.
+  # => [ { sid:, friendly_name: } ]
+  def caller_ids(number)
     found = request(Net::HTTP::Get, "OutgoingCallerIds.json?#{URI.encode_www_form("PhoneNumber" => number)}")
-    Array(found["outgoing_caller_ids"])
-      .find { |entry| entry["phone_number"] == number && entry["sid"] != except }&.fetch("sid")
+    Array(found["outgoing_caller_ids"]).select { |entry| entry["phone_number"] == number }
+      .map { |entry| { sid: entry["sid"], friendly_name: entry["friendly_name"] } }
   end
 
   def delete_caller_id(sid)

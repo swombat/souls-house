@@ -460,6 +460,7 @@ Rails.application.routes.draw do
         patch :billing_required
         patch :granted_plan
         patch :field_swarm
+        patch :phone_calls
         patch :guest_field_transcripts
         patch :field_tweets_house_key
         patch :house_eleven_labs_key

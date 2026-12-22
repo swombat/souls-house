@@ -36,7 +36,7 @@
       id: 'phone_calls_enabled',
       label: 'Phone calls',
       description:
-        "Let people verify their own phone numbers and place test calls, on the house's Twilio account. Turning it off stops new calls; linked numbers are kept.",
+        "Accounts switched on in Accounts can link phone numbers and place test calls, on the house's Twilio account. Turning this off stops new calls everywhere; linked numbers are kept.",
     },
   ];
 </script>

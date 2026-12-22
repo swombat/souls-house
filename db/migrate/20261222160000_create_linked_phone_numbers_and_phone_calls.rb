@@ -10,6 +10,7 @@ class CreateLinkedPhoneNumbersAndPhoneCalls < ActiveRecord::Migration[8.1]
       t.string :label, limit: 60
       t.string :status, null: false, default: "pending"
       t.string :failure
+      t.string :attempt_name # what Twilio's caller ID must be called to be this attempt's
       t.text :validation_code # encrypted; only while pending
       t.string :call_sid
       t.string :caller_id_sid
@@ -24,7 +25,9 @@ class CreateLinkedPhoneNumbersAndPhoneCalls < ActiveRecord::Migration[8.1]
     end
 
     create_table :phone_calls do |t|
-      t.references :user, null: false, foreign_key: true, index: false
+      # Null once the person deleted their account: kept for a day so that
+      # doesn't hand back the limits.
+      t.references :user, foreign_key: true, index: false
       t.references :linked_phone_number, foreign_key: { on_delete: :nullify }
       t.string :kind, null: false
       t.string :to_number, null: false, limit: 510 # encrypted, deterministic
@@ -44,7 +47,9 @@ class CreateLinkedPhoneNumbersAndPhoneCalls < ActiveRecord::Migration[8.1]
       t.index :created_at
     end
 
+    # The site's off switch, and which accounts have calling at all.
     add_column :settings, :phone_calls_enabled, :boolean, null: false, default: true
+    add_column :accounts, :phone_calls_enabled, :boolean, null: false, default: false
   end
 
 end

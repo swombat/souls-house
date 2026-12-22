@@ -122,7 +122,7 @@ class UserDeletion
     user.conversation_drafts.destroy_all
     user.oura_integration&.destroy!
     user.device_streams.destroy_all
-    user.phone_calls.destroy_all
+    PhoneCall.disown!(user)
     user.linked_phone_numbers.destroy_all
     user.service_authorization_attempts.destroy_all
     user.account_exports.destroy_all

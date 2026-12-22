@@ -75,15 +75,39 @@ class PhoneCallTest < ActiveSupport::TestCase
     assert_not_requested :post, /twilio/
   end
 
-  test "a house without Twilio has no calling" do
-    TwilioClient.stub(:credentials, {}) { assert_not PhoneCall.available? }
+  test "calling is for members of accounts that have it, on a house with Twilio" do
+    assert PhoneCall.available_to?(@user)
+    TwilioClient.stub(:credentials, {}) { assert_not PhoneCall.available_to?(@user) }
+    Account.update_all(phone_calls_enabled: false)
+    assert_match(/isn't available to you/, refusal("+34600333444"))
   end
 
-  test "old calls are cleared" do
-    old = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", created_at: 91.days.ago)
-    twilio_places(sid: "CA9")
-    PhoneCall.test!(linked_phone_number: @number, to: "+34600333444")
+  test "deleting an account gives neither the number nor the house its limit back" do
+    memberships(:team_member).update_columns(role: "owner")
+    PhoneCall::PER_NUMBER.times { @user.phone_calls.create!(kind: "test", to_number: "+34600333444", from_number: "+34600111222") }
+    old = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", created_at: 25.hours.ago)
+    (PhoneCall::PER_HOUSE - PhoneCall::PER_NUMBER).times { |i| @user.phone_calls.create!(kind: "test", to_number: "+3461#{i.to_s.rjust(7, "0")}") }
+
+    UserDeletion.new(@user).call!(password: "password123", confirmation: "DELETE")
+
     assert_not PhoneCall.exists?(old.id)
+    assert_equal [ [ nil, nil ] ], PhoneCall.pluck(:user_id, :linked_phone_number_id).uniq
+    assert PhoneCall.all.none?(&:from_number)
+    other = linked_number(users(:existing_user))
+    call = ->(to) { PhoneCall.test!(linked_phone_number: other, to: to) }
+    assert_match(/That number/, assert_raises(PhoneCall::Refused) { call.("+34600333444") }.message)
+    assert_match(/This house/, assert_raises(PhoneCall::Refused) { call.("+34600333999") }.message)
+
+    travel 25.hours do
+      PhoneCall::PurgeJob.perform_now
+      assert_equal 0, PhoneCall.count
+    end
+  end
+
+  test "calls are kept for ninety days" do
+    old, kept = [ 91, 89 ].map { |days| @user.phone_calls.create!(kind: "test", to_number: "+34600333444", created_at: days.days.ago) }
+    PhoneCall::PurgeJob.perform_now
+    assert_equal [ kept ], PhoneCall.where(id: [ old.id, kept.id ])
   end
 
   private

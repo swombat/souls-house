@@ -17,7 +17,7 @@ class Users::PhoneNumbersControllerTest < ActionDispatch::IntegrationTest
     post user_phone_numbers_path, params: { number: "+34 600 111 222", label: "Mobile" }
     assert_redirected_to user_phone_numbers_path
 
-    twilio_caller_ids("+34600111222", [])
+    twilio_caller_ids("+34600111222")
     twilio_call("CA1", status: "ringing")
     get user_phone_numbers_path
 
@@ -68,6 +68,18 @@ class Users::PhoneNumbersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "a site admin switches an account's calling on; nobody else can" do
+    account = accounts(:team_account)
+    account.update!(phone_calls_enabled: false)
+    patch phone_calls_admin_account_path(account), params: { account: { phone_calls_enabled: true } }
+    assert_not account.reload.phone_calls_enabled?
+
+    post login_path, params: { email_address: users(:site_admin_user).email_address, password: "password123" }
+    patch phone_calls_admin_account_path(account), params: { account: { phone_calls_enabled: true } }
+    assert account.reload.phone_calls_enabled?
+    assert AuditLog.exists?(action: "admin_update_phone_calls")
+  end
+
   test "signed out, there is nothing here" do
     delete logout_path
     get user_phone_numbers_path
@@ -95,7 +107,7 @@ class Users::PhoneNumbersControllerTest < ActionDispatch::IntegrationTest
   test "deleting the account removes the numbers and calls" do
     memberships(:team_member).update_columns(role: "owner")
     linked_number(@user)
-    @user.phone_calls.create!(kind: "test", to_number: "+34600333444")
+    @user.phone_calls.create!(kind: "test", to_number: "+34600333444", created_at: 2.days.ago)
 
     post user_deletion_path, params: { password: "password123", confirmation: "DELETE" }
 

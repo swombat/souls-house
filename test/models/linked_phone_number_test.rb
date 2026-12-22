@@ -21,12 +21,12 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
     assert_equal "123456", number.page_json[:code]
     assert_equal [ "verification", "queued", number ], PhoneCall.last.then { |call| [ call.kind, call.status, call.linked_phone_number ] }
 
-    twilio_caller_ids("+34600111222", [])
+    twilio_caller_ids("+34600111222")
     twilio_call("CA1", status: "in-progress")
     number.refresh!
     assert number.pending?
 
-    twilio_caller_ids("+34600111222", [ "PN1" ])
+    twilio_caller_ids("+34600111222", "PN1" => number.attempt_name)
     number.refresh!
     assert number.verified?
     assert_equal "PN1", number.caller_id_sid
@@ -36,7 +36,7 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
 
   test "a call that ended without the code fails the number, once Twilio has had time to list it" do
     number = pending_number
-    twilio_caller_ids(number.number, [])
+    twilio_caller_ids(number.number)
     twilio_call("CA1", status: "completed", end_time: 5.seconds.ago)
     number.refresh!
     assert number.pending?
@@ -48,7 +48,7 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
 
   test "an unanswered call fails the number and it can be rung again" do
     number = pending_number
-    twilio_caller_ids(number.number, [])
+    twilio_caller_ids(number.number)
     twilio_call("CA1", status: "no-answer", end_time: 1.minute.ago)
     number.refresh!
     assert_equal "unanswered", number.failure
@@ -61,7 +61,7 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
 
   test "a code runs out" do
     number = pending_number(requested_at: 11.minutes.ago)
-    twilio_caller_ids(number.number, [])
+    twilio_caller_ids(number.number)
     number.refresh!
     assert_equal "expired", number.failure
   end
@@ -69,7 +69,7 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
   test "a page that read an older request does not settle a newer one" do
     stale = pending_number
     LinkedPhoneNumber.find(stale.id).update!(call_sid: "CA2", requested_at: Time.current, validation_code: "222222")
-    twilio_caller_ids(stale.number, [])
+    twilio_caller_ids(stale.number)
     twilio_call("CA1", status: "no-answer", end_time: 1.minute.ago)
 
     stale.refresh!
@@ -89,31 +89,79 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
 
   test "someone else's try that is over no longer holds the number" do
     theirs = pending_number(user: @other, requested_at: 11.minutes.ago)
-    twilio_caller_ids(theirs.number, [])
+    twilio_caller_ids(theirs.number)
     twilio_rings(theirs.number, code: "333333", sid: "CA3")
 
     assert LinkedPhoneNumber.link!(user: @user, number: theirs.number).pending?
     assert theirs.reload.failed?
   end
 
-  test "already validated is not proof: the left-over caller ID goes and the number is rung" do
+  test "a late success of an abandoned attempt proves nothing for the next person" do
+    twilio_rings("+34600111222", code: "111111", sid: "CA1")
+    abandoned = LinkedPhoneNumber.link!(user: @other, number: "+34600111222")
+    abandoned.destroy!
+    twilio_rings("+34600111222", code: "222222", sid: "CA2")
+    mine = LinkedPhoneNumber.link!(user: @user, number: "+34600111222")
+
+    twilio_caller_ids("+34600111222", "PN1" => abandoned.attempt_name)
+    twilio_call("CA2", status: "in-progress")
+    mine.refresh!
+    assert mine.pending?
+
+    twilio_caller_ids("+34600111222", "PN1" => abandoned.attempt_name, "PN2" => mine.attempt_name)
+    mine.refresh!
+    assert_equal [ "verified", "PN2" ], [ mine.status, mine.caller_id_sid ]
+  end
+
+  test "a late success of an earlier try on the same row proves nothing for the next try" do
+    number = pending_number
+    first = number.attempt_name
+    number.update!(status: "failed", failure: "unanswered")
+    twilio_rings(number.number, code: "222222", sid: "CA2")
+    again = LinkedPhoneNumber.link!(user: @user, number: number.number)
+    assert_not_equal first, again.attempt_name
+
+    twilio_caller_ids(number.number, "PN1" => first)
+    twilio_call("CA2", status: "ringing")
+    again.refresh!
+    assert again.pending?
+
+    twilio_call("CA2", status: "completed", end_time: 1.minute.ago)
+    again.refresh!
+    assert_equal [ "failed", "unmatched" ], [ again.status, again.failure ]
+  end
+
+  test "already validated is not proof: this house's left-over goes and the number is rung" do
     stub_request(:post, "#{TWILIO}/OutgoingCallerIds.json")
       .to_return(twilio_error(400, 21450), twilio_json(call_sid: "CA1", validation_code: "123456"))
-    twilio_caller_ids("+34600111222", [ "PNold" ])
+    twilio_caller_ids("+34600111222", "PNold" => LinkedPhoneNumber.new_attempt_name("+34600111222"))
     deleted = stub_request(:delete, "#{TWILIO}/OutgoingCallerIds/PNold.json").to_return(status: 204)
 
     number = LinkedPhoneNumber.link!(user: @user, number: "+34600111222")
 
     assert_requested deleted
     assert_equal [ "pending", "123456" ], [ number.status, number.validation_code ]
-
-    # Twilio still lists the deleted one for a moment.
-    twilio_call("CA1", status: "ringing")
-    number.reload.refresh!
-    assert number.pending?
-    twilio_caller_ids("+34600111222", [ "PNold", "PNnew" ])
+    twilio_call("CA1", status: "ringing") # Twilio may still list the deleted one
     number.refresh!
-    assert_equal [ "verified", "PNnew" ], [ number.status, number.caller_id_sid ]
+    assert number.pending?
+  end
+
+  test "a caller ID this house didn't make is left alone, and proves nothing" do
+    stub_request(:post, "#{TWILIO}/OutgoingCallerIds.json").to_return(twilio_error(400, 21450))
+    forged = LinkedPhoneNumber.new_attempt_name("+34600999999")
+    [ "Daniel's mobile", "linked 0123456789abcdef #{"0" * 32}", forged ].each do |name|
+      twilio_caller_ids("+34600111222", "PNold" => name)
+      number = LinkedPhoneNumber.link!(user: @user, number: "+34600111222")
+      assert_equal [ "failed", "foreign" ], [ number.status, number.failure ], name
+    end
+    assert_not_requested :delete, /twilio/
+  end
+
+  test "with calling off, not even a stale try is looked up" do
+    pending_number(user: @other, requested_at: 11.minutes.ago)
+    Account.update_all(phone_calls_enabled: false)
+    assert_raises(LinkedPhoneNumber::Refused) { LinkedPhoneNumber.link!(user: @user, number: "+34600111222") }
+    assert_not_requested :any, /twilio/
   end
 
   test "Twilio's refusal and Twilio's silence both fail the number, with the call on the ledger" do
@@ -154,7 +202,8 @@ class LinkedPhoneNumberTest < ActiveSupport::TestCase
 
   def pending_number(user: @user, requested_at: Time.current)
     user.linked_phone_numbers.create!(number: "+34600111222", status: "pending", call_sid: "CA1",
-      validation_code: "123456", requested_at: requested_at)
+      validation_code: "123456", requested_at: requested_at,
+      attempt_name: LinkedPhoneNumber.new_attempt_name("+34600111222"))
   end
 
 end

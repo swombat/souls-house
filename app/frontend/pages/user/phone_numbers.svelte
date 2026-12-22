@@ -68,7 +68,7 @@
 
   {#if !available}
     <p class="mb-8 rounded-md border p-4 text-sm" data-testid="calling-unavailable">
-      Calling isn't available on this house at the moment. You can still remove numbers.
+      Calling isn't available to you on this house at the moment. You can still remove numbers.
     </p>
   {/if}
 

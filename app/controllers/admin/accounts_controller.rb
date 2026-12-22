@@ -5,7 +5,7 @@ class Admin::AccountsController < ApplicationController
 
   before_action :require_site_admin
   before_action :set_account, only: %i[
-    disable enable convert shared_ai_credentials founding billing_required granted_plan field_swarm
+    disable enable convert shared_ai_credentials founding billing_required granted_plan field_swarm phone_calls
     guest_field_transcripts field_tweets_house_key house_eleven_labs_key x_posting_house_app refresh_storage
   ]
 
@@ -122,6 +122,16 @@ class Admin::AccountsController < ApplicationController
       notice: enabled ? "Field swarm search turned on" : "Field swarm search turned off"
   end
 
+  # Linking phone numbers and placing calls (PhoneCall), on the house's
+  # Twilio account. Off for every account until turned on here.
+  def phone_calls
+    enabled = ActiveModel::Type::Boolean.new.cast(params.require(:account).require(:phone_calls_enabled))
+    @account.update!(phone_calls_enabled: enabled)
+    audit(:admin_update_phone_calls, @account, account_id: @account.id, phone_calls_enabled: enabled)
+    redirect_back_or_to admin_accounts_path(account_id: @account),
+      notice: enabled ? "Phone calls turned on" : "Phone calls turned off"
+  end
+
   def guest_field_transcripts
     raw = params.expect(account: [ :guest_field_transcripts_enabled ]).require(:guest_field_transcripts_enabled)
     enabled = ActiveModel::Type::Boolean.new.cast(raw)
@@ -198,6 +208,7 @@ class Admin::AccountsController < ApplicationController
     ).merge(
       "use_system_ai_credentials" => account.use_system_ai_credentials?,
       "field_swarm_enabled" => account.field_swarm_enabled?,
+      "phone_calls_enabled" => account.phone_calls_enabled?,
       "guest_field_transcripts_enabled" => account.guest_field_transcripts_enabled?,
       "field_tweets_house_key" => account.field_tweets_house_key?,
       "field_tweets_own_integration" => FieldTweets.integration_for(account).present?,

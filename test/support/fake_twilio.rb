@@ -18,6 +18,7 @@ module FakeTwilio
 
   def twilio_configured!
     TwilioClient.define_singleton_method(:credentials) { CREDENTIALS }
+    Account.update_all(phone_calls_enabled: true)
   end
 
   def linked_number(user, number: "+34600111222")
@@ -30,9 +31,10 @@ module FakeTwilio
       .to_return(twilio_json(call_sid: sid, validation_code: code, phone_number: number))
   end
 
-  def twilio_caller_ids(number, sids)
+  # caller_ids: { sid => friendly name }
+  def twilio_caller_ids(number, caller_ids = {})
     stub_request(:get, "#{TWILIO}/OutgoingCallerIds.json").with(query: { "PhoneNumber" => number })
-      .to_return(twilio_json(outgoing_caller_ids: sids.map { |sid| { sid: sid, phone_number: number } }))
+      .to_return(twilio_json(outgoing_caller_ids: caller_ids.map { |sid, name| { sid: sid, phone_number: number, friendly_name: name } }))
   end
 
   def twilio_places(sid:)

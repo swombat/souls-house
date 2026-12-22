@@ -13,7 +13,7 @@ class Users::PhoneNumbersController < ApplicationController
     end
 
     render inertia: "user/phone_numbers", props: {
-      available: PhoneCall.available?,
+      available: PhoneCall.available_to?(Current.user),
       numbers: numbers.map(&:page_json),
       calls: calls.map(&:page_json)
     }

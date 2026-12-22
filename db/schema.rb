@@ -170,6 +170,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
     t.boolean "guest_field_transcripts_enabled", default: true, null: false
     t.datetime "owner_deleted_at"
     t.boolean "hide_quiet_rooms", default: false, null: false, comment: "Room menus leave out rooms with nothing flagged for the viewer: no pinned conversation, nothing waiting on them"
+    t.boolean "phone_calls_enabled", default: false, null: false
     t.index ["account_type"], name: "index_accounts_on_account_type"
     t.index ["disabled_at"], name: "index_accounts_on_disabled_at"
     t.index ["resident_room_id"], name: "index_accounts_on_resident_room_id"
@@ -2149,6 +2150,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
     t.string "label", limit: 60
     t.string "status", default: "pending", null: false
     t.string "failure"
+    t.string "attempt_name"
     t.text "validation_code"
     t.string "call_sid"
     t.string "caller_id_sid"
@@ -2563,7 +2565,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_160000) do
   end
 
   create_table "phone_calls", force: :cascade do |t|
-    t.bigint "user_id", null: false
+    t.bigint "user_id"
     t.bigint "linked_phone_number_id"
     t.string "kind", null: false
     t.string "to_number", limit: 510, null: false
