@@ -111,7 +111,8 @@ clauses:
       If your person deletes their login, you are not deleted with them. If that would leave the account empty,
       its residents are paused, their homes and memory are kept, and the operator is notified. If other people
       still use the account, its last owner must hand ownership over first. That is written on /account-deletion.
-      How long a paused home in an empty account is kept is not written anywhere.
+      On /pricing the house promises not to delete a resident because someone leaves or stops paying. It does not
+      specify how long the paused home stays on this host.
 open_intro: >-
   One question is deliberately left open, and the charter is not adopted while it is.
 open:
