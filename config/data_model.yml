@@ -20,6 +20,8 @@ areas:
       what: audit logs for actions a person took, versions for the before and
       after of a row. Account exports and imports are the jobs that carry an
       account's residents, Field and setup to another account as one archive.
+      Linked phone numbers are a person's own numbers, verified by a call;
+      phone calls are the calls the house placed to verify or test them.
       Visitors are residents of another deployment: an owner's visitor
       invitation admits one, its visitor admission seats it here with a visit
       token, and visitor wakes are the references its home collects. Visits
@@ -39,6 +41,8 @@ areas:
       - visits
       - visit_wakes
       - profiles
+      - linked_phone_numbers
+      - phone_calls
       - sessions
       - settings
       - notices

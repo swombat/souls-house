@@ -4448,6 +4448,50 @@ export const userDeletionPath: ((
 
 /**
  * Generates rails route to
+ * /user/phone_numbers(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneNumbersPath: ((
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
+ * /user/phone_numbers/:id(.:format)
+ * @param {any} id
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneNumberPath: ((
+  id: RequiredRouteParameter,
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
+ * /user/phone_calls(.:format)
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneCallsPath: ((
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
+ * /user/phone_calls/:id(.:format)
+ * @param {any} id
+ * @param {object | undefined} options
+ * @returns {string} route path
+ */
+export const userPhoneCallPath: ((
+  id: RequiredRouteParameter,
+  options?: {format?: OptionalRouteParameter} & RouteOptions
+) => string) & RouteHelperExtras;
+
+/**
+ * Generates rails route to
  * /user(.:format)
  * @param {object | undefined} options
  * @returns {string} route path

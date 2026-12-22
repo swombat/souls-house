@@ -90,6 +90,8 @@ Rails.application.routes.draw do
       resource :password, only: [ :edit, :update ]
       resource :avatar, only: %i[update destroy]
       resource :deletion, only: %i[show create]
+      resources :phone_numbers, only: %i[index create update destroy]
+      resources :phone_calls, only: %i[create update]
     end
   end
 
@@ -117,6 +119,8 @@ Rails.application.routes.draw do
   post "webhooks/repositories/:receiver_token", to: "repository_webhooks#receive", as: :repository_webhook
 
   post "webhooks/elevenlabs/stt", to: "eleven_labs_stt_webhooks#create", as: :eleven_labs_stt_webhook
+  # How a call the house placed ended (one unguessable address per call, no session)
+  post "webhooks/twilio/calls/:token", to: "twilio_call_webhooks#create", as: :twilio_call_webhook
   # Stripe billing events (signed, no session)
   post "webhooks/stripe", to: "stripe_webhooks#create", as: :stripe_webhook
 
@@ -456,6 +460,7 @@ Rails.application.routes.draw do
         patch :billing_required
         patch :granted_plan
         patch :field_swarm
+        patch :phone_calls
         patch :guest_field_transcripts
         patch :field_tweets_house_key
         patch :house_eleven_labs_key
