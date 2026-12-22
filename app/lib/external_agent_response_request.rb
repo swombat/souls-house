@@ -749,7 +749,7 @@ class ExternalAgentResponseRequest
 
   def human_message?(message)
     message.role == "user" && message.user_id.present? && message.agent_id.nil? &&
-      message.companion_device.nil? && !message.safeguard_labelled?
+      message.companion_device_id.nil? && !message.safeguard_labelled?
   end
 
   def age_in_words(seconds)
