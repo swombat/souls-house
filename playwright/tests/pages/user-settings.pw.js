@@ -153,10 +153,12 @@ test.describe('User Settings Tests', () => {
         .poll(() => requests)
         // theme_hue is omitted from these props: the form normalises it to null (no tint)
         // rather than crashing the hue picker's binding.
+        // timezone is absent because nobody chose one: a blank would undo a zone the house
+        // filled in from the browser while the form was open.
         .toEqual([
           {
             method: 'PATCH',
-            data: { user: { ...props.user, first_name: 'NewName', timezone: '', theme_hue: null } },
+            data: { user: { ...props.user, first_name: 'NewName', theme_hue: null } },
           },
         ]);
       await expect(submitButton).toBeEnabled();
