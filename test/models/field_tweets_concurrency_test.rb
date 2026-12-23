@@ -23,28 +23,31 @@ class FieldTweetsConcurrencyTest < ActiveSupport::TestCase
     Setting.instance.update_columns(@setting_was)
   end
 
-  test "only one of two simultaneous reservations fits the ceiling" do
-    ready, start = Queue.new, Queue.new
-    # Stubbed once, outside the threads: a stub is a method swap the threads share.
-    values = with_house_key do
-      threads = 2.times.map do
-        Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
-            ready << true
-            start.pop
-            FieldTweets.reserve!(FieldTweetSource.find(@source.id)).class.name
-          rescue FieldTweets::LimitReached
-            "LimitReached"
-          end
+  # Two accounts, because the house's ceiling is shared across them: two
+  # reservations from one stream already queue on its source row, so only the
+  # ledger's lock is left to keep these apart. The first stays uncommitted
+  # until the second is waiting (or, without the lock, has run straight past).
+  test "two accounts reserving at once cannot both take the last of the house's ceiling" do
+    other = Account.create!(name: "Tweet race 2 #{SecureRandom.hex(4)}", account_type: "team", field_tweets_house_key: true)
+    other_source = other.create_field_tweet_source!(handle: "rival")
+    worker = nil
+    with_house_key do
+      FieldTweetCall.transaction do
+        assert_instance_of FieldTweetCall, FieldTweets.reserve!(FieldTweetSource.find(@source.id))
+        worker, pid = on_connection do
+          FieldTweets.reserve!(FieldTweetSource.find(other_source.id))
+        rescue FieldTweets::LimitReached => error
+          error.message
         end
+        wait_for_database_lock(pid, unless_done: worker)
       end
-      2.times { ready.pop }
-      2.times { start << true }
-      threads.map(&:value)
+      assert_equal "The house's tweet collection budget for the month is used up", worker.value
     end
-
-    assert_equal [ "FieldTweetCall", "LimitReached" ], values.sort
-    assert_equal 1, FieldTweetCall.where(account: @account).count
+    assert_equal 1, FieldTweetCall.where(account: [ @account, other ]).count
+  ensure
+    worker&.join
+    FieldTweetCall.where(account: other).delete_all
+    other&.destroy!
   end
 
   test "removal holding the source row prevents a waiting reservation" do
@@ -176,10 +179,11 @@ class FieldTweetsConcurrencyTest < ActiveSupport::TestCase
   end
 
   # Barrier on actual PostgreSQL lock contention, not timing/sleep assumptions.
-  def wait_for_database_lock(pid)
+  def wait_for_database_lock(pid, unless_done: nil)
     ActiveRecord::Base.uncached do
       Timeout.timeout(10) do
         until ActiveRecord::Base.connection.select_value("SELECT cardinality(pg_blocking_pids(#{Integer(pid)})) > 0")
+          break if unless_done && !unless_done.alive?
           Thread.pass
         end
       end

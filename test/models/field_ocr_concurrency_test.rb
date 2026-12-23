@@ -1,5 +1,6 @@
 require "test_helper"
 require "support/field_ocr_helpers"
+require "timeout"
 
 # Two workers reserving at once must not both take the last of the house's
 # daily allowance (FieldOcr.reserve! holds one lock over the ledger).
@@ -27,39 +28,58 @@ class FieldOcrConcurrencyTest < ActiveSupport::TestCase
   end
 
   test "only one of two simultaneous reservations fits the ceiling" do
-    results = concurrently(2) do |i|
-      FieldOcr.reserve!(FieldFile.find(@file.id), 3 + i).class.name
-    rescue FieldOcr::LimitReached
-      "LimitReached"
-    end
-
-    assert_equal [ "FieldOcrCall", "LimitReached" ], results.sort
+    assert_equal "LimitReached", while_reserving_page(3) { FieldOcr.reserve!(FieldFile.find(@file.id), 4) }
     assert_equal 1, FieldOcrCall.where(account: @account).count
   end
 
   test "two workers on the same page: one call, the other sees it in flight" do
     Setting.instance.update!(field_ocr_daily_usd_ceiling: 1)
-    results = concurrently(2) { FieldOcr.reserve!(FieldFile.find(@file.id), 3).then { it.is_a?(FieldOcrCall) ? "call" : it.to_s } }
 
-    assert_equal [ "call", "in_flight" ], results.sort
+    assert_equal :in_flight, while_reserving_page(3) { FieldOcr.reserve!(FieldFile.find(@file.id), 3) }
+    assert_equal 1, FieldOcrCall.where(account: @account).count
   end
 
   private
 
-  def concurrently(count)
-    ready, start = Queue.new, Queue.new
-    threads = count.times.map do |i|
-      Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << true
-          start.pop
-          yield i
+  # Reserves the page in a transaction left open until the block, on another
+  # connection, is waiting for the ledger's lock; without that lock the block
+  # runs straight through and can't see the uncommitted reservation. Starting
+  # two threads together isn't enough: they rarely overlap, and the test
+  # passed with the lock removed. => what the block came to
+  def while_reserving_page(number, &second)
+    worker = nil
+    FieldOcrCall.transaction do
+      assert_instance_of FieldOcrCall, FieldOcr.reserve!(FieldFile.find(@file.id), number)
+      worker, pid = on_connection(&second)
+      wait_until_blocked_or_done(worker, pid)
+    end
+    worker.value
+  ensure
+    worker&.join
+  end
+
+  def on_connection
+    ready = Queue.new
+    worker = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do |connection|
+        ready << connection.select_value("SELECT pg_backend_pid()")
+        yield
+      rescue FieldOcr::LimitReached
+        "LimitReached"
+      end
+    end
+    [ worker, Timeout.timeout(10) { ready.pop } ]
+  end
+
+  def wait_until_blocked_or_done(worker, pid)
+    ActiveRecord::Base.uncached do
+      Timeout.timeout(10) do
+        while worker.alive?
+          break if ActiveRecord::Base.connection.select_value("SELECT cardinality(pg_blocking_pids(#{Integer(pid)})) > 0")
+          Thread.pass
         end
       end
     end
-    count.times { ready.pop }
-    count.times { start << true }
-    threads.map(&:value)
   end
 
 end
