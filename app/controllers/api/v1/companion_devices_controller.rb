@@ -25,7 +25,8 @@ module Api
             paused: device.paused?,
             volumes: mine.fetch("volumes", []).map { |v| v.slice("volume", "access") },
             execute: mine["execute"] == true && !device.commands_off_locally?(agent.obfuscated_id),
-            desktop: mine["desktop"] == true
+            desktop: mine["desktop"] == true,
+            browser: mine["browser"] == true
           }
         end
         phones = CompanionDevice.where(account_id: agent.account_id, kind: "phone", revoked_at: nil).order(:id).filter_map do |device|
@@ -60,15 +61,17 @@ module Api
 
       private
 
-      # The owner's switch for one resident's execute/desktop on an enrolled
-      # device, without re-enrolling. Both values are required, as booleans.
+      # The owner's switch for one resident's powers on an enrolled device,
+      # without re-enrolling. execute and desktop are required, as booleans;
+      # browser came later, so leaving it out keeps it as it is.
       def change_authority(device, account)
         flags = [ params[:execute], params[:desktop] ].map(&:to_s)
+        flags << params[:browser].to_s if params.key?(:browser)
         return head :unprocessable_entity unless params[:resident_id].is_a?(String) && flags.all? { |f| %w[true false].include?(f) }
 
         # The model writes the audit row (actor, before, after, revision).
         changed = device.change_resident_authority!(resident_id: params[:resident_id], execute: flags[0] == "true",
-          desktop: flags[1] == "true", actor: current_api_user)
+          desktop: flags[1] == "true", browser: (flags[2] == "true" if flags[2]), actor: current_api_user)
         render json: { policy: device.reload.policy, grant_revision: device.grant_revision, changed: changed }
       rescue ArgumentError, CompanionEnrollmentGrant::InvalidPolicy
         head :unprocessable_entity

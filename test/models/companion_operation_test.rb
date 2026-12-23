@@ -203,7 +203,7 @@ class CompanionOperationTest < ActiveSupport::TestCase
     assert_not @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: false, desktop: true, actor: users(:user_1))
     assert_equal revision + 1, @device.reload.grant_revision
     log = AuditLog.where(action: "companion.device.authority_changed").last
-    assert_equal({ "execute" => false, "desktop" => true }, log.data["after"])
+    assert_equal({ "execute" => false, "desktop" => true, "browser" => false }, log.data["after"])
     @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: false, desktop: false, actor: users(:user_1))
     assert_not @device.reload.policy["residents"].first.key?("desktop")
     assert_raises(ArgumentError) do
@@ -222,6 +222,71 @@ class CompanionOperationTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) do
       @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: "true", actor: users(:user_1))
     end
+  end
+
+  def allow_browser
+    @device.change_resident_authority!(resident_id: @agent.obfuscated_id, browser: true, actor: users(:user_1))
+    @device.update!(connection_epoch: "fixture-epoch")
+  end
+
+  def start_browser(arguments)
+    CompanionOperation.start!(device: @device, agent: @agent, kind: "browser", arguments: arguments)
+  end
+
+  test "browser is its own grant, and changing another power keeps it" do
+    @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: true, desktop: true, actor: users(:user_1))
+    assert_equal "Grant denied", assert_raises(CompanionOperation::Refused) { start_browser("command" => "tabs") }.message
+    allow_browser
+    assert start_browser("command" => "tabs")
+    @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: false, desktop: false, actor: users(:user_1))
+    @device.change_resident_volume!(resident_id: @agent.obfuscated_id, volume: "fixture-volume", access: "off", actor: users(:user_1))
+    assert_equal({ "id" => @agent.obfuscated_id, "volumes" => [], "execute" => false, "browser" => true },
+      @device.reload.policy["residents"].first)
+
+    running = start_browser("command" => "tabs")
+    @device.change_resident_authority!(resident_id: @agent.obfuscated_id, browser: false, actor: users(:user_1))
+    assert_equal "cancelled", running.reload.state
+    assert_nil CompanionOperationInput.find_by(companion_operation_id: running.id)
+    assert_not @device.reload.policy["residents"].first.key?("browser")
+  end
+
+  test "browser arguments are checked verb by verb, and a batch step may lean on the tab before it" do
+    allow_browser
+    assert start_browser("command" => "batch", "timeout_seconds" => 120, "steps" => [
+      { "command" => "open", "url" => "https://example.com" }, { "command" => "read_page", "mode" => "text" } ])
+    assert start_browser("command" => "type", "tab_id" => 4, "text" => "x" * 200.kilobytes, "profile_id" => "p1")
+    {
+      { "command" => "launch" } => "Unknown browser command",
+      { "tab_id" => 4 } => "Unknown browser command",
+      { "command" => [ "tabs" ] } => "Unknown browser command",
+      { "command" => "read_page" } => "read_page needs tab_id",
+      { "command" => "type", "tab_id" => 4 } => "type needs text",
+      { "command" => "click", "tab_id" => 4, "selector" => "#go" } => "click doesn't take selector",
+      { "command" => "tabs", "input_size" => 3 } => "tabs doesn't take input_size",
+      { "command" => "tabs", "timeout_seconds" => 121 } => "Invalid timeout",
+      { "command" => "batch", "steps" => [] } => "A batch takes 1 to 16 steps",
+      { "command" => "batch", "steps" => Array.new(17) { { "command" => "tabs" } } } => "A batch takes 1 to 16 steps",
+      { "command" => "batch", "steps" => [ { "command" => "read_page" } ] } => "read_page needs tab_id",
+      { "command" => "batch", "steps" => [ { "command" => "batch", "steps" => [] } ] } => "Unknown browser command",
+      { "command" => "batch", "steps" => [ "tabs" ] } => "Unknown browser command",
+      { "command" => "eval", "tab_id" => 4, "expression" => "x" * 256.kilobytes } => "Invalid arguments"
+    }.each do |arguments, message|
+      assert_equal message, assert_raises(CompanionOperation::Refused, message) { start_browser(arguments) }.message
+    end
+  end
+
+  test "what a resident does in Chrome waits in the expiring input; the durable row keeps verbs only" do
+    allow_browser
+    payload = { "command" => "batch", "steps" => [ { "command" => "open", "url" => "https://private.example/inbox" },
+      { "command" => "type", "text" => "secret words" }, { "command" => "eval", "expression" => "secretScript()" } ] }
+    operation = start_browser(payload)
+    assert_equal({ "command" => "batch", "steps" => %w[open type eval].map { |verb| { "command" => verb } },
+      "input_size" => JSON.generate(payload).bytesize }, operation.reload.arguments)
+    sent = nil
+    CompanionChannel.stub(:broadcast_to, ->(_device, message) { sent = message }) { assert operation.dispatch! }
+    assert sent[:input_required]
+    assert_no_match(/private|secret/, sent.to_json)
+    assert_equal payload, JSON.parse(operation.take_input!(epoch: "fixture-epoch", revision: @device.grant_revision))
   end
 
   test "desktop payload is private and short-lived; the durable row keeps verbs and apps only" do

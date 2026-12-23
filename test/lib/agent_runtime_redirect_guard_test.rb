@@ -68,7 +68,8 @@ class AgentRuntimeRedirectGuardTest < ActiveSupport::TestCase
       "os.environ.pop('SOULSHOUSE_HOME_PROFILE', None); " \
       "sys.argv = ['soulshouse-witness', 'enroll', 'a.md', '--yes']; " \
       "runpy.run_path(os.path.join(os.environ['PYTHONPATH'], 'soulshouse-witness'), run_name='__main__')" },
-    "soulshouse-computer" => { args: %w[list] },
+    # The HTTP of soulshouse-computer and soulshouse-browser.
+    "companion_client.py" => { python: "import companion_client as c; c.from_environment().call('GET', '/api/v1/companion_devices')" },
     "soulshouse-plan" => { args: %w[offer] },
     "soulshouse-gws" => { args: %w[drive files list], manifest: :google_workspace },
     "soulshouse-colab" => { args: %w[ccu-info], manifest: :google_workspace },
