@@ -21,8 +21,10 @@ If one computer lets you use Chrome, it is used. With several, say which with
 """
 import argparse
 from datetime import datetime
+import http.client
 import json
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import urllib.error
@@ -33,6 +35,8 @@ for _directory in (Path(__file__).resolve().parent, Path("/usr/local/share/helix
 
 from companion_client import ACTIVE, fetch_result, from_environment, operations_path, settle  # noqa: E402
 
+# What a request that got no usable answer raises.
+LOST = (OSError, ValueError, http.client.HTTPException)
 HINTS = {
     "denied": "Chrome needs two switches, and their person sets both: \"Use Chrome\" for you on the house's "
               "Computers page, and Chrome access in the companion app on that computer. Ask them which is off.",
@@ -81,9 +85,9 @@ def parser():
     typing = verb("type", "type text, into --ref or wherever the page's focus is")
     typing.add_argument("text", help='the text, or "-" to read it from stdin')
     typing.add_argument("--ref")
-    typing.add_argument("--clear", action="store_true", help="replace what is there")
+    typing.add_argument("--clear", action="store_true", help="replace what is in --ref")
     verb("press", "press a key, like Enter or Meta+a").add_argument("key")
-    scroll = verb("scroll", "scroll the page, or the part under --ref or --at")
+    scroll = verb("scroll", "scroll the middle of the page, or the part under --ref or --at")
     target(scroll)
     scroll.add_argument("--down", type=int, default=0, help="CSS pixels; negative goes up")
     scroll.add_argument("--right", type=int, default=0, help="CSS pixels; negative goes left")
@@ -115,6 +119,11 @@ def words(value):
     return sys.stdin.read() if value == "-" else value
 
 
+def names_a_tab(step):
+    """Whether a batch step says where it happens. One that doesn't takes both tab and profile from the step before."""
+    return "tab_id" in step or step.get("command") in ("open", "tabs")
+
+
 def arguments(args):
     """The operation's arguments, without the ones left out."""
     name = args.command
@@ -123,7 +132,8 @@ def arguments(args):
         steps = json.loads(sys.stdin.read() if args.steps == "-" else Path(args.steps).read_text())
         if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
             raise ValueError("a batch is a JSON list of steps, each an object with a command")
-        values["steps"] = [{"profile_id": args.profile, **step} if args.profile else step for step in steps]
+        values["steps"] = [{"profile_id": args.profile, **step} if args.profile and names_a_tab(step) else step
+                           for step in steps]
         return values
     values["profile_id"] = args.profile
     values["tab_id"] = getattr(args, "tab", None)
@@ -142,6 +152,8 @@ def arguments(args):
     elif name == "click":
         values.update(button=args.button, count=args.count)
     elif name == "type":
+        if args.clear and not args.ref:
+            raise ValueError("--clear needs --ref, so it is certain what gets replaced")
         values.update(text=words(args.text), clear=args.clear or None)
     elif name == "press":
         values["key"] = args.key
@@ -194,6 +206,13 @@ def refuse(error, detail):
     return 1
 
 
+def never_sent(error):
+    """Whether a failed request certainly did nothing: the house refused it, or was never reached."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code < 500
+    return isinstance(getattr(error, "reason", None), (ConnectionRefusedError, socket.gaierror))
+
+
 def save(args, picture):
     if args.out:
         path = Path(args.out)
@@ -209,21 +228,29 @@ def save(args, picture):
 def run(house, args):
     values = arguments(args)
     root = operations_path(choose(house, args.computer))
-    body, _ = house.call("POST", root, {"operation": "browser", "arguments": values})
-    operation = json.loads(body)
-    # From here the computer may have acted, so a lost answer is not a "no".
+    # Once this is sent the computer may act, so a lost answer is not a "no".
     try:
-        operation = settle(house, root, operation, args.timeout + 10)
+        body, _ = house.call("POST", root, {"operation": "browser", "arguments": values})
+    except LOST as error:
+        if never_sent(error):
+            raise
+        return refuse("outcome_unknown", error)
+    try:
+        operation = settle(house, root, json.loads(body), args.timeout + 10)
         if operation["state"] in ACTIVE or operation["state"] in ("timed_out", "lost"):
             return refuse("outcome_unknown", f"the operation is {operation['state']}")
         if not operation.get("body_available"):
             return refuse(operation.get("outcome") or operation["state"], None)
         result, content_type = fetch_result(house, root, operation["id"])
-    except (OSError, ValueError) as error:
+        answer = json.loads(result) if "json" in content_type else None
+    except LOST as error:
         return refuse("outcome_unknown", error)
-    if "json" not in content_type:
-        return save(args, result)
-    answer = json.loads(result)
+    if answer is None:
+        try:
+            return save(args, result)
+        except OSError as error:
+            print(f"Screenshot taken but not saved: {error}", file=sys.stderr)
+            return 1
     if not answer.get("ok"):
         if answer.get("open_dialog"):
             print(json.dumps(answer["open_dialog"], ensure_ascii=False), file=sys.stderr)
@@ -248,7 +275,7 @@ def main():
     except urllib.error.HTTPError as error:
         # Bounded server diagnostics; never print request headers.
         print(f"Browser request failed ({error.code}): {error.read(16384).decode(errors='replace')}", file=sys.stderr)
-    except (OSError, ValueError) as error:
+    except LOST as error:
         print(f"Browser request not sent: {error}", file=sys.stderr)
     return 1
 

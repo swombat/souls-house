@@ -25,6 +25,10 @@ class FakeHouse(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.posts.append((self.path, payload))
+        if self.server.post_reply == "drop":
+            return self.connection.close()
+        if self.server.post_reply:
+            return self.reply(*self.server.post_reply)
         self.reply(202, {"id": "op1", "state": "dispatched"})
 
     def do_GET(self):
@@ -40,6 +44,7 @@ class SoulshouseBrowserTest(unittest.TestCase):
     def setUp(self):
         self.server = HTTPServer(("127.0.0.1", 0), FakeHouse)
         self.server.posts = []
+        self.server.post_reply = None
         self.server.computers = [{"id": "MacOne", "name": "Mac", "browser": True}, {"id": "Files", "name": "Dell", "browser": False}]
         self.server.state = {"state": "completed", "outcome": "ok"}
         self.answer({"ok": True, "data": {}})
@@ -122,6 +127,36 @@ class SoulshouseBrowserTest(unittest.TestCase):
         self.assertIn("It may have happened", self.run_helper("click", "4", "--ref", "e1").stderr)
         self.server.state = {"state": "failed", "outcome": "denied"}
         self.assertIn("two switches", self.run_helper("tabs").stderr)
+
+    def test_once_sent_anything_but_a_clear_refusal_is_unknown(self):
+        for reply in ("drop", (202, b"not json"), (502, {"error": "Bad gateway"})):
+            self.server.post_reply = reply
+            result = self.run_helper("click", "4", "--ref", "e1")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("outcome_unknown", result.stderr)
+            self.assertNotIn("not sent", result.stderr)
+        self.assertEqual(len(self.server.posts), 3)
+        self.server.post_reply = (409, {"error": "Device busy"})
+        self.assertIn("(409)", self.run_helper("click", "4", "--ref", "e1").stderr)
+        self.server.post_reply = None
+        self.answer(b"not json")
+        self.assertIn("outcome_unknown", self.run_helper("click", "4", "--ref", "e1").stderr)
+
+    def test_a_picture_that_cannot_be_written_was_still_taken(self):
+        self.answer(b"\x89PNG", "application/octet-stream")
+        result = self.run_helper("screenshot", "4", "--out", os.path.join(self.tmp.name, "missing", "page.png"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("taken but not saved", result.stderr)
+
+    def test_a_batch_profile_never_splits_a_tab_from_its_own_profile(self):
+        steps = [{"command": "open", "url": "https://a.test", "profile_id": "B"}, {"command": "close"},
+                 {"command": "open", "url": "https://b.test"}, {"command": "read_page"}, {"command": "close", "tab_id": 7}]
+        self.run_helper("--profile", "A", "batch", "-", stdin=json.dumps(steps))
+        self.assertEqual([step.get("profile_id") for step in self.sent()["steps"]], ["B", None, "A", None, "A"])
+
+    def test_clearing_needs_an_element(self):
+        self.assertIn("--clear needs --ref", self.run_helper("type", "4", "x", "--clear").stderr)
+        self.assertEqual(self.server.posts, [])
 
     def test_it_never_guesses_between_computers(self):
         self.server.computers.append({"id": "MacTwo", "name": "Studio", "browser": True})
