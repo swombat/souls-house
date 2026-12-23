@@ -62,6 +62,73 @@ class Profile < ApplicationRecord
   end
   private :refresh_connection_owner_name
 
+  # The browser's zone, kept only while the person has none, in one statement so
+  # a zone they are saving at the same moment is never overwritten. A browser
+  # saying UTC or GMT is left alone: it is already the default, and privacy modes
+  # report it whatever the real zone. Returns the name kept, or nil.
+  def adopt_browser_timezone!(identifier)
+    name = self.class.timezone_name_for(identifier)
+    return if name.nil?
+    return unless self.class.where(id: id, timezone: [ nil, "" ]).update_all(timezone: name, updated_at: Time.current).positive?
+
+    reload
+    name
+  end
+
+  # Old names Chrome still reports, which the server's zone files leave out.
+  LEGACY_BROWSER_ZONES = {
+    "Africa/Asmera" => "Africa/Asmara",
+    "America/Buenos_Aires" => "America/Argentina/Buenos_Aires",
+    "America/Catamarca" => "America/Argentina/Catamarca",
+    "America/Cordoba" => "America/Argentina/Cordoba",
+    "America/Godthab" => "America/Nuuk",
+    "America/Indianapolis" => "America/Indiana/Indianapolis",
+    "America/Jujuy" => "America/Argentina/Jujuy",
+    "America/Louisville" => "America/Kentucky/Louisville",
+    "America/Mendoza" => "America/Argentina/Mendoza",
+    "Asia/Calcutta" => "Asia/Kolkata",
+    "Asia/Katmandu" => "Asia/Kathmandu",
+    "Asia/Rangoon" => "Asia/Yangon",
+    "Asia/Saigon" => "Asia/Ho_Chi_Minh",
+    "Atlantic/Faeroe" => "Atlantic/Faroe",
+    "Europe/Kiev" => "Europe/Kyiv",
+    "Pacific/Enderbury" => "Pacific/Kanton",
+    "Pacific/Ponape" => "Pacific/Pohnpei",
+    "Pacific/Truk" => "Pacific/Chuuk"
+  }.freeze
+
+  PLACELESS_BROWSER_ZONES = %w[UTC Etc/UTC Etc/UCT Etc/GMT GMT].freeze
+
+  # Browsers name zones by IANA identifier ("Europe/Madrid"); profiles keep the
+  # Rails names. One missing from the Rails list ("Europe/Oslo") takes a listed
+  # zone whose clock is the same now and changes at the same instants for the
+  # next three years, in the same region when there is one. A zone no listed
+  # one matches that exactly ("Asia/Beirut") gets nil: a clock that is right
+  # today and an hour out for a week in March is worse than UTC.
+  def self.timezone_name_for(identifier)
+    identifier = LEGACY_BROWSER_ZONES.fetch(identifier.to_s, identifier.to_s)
+    zone = TZInfo::Timezone.get(identifier)
+    canonical = zone.canonical_identifier
+    return if PLACELESS_BROWSER_ZONES.include?(identifier) || PLACELESS_BROWSER_ZONES.include?(canonical)
+
+    listed = ActiveSupport::TimeZone.all
+    exact = listed.find { |candidate| candidate.tzinfo.identifier == identifier } ||
+      listed.find { |candidate| candidate.tzinfo.canonical_identifier == canonical }
+    return exact.name if exact
+
+    from = Time.now.utc
+    clock = lambda do |tz|
+      [ tz.period_for_utc(from).utc_total_offset ] +
+        tz.transitions_up_to(from + 3.years, from).map { |change| [ change.at.to_i, change.offset.utc_total_offset ] }
+    end
+    wanted = clock.call(zone)
+    same_clock = listed.select { |candidate| clock.call(candidate.tzinfo) == wanted }
+    region = "#{canonical.split("/").first}/"
+    (same_clock.find { |candidate| candidate.tzinfo.identifier.start_with?(region) } || same_clock.first)&.name
+  rescue TZInfo::InvalidTimezoneIdentifier
+    nil
+  end
+
   # JSON attributes to include theme preferences
   def preferences
     { "theme" => theme, "theme_hue" => theme_hue }.compact

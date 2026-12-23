@@ -9,6 +9,7 @@
   import StuckTurnsBanner from '$lib/components/admin/StuckTurnsBanner.svelte';
   import PhoneAppBridge from '$lib/components/accounts/PhoneAppBridge.svelte';
   import { ModeWatcher, setMode, resetMode, mode } from 'mode-watcher';
+  import { offerBrowserTimezone } from '$lib/browser-timezone';
   import { applyPersonalTint, applyAccountColour, browserChromeColours } from '$lib/theme';
 
   let { children } = $props();
@@ -32,6 +33,10 @@
 
   $effect(() => {
     showFlashToasts($page.props?.flash);
+  });
+
+  $effect(() => {
+    offerBrowserTimezone($page.props?.user);
   });
 
   // Apply user's theme preference on initial load only
