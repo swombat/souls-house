@@ -1024,6 +1024,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_080000) do
     t.bigint "chat_id", null: false
     t.bigint "agent_id", null: false
     t.bigint "runtime_interaction_id"
+    t.bigint "carried_through_message_id"
+    t.bigint "told_through_message_id"
     t.boolean "closed_by_person", default: false, null: false
     t.datetime "closed_at", null: false
     t.datetime "created_at", null: false

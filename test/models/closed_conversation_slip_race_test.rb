@@ -13,7 +13,7 @@ class ClosedConversationSlipRaceTest < ActiveSupport::TestCase
     @closed, @here, @there = %w[Closed Here There].map { |title|
       @account.chats.create!(title: title, manual_responses: true, agents: [ @resident ])
     }
-    @closed.messages.create!(role: "assistant", agent: @resident, content: "Note")
+    @closed.messages.create!(role: "assistant", agent: @resident, content: "Note", api_key_id: 1)
     @closed.messages.create!(role: "user", user: @user, content: "Thank you")
     @closed.archive!(by: @user)
   end

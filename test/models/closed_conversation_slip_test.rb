@@ -10,7 +10,7 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
     @mira = @account.agents.create!(name: "Mira", system_prompt: "Test", runtime: "external")
     @done = @account.visual_tags.create!(label: "done", icon: "Wrench", colour: "blue", hides_from_list: true)
     @old = room("Field notes")
-    @old.messages.create!(role: "assistant", agent: @lume, content: "This morning's note")
+    post("This morning's note", @old, @lume)
     @new = room("Something else")
   end
 
@@ -46,10 +46,9 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
     assert_match(/Closed with nothing new said: "Field notes"/, section(run_in(@new), @new))
 
     tidied = room("Tidied")
-    tidied.messages.create!(role: "assistant", agent: @mira, content: "Done here")
+    post("Done here", tidied, @mira)
     close(tidied, by: @lume)
     assert_nil section(run_in(@new, @mira), @new)
-    assert_empty ClosedConversationSlip.where(agent: @mira)
   end
 
   test "a resident's tidying still carries a person's unread words" do
@@ -80,12 +79,74 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
     @old.archive!(by: @user)
     finish(run_in(@new).tap { |run| assert_includes section(run, @new), "First thanks" })
     @old.unarchive!
-    @old.messages.create!(role: "assistant", agent: @lume, content: "One more thing")
+    post("One more thing", @old, @lume)
     say "Second thanks"
     close
     text = section(run_in(@new), @new)
     assert_includes text, "Second thanks"
     assert_not_includes text, "First thanks"
+  end
+
+  test "closing again without a new word doesn't repeat what a slip already told" do
+    say "First thanks"
+    close
+    finish(run_in(@new).tap { |run| assert_includes section(run, @new), "First thanks" })
+    reopen
+    close
+    text = section(run_in(@new), @new)
+    assert_includes text, "nothing new said"
+    assert_not_includes text, "First thanks"
+
+    # Told, then closed again with a new word that a failed run carried.
+    reopen
+    say "Second thanks"
+    close
+    failed = run_in(@new)
+    assert_not_includes section(failed, @new), "First thanks"
+    failed.update!(runtime_status: "error", finished_at: Time.current)
+    reopen
+    close
+    text = section(run_in(@new), @new)
+    assert_includes text, "Second thanks"
+    assert_not_includes text, "First thanks"
+  end
+
+  test "a line the house writes in the resident's name is not the resident having read" do
+    say "Thank you"
+    @old.messages.create!(role: "assistant", agent: @lume, content: "_Lume is currently unreachable on its external runtime._")
+    silent = room("Never there")
+    silent.messages.create!(role: "assistant", agent: @mira, content: "_Mira is currently unreachable on its external runtime._")
+    close
+    close(silent)
+    assert_includes section(run_in(@new), @new), "Thank you"
+    assert_empty ClosedConversationSlip.where(agent: @mira)
+  end
+
+  test "a run whose end was reported before its HTTP result still has the slip" do
+    say "Thank you"
+    close
+    first = run_in(@new)
+    assert section(first, @new)
+    first.update!(runtime_status: "ok", finished_at: Time.current)
+    assert_nil section(run_in(@new), @new)
+  end
+
+  test "asking again for the same run lets go of what it no longer carries" do
+    8.times do |i|
+      chat = room("Room #{i}")
+      post("Note", chat)
+      say("Thanks #{i}", chat)
+      close(chat)
+    end
+    run = run_in(@new)
+    assert_includes section(run, @new), "Thanks 0"
+    say "Closed in between"
+    close
+    again = section(run, @new)
+    assert_includes again, "Closed in between"
+    assert_not_includes again, "Thanks 0"
+    finish(run)
+    assert_includes section(run_in(@new), @new), "Thanks 0"
   end
 
   test "bulk tagging closes too" do
@@ -149,7 +210,7 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
   test "long words keep their end; past eight conversations the earliest closed wait for the next run" do
     9.times do |i|
       chat = room("Room #{i}")
-      chat.messages.create!(role: "assistant", agent: @lume, content: "Note")
+      post("Note", chat, @lume)
       say("Thanks #{i}", chat)
       close(chat)
     end
@@ -168,7 +229,7 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
   test "titles beyond the limit are counted and not brought up again" do
     14.times do |i|
       chat = room("Quiet #{i}")
-      chat.messages.create!(role: "assistant", agent: @lume, content: "Note")
+      post("Note", chat, @lume)
       close(chat)
     end
     run = run_in(@new)
@@ -195,6 +256,11 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
     account.chats.create!(title: title, manual_responses: true, agents: agents).tap { |chat| chat.update!(private: true) if private }
   end
 
+  # As the resident's own API post records it (ApiKey#message_attribution).
+  def post(text, chat = @old, agent = @lume)
+    chat.messages.create!(role: "assistant", agent: agent, content: text, api_key_id: 1)
+  end
+
   def say(text, chat = @old)
     chat.messages.create!(role: "user", user: @user, content: text)
   end
@@ -205,6 +271,11 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
       chat.update!(visual_tag: @done)
       ConversationTagEvent.changed!(chat: chat, from: previous, to: @done, by: by)
     end
+  end
+
+  def reopen(chat = @old)
+    chat.update!(visual_tag: nil)
+    ConversationTagEvent.changed!(chat: chat, from: @done, to: nil, by: @user)
   end
 
   def run_in(chat, agent = @lume)

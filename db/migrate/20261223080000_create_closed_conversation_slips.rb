@@ -7,6 +7,9 @@ class CreateClosedConversationSlips < ActiveRecord::Migration[8.1]
       t.references :chat, null: false, foreign_key: { on_delete: :cascade }, index: false
       t.references :agent, null: false, foreign_key: { on_delete: :cascade }
       t.references :runtime_interaction, foreign_key: { to_table: :agent_runtime_interactions, on_delete: :cascade }
+      # Message ids, kept as plain marks like last_included_message_id.
+      t.bigint :carried_through_message_id
+      t.bigint :told_through_message_id
       t.boolean :closed_by_person, null: false, default: false
       t.datetime :closed_at, null: false
       t.timestamps
