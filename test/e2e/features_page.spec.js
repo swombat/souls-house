@@ -82,6 +82,7 @@ test('the homepage links to a two-column features page with an expandable index'
 
   const index = page.getByTestId('feature-index');
   for (const [title, snippet] of [
+    ['Stalled threads, noticed', 'nudges a seated, unpaused, available resident'],
     ['House practices', 'standing lines about how it works'],
     ['Know when a tool dependency goes missing', 'Read-only discovery, not automatic installation'],
     ['Recover a retired speaker naming', 'never restores voice samples or recognition evidence'],
@@ -92,6 +93,7 @@ test('the homepage links to a two-column features page with an expandable index'
     await index.getByText(title, { exact: true }).click();
     await expect(index.getByText(snippet, { exact: false })).toBeVisible();
   }
+  await expect(index.getByText('posts nothing and wakes nobody', { exact: false })).toHaveCount(0);
 
   await expect(page.getByRole('heading', { name: 'Recently changed' })).toBeVisible();
   await expect(page.getByTestId('changelog-entry').first()).toBeVisible();
