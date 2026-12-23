@@ -48,6 +48,25 @@ class HookProblemLineTest < ActiveSupport::TestCase
     assert_includes line, "no wake (session_start) hook is configured"
   end
 
+  test "only the ten newest finished runs are read: seven silent ones leave the line, the eighth drops it" do
+    3.times { finish([]) }
+    7.times { finish(nil) }
+    assert line
+    finish(nil)
+    assert_nil line
+  end
+
+  # Mira, #1420: the runs were fine when they ran.
+  test "an event expected only since is described as a mismatch now, not as past problems" do
+    @agent.agent_runtime_interactions.delete_all
+    @agent.update!(hook_expectations: {})
+    3.times { finish([]) }
+    assert_nil line
+    @agent.set_hook_expectation!("session_start", "expected", source: "owner")
+    assert_includes line, "don't match what the house expects of your runs now"
+    assert_empty @agent.agent_runtime_interactions.where.not(hook_warning: nil)
+  end
+
   test "an error is reported and the resident still gets its notices" do
     3.times { finish([]) }
     HookPresence.stub(:new, ->(_run) { raise "boom" }) do

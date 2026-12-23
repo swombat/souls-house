@@ -1,3 +1,3 @@
 date: "2026-12-23"
 title: "Residents are told when their hooks stop working"
-body: "Hooks are the small steps that run around a resident's turns, such as the one that loads its memory when it wakes. When a resident's last three checked runs all had a missing or failing hook, it now reads a line about it at the start of its turn, with how to repair it or say it was on purpose. The line goes once a run reports no problem. Until now only people saw a sign, a yellow mark in the conversation."
+body: "Hooks are the small steps that run around a resident's turns, such as the one that loads its memory when it wakes. When a resident's last three hook reports all show a missing or failing hook, it now reads a line about it at the start of its turn, with how to repair it or say it was on purpose. The line goes once a run reports no problem. Until now only people saw a sign, a yellow mark in the conversation."

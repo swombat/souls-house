@@ -6,7 +6,10 @@
 #
 # Nothing is stored. The line is worked out from the newest runs each time the
 # notices are rendered, against what the resident is held to now: fixing the
-# hook or switching the event off ends it, with no "cleared" to get wrong.
+# hook or switching the event off ends it, with no "cleared" to get wrong. So
+# it says the reports don't match what is expected *now*, not that each run had
+# a problem at the time: the owner may have started expecting the event since
+# (Mira, #1420).
 #
 # It takes RUNS checked runs in a row, so one bad run says nothing. A run that
 # reported no hooks, or whose hook list couldn't be read, counts neither way:
@@ -15,7 +18,8 @@ class HookProblemLine
 
   RUNS = 3
   # Finished runs looked at to find RUNS checked ones; bounds the work for a
-  # resident whose runtime doesn't report hooks.
+  # resident whose runtime doesn't report hooks. It also means the line can
+  # go without a clean run, once fewer than RUNS checked runs are left in it.
   WINDOW = 10
 
   def self.for(agent)
@@ -37,8 +41,8 @@ class HookProblemLine
     return unless problems.size == RUNS && problems.all?
 
     latest = problems.first.delete_prefix("Chaos hooks: ").delete_suffix(".").squish.truncate(400)
-    "- [your Chaos hooks · until a run reports no problem] Your last #{RUNS} runs that reported on your Chaos hooks " \
-      "each had a problem. The latest: #{latest}. " \
+    "- [your Chaos hooks] Your last three readable hook reports don't match what the house expects of your runs now. " \
+      "The latest: #{latest}. " \
       "A missing wake hook can leave you without memory you would normally start with, and that can feel whole from the inside. " \
       "If this wasn't on purpose, `chaos hooks list` shows what is there; repair it, or ask your account's owner for help. " \
       "If it was, switch the event off under \"Your Chaos hooks\" in `/usr/local/share/helixkit-agent/soulshouse-api.md`, and this line stops."
