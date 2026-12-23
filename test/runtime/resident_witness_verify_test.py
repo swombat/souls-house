@@ -386,9 +386,12 @@ class WitnessVerifyTests(unittest.TestCase):
             (home / "soul.md").write_bytes(b"first")
             (home / "notes.md").write_bytes(b"notes")
             store = witness.Store(Path(tmp) / "witness", home)
-            store.enroll(["soul.md", "notes.md"])
+            (home / "link.md").write_bytes(b"link")
+            store.enroll(["soul.md", "notes.md", "link.md"])
             (home / "soul.md").write_bytes(b"second")
             (home / "notes.md").unlink()
+            (home / "link.md").unlink()
+            (home / "link.md").symlink_to(home / "soul.md")
             with store.lock():
                 store._observe("daily")
             store.purge_older("soul.md")
@@ -407,7 +410,7 @@ class WitnessVerifyTests(unittest.TestCase):
                 store.export(entry["seq"], out, include_bytes=True)
                 receipt = wv.verify_export_directory(out, verify_bitcoin=False)
                 seen |= {row["status"] or row["action"] for row in receipt["disclosed_rows"]}
-            self.assertEqual(seen, {"present", "missing", "stop", "purge_bytes"})
+            self.assertEqual(seen, {"present", "missing", "unavailable", "stop", "purge_bytes"})
 
     def test_a_path_cannot_forge_a_line_and_offline_never_says_verified(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
