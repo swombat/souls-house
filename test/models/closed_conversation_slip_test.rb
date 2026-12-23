@@ -42,8 +42,9 @@ class ClosedConversationSlipTest < ActiveSupport::TestCase
   end
 
   test "closed without a word gives the title; a resident's own tidying gives nothing" do
+    @old.update!(title: "Dad & me")
     close
-    assert_match(/Closed with nothing new said: "Field notes"/, section(run_in(@new), @new))
+    assert_match(/Closed with nothing new said: "Dad & me"/, section(run_in(@new), @new))
 
     tidied = room("Tidied")
     post("Done here", tidied, @mira)

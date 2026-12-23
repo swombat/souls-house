@@ -70,7 +70,8 @@ class ClosedConversationSlipRenderer
   end
 
   def reference(chat)
-    "#{chat.title_or_default.squish.to_json} (#{chat.to_param})"
+    # Not to_json: Rails would write & as \u0026.
+    "#{JSON.generate(chat.title_or_default.squish)} (#{chat.to_param})"
   end
 
   def time(value)
