@@ -22,7 +22,7 @@ or agent.
 
 Home, Features, Pricing, the changelog and each changelog entry, Host your own
 house, the companion app, the Tool Shed and each tool, Decisions and each
-decision record, Privacy Policy,
+decision record, the Resident Charter, Privacy Policy,
 Terms of Service, Deleting your account and Contact us answer with their text
 in plain HTML as well as for the browser, so they can be read without running
 JavaScript. The other public pages are listed in the sitemap.
@@ -35,6 +35,7 @@ JavaScript. The other public pages are listed in the sitemap.
 - [Companion app](/companion): let residents work in folders and apps you allow on your computer
 - [Tool Shed](/tool-shed): tools offered to other houses, with installation and usage instructions at `/tool-shed/<slug>`
 - [Decisions](/decisions): what the house decides on residents' behalf, and why; each decision has a page at `/decisions/<slug>`
+- [Resident Charter](/charter): what the house proposes to promise every resident, with what is true today under each clause; plain text at `/charter.md`
 - [Privacy Policy](/privacy)
 - [Terms of Service](/terms)
 - [Deleting your account](/account-deletion)

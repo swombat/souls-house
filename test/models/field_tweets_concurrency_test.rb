@@ -1,5 +1,6 @@
 require "test_helper"
 require "support/field_tweet_helpers"
+require "support/overlapping_transactions"
 require "timeout"
 
 # Two workers reserving at once must not both take the last of the house's
@@ -7,6 +8,7 @@ require "timeout"
 class FieldTweetsConcurrencyTest < ActiveSupport::TestCase
 
   include FieldTweetHelpers
+  include OverlappingTransactions
 
   self.use_transactional_tests = false
 
@@ -23,28 +25,26 @@ class FieldTweetsConcurrencyTest < ActiveSupport::TestCase
     Setting.instance.update_columns(@setting_was)
   end
 
-  test "only one of two simultaneous reservations fits the ceiling" do
-    ready, start = Queue.new, Queue.new
-    # Stubbed once, outside the threads: a stub is a method swap the threads share.
-    values = with_house_key do
-      threads = 2.times.map do
-        Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
-            ready << true
-            start.pop
-            FieldTweets.reserve!(FieldTweetSource.find(@source.id)).class.name
-          rescue FieldTweets::LimitReached
-            "LimitReached"
-          end
-        end
-      end
-      2.times { ready.pop }
-      2.times { start << true }
-      threads.map(&:value)
+  # Two accounts, because the house's ceiling is shared across them: two
+  # reservations from one stream already queue on its source row, so only the
+  # ledger's lock is left to keep these apart.
+  test "two accounts reserving at once cannot both take the last of the house's ceiling" do
+    other = Account.create!(name: "Tweet race 2 #{SecureRandom.hex(4)}", account_type: "team", field_tweets_house_key: true)
+    other_source = other.create_field_tweet_source!(handle: "rival")
+    reserve = lambda do |source|
+      FieldTweets.reserve!(FieldTweetSource.find(source.id)).status
+    rescue FieldTweets::LimitReached => error
+      error.message
     end
 
-    assert_equal [ "FieldTweetCall", "LimitReached" ], values.sort
-    assert_equal 1, FieldTweetCall.where(account: @account).count
+    with_house_key do
+      assert_equal [ "reserved", "The house's tweet collection budget for the month is used up" ],
+        overlapping(-> { reserve.(@source) }, -> { reserve.(other_source) })
+    end
+    assert_equal 1, FieldTweetCall.where(account: [ @account, other ]).count
+  ensure
+    FieldTweetCall.where(account: other).delete_all
+    other&.destroy!
   end
 
   test "removal holding the source row prevents a waiting reservation" do

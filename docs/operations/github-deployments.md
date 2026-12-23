@@ -192,10 +192,11 @@ requests a trim of each build cache targeting `build_cache_keep_gb`
 (settings.json, default 30). This is not a guaranteed ceiling. The two are the
 daemon's default builder (runtime images, `docker builder prune
 --max-used-space`) and Kamal's local BuildKit container
-`buildx_buildkit_kamal-local-docker-container0` (Rails images, `buildctl prune
---keep-storage`). BuildKit drops least recently used records first, and the
-registry cache in `config/deploy.yml` still holds every Rails layer, so a trim
-costs build time, never a build. A run that ends partial, failed or deferred
+`buildx_buildkit_kamal-local-docker-container-<digest>0`, where the digest is
+of the registry account (Rails images, `buildctl prune --keep-storage`).
+BuildKit drops least recently used records first, and the registry cache in
+`config/deploy.yml` still holds every Rails layer, so a trim costs build time,
+never a build. A run that ends partial, failed or deferred
 leaves the trim to the next one; most runtime runs end partial (a busy
 resident), so in practice the next Rails run trims.
 `sudo /opt/house-deploy/worker.py prune-caches` does the same by hand, when no
@@ -248,6 +249,11 @@ After reviewing `ops/deploy/`, install on the host:
 sudo ops/deploy/install
 sudo docker build -t house-deploy-tools:1 ops/deploy
 ```
+
+A Kamal bump reaches production deploys only through that image build, not on
+merge. Kamal refuses a running proxy older than its own minimum, so upgrade the
+shared proxy first, then build the image and reinstall the worker together (the
+worker names Kamal's builder, which a release can rename).
 
 Provision `settings.example.json` with local installation values; copy the
 installation's `config/house.env` and `.kamal/secrets` to the above root-only

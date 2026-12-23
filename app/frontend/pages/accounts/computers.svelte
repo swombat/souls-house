@@ -6,18 +6,16 @@
     CaretDown,
     Desktop,
     FolderSimple,
+    GoogleChromeLogo,
     LinuxLogo,
     Terminal,
     UsersThree,
-    WarningCircle,
   } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
-  import { Switch } from '$lib/components/shadcn/switch';
-  import { Label } from '$lib/components/shadcn/label/index.js';
   import FlashMessages from '$lib/components/FlashMessages.svelte';
   import CompanionDownload from '$lib/components/companion/CompanionDownload.svelte';
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
-  import ResidentFolders from '$lib/components/accounts/ResidentFolders.svelte';
+  import ComputerResident from '$lib/components/accounts/ComputerResident.svelte';
   import AddComputer from '$lib/components/accounts/AddComputer.svelte';
   import PocketCard from '$lib/components/accounts/PocketCard.svelte';
   import PhoneCard from '$lib/components/accounts/PhoneCard.svelte';
@@ -78,7 +76,7 @@
   }
 
   function authority(device, resident, kind, value) {
-    // Only the switch that was touched is sent. The other permission is
+    // Only the switch that was touched is sent. The other permissions are
     // left as the server has it, which may differ from what this page shows.
     const next = { control: 'authority', resident_id: resident.id, permission: kind, value };
     if (value) {
@@ -89,9 +87,8 @@
   }
 
   function confirmTitle(kind, resident, device) {
-    return kind === 'execute'
-      ? `Let ${resident.name} run commands on ${device.name}?`
-      : `Let ${resident.name} use apps on ${device.name}?`;
+    const power = { execute: 'run commands', desktop: 'use apps', browser: 'use Chrome' }[kind];
+    return `Let ${resident.name} ${power} on ${device.name}?`;
   }
 
   function remove(device) {
@@ -116,6 +113,7 @@
     ];
     if (kinds.includes('darwin-volume')) return 'mac';
     if (kinds.includes('linux-volume')) return 'linux';
+    if (kinds.includes('windows-folder')) return 'windows';
     return null;
   }
 
@@ -139,6 +137,7 @@
     const powers = [
       resident.execute && 'commands',
       resident.desktop && 'apps',
+      resident.browser && 'Chrome',
       resident.volumes.length && 'folders',
     ].filter(Boolean);
     return powers.length ? powers.join(' + ') : 'nothing allowed yet';
@@ -343,6 +342,10 @@
                           size={12}
                           class="text-muted-foreground"
                           aria-label="uses apps" />{/if}
+                      {#if resident.browser}<GoogleChromeLogo
+                          size={12}
+                          class="text-muted-foreground"
+                          aria-label="uses Chrome" />{/if}
                       {#if resident.volumes.length}<FolderSimple
                           size={12}
                           class="text-muted-foreground"
@@ -407,86 +410,15 @@
               {/if}
 
               {#each device.residents as resident (resident.id)}
-                <section class="rounded-xl border bg-card" data-testid="computer-resident">
-                  <div class="flex items-center gap-3 border-b px-4 py-3">
-                    <span
-                      class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-                      {resident.name.slice(0, 1)}
-                    </span>
-                    <p class="min-w-0 flex-1 truncate font-medium">{resident.name}</p>
-                  </div>
-                  <div class="divide-y">
-                    <div class="px-4 py-3">
-                      <div class="flex items-center justify-between gap-4">
-                        <Label
-                          for="execute-{device.id}-{resident.id}"
-                          class="flex min-w-0 items-center gap-2.5 font-normal">
-                          <Terminal size={18} class="shrink-0 text-muted-foreground" />
-                          <span>Run commands</span>
-                        </Label>
-                        <Switch
-                          id="execute-{device.id}-{resident.id}"
-                          checked={resident.execute}
-                          disabled={!manages(device) || busy}
-                          onCheckedChange={(value) => authority(device, resident, 'execute', value)} />
-                      </div>
-                      {#if resident.execute && (resident.commands_off_locally ?? device.commands_off_locally)}
-                        <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground" data-testid="commands-off-locally">
-                          <WarningCircle size={14} class="mt-px shrink-0" />
-                          {#if platform(device) === 'mac'}
-                            This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in
-                            its menu bar.
-                          {:else if platform(device) === 'linux'}
-                            {#if device.commands_off_locally === false && resident.commands_off_locally}
-                              Commands are on for other residents here, but not for {resident.name}. Update that
-                              resident with <code class="font-mono">souls-house-companion policy apply</code> (<code
-                                class="font-mono">commands on --all</code> would allow every resident).
-                            {:else}
-                              This computer hasn't allowed commands yet. Run <code class="font-mono"
-                                >souls-house-companion commands on</code> there (or use the tray icon).
-                            {/if}
-                          {:else}
-                            This computer hasn't allowed commands yet. Allow commands in the companion on that computer.
-                          {/if}
-                        </p>
-                      {/if}
-                    </div>
-                    <div class="px-4 py-3">
-                      <div class="flex items-center justify-between gap-4">
-                        <Label
-                          for="desktop-{device.id}-{resident.id}"
-                          class="flex min-w-0 items-center gap-2.5 font-normal">
-                          <Desktop size={18} class="shrink-0 text-muted-foreground" />
-                          <span>Use apps (desktop)</span>
-                        </Label>
-                        <Switch
-                          id="desktop-{device.id}-{resident.id}"
-                          checked={resident.desktop}
-                          disabled={!manages(device) || busy}
-                          onCheckedChange={(value) => authority(device, resident, 'desktop', value)} />
-                      </div>
-                      {#if resident.desktop}
-                        <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground">
-                          <WarningCircle size={14} class="mt-px shrink-0" />
-                          Also needs the switch in the menu bar on that computer, and only reaches the apps listed there.
-                        </p>
-                      {/if}
-                    </div>
-                    <div class="px-4 py-3">
-                      <p class="flex items-center gap-2.5 text-sm">
-                        <FolderSimple size={18} class="shrink-0 text-muted-foreground" />
-                        Folders
-                      </p>
-                      <ResidentFolders
-                        {device}
-                        {resident}
-                        can_manage={manages(device)}
-                        {busy}
-                        {redraw}
-                        onchoose={(row, access) => folder(device, resident, row, access)} />
-                    </div>
-                  </div>
-                </section>
+                <ComputerResident
+                  {device}
+                  {resident}
+                  platform={os}
+                  manages={manages(device)}
+                  {busy}
+                  {redraw}
+                  onpower={(power, value) => authority(device, resident, power, value)}
+                  onfolder={(row, access) => folder(device, resident, row, access)} />
               {/each}
             </div>
           {/if}

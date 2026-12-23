@@ -21,6 +21,7 @@ class Accounts::CompanionDevicesController < ApplicationController
       warnings: {
         execute: CompanionEnrollmentGrant::EXECUTE_WARNING,
         desktop: CompanionEnrollmentGrant::DESKTOP_WARNING,
+        browser: CompanionEnrollmentGrant::BROWSER_WARNING,
         write: CompanionEnrollmentGrant::WRITE_WARNING
       }
     }
@@ -76,11 +77,11 @@ class Accounts::CompanionDevicesController < ApplicationController
 
   def change_authority(device)
     # One switch per request: the page names the permission it changes and
-    # never sends the other, so a stale page can't put back a permission
-    # that was turned off elsewhere. The model reads the other under its lock.
+    # never sends the others, so a stale page can't put back a permission
+    # that was turned off elsewhere. The model reads the others under its lock.
     permission = params[:permission].to_s
     value = params[:value].to_s
-    unless params[:resident_id].is_a?(String) && %w[execute desktop].include?(permission) && %w[true false].include?(value)
+    unless params[:resident_id].is_a?(String) && CompanionDevice::POWERS.include?(permission) && %w[true false].include?(value)
       return redirect_to account_companion_devices_path(@account), alert: "That change wasn't understood"
     end
 
@@ -268,6 +269,7 @@ class Accounts::CompanionDevicesController < ApplicationController
           execute: resident["execute"] == true,
           commands_off_locally: device.commands_off_locally?(resident["id"]),
           desktop: resident["desktop"] == true,
+          browser: resident["browser"] == true,
           volumes: resident.fetch("volumes")
         }
       end

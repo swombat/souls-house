@@ -14,6 +14,7 @@
   import SpeechEngineSettingsCard from '$lib/components/admin/SpeechEngineSettingsCard.svelte';
   import CompanionDownloadSettingsCard from '$lib/components/admin/CompanionDownloadSettingsCard.svelte';
   import PhoneAppSettingsCard from '$lib/components/admin/PhoneAppSettingsCard.svelte';
+  import CharterOperatorsSettingsCard from '$lib/components/admin/CharterOperatorsSettingsCard.svelte';
   import StalledSweepSettingsCard from '$lib/components/admin/StalledSweepSettingsCard.svelte';
   import VmBirthSettingsCard from '$lib/components/admin/VmBirthSettingsCard.svelte';
   import SpareServersSettingsCard from '$lib/components/admin/SpareServersSettingsCard.svelte';
@@ -76,6 +77,7 @@
     formData.append('setting[voice_mode_scope]', form.voice_mode_scope ?? 'account_choice');
     formData.append('setting[speech_engine_scope]', form.speech_engine_scope ?? 'disabled');
     formData.append('setting[ios_app_url]', form.ios_app_url ?? '');
+    formData.append('setting[charter_operators]', form.charter_operators ?? '');
     formData.append('setting[android_app_url]', form.android_app_url ?? '');
     formData.append('setting[companion_mac_download_url]', form.companion_mac_download_url ?? '');
     formData.append('setting[companion_mac_early_download_url]', form.companion_mac_early_download_url ?? '');
@@ -217,6 +219,7 @@
       <SpeechEngineSettingsCard {form} />
       <CompanionDownloadSettingsCard {form} {saves} />
       <PhoneAppSettingsCard {form} />
+      <CharterOperatorsSettingsCard {form} />
       <StalledSweepSettingsCard {form} accounts={stalled_sweep_accounts} bind:picked={stalledSweepAccounts} />
 
       <VmBirthSettingsCard {form} status={vm_births} />

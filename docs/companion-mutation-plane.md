@@ -31,7 +31,15 @@ interface, so the local app scope starts with Finder. `desktop` is written into
 the policy only when true, so companions that predate it see the shape they
 know.
 
-### Changing execute or desktop after enrollment
+Browser is a fifth, independent authority (`browser: true`), written into the
+policy only when true, like desktop. It lets a resident work in every tab of the
+Chrome its person is signed in to, through the companion and its Chrome
+extension. There is no list of allowed sites and no limit to tabs the resident
+opened: turning it on is the decision. The other half is one switch on the
+computer (`souls-house-companion browser on|off`, the menu bar, the tray or the
+extension's own button). There is no Windows support yet.
+
+### Changing execute, desktop or browser after enrollment
 
 A confirmed owner/admin with a human API key:
 
@@ -41,7 +49,8 @@ PATCH /api/v1/companion_devices/:id
   "execute": false, "desktop": true }
 ```
 
-Both booleans are required. Volumes are not changed by this control. A change
+`execute` and `desktop` are required. `browser` is optional: leaving it out keeps
+it as it is, so a client that predates it can't turn it off. Volumes are not changed by this control. A change
 bumps `grant_revision`, so every pending or dispatched operation is cancelled
 and none can be delivered under the old grant; the audit row
 `companion.device.authority_changed` records actor, before, after and revision.
@@ -67,7 +76,9 @@ The successful creation response includes `id`, `expires_at` and
   rewritable-`state.json`/local-ceiling warning, including execute-only grants.
 - Any resident with `desktop: true` adds the warning that operating an app
   that can run commands is shell authority through the user interface.
-- Read-only policies with no execute or desktop permission return an empty array.
+- Any resident with `browser: true` adds the warning that it can use every tab
+  of the signed-in Chrome, as its person.
+- Read-only policies with no execute, desktop or browser permission return an empty array.
 
 Human-facing API clients must display these warnings with the created grant;
 the response is not a new consent/acknowledgement gate or a permission change.
@@ -91,6 +102,22 @@ Candidate metadata:
   swept), is read once and deleted when the request is dispatched, and is
   deleted with the operation's cancellation on an authority change. A missing
   or expired payload refuses dispatch; reconnect never replays it.
+
+- `browser`: `command` plus that verb's fields, or `command: "batch"` with 1–16
+  `steps`; `timeout_seconds` 1–120 (default 30); at most 256 KB in all, since
+  Chrome takes 1 MB per native message. `CompanionOperation::BROWSER_VERBS` is
+  the list of verbs and their fields. The house refuses an unknown verb or field
+  and names it; the companion and the extension check types and ranges. A batch
+  step may leave out `tab_id` to use the tab of the step before. The payload is
+  kept like desktop's: the receipt holds the verbs only, never an address, text
+  or script.
+
+  Results are JSON up to 8 MiB, or raw bytes for a single `screenshot`. Once the
+  companion has authorised a resident, anything that goes wrong in Chrome comes
+  back as a completed JSON result, `{"ok": false, "error": …, "message": …}`, so
+  its reason survives; `X-Companion-Error` is for `denied`, `invalid` and `clock`.
+  When a click or keystroke was sent and the answer was lost, the error is
+  `outcome_unknown` and nothing is replayed.
 
 Unknown keys are refused. Paths are relative to a verified granted mount;
 quarantine must be an owned writable directory on that same mount, not a

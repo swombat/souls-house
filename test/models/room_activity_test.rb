@@ -58,12 +58,22 @@ class RoomActivityTest < ActiveSupport::TestCase
   test "discarded conversations and other accounts do not spin" do
     start_run(@lume, @dev_chat)
     @dev_chat.discard!
-    other_account_agent = Agent.where.not(account_id: @account.id).first
-    if other_account_agent
-      chat = other_account_agent.account.chats.create!(title: "Elsewhere", manual_responses: true, agents: [ other_account_agent ])
-      start_run(other_account_agent, chat)
-    end
+    visitor = agents(:other_account_agent)
+    elsewhere = visitor.account.chats.create!(title: "Elsewhere", manual_responses: true, agents: [ visitor ])
+    start_run(visitor, elsewhere)
+    assert_not_equal @account, visitor.account
+    assert_equal [ visitor.to_param ], RoomActivity.summary_for(visitor.account)[:all].map { |agent| agent[:id] }
 
+    assert_equal({ rooms: {}, all: [] }, summary)
+  end
+
+  test "a conversation made private while someone works in it stops their spinner at once" do
+    writer = users(:user_1)
+    @dev_chat.messages.create!(role: "user", user: writer, content: "Between us")
+    start_run(@lume, @dev_chat)
+    assert_equal [ "Research Assistant" ], names(@room.to_param)
+
+    assert_broadcast_on("RoomActivity:#{@account.to_param}", action: "refresh") { @dev_chat.make_private!(by: writer) }
     assert_equal({ rooms: {}, all: [] }, summary)
   end
 
@@ -77,6 +87,8 @@ class RoomActivityTest < ActiveSupport::TestCase
       interaction.update!(execution_state: "completed", finished_at: Time.current)
     end
     assert_no_broadcasts(channel) { @main_chat.update!(room: nil) }
+    start_run(@mira, @dev_chat)
+    assert_broadcast_on(channel, action: "refresh") { @dev_chat.discard! }
   end
 
   test "marks a resident waking in a room only while all active runs in that scope are waking" do

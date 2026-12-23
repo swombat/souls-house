@@ -71,6 +71,10 @@ Rails.application.config.filter_parameters += [
   /\A(?:device_credential|credential_digest|previous_credential_digest|body_base64|argv|stdin|stdin_base64)\z/
 ]
 
+# What a resident asks a computer to do (POST .../operations): typed text, page
+# addresses and scripts for a person's own browser and apps.
+Rails.application.config.filter_parameters += [ /\Aarguments\z/ ]
+
 # A transcription webhook carries the whole transcript: its text and every
 # timed word (about 1.6 MB for a 50-minute meeting). Logged in full, eight
 # arriving together pushed everything else out of the web container's 10 MB

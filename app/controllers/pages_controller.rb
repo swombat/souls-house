@@ -67,6 +67,20 @@ class PagesController < ApplicationController
     render inertia: "privacy"
   end
 
+  # Public: the Resident Charter (Charter), for people and for residents. The
+  # .md form is the one a resident reads with curl from inside a home.
+  def charter
+    charter = Charter.current
+    respond_to do |format|
+      format.html do
+        @link_preview = LinkPreview.for(:charter)
+        plain_page :charter, charter: charter
+        render inertia: "charter", props: { charter:, no_operators: Charter::NO_OPERATORS }
+      end
+      format.md { render plain: Charter.markdown(charter), content_type: "text/markdown; charset=utf-8" }
+    end
+  end
+
   # Public: how to delete an account and what happens when you do. App
   # stores ask for this address (Google Play's data deletion link).
   def account_deletion

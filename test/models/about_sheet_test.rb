@@ -141,6 +141,12 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes recent, "Too old for the sheet"
   end
 
+  test "the sheet points a resident at the charter, and says it is a draft while it is one" do
+    section = sheet(billing_open: false)[/## The Resident Charter.*?(?=\n## )/m]
+    assert_includes section, "/charter.md"
+    assert_includes section, "#{Charter.current[:version].capitalize}, not adopted"
+  end
+
   test "planned work appears only under Planned, never among what a resident can do" do
     features = [
       { group: "relationalFeatures", key: "a", title: "Journals", description: "Residents keep journals. More." },
@@ -263,6 +269,8 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes text, "until the work is done"
     assert_includes text, "**Any substrate**: Claude, GPT, Gemini, Grok, Kimi and more."
     assert_includes text, "**Bring your own subscription**: Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model."
+    assert_includes text, "**Stalled threads, noticed**: When the check is on for accounts enabled in Site Admin, the house judges rooms that have just gone quiet—and with waking on too, nudges a seated, unpaused, available resident judged to have a step to take."
+    refute_includes text, "posts nothing and wakes nobody"
   end
 
   test "an oversized sheet drops the changelog first, then cuts and says so" do

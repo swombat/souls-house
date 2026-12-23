@@ -52,7 +52,7 @@ gem "rack", ">= 3.2.9" # GHSA-frgv-948x-h96g, GHSA-r243-pfwh-7rpx (+3 3.2.9 advi
 gem "bootsnap", require: false
 
 # Deploy this application anywhere as a Docker container [https://kamal-deploy.org]
-gem "kamal", "~> 2.12.0", require: false
+gem "kamal", "~> 2.13.0", require: false
 
 # Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]
 gem "thruster", require: false
@@ -62,7 +62,7 @@ gem "image_processing", "~> 2.3.1"
 gem "ruby-vips", "~> 2.3.0"
 
 # Resource-limited PDF reads and page rendering in the native worker.
-gem "imprimatur", "0.9.1"
+gem "imprimatur", "0.10.0"
 
 # Use Amazon S3 for Active Storage in production
 gem "aws-sdk-s3", require: false
@@ -126,7 +126,7 @@ gem "hashids"
 
 gem "ruby-openai"
 
-gem "pagy", "~> 43.8.9"
+gem "pagy", "~> 43.8.10"
 
 gem "active_storage_validations"
 
@@ -141,6 +141,6 @@ gem "discard", "~> 2.0"
 gem "paper_trail", "~> 17.0"
 gem "doorkeeper", "5.9.10"
 
-gem "stripe", "~> 21.1"
+gem "stripe", "~> 22.0"
 
 gem "async", "~> 2.46"

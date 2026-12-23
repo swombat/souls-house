@@ -33,6 +33,7 @@ class Chat < ApplicationRecord
   has_many :chat_participants, dependent: :delete_all
   has_many :agent_runtime_interactions, dependent: :nullify
   has_many :phone_photo_requests, dependent: :delete_all
+  has_many :closed_conversation_slips, dependent: :delete_all
   validates :agents, length: { minimum: 1, message: "must include at least one resident" },
     if: -> { new_record? && manual_responses? }
   # Public creation helpers cannot start bare-model conversations. Historical
@@ -119,7 +120,10 @@ class Chat < ApplicationRecord
   # ...and which room a working resident's spinner turns in. A rhythm run's
   # update may also be a listing change (a person's reply, or one discarded,
   # touches it; Chat::QuietRhythmRun), and only listed conversations spin.
-  after_update_commit :refresh_room_activity, if: -> { saved_change_to_discarded_at? || saved_change_to_room_id? || rhythm_run? }
+  # Making it private takes it out of the counts everyone sees.
+  after_update_commit :refresh_room_activity, if: -> {
+    saved_change_to_discarded_at? || saved_change_to_room_id? || saved_change_to_private? || rhythm_run?
+  }
 
   # nil is Main; :all is every room.
   scope :in_room, ->(room) { room == :all ? all : where(room_id: room&.id) }

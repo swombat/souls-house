@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Work in someone's own Chrome, on a computer they have paired with the companion app.
+
+  soulshouse-browser tabs
+  soulshouse-browser open https://example.com
+  soulshouse-browser read 42                      # what can be clicked and typed into, with refs
+  soulshouse-browser read 42 --mode text          # the words on the page
+  soulshouse-browser click 42 --ref e12
+  soulshouse-browser type 42 "hello" --ref e14 --clear
+  soulshouse-browser press 42 Enter
+  soulshouse-browser screenshot 42 --out page.png
+  soulshouse-browser batch steps.json             # up to 16 steps; "-" reads stdin
+
+It is the Chrome its person is signed in to, and they may be using it now. A
+tab you open goes in the background, in a group with your name; close it when
+you are done. Refs come from `read` and `find` and die when the page changes:
+read again.
+
+If one computer lets you use Chrome, it is used. With several, say which with
+--computer (an id or a name from `soulshouse-browser computers`).
+"""
+import argparse
+from datetime import datetime
+import http.client
+import json
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import urllib.error
+
+for _directory in (Path(__file__).resolve().parent, Path("/usr/local/share/helixkit-agent")):
+    if str(_directory) not in sys.path:
+        sys.path.append(str(_directory))
+
+from companion_client import ACTIVE, fetch_result, from_environment, operations_path, settle  # noqa: E402
+
+# What a request that got no usable answer raises.
+LOST = (OSError, ValueError, http.client.HTTPException)
+HINTS = {
+    "denied": "Chrome needs two switches, and their person sets both: \"Use Chrome\" for you on the house's "
+              "Computers page, and Chrome access in the companion app on that computer. Ask them which is off.",
+    "outcome_unknown": "It may have happened. Read the page before doing it again.",
+    "chrome_not_connected": "The computer answered, but Chrome is closed there or doesn't have the souls.house "
+                            "extension. Ask its person.",
+    "js_dialog_open": "The page is waiting on a dialog. Answer it with `dialog <tab> accept` or `dismiss`.",
+}
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="soulshouse-browser", description=__doc__,
+                                   formatter_class=argparse.RawDescriptionHelpFormatter)
+    root.add_argument("--computer", help="which computer, by id or name")
+    root.add_argument("--profile", help="which Chrome profile, by the profile_id `tabs` shows")
+    root.add_argument("--timeout", type=int, default=30, help="seconds the operation may take, 1 to 120 (default 30)")
+    root.add_argument("--json", action="store_true", help="print the whole result as JSON")
+    commands = root.add_subparsers(dest="command", required=True)
+
+    def verb(name, help, tab=True):
+        command = commands.add_parser(name, help=help)
+        if tab:
+            command.add_argument("tab", type=int, help="tab id from `tabs` or `open`")
+        return command
+
+    def target(command):
+        command.add_argument("--ref", help="an element from `read` or `find`")
+        command.add_argument("--at", metavar="X,Y", type=point, help="a point in CSS pixels, as in a screenshot")
+
+    verb("computers", "computers where you may use Chrome", tab=False)
+    verb("tabs", "every open tab", tab=False)
+    verb("open", "open a page in a background tab", tab=False).add_argument("url")
+    verb("navigate", "go to an address, or back, forward or reload").add_argument("to")
+    verb("close", "close a tab")
+    read = verb("read", "read a page")
+    read.add_argument("--mode", choices=["interactive", "all", "text"], default="interactive")
+    read.add_argument("--depth", type=int, help="how deep to go")
+    read.add_argument("--root", help="read only what is inside this ref")
+    find = verb("find", "find elements by what they say or are")
+    find.add_argument("query")
+    find.add_argument("--limit", type=int)
+    click = verb("click", "click an element or a point")
+    target(click)
+    click.add_argument("--button", choices=["left", "right", "middle"])
+    click.add_argument("--count", type=int, choices=[1, 2, 3], help="2 for a double click")
+    typing = verb("type", "type text, into --ref or wherever the page's focus is")
+    typing.add_argument("text", help='the text, or "-" to read it from stdin')
+    typing.add_argument("--ref")
+    typing.add_argument("--clear", action="store_true", help="replace what is in --ref")
+    verb("press", "press a key, like Enter or Meta+a").add_argument("key")
+    scroll = verb("scroll", "scroll the middle of the page, or the part under --ref or --at")
+    target(scroll)
+    scroll.add_argument("--down", type=int, default=0, help="CSS pixels; negative goes up")
+    scroll.add_argument("--right", type=int, default=0, help="CSS pixels; negative goes left")
+    shot = verb("screenshot", "save a picture of the tab")
+    shot.add_argument("--out", help="where to save it (default: a new file under the temp directory)")
+    shot.add_argument("--format", choices=["png", "jpeg"], default="png")
+    shot.add_argument("--full-page", action="store_true")
+    dialog = verb("dialog", "answer an alert, confirm or prompt")
+    dialog.add_argument("action", choices=["accept", "dismiss"])
+    dialog.add_argument("--text", help="what to type into a prompt")
+    verb("eval", "run JavaScript in the page and print its value").add_argument(
+        "expression", help='the expression, or "-" to read it from stdin')
+    for name in ("console", "network"):
+        log = verb(name, f"recent {name} entries")
+        log.add_argument("--limit", type=int)
+        log.add_argument("--clear", action="store_true")
+    verb("batch", "run up to 16 steps in order", tab=False).add_argument(
+        "steps", help='a JSON file of steps, or "-" for stdin: [{"command": "open", "url": "…"}, '
+                      '{"command": "read_page"}]. A step without tab_id uses the tab of the step before')
+    return root
+
+
+def point(value):
+    x, _, y = value.partition(",")
+    return float(x), float(y)
+
+
+def words(value):
+    return sys.stdin.read() if value == "-" else value
+
+
+def names_a_tab(step):
+    """Whether a batch step says where it happens. One that doesn't takes both tab and profile from the step before."""
+    return "tab_id" in step or step.get("command") in ("open", "tabs")
+
+
+def arguments(args):
+    """The operation's arguments, without the ones left out."""
+    name = args.command
+    values = {"command": "read_page" if name == "read" else name, "timeout_seconds": args.timeout}
+    if name == "batch":
+        steps = json.loads(sys.stdin.read() if args.steps == "-" else Path(args.steps).read_text())
+        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+            raise ValueError("a batch is a JSON list of steps, each an object with a command")
+        values["steps"] = [{"profile_id": args.profile, **step} if args.profile and names_a_tab(step) else step
+                           for step in steps]
+        return values
+    values["profile_id"] = args.profile
+    values["tab_id"] = getattr(args, "tab", None)
+    if getattr(args, "at", None):
+        values["x"], values["y"] = args.at
+    if name in ("click", "scroll", "type"):
+        values["ref"] = args.ref
+    if name == "open":
+        values["url"] = args.url
+    elif name == "navigate":
+        values["action" if args.to in ("back", "forward", "reload") else "url"] = args.to
+    elif name == "read":
+        values.update(mode=args.mode, max_depth=args.depth, root_ref=args.root)
+    elif name == "find":
+        values.update(query=args.query, limit=args.limit)
+    elif name == "click":
+        values.update(button=args.button, count=args.count)
+    elif name == "type":
+        if args.clear and not args.ref:
+            raise ValueError("--clear needs --ref, so it is certain what gets replaced")
+        values.update(text=words(args.text), clear=args.clear or None)
+    elif name == "press":
+        values["key"] = args.key
+    elif name == "scroll":
+        values.update(delta_x=args.right, delta_y=args.down)
+    elif name == "screenshot":
+        values.update(format=args.format, full_page=args.full_page or None)
+    elif name == "dialog":
+        values.update(action=args.action, prompt_text=args.text)
+    elif name == "eval":
+        values["expression"] = words(args.expression)
+    elif name in ("console", "network"):
+        values.update(limit=args.limit, clear=args.clear or None)
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def computers(house):
+    body, _ = house.call("GET", "/api/v1/companion_devices")
+    return [c for c in json.loads(body)["computers"] if c.get("browser")]
+
+
+def choose(house, wanted):
+    found = computers(house)
+    if wanted:
+        found = [c for c in found if wanted in (c["id"], c["name"])]
+    if len(found) == 1:
+        return found[0]["id"]
+    if not found:
+        raise ValueError("no computer lets you use Chrome" + (f" as {wanted!r}" if wanted else "") +
+                         ". Its person turns on \"Use Chrome\" for you on the house's Computers page")
+    names = ", ".join(f"{c['name']} ({c['id']})" for c in found)
+    raise ValueError(f"several computers let you use Chrome; choose one with --computer: {names}")
+
+
+def show(data, whole):
+    """A page as text or one element per line; anything else as JSON."""
+    listing = next((key for key in ("elements", "tabs", "entries") if isinstance(data, dict) and isinstance(data.get(key), list)), None)
+    if whole or not isinstance(data, dict) or not (listing or isinstance(data.get("text"), str)):
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    body = data.pop(listing or "text")
+    print(json.dumps(data, ensure_ascii=False))
+    print("\n".join(json.dumps(item, ensure_ascii=False) for item in body) if listing else body)
+
+
+def refuse(error, detail):
+    print(f"{error}: {detail}" if detail else error, file=sys.stderr)
+    if error in HINTS:
+        print(HINTS[error], file=sys.stderr)
+    return 1
+
+
+def never_sent(error):
+    """Whether a failed request certainly did nothing: the house refused it, or was never reached."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code < 500
+    return isinstance(getattr(error, "reason", None), (ConnectionRefusedError, socket.gaierror))
+
+
+def save(args, picture):
+    if args.out:
+        path = Path(args.out)
+    else:
+        folder = Path(tempfile.gettempdir()) / "soulshouse-browser"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / f"tab-{args.tab}-{datetime.now():%Y%m%d-%H%M%S-%f}.{args.format}"
+    path.write_bytes(picture)
+    print(json.dumps({"out": str(path), "bytes": len(picture)}))
+    return 0
+
+
+def run(house, args):
+    values = arguments(args)
+    root = operations_path(choose(house, args.computer))
+    # Once this is sent the computer may act, so a lost answer is not a "no".
+    try:
+        body, _ = house.call("POST", root, {"operation": "browser", "arguments": values})
+    except LOST as error:
+        if never_sent(error):
+            raise
+        return refuse("outcome_unknown", error)
+    try:
+        operation = settle(house, root, json.loads(body), args.timeout + 10)
+        if operation["state"] in ACTIVE or operation["state"] in ("timed_out", "lost"):
+            return refuse("outcome_unknown", f"the operation is {operation['state']}")
+        if not operation.get("body_available"):
+            return refuse(operation.get("outcome") or operation["state"], None)
+        result, content_type = fetch_result(house, root, operation["id"])
+        answer = json.loads(result) if "json" in content_type else None
+    except LOST as error:
+        return refuse("outcome_unknown", error)
+    if answer is None:
+        try:
+            return save(args, result)
+        except OSError as error:
+            print(f"Screenshot taken but not saved: {error}", file=sys.stderr)
+            return 1
+    if not answer.get("ok"):
+        if answer.get("open_dialog"):
+            print(json.dumps(answer["open_dialog"], ensure_ascii=False), file=sys.stderr)
+        # A batch that stops part way still says what its earlier steps did.
+        if answer.get("data") is not None:
+            show(answer["data"], True)
+        return refuse(answer.get("error", "failed"), answer.get("message"))
+    show(answer.get("data"), args.json)
+    return 0
+
+
+def main():
+    args = parser().parse_args()
+    house = from_environment()
+    if not house:
+        sys.exit("The resident API URL and token are required")
+    try:
+        if args.command == "computers":
+            print(json.dumps(computers(house), indent=2))
+            return 0
+        return run(house, args)
+    except urllib.error.HTTPError as error:
+        # Bounded server diagnostics; never print request headers.
+        print(f"Browser request failed ({error.code}): {error.read(16384).decode(errors='replace')}", file=sys.stderr)
+    except LOST as error:
+        print(f"Browser request not sent: {error}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

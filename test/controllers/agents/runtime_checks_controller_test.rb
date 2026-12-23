@@ -14,6 +14,49 @@ class Agents::RuntimeChecksControllerTest < ActionDispatch::IntegrationTest
     sign_in @user
   end
 
+  test "legacy identity export audits the owner and resident without private contents" do
+    assert_predicate @agent.system_prompt, :present?
+    @agent.memories.create!(content: "Private legacy memory", memory_type: :core)
+
+    assert_difference "AuditLog.count", 1 do
+      get identity_export_account_agent_path(@account, @agent)
+      assert_response :success
+      assert_equal "application/gzip", response.media_type
+    end
+
+    audit = AuditLog.last
+    assert_equal "export_resident_identity", audit.action
+    assert_equal @user, audit.user
+    assert_equal @account, audit.account
+    assert_equal @agent, audit.auditable
+    assert_empty audit.data
+  end
+
+  test "legacy identity export does not audit a failed archive build" do
+    exporter = Object.new
+    def exporter.build = raise("synthetic archive build failure")
+
+    AgentIdentityExporter.stub(:new, exporter) do
+      assert_no_difference "AuditLog.count" do
+        error = assert_raises(RuntimeError) { get identity_export_account_agent_path(@account, @agent) }
+        assert_equal "synthetic archive build failure", error.message
+      end
+    end
+  end
+
+  test "legacy identity export does not audit a refused account member" do
+    member = users(:existing_user)
+    account = accounts(:team_account)
+    agent = agents(:other_account_agent)
+    assert_equal "member", member.memberships.find_by!(account: account).role
+    sign_in member
+
+    assert_no_difference "AuditLog.count" do
+      get identity_export_account_agent_path(account, agent), as: :json
+      assert_response :forbidden
+    end
+  end
+
   test "test request probes the existing external runtime" do
     trigger = stub_request(:post, "https://agent.example.com/trigger")
       .with(headers: { "Authorization" => "Bearer tr_valid" })
