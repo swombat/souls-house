@@ -28,12 +28,12 @@ module Api
             refusal = owed_refusal
             next if refusal || @chat.archived?
 
-            @chat.archive!
+            @chat.archive!(by: current_api_agent)
             audit_resident_action("archive_chat")
           end
           return render(json: refusal, status: :conflict) if refusal
         else
-          @chat.archive!
+          @chat.archive!(by: current_api_user)
           audit_human_action("archive_chat", @chat, account: @chat.account)
         end
         render json: { conversation: conversation_json(@chat) }

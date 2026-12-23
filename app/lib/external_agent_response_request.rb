@@ -396,6 +396,7 @@ class ExternalAgentResponseRequest
       Notices::Renderer.section_for(agent),
       AccountPractices::Renderer.section_for_chat(agent, chat),
       SubagentPolicyRenderer.section_for(agent),
+      closed_conversations_text,
       selection.prompt_section,
       fallback_notice_text,
       safeguard_notice_text,
@@ -586,6 +587,14 @@ class ExternalAgentResponseRequest
       lines << "This rhythm has been deleted; it will not open future conversations."
     end
     lines.join("\n")
+  end
+
+  # Conversations closed since this resident last woke, in their last words.
+  # Claimed once per run; the full and the delta request say the same.
+  def closed_conversations_text
+    return @closed_conversations_text if defined?(@closed_conversations_text)
+
+    @closed_conversations_text = ClosedConversationSlipRenderer.section_for(interaction: @interaction, chat: chat, zone: transcript_zone)
   end
 
   def conversation_metadata
@@ -898,6 +907,7 @@ class ExternalAgentResponseRequest
       Notices::Renderer.section_for(agent),
       AccountPractices::Renderer.section_for_chat(agent, chat),
       SubagentPolicyRenderer.section_for(agent),
+      closed_conversations_text,
       selection.prompt_section,
       trigger_intro_text,
       queued_wake_text,
