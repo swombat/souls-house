@@ -4,7 +4,9 @@ class Agents::RuntimeChecksController < ApplicationController
   before_action :require_account_owner!
 
   def identity_export
-    send_data AgentIdentityExporter.new(@agent).build,
+    archive = AgentIdentityExporter.new(@agent).build
+    AuditLog.create!(action: "export_resident_identity", user: Current.user, account: current_account, auditable: @agent)
+    send_data archive,
       filename: "#{@agent.name.to_s.parameterize.presence || "agent-#{@agent.id}"}-identity.tar.gz",
       type: "application/gzip"
   end
