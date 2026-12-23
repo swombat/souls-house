@@ -207,13 +207,18 @@ def kamal_builder():
     names the builder after the registry account (Commands::Builder::Base
     #registry_digest). config/deploy.yml sets no registry server, so the server
     is Docker Hub. stone_deploy_test.rb pins the same name against Kamal itself."""
+    # Read as House.parse does: the last assignment wins, one layer of quotes off.
+    user = ""
     for line in (CONFIG / "house.env").read_text().splitlines():
         key, _, value = line.partition("=")
-        user = value.strip().strip("'\"")
-        if key.strip() == "HOUSE_REGISTRY_USER" and user:
-            digest = hashlib.sha256(f"docker.io\0{user}".encode()).hexdigest()[:12]
-            return f"buildx_buildkit_kamal-local-docker-container-{digest}0"
-    raise ValueError("house.env names no HOUSE_REGISTRY_USER")
+        if key.strip() == "HOUSE_REGISTRY_USER":
+            user = value.strip()
+            if len(user) >= 2 and user[0] == user[-1] and user[0] in "\"'":
+                user = user[1:-1]
+    if not user:
+        raise ValueError("house.env names no HOUSE_REGISTRY_USER")
+    digest = hashlib.sha256(f"docker.io\0{user}".encode()).hexdigest()[:12]
+    return f"buildx_buildkit_kamal-local-docker-container-{digest}0"
 
 
 def build_cache_bytes(builder):

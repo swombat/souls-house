@@ -822,11 +822,12 @@ class WorkerTest(unittest.TestCase):
     def test_kamal_builder_is_named_after_the_registry_account(self):
         with tempfile.TemporaryDirectory() as config, patch.object(worker, "CONFIG", Path(config)):
             env = Path(config) / "house.env"
-            for line in ("HOUSE_REGISTRY_USER=yourregistry", 'HOUSE_REGISTRY_USER="yourregistry"'):
+            for line in ("HOUSE_REGISTRY_USER=yourregistry", 'HOUSE_REGISTRY_USER="yourregistry"',
+                         "HOUSE_REGISTRY_USER=oldname\nHOUSE_REGISTRY_USER=yourregistry"):
                 env.write_text(f"# HOUSE_REGISTRY_USER=other\nHOUSE_IMAGE=x/y\n{line}\n")
                 self.assertEqual("buildx_buildkit_kamal-local-docker-container-6d794cc2b5580",
                                  REAL_KAMAL_BUILDER())
-            env.write_text("HOUSE_REGISTRY_USER=\n")
+            env.write_text("HOUSE_REGISTRY_USER=oldname\nHOUSE_REGISTRY_USER=\n")
             done = subprocess.CompletedProcess([], 0, "", "")
             with patch.object(worker, "kamal_builder", REAL_KAMAL_BUILDER), \
                  patch.object(worker, "build_cache_bytes", return_value=None), \
