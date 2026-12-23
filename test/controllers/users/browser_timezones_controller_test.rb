@@ -13,7 +13,8 @@ class Users::BrowserTimezonesControllerTest < ActionDispatch::IntegrationTest
       post user_browser_timezone_path, params: { timezone: "Europe/Madrid" }, as: :json
     end
 
-    assert_response :no_content
+    assert_response :success
+    assert_equal({ "timezone" => "Madrid", "label" => ActiveSupport::TimeZone["Madrid"].to_s }, response.parsed_body)
     assert_equal "Madrid", @user.reload.timezone
     assert_equal "browser", AuditLog.where(action: "update_timezone").last.data["from"]
   end
@@ -25,6 +26,7 @@ class Users::BrowserTimezonesControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference -> { AuditLog.count } do
       post user_browser_timezone_path, params: { timezone: "Europe/Madrid" }, as: :json
     end
+    assert_response :no_content
     assert_equal "London", @user.reload.timezone
   end
 
@@ -36,9 +38,9 @@ class Users::BrowserTimezonesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "London", @user.profile.reload.timezone
   end
 
-  test "ignores UTC and nonsense" do
+  test "ignores UTC, GMT and nonsense" do
     sign_in @user
-    [ "UTC", "Etc/UTC", "Mars/Olympus", nil, { a: 1 } ].each do |timezone|
+    [ "UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/UCT", "Mars/Olympus", nil, { a: 1 } ].each do |timezone|
       post user_browser_timezone_path, params: { timezone: timezone }, as: :json
       assert_response :no_content
       assert_nil @user.reload.timezone
@@ -51,14 +53,26 @@ class Users::BrowserTimezonesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "maps a zone Rails does not list to one with the same clock, summer and winter" do
+  test "maps a zone Rails does not list to one with the same clock on every day of the next two years" do
     listed = ActiveSupport::TimeZone.all.map(&:name)
-    [ "Europe/Oslo", "America/Toronto", "Asia/Saigon", *Profile::LEGACY_BROWSER_ZONES.values ].each do |identifier|
+    [ "Europe/Oslo", "America/Toronto", "Asia/Nicosia", *Profile::LEGACY_BROWSER_ZONES.keys ].each do |identifier|
       name = Profile.timezone_name_for(identifier)
       assert_includes listed, name, identifier
-      real = Profile::LEGACY_BROWSER_ZONES.fetch(identifier, identifier)
-      [ Time.utc(2027, 1, 15), Time.utc(2027, 7, 15) ].each do |time|
-        assert_equal time.in_time_zone(real).utc_offset, time.in_time_zone(name).utc_offset, identifier
+      real = TZInfo::Timezone.get(Profile::LEGACY_BROWSER_ZONES.fetch(identifier, identifier))
+      saved = ActiveSupport::TimeZone[name].tzinfo
+      (0...(730 * 4)).each do |step|
+        time = Time.now.utc + (step * 6).hours
+        assert_equal real.period_for_utc(time).utc_total_offset, saved.period_for_utc(time).utc_total_offset, "#{identifier} at #{time}"
+      end
+    end
+  end
+
+  test "keeps nothing for a zone whose clock no listed zone shares all year" do
+    # Beirut, Gaza and Hebron match Jerusalem on most days and differ for a
+    # week around the change; Lord Howe moves by half an hour.
+    travel_to Time.utc(2026, 12, 22, 17) do
+      %w[Asia/Beirut Asia/Gaza Asia/Hebron Australia/Lord_Howe America/Havana].each do |identifier|
+        assert_nil Profile.timezone_name_for(identifier), identifier
       end
     end
   end
