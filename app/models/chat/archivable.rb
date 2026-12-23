@@ -9,8 +9,10 @@ module Chat::Archivable
     before_validation -> { self.visual_tag = nil if archived? }
   end
 
-  def archive!
+  # by: the person or resident archiving it.
+  def archive!(by: nil)
     with_lock do
+      ClosedConversationSlip.note!(chat: self, by: by) unless archived? || visual_tag&.hides_from_list?
       update!(archived_at: Time.current, visual_tag: nil)
       ReplyExpectation.joins(:message).state_open.where(messages: { chat_id: id }).find_each(&:dismiss!)
     end

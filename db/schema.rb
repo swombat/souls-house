@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_080000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1018,6 +1018,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
     t.index ["room_id"], name: "index_chats_on_room_id"
     t.index ["visual_tag_id"], name: "index_chats_on_visual_tag_id"
     t.index ["web_access"], name: "index_chats_on_web_access"
+  end
+
+  create_table "closed_conversation_slips", force: :cascade do |t|
+    t.bigint "chat_id", null: false
+    t.bigint "agent_id", null: false
+    t.bigint "runtime_interaction_id"
+    t.boolean "closed_by_person", default: false, null: false
+    t.datetime "closed_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["agent_id"], name: "index_closed_conversation_slips_on_agent_id"
+    t.index ["chat_id", "agent_id"], name: "index_closed_conversation_slips_on_chat_id_and_agent_id", unique: true
+    t.index ["runtime_interaction_id"], name: "index_closed_conversation_slips_on_runtime_interaction_id"
   end
 
   create_table "cloud_procurement_operations", force: :cascade do |t|
@@ -4006,6 +4019,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_170000) do
   add_foreign_key "chats", "rooms", column: ["room_id", "account_id"], primary_key: ["id", "account_id"]
   add_foreign_key "chats", "visual_tags", column: ["visual_tag_id", "account_id"], primary_key: ["id", "account_id"]
   add_foreign_key "chats", "whiteboards", column: "active_whiteboard_id"
+  add_foreign_key "closed_conversation_slips", "agent_runtime_interactions", column: "runtime_interaction_id", on_delete: :cascade
+  add_foreign_key "closed_conversation_slips", "agents", on_delete: :cascade
+  add_foreign_key "closed_conversation_slips", "chats", on_delete: :cascade
   add_foreign_key "cloud_procurement_operations", "agent_placements"
   add_foreign_key "cloud_procurement_operations", "users", column: "requested_by_id"
   add_foreign_key "commitments", "accounts", on_delete: :cascade
