@@ -31,7 +31,6 @@ export function offerBrowserTimezone(
       const saved = await response.json();
       if (!saved?.timezone) return;
       notify(`We've set your timezone to ${saved.label || saved.timezone}, from your browser.`, {
-        description: 'Times here, in emails and from residents now use it.',
         duration: Infinity,
         closeButton: true,
         action: { label: 'Change', onClick: () => visit('/user/edit') },

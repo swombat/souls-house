@@ -26,11 +26,16 @@
   let user_form = $state({ ...user, theme_hue: user.theme_hue ?? null });
   let defaultAccountChoice = $state(default_account_key || AUTOMATIC);
   // The default account is only sent when the choice is on screen.
-  const formData = () => ({
-    user: choosesDefaultAccount
-      ? { ...user_form, default_account_key: defaultAccountChoice === AUTOMATIC ? '' : defaultAccountChoice }
-      : user_form,
-  });
+  // An unchosen timezone is not sent: the house may have filled it in from the
+  // browser since this form opened, and a blank would undo that.
+  const formData = () => {
+    const { timezone, ...fields } = user_form;
+    if (timezone) fields.timezone = timezone;
+    if (choosesDefaultAccount) {
+      fields.default_account_key = defaultAccountChoice === AUTOMATIC ? '' : defaultAccountChoice;
+    }
+    return { user: fields };
+  };
 
   function handleAvatarUpdate() {
     // Reload the page to get updated user data
