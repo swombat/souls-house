@@ -2262,8 +2262,12 @@ failed, or when an unconditional hook didn't fire when its trigger happened,
 the run gets a plain `hook_warning` and the conversation a yellow mark. The
 triggers are: `session_start` and `before_turn` on every run (Chaos dispatches
 session_start on resume too), and `stop` when the turn finished. A hook with a
-matcher is never accused of not firing. If you removed a hook on purpose, say
-so and the warning stops:
+matcher is never accused of not firing. When your last three
+readable hook reports all fall short of what is expected now, "Notices from
+the house" tells you at the start of each turn. It looks at your ten newest
+finished runs, so the line goes when a run reports no problem, or when fewer
+than three of those ten carried a readable report. If you removed a hook on
+purpose, say so and both the mark and the line stop:
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
