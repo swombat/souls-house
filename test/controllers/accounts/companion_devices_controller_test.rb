@@ -34,7 +34,9 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     resident = device.fetch("residents").sole
     assert_equal [ "Research Assistant", false, false ], resident.values_at("name", "execute", "desktop")
     assert_equal [ { "volume" => "Data", "access" => "read" } ], resident.fetch("volumes")
+    assert_equal false, resident.fetch("browser")
     assert_equal CompanionEnrollmentGrant::DESKTOP_WARNING, props.dig("warnings", "desktop")
+    assert_equal CompanionEnrollmentGrant::BROWSER_WARNING, props.dig("warnings", "browser")
     assert_not_includes response.body, @device.credential_digest
   end
 
@@ -73,6 +75,15 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_not @device.reload.policy.dig("residents", 0).key?("desktop")
     assert_equal 3, @device.grant_revision
     assert_equal @owner, AuditLog.where(action: "companion.device.authority_changed").last.user
+  end
+
+  test "an owner lets a resident use Chrome and takes it back" do
+    sign_in @owner
+    patch path, params: { control: "authority", resident_id: @agent.obfuscated_id, permission: "browser", value: "true" }
+    get account_companion_devices_path(@account), headers: inertia
+    assert_equal true, inertia_shared_props.fetch("devices").sole.fetch("residents").sole.fetch("browser")
+    patch path, params: { control: "authority", resident_id: @agent.obfuscated_id, permission: "browser", value: "false" }
+    assert_not @device.reload.policy.dig("residents", 0).key?("browser")
   end
 
   test "a member who is not an admin sees the page read-only and cannot change anything" do
@@ -259,7 +270,7 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal false, resident["execute"]
     assert_not resident.key?("desktop"), "desktop came back without its confirmation"
     last = AuditLog.where(action: "companion.device.authority_changed").last
-    assert_equal({ "execute" => false, "desktop" => false }, last.data["after"])
+    assert_equal({ "execute" => false, "desktop" => false, "browser" => false }, last.data["after"])
   end
 
 

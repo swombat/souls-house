@@ -279,6 +279,8 @@ COPY soulshouse-post-message /usr/local/bin/soulshouse-post-message
 COPY --chmod=0755 soulshouse-share /usr/local/bin/soulshouse-share
 COPY --chmod=0755 soulshouse-stone /usr/local/bin/soulshouse-stone
 COPY --chmod=0755 soulshouse-computer /usr/local/bin/soulshouse-computer
+COPY --chmod=0755 soulshouse-browser /usr/local/bin/soulshouse-browser
+COPY companion_client.py /usr/local/share/helixkit-agent/
 COPY --chmod=0755 soulshouse-table /usr/local/bin/soulshouse-table
 COPY --chmod=0755 soulshouse-witness /usr/local/bin/soulshouse-witness
 COPY resident_witness_capture.py resident_witness_manifest.py resident_witness_store.py resident_witness_loop.py resident_witness_verify.py /usr/local/share/helixkit-agent/

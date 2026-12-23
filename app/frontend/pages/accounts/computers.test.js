@@ -36,6 +36,29 @@ test('turning desktop on asks first, shows the warning, and a cancel sends nothi
   expect(screen.getAllByRole('switch', { hidden: true })[1]).toHaveAttribute('aria-checked', 'false');
 });
 
+test('Chrome is a switch of its own that asks first and says what else it needs', async () => {
+  const { rerender } = render(Computers, { ...props, warnings: { browser: 'Browser warning words.' } });
+  await fireEvent.click(screen.getByLabelText('Use Chrome'));
+  expect(await screen.findByText('Browser warning words.')).toBeInTheDocument();
+  expect(screen.getByText("Let Mira use Chrome on Daniel's Mac?")).toBeInTheDocument();
+  await fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+  expect(router.patch.mock.calls[0][1]).toEqual({
+    control: 'authority',
+    resident_id: 'mira',
+    permission: 'browser',
+    value: true,
+  });
+  const allowed = { ...device, residents: [{ ...device.residents[0], browser: true }] };
+  await rerender({ ...props, devices: [allowed] });
+  expect(screen.getByText(/its extension added to Chrome/)).toBeInTheDocument();
+});
+
+test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {
+  const residents = [{ ...device.residents[0], volumes: [{ volume: 'windows-folder:ab12', access: 'read' }] }];
+  render(Computers, { ...props, devices: [{ ...device, residents }] });
+  expect(screen.queryByLabelText('Use Chrome')).not.toBeInTheDocument();
+});
+
 test('allowing sends only the switch that was turned on', async () => {
   render(Computers, props);
   await fireEvent.click(screen.getByLabelText('Use apps (desktop)'));
@@ -259,7 +282,14 @@ test('does not say "this Mac" on Linux and shows per-resident commands-off warni
     name: 'omarchidell',
     commands_off_locally: true,
     residents: [
-      { id: 'mira', name: 'Mira', execute: true, commands_off_locally: true, desktop: false, volumes: [{ volume: 'linux-volume:root', access: 'read' }] },
+      {
+        id: 'mira',
+        name: 'Mira',
+        execute: true,
+        commands_off_locally: true,
+        desktop: false,
+        volumes: [{ volume: 'linux-volume:root', access: 'read' }],
+      },
     ],
   };
   const { unmount } = render(Computers, { ...props, devices: [linuxAllOff] });
@@ -273,8 +303,22 @@ test('does not say "this Mac" on Linux and shows per-resident commands-off warni
     ...linuxAllOff,
     commands_off_locally: false,
     residents: [
-      { id: 'lume', name: 'Lume', execute: true, commands_off_locally: false, desktop: false, volumes: [{ volume: 'linux-volume:root', access: 'write' }] },
-      { id: 'mira', name: 'Mira', execute: true, commands_off_locally: true, desktop: false, volumes: [{ volume: 'linux-volume:root', access: 'read' }] },
+      {
+        id: 'lume',
+        name: 'Lume',
+        execute: true,
+        commands_off_locally: false,
+        desktop: false,
+        volumes: [{ volume: 'linux-volume:root', access: 'write' }],
+      },
+      {
+        id: 'mira',
+        name: 'Mira',
+        execute: true,
+        commands_off_locally: true,
+        desktop: false,
+        volumes: [{ volume: 'linux-volume:root', access: 'read' }],
+      },
     ],
   };
   const { unmount: unmountMixed } = render(Computers, { ...props, devices: [linuxMixed] });

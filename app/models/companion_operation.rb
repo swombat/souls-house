@@ -23,6 +23,31 @@ class CompanionOperation < ApplicationRecord
   DESKTOP_MAX_ARGUMENTS = 24.kilobytes
   DESKTOP_VERBS = %w[snapshot find get is click type press scroll open].freeze
   DESKTOP_APP = /\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\z/
+  # Chrome, through the companion's extension: each verb's arguments, required
+  # ones first. The house refuses unknown verbs and names; the companion and
+  # the extension check types and ranges.
+  BROWSER_VERBS = {
+    "tabs" => [ [], [] ],
+    "open" => [ %w[url], [] ],
+    "navigate" => [ %w[tab_id], %w[url action] ],
+    "close" => [ %w[tab_id], [] ],
+    "read_page" => [ %w[tab_id], %w[mode max_depth root_ref] ],
+    "find" => [ %w[tab_id query], %w[limit] ],
+    "click" => [ %w[tab_id], %w[ref x y button count] ],
+    "type" => [ %w[tab_id text], %w[ref clear] ],
+    "press" => [ %w[tab_id key], [] ],
+    "scroll" => [ %w[tab_id], %w[ref x y delta_x delta_y] ],
+    "screenshot" => [ %w[tab_id], %w[format full_page] ],
+    "dialog" => [ %w[tab_id action], %w[prompt_text] ],
+    "eval" => [ %w[tab_id expression], %w[await_promise] ],
+    "console" => [ %w[tab_id], %w[limit clear] ],
+    "network" => [ %w[tab_id], %w[limit clear] ]
+  }.freeze
+  # Chrome takes at most 1 MB per native message.
+  BROWSER_MAX_ARGUMENTS = 256.kilobytes
+  # Their arguments can be private, so they wait in the expiring input row and
+  # the durable row keeps a receipt.
+  RECEIPT_KINDS = %w[desktop browser].freeze
   ACTIVE_STATES = %w[pending dispatched].freeze
   MAX_BODY = 8.megabytes
   MAX_INLINE = 64.kilobytes
@@ -43,11 +68,15 @@ class CompanionOperation < ApplicationRecord
 
   def self.start!(device:, agent:, kind:, arguments:)
     raise Refused, "That device runs no operations" unless device.computer?
-    raise Refused, "Unsupported operation" unless READ_KINDS.include?(kind) || ARGUMENT_KEYS.key?(kind) || kind == "desktop"
-    limit = kind == "desktop" ? DESKTOP_MAX_ARGUMENTS : 8.kilobytes
+    raise Refused, "Unsupported operation" unless READ_KINDS.include?(kind) || ARGUMENT_KEYS.key?(kind) || RECEIPT_KINDS.include?(kind)
+    limit = { "desktop" => DESKTOP_MAX_ARGUMENTS, "browser" => BROWSER_MAX_ARGUMENTS }.fetch(kind, 8.kilobytes)
     raise Refused, "Invalid arguments" unless arguments.is_a?(Hash) && arguments.to_json.bytesize <= limit
-    keys = kind == "desktop" ? DESKTOP_KEYS : ARGUMENT_KEYS.fetch(kind, %w[volume path offset limit pattern cursor])
-    raise Refused, "Unexpected arguments" unless (arguments.keys - keys).empty?
+    if kind == "browser"
+      check_browser_arguments!(arguments)
+    else
+      keys = kind == "desktop" ? DESKTOP_KEYS : ARGUMENT_KEYS.fetch(kind, %w[volume path offset limit pattern cursor])
+      raise Refused, "Unexpected arguments" unless (arguments.keys - keys).empty?
+    end
     if %w[write execute].include?(kind)
       size = arguments["input_size"]
       raise Refused, "Invalid input size" unless size.is_a?(Integer) && size.between?(0, MAX_BODY)
@@ -70,8 +99,8 @@ class CompanionOperation < ApplicationRecord
         raise Refused, "Invalid desktop command" unless valid_step.call(arguments.except("timeout_seconds"))
       end
     end
-    timeout = %w[execute desktop].include?(kind) ? arguments.fetch("timeout_seconds", 30) : 30
-    maximum = kind == "desktop" ? 120 : 300
+    timeout = %w[execute desktop browser].include?(kind) ? arguments.fetch("timeout_seconds", 30) : 30
+    maximum = RECEIPT_KINDS.include?(kind) ? 120 : 300
     raise Refused, "Invalid timeout" unless timeout.is_a?(Integer) && timeout.between?(1, maximum)
 
     device.with_lock do
@@ -81,13 +110,13 @@ class CompanionOperation < ApplicationRecord
       raise Refused, "Device busy" if where(companion_device: device, state: ACTIVE_STATES).count >= 4
 
       deadline = timeout.seconds.from_now
-      if kind == "desktop"
+      if RECEIPT_KINDS.include?(kind)
         # The durable row and the Cable envelope carry a receipt only (verbs,
-        # apps, input size). Typed text, refs and the rest wait in the expiring
+        # apps, input size). Typed text, URLs, refs and the rest wait in the expiring
         # input row, which the device fetches once over HTTP.
         payload = JSON.generate(arguments).b
         operation = create!(companion_device: device, agent: agent, kind: kind,
-          arguments: desktop_receipt(arguments).merge("input_size" => payload.bytesize),
+          arguments: receipt(arguments).merge("input_size" => payload.bytesize),
           connection_epoch: device.connection_epoch, grant_revision: device.grant_revision, deadline: deadline)
         operation.create_input!(data: payload, expires_at: [ deadline, 10.minutes.from_now ].min)
         operation
@@ -98,7 +127,35 @@ class CompanionOperation < ApplicationRecord
     end
   end
 
-  def self.desktop_receipt(arguments)
+  # One verb, or a batch of 1 to 16. A batch step may leave out tab_id: it
+  # then means the tab the step before it used, so "open" and "read_page" can
+  # travel together.
+  def self.check_browser_arguments!(arguments)
+    return check_browser_step!(arguments.except("timeout_seconds")) unless arguments["command"] == "batch"
+
+    steps = arguments["steps"]
+    raise Refused, "Unexpected arguments" unless (arguments.keys - %w[command steps timeout_seconds]).empty?
+    raise Refused, "A batch takes 1 to 16 steps" unless steps.is_a?(Array) && steps.size.between?(1, 16)
+
+    steps.each_with_index { |step, index| check_browser_step!(step, batch: true, first: index.zero?) }
+  end
+
+  def self.check_browser_step!(step, batch: false, first: false)
+    command = step["command"] if step.is_a?(Hash)
+    raise Refused, "Unknown browser command" unless BROWSER_VERBS.key?(command)
+
+    required, optional = BROWSER_VERBS[command]
+    allowed = required + optional + %w[command profile_id]
+    required -= %w[tab_id] if batch && !first
+    missing = required.reject { |key| step.key?(key) }
+    raise Refused, "#{command} needs #{missing.to_sentence}" if missing.any?
+
+    unexpected = step.keys - allowed
+    raise Refused, "#{command} doesn't take #{unexpected.first.to_s.truncate(40)}" if unexpected.any?
+  end
+  private_class_method :check_browser_arguments!, :check_browser_step!
+
+  def self.receipt(arguments)
     receipt = arguments.slice("command", "app", "timeout_seconds")
     if arguments["command"] == "batch"
       receipt["steps"] = arguments["steps"].map { |step| step.slice("command", "app") }
@@ -113,7 +170,7 @@ class CompanionOperation < ApplicationRecord
     return false unless resident
     return true if kind == "drives"
     return resident["execute"] == true if kind == "execute"
-    return resident["desktop"] == true if kind == "desktop"
+    return resident[kind] == true if RECEIPT_KINDS.include?(kind)
 
     grants = resident.fetch("volumes", [])
     allowed = ->(volume, write) do
@@ -126,7 +183,7 @@ class CompanionOperation < ApplicationRecord
   end
 
   def input_required?
-    kind.in?(%w[write execute desktop])
+    kind.in?(%w[write execute] + RECEIPT_KINDS)
   end
 
   # The upload is actor/device/operation-bound; never place file bytes, argv or
@@ -157,6 +214,16 @@ class CompanionOperation < ApplicationRecord
     end
   end
 
+  # A screenshot, like a file read, comes back as raw bytes.
+  def binary_result_allowed?
+    kind.in?(%w[read browser])
+  end
+
+  # A command's output or a page's text can be larger than a listing.
+  def json_result_limit
+    kind.in?(%w[execute browser]) ? MAX_BODY : MAX_INLINE
+  end
+
   # The row exists before any broadcast. Reconnect never replays it.
   def dispatch!
     companion_device.with_lock do
@@ -173,7 +240,8 @@ class CompanionOperation < ApplicationRecord
 
   def envelope
     { type: "request", request_id: obfuscated_id, device_id: companion_device.obfuscated_id,
-      resident_id: agent.obfuscated_id, grant_revision: grant_revision, connection_epoch: connection_epoch,
+      resident_id: agent.obfuscated_id, resident_name: agent.name,
+      grant_revision: grant_revision, connection_epoch: connection_epoch,
       deadline: deadline.iso8601(6), operation: kind, arguments: arguments, input_required: input_required?,
       policy: companion_device.policy }
   end

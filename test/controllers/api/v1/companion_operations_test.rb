@@ -313,6 +313,33 @@ class Api::V1::CompanionOperationsTest < ActionDispatch::IntegrationTest
     assert_equal "completed", operation.reload.state
   end
 
+  test "a resident works in Chrome: large pages come back as JSON, pictures as bytes" do
+    @device.change_resident_authority!(resident_id: @agent.obfuscated_id, browser: true, actor: users(:user_1))
+    get "/api/v1/companion_devices", headers: bearer(@key.raw_token)
+    assert_equal true, response.parsed_body.fetch("computers").sole.fetch("browser")
+
+    page = { ok: true, data: { text: "word " * 20_000 } }.to_json
+    assert_operator page.bytesize, :>, CompanionOperation::MAX_INLINE
+    { "json" => [ page, "application/json" ], "binary" => [ "\x89PNG".b, "application/octet-stream" ] }.each do |format, (data, type)|
+      post "/api/v1/companion_devices/#{@device.to_param}/operations",
+        params: { operation: "browser", arguments: { command: "read_page", tab_id: 4 } }, headers: bearer(@key.raw_token), as: :json
+      assert_response :accepted
+      id = response.parsed_body.fetch("id")
+      post "/api/v1/companion/operations/#{id}/result", params: data,
+        headers: bearer(@credential).merge("CONTENT_TYPE" => "application/octet-stream", "X-Companion-Epoch" => "epoch",
+          "X-Companion-Revision" => "2", "X-Companion-Format" => format)
+      assert_response :created
+      get "/api/v1/companion_devices/#{@device.to_param}/operations/#{id}/body", headers: bearer(@key.raw_token)
+      assert_equal [ data, type ], [ response.body.b, response.media_type ]
+    end
+  end
+
+  test "what a computer is asked to do stays out of the request log" do
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    logged = filter.filter("operation" => "browser", "arguments" => { "command" => "open", "url" => "https://private.example" })
+    assert_equal({ "operation" => "browser", "arguments" => "[FILTERED]" }, logged)
+  end
+
   private
 
   def enroll_mutation_fixture(execute: false)
@@ -350,6 +377,12 @@ class Api::V1::CompanionOperationsTest < ActionDispatch::IntegrationTest
     assert_equal true, @device.reload.policy["residents"].first["desktop"]
     patch path, params: body, headers: bearer(human.raw_token), as: :json
     assert_equal false, response.parsed_body.fetch("changed")
+    patch path, params: body.merge(browser: true), headers: bearer(human.raw_token), as: :json
+    assert_equal true, response.parsed_body.dig("policy", "residents", 0, "browser")
+    patch path, params: body, headers: bearer(human.raw_token), as: :json
+    assert_equal false, response.parsed_body.fetch("changed"), "leaving browser out must not turn it off"
+    pubsub_adapter.clear
+    patch path, params: body, headers: bearer(human.raw_token), as: :json
     assert_no_broadcasts "action_cable/#{@device.to_gid_param}"
     post "/api/v1/companion_devices/#{@device.to_param}/operations",
       params: { operation: "desktop", arguments: { command: "snapshot", app: "Finder", interactive: true } },

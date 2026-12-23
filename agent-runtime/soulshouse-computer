@@ -12,27 +12,18 @@ and prints the result. The house keeps a result for at most ten minutes and
 hands it over once.
 """
 import argparse
-import io
 import json
 import os
-import re
+from pathlib import Path
 import sys
 import tempfile
-import time
 import urllib.error
-import urllib.parse
-import urllib.request
 
-MAX_BYTES = 8 * 1024 * 1024
-ACTIVE = ("pending", "dispatched")
+for _directory in (Path(__file__).resolve().parent, Path("/usr/local/share/helixkit-agent")):
+    if str(_directory) not in sys.path:
+        sys.path.append(str(_directory))
 
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urlsplit(newurl).netloc or newurl
-        message = (f"refused to follow a redirect ({code}) to {target} with the house credential; "
-                   "check SOULSHOUSE_APP_URL")
-        raise urllib.error.HTTPError(req.full_url, code, message, headers, io.BytesIO(message.encode()))
+from companion_client import ACTIVE, MAX_BYTES, checked, fetch_result, from_environment, operations_path, settle  # noqa: E402
 
 
 def parser():
@@ -65,38 +56,11 @@ def arguments(args):
     return result
 
 
-class House:
-    def __init__(self, base, token):
-        self.base = base.rstrip("/")
-        self.token = token
-        self.opener = urllib.request.build_opener(NoRedirect)
-
-    def call(self, method, path, payload=None, raw=None):
-        content_type = "application/octet-stream" if raw is not None else "application/json"
-        data = raw if raw is not None else (json.dumps(payload).encode() if payload is not None else None)
-        request = urllib.request.Request(
-            self.base + path,
-            data=data,
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": content_type, "Accept": "application/json"},
-            method=method,
-        )
-        with self.opener.open(request, timeout=60) as response:
-            return response.read(MAX_BYTES + 1), response.headers.get("Content-Type", "")
-
-
-def checked(value, what):
-    if not re.fullmatch(r"[A-Za-z0-9]+", value):
-        raise ValueError(f"Invalid {what}")
-    return value
-
-
 def main():
     args = parser().parse_args()
-    base = os.environ.get("SOULSHOUSE_APP_URL") or os.environ.get("HELIXKIT_APP_URL")
-    token = os.environ.get("SOULSHOUSE_BEARER_TOKEN") or os.environ.get("HELIXKIT_BEARER_TOKEN")
-    if not base or not token:
+    house = from_environment()
+    if not house:
         sys.exit("The resident API URL and token are required")
-    house = House(base, token)
     if args.command == "list":
         try:
             body, _ = house.call("GET", "/api/v1/companion_devices")
@@ -110,8 +74,7 @@ def main():
             return 1
 
     try:
-        computer = checked(args.computer, "computer id")
-        root = f"/api/v1/companion_devices/{computer}/operations"
+        root = operations_path(args.computer)
         values = arguments(args)
         data = None
         if args.input:
@@ -135,11 +98,7 @@ def main():
         if data is not None:
             house.call("PUT", f"{root}/{op_id}/input", raw=data)
             operation["state"] = "dispatched"
-        deadline = time.monotonic() + args.wait
-        while operation["state"] in ACTIVE and time.monotonic() < deadline:
-            time.sleep(0.5)
-            body, _ = house.call("GET", f"{root}/{op_id}")
-            operation = json.loads(body)
+        operation = settle(house, root, operation, args.wait)
         if operation["state"] in ACTIVE:
             print(json.dumps(operation), file=sys.stderr)
             print("Still running when the wait ended; the house times it out at its deadline.", file=sys.stderr)
@@ -147,9 +106,7 @@ def main():
         if not operation.get("body_available"):
             print(json.dumps(operation))
             return 0 if operation["state"] == "completed" else 1
-        result, content_type = house.call("GET", f"{root}/{op_id}/body")
-        if len(result) > MAX_BYTES:
-            raise ValueError("Result exceeds 8 MiB")
+        result, content_type = fetch_result(house, root, op_id)
         if staging:
             staging.write(result)
             staging.flush()
