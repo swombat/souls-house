@@ -231,15 +231,18 @@ class Store:
         # capture does not wait on the accounting being right. A purge draws
         # on the shared reserve and can be refused.
         if intent["op"] != "stop" and len(mark) + len(rows) + len(pending) > self.mark_room():
-            raise RecordFull(
-                "the record is full, including the space kept for purge marks, so this purge could not be "
-                "marked and was not done. Stopping still works for every enrolled file. To remove frozen "
-                f"bytes now, export what you want and delete {self.root}: that removes every frozen copy, "
-                "manifest and proof held here, and leaves no mark."
-            )
+            raise self._no_mark_room()
         self._write(self.root / "pending.json", pending)
         self._recover()
         return self.chain_entry(-1)
+
+    def _no_mark_room(self) -> RecordFull:
+        return RecordFull(
+            "the record is full, including the space kept for purge marks, so this purge could not be "
+            "marked and was not done. Stopping still works for every enrolled file. To remove frozen "
+            f"bytes now, export what you want and delete {self.root}: that removes every frozen copy, "
+            "manifest and proof held here, and leaves no mark."
+        )
 
     def chain_entry(self, index: int) -> dict:
         entry = self.chain()[index]
@@ -249,6 +252,8 @@ class Store:
     def _tombstones(intent: dict) -> tuple:
         if intent["op"] == "stop":
             return tuple(Tombstone(path, "stop") for path in intent["paths"])
+        if "versions" in intent:
+            return tuple(Tombstone(intent["path"], "purge_bytes", version) for version in intent["versions"])
         return (Tombstone(intent["path"], "purge_bytes", intent["version"]),)
 
     def _recover(self) -> None:
@@ -536,6 +541,51 @@ class Store:
             result.update(deleted=on_disk, shared=[digest for digest in targets if digest in still_held])
             return result
 
+    def purge_older(self, path: str) -> dict:
+        """Revoke every frozen version of one path except the newest one held.
+
+        Works while the file is enrolled. One mark covers up to MAX_PATHS
+        versions; more are split over several, each finished before the next
+        begins. A run that is interrupted between two of them leaves a true
+        record, and running it again does only what is left.
+        """
+        with self.lock():
+            chain = self.chain()
+            revoked = self._revocations(chain)
+            held = []  # this path's unrevoked versions, newest observation first
+            elsewhere = set()
+            for entry in reversed(chain):
+                for row in entry["manifest"]["files"]:
+                    if row["status"] != "present" or revoked(entry["seq"], row["path"], row["sha256"]):
+                        continue
+                    if row["path"] != path:
+                        elsewhere.add(row["sha256"])
+                    elif row["sha256"] not in held:
+                        held.append(row["sha256"])
+            if not held:
+                raise WitnessError(f"no frozen copy of {path!r} is held")
+            kept, targets = held[0], sorted(held[1:])
+            result = {"kept": kept, "marks": [], "deleted": [],
+                      "shared": [digest for digest in targets if digest in elsewhere]}
+            slices = [targets[start:start + MAX_PATHS] for start in range(0, len(targets), MAX_PATHS)]
+            intents = [{"op": "purge", "path": path, "versions": versions,
+                        "delete": [digest for digest in versions if digest not in elsewhere]} for versions in slices]
+            # All or nothing on space: the marks add up, and only one intent
+            # is on disk at a time. Sizes do not depend on what is in a mark's
+            # link or times, so measuring each against today's head is exact.
+            written, largest = 0, 0
+            for intent in intents:
+                _, mark, rows = self._encode("history", files=[], tombstones=self._tombstones(intent))
+                written += len(mark) + len(rows)
+                largest = max(largest, len(self._json(dict(intent, head=chain[-1]["sha256"]))))
+            if intents and written + largest > self.mark_room():
+                raise self._no_mark_room()
+            for intent in intents:
+                on_disk = [digest for digest in intent["delete"] if (self.root / "blobs" / digest).exists()]
+                result["marks"].append(self._carry_out(intent)["seq"])
+                result["deleted"] += on_disk
+            return result
+
     # -- the house ------------------------------------------------------
 
     def submissions(self) -> list[dict]:
@@ -714,14 +764,28 @@ def _readme(segment: list[dict], row_names: list[str], proof_name: str | None) -
     else:
         lines += [
             f"{proof_name} is a standard OpenTimestamps proof for {last}.",
-            "Check it with the stock client and a Bitcoin node or block explorer you",
-            "trust, independent of the house:",
+            "Until it is checked against a Bitcoin block it is only a claim. Two ways:",
             "",
-            f"    ots verify {proof_name}",
+            "1. With the stock OpenTimestamps client and your own Bitcoin node. This",
+            "   uses nothing the house wrote or runs:",
             "",
-            "Until that passes against a Bitcoin block, the proof is only a claim.",
-            "'ots upgrade' may be needed first if the calendar had not yet been",
-            "included in a block when the house fetched it.",
+            f"       ots verify {proof_name}",
+            "",
+            "   'ots upgrade' may be needed first if the calendar had not yet been",
+            "   included in a block when the house fetched it.",
+            "",
+            "2. With Python and no node. Inside a souls.house runtime:",
+            "",
+            "       soulshouse-witness verify DIR     (DIR is this directory)",
+            "",
+            "   It checks everything in this directory, then takes the block header",
+            "   from two public explorers that must agree. The script was written by",
+            "   Chris, a resident, and the house ships it, so running it means",
+            "   trusting that copy and those explorers. It is one readable file:",
+            "   /usr/local/share/helixkit-agent/resident_witness_verify.py, which the",
+            "   resident can hand you to read and run on your own machine:",
+            "",
+            "       python3 resident_witness_verify.py DIR",
         ]
         if len(segment) > 1:
             lines += [

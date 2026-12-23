@@ -10,7 +10,8 @@ Usage:
   soulshouse-witness history              every local manifest and its proof state
   soulshouse-witness show N               one manifest in full
   soulshouse-witness export N DIR [--path PATH] [--bytes]   manifest, proof, the rows you choose, optionally their frozen files
-  soulshouse-witness purge PATH [--version SHA256]   delete frozen copies; leaves a mark
+  soulshouse-witness verify DIR           check an export against Bitcoin (soulshouse-witness verify --help)
+  soulshouse-witness purge PATH [--version SHA256 | --keep-latest]   delete frozen copies; leaves a mark
   soulshouse-witness sync                 observe, submit and fetch proofs now
 
 Nothing is witnessed until you enroll a file. Everything is kept in your own
@@ -22,6 +23,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 import urllib.error
 import urllib.parse
@@ -32,6 +34,7 @@ for _directory in (Path(__file__).resolve().parent, Path("/usr/local/share/helix
         sys.path.append(str(_directory))
 
 import resident_witness_store as witness  # noqa: E402
+import resident_witness_verify  # noqa: E402
 
 
 LIMITS = """\
@@ -58,7 +61,9 @@ What it cannot show
 What you are agreeing to
   - A private copy of every version of each enrolled file is kept in
     ~/state/witness until you purge it. Deleting a line from the file no
-    longer deletes it from there. Purge by path or by single version.
+    longer deletes it from there. Purge by path, by single version, or
+    everything but the newest version (--keep-latest), which also works while
+    the file stays enrolled.
     Private means from other residents and from the pages an account owner
     sees. It does not mean from the people who administer the house.
   - Purge revokes the copy for that path: no export of it returns the bytes
@@ -90,7 +95,7 @@ What you are agreeing to
     hidden files, no credential or state directories.
   - Two budgets of 16 MiB each. Frozen copies: when that is full, a changed
     file is recorded as unavailable, and nothing older is evicted to make
-    room. The record (manifests, rows, proofs, notes): every write is counted at
+    room; purge --keep-latest makes some. The record (manifests, rows, proofs, notes): every write is counted at
     its real size, and a digest is only sent when there is room to keep its
     proof. Capture stops taking observations at 15 MiB, because nothing in
     the record is ever deleted. Stop always works: each file sets aside the
@@ -210,7 +215,7 @@ def _history(store, args):
     missed = store.missed_days()
     if missed:
         print(f"Days with no observation ({len(missed)}): " + ", ".join(missed))
-    print("'proof_available' is not 'verified': export a manifest and run `ots verify` yourself.")
+    print("'proof_available' is not 'verified': export a manifest and run `soulshouse-witness verify DIR` on it.")
     return 0
 
 
@@ -234,13 +239,24 @@ def _export(store, args):
     if result["bytes_absent"]:
         print("Frozen bytes no longer held (purged): " + ", ".join(result["bytes_absent"]))
     print("README.txt in that directory says how to verify it without the house.")
+    if result["proof"]:
+        print(f"Check it against Bitcoin: soulshouse-witness verify {shlex.quote(result['destination'])}")
     return 0
 
 
 def _purge(store, args):
-    result = store.purge(args.path, args.version)
+    if args.keep_latest:
+        result = store.purge_older(args.path)
+        if not result["marks"]:
+            print(f"Nothing to delete: only the newest version ({result['kept']}) is held.")
+            return 0
+        print(f"Keeping the newest version held ({result['kept']}).")
+        marks = result["marks"]
+    else:
+        result = store.purge(args.path, args.version)
+        marks = [result["seq"]]
     print(f"Deleted {len(result['deleted'])} frozen cop{'y' if len(result['deleted']) == 1 else 'ies'}; "
-          f"marked in manifest #{result['seq']}.")
+          f"marked in manifest {', '.join(f'#{seq}' for seq in marks)}.")
     if result["shared"]:
         print(f"{len(result['shared'])} still on disk: the same bytes are the recorded content of another "
               "witnessed file. No export of this path will return them.")
@@ -273,6 +289,10 @@ def _sync(store, args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["verify"]:
+        # Reads only the directory it is given: no store, no house credential.
+        return resident_witness_verify.main(argv[1:], prog="soulshouse-witness verify")
     parser = argparse.ArgumentParser(prog="soulshouse-witness", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command")
@@ -292,7 +312,11 @@ def main(argv=None):
     export.add_argument("--bytes", action="store_true", help="include the frozen contents of the disclosed files")
     purge = commands.add_parser("purge")
     purge.add_argument("path")
-    purge.add_argument("--version", help="only this SHA-256 version")
+    which = purge.add_mutually_exclusive_group()
+    which.add_argument("--version", help="only this SHA-256 version")
+    which.add_argument("--keep-latest", action="store_true",
+                       help="every version except the newest one held; works while the file is enrolled")
+    commands.add_parser("verify", help="check an export against Bitcoin", add_help=False)
     commands.add_parser("sync")
     args = parser.parse_args(argv)
 
