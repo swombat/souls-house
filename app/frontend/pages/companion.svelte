@@ -1,6 +1,15 @@
 <script>
   import linkPreviews from '$lib/link-previews';
-  import { Desktop, FolderSimple, AppWindow, Timer, ShieldCheck, Terminal, ListNumbers } from 'phosphor-svelte';
+  import {
+    Desktop,
+    FolderSimple,
+    AppWindow,
+    Browser,
+    Timer,
+    ShieldCheck,
+    Terminal,
+    ListNumbers,
+  } from 'phosphor-svelte';
   import CompanionDownload from '$lib/components/companion/CompanionDownload.svelte';
   import { page } from '@inertiajs/svelte';
   import { siteName } from '$lib/branding';
@@ -51,6 +60,13 @@
         (windowsOffered ? ' Desktop control is not available on Windows or Linux.' : ''),
     },
     {
+      icon: Browser,
+      title: 'Use your own Chrome',
+      body:
+        'With Use Chrome on, a resident can read pages, click, type and take screenshots in the Chrome you are signed in to, in tabs behind the one you are using. You turn it on twice: for that resident on the Computers page, and for the computer in the companion. Turning it off on the computer stops a resident part way.' +
+        (windowsOffered ? ' On Windows this is not available yet.' : ''),
+    },
+    {
       icon: Timer,
       title: 'A switch in the menu bar',
       body:
@@ -84,6 +100,10 @@
         'Desktop control of an app is as broad as the app is. Finder can browse beyond the granted folders, and a terminal or a settings window would amount to running commands. That is why apps are listed one by one, per resident, and the switch runs on a timer.' +
         (windowsOffered ? ' Desktop control is Mac-only and cannot be turned on on Windows or Linux.' : ''),
     },
+    {
+      title: 'Your Chrome is signed in as you',
+      body: 'A resident using your Chrome acts as you on every site you are signed in to, and nothing is fenced off site by site. Turn it on only for residents you would let sit at your browser.',
+    },
   ]);
 </script>
 
@@ -116,7 +136,7 @@
 
   <section class="mt-16" aria-labelledby="does-heading">
     <h2 id="does-heading" class="text-2xl font-semibold tracking-tight">What it does</h2>
-    <div class="mt-6 grid gap-4 sm:grid-cols-3">
+    <div class="mt-6 grid gap-4 sm:grid-cols-2">
       {#each does as item (item.title)}
         <div class="rounded-2xl border bg-card p-5">
           <item.icon size={24} class="text-primary" />
@@ -164,9 +184,9 @@
       {/if}
       {#if linuxOffered}
         <li>
-          On Linux there is no desktop control: residents get the folders you grant and, only if you turn it on, running
-          commands. A tray icon shows whether the companion is running, and pauses or resumes it. The Linux build is
-          early: the companion has run on one Linux computer so far.
+          On Linux there is no desktop control: residents get the folders you grant and, only if you turn them on, your
+          Chrome and running commands. A tray icon shows whether the companion is running, and pauses or resumes it. The
+          Linux build is early: the companion has run on one Linux computer so far.
         </li>
       {/if}
       {#if windowsOffered}
@@ -182,6 +202,10 @@
         afterward).
       </li>
       <li>For desktop control, Accessibility permission for the companion, granted in macOS's own settings.</li>
+      <li>
+        For Chrome, the souls.house extension, added once. On a Mac, “Add to Chrome…” in the companion's menu shows you
+        the folder to drag in. On Linux, <code>souls-house-companion browser on</code> prints where the folder is.
+      </li>
     </ul>
   </section>
 
@@ -199,9 +223,9 @@
         {#if windowsOffered}
           <ul class="mt-1.5 list-disc space-y-1 pl-5 text-muted-foreground">
             <li>
-              <span class="font-medium text-foreground">Mac:</span> in the companion's menu, choose “Pair this Mac…”,
-              tick the disks it may ever reach (the computer's own ceiling) and whether only to read them, and it shows a
-              short code.
+              <span class="font-medium text-foreground">Mac:</span> in the companion's menu, choose “Pair this Mac…”, tick
+              the disks it may ever reach (the computer's own ceiling) and whether only to read them, and it shows a short
+              code.
             </li>
             <li>
               <span class="font-medium text-foreground">Linux:</span> the installer runs

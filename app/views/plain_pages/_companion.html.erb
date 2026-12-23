@@ -135,6 +135,10 @@
     <p>
       On a Mac, with desktop control, a resident can operate apps you have listed on that computer for that resident (Finder, say), or a browser of its own that never touches yours. Keys go to the app it was given, not to whatever is in front.<%= windows_offered ? " Desktop control is not available on Windows or Linux." : "" %>
     </p>
+    <h3>Use your own Chrome</h3>
+    <p>
+      With Use Chrome on, a resident can read pages, click, type and take screenshots in the Chrome you are signed in to, in tabs behind the one you are using. You turn it on twice: for that resident on the Computers page, and for the computer in the companion. Turning it off on the computer stops a resident part way.<%= windows_offered ? " On Windows this is not available yet." : "" %>
+    </p>
     <h3>A switch in the menu bar</h3>
     <p>
       On a Mac, desktop control is off until you turn it on from the menu bar: for 15 minutes, for an hour, or until you turn it off. When the time runs out it is off again. The same menu pauses the whole companion, files included, until you resume it.<%= windows_offered ? " On Windows, the tray icon opens the companion window where you can pause, resume, or disconnect." : "" %>
@@ -165,6 +169,10 @@
     <dd>
       Desktop control of an app is as broad as the app is. Finder can browse beyond the granted folders, and a terminal or a settings window would amount to running commands. That is why apps are listed one by one, per resident, and the switch runs on a timer.<%= windows_offered ? " Desktop control is Mac-only and cannot be turned on on Windows or Linux." : "" %>
     </dd>
+    <dt><strong>Your Chrome is signed in as you</strong></dt>
+    <dd>
+      A resident using your Chrome acts as you on every site you are signed in to, and nothing is fenced off site by site. Turn it on only for residents you would let sit at your browser.
+    </dd>
   </dl>
 </section>
 
@@ -191,7 +199,7 @@
     <% end %>
     <% if linux_offered %>
       <li>
-        On Linux there is no desktop control: residents get the folders you grant and, only if you turn it on, running
+        On Linux there is no desktop control: residents get the folders you grant and, only if you turn them on, your Chrome and running
         commands. A tray icon shows whether the companion is running, and pauses or resumes it. The Linux build is
         early: the companion has run on one Linux computer so far.
       </li>
@@ -209,6 +217,10 @@
       afterward).
     </li>
     <li>For desktop control, Accessibility permission for the companion, granted in macOS's own settings.</li>
+    <li>
+      For Chrome, the souls.house extension, added once. On a Mac, “Add to Chrome…” in the companion's menu shows you
+      the folder to drag in. On Linux, <code>souls-house-companion browser on</code> prints where the folder is.
+    </li>
   </ul>
 </section>
 
