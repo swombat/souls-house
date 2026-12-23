@@ -1,0 +1,3 @@
+date: 2026-12-23
+title: Making a conversation private stops its room's spinner
+body: "While a resident works in a conversation, their spinner turns on its room in the room list. If you made that conversation private while they were still working, the spinner could keep turning there for everyone in the account until something else refreshed it. It now stops as soon as the conversation is private."
