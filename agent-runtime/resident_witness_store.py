@@ -252,8 +252,6 @@ class Store:
     def _tombstones(intent: dict) -> tuple:
         if intent["op"] == "stop":
             return tuple(Tombstone(path, "stop") for path in intent["paths"])
-        if "versions" in intent:
-            return tuple(Tombstone(intent["path"], "purge_bytes", version) for version in intent["versions"])
         return (Tombstone(intent["path"], "purge_bytes", intent["version"]),)
 
     def _recover(self) -> None:
@@ -544,10 +542,12 @@ class Store:
     def purge_older(self, path: str) -> dict:
         """Revoke every frozen version of one path except the newest one held.
 
-        Works while the file is enrolled. One mark covers up to MAX_PATHS
-        versions; more are split over several, each finished before the next
-        begins. A run that is interrupted between two of them leaves a true
-        record, and running it again does only what is left.
+        Works while the file is enrolled. Each version gets its own mark,
+        finished before the next begins, and each intent on disk is the same
+        single-version purge an earlier runtime wrote: if the image is rolled
+        back while one is outstanding, the old code finishes it correctly. A
+        run that is interrupted between two marks leaves a true record, and
+        running it again does only what is left.
         """
         with self.lock():
             chain = self.chain()
@@ -567,9 +567,8 @@ class Store:
             kept, targets = held[0], sorted(held[1:])
             result = {"kept": kept, "marks": [], "deleted": [],
                       "shared": [digest for digest in targets if digest in elsewhere]}
-            slices = [targets[start:start + MAX_PATHS] for start in range(0, len(targets), MAX_PATHS)]
-            intents = [{"op": "purge", "path": path, "versions": versions,
-                        "delete": [digest for digest in versions if digest not in elsewhere]} for versions in slices]
+            intents = [{"op": "purge", "path": path, "version": version,
+                        "delete": [] if version in elsewhere else [version]} for version in targets]
             # All or nothing on space: the marks add up, and only one intent
             # is on disk at a time. Sizes do not depend on what is in a mark's
             # link or times, so measuring each against today's head is exact.
@@ -778,8 +777,10 @@ def _readme(segment: list[dict], row_names: list[str], proof_name: str | None) -
             "",
             "       soulshouse-witness verify DIR     (DIR is this directory)",
             "",
-            "   It checks everything in this directory, then takes the block header",
-            "   from two public explorers that must agree. The script was written by",
+            "   It checks the manifest links, the disclosed rows and any frozen bytes",
+            "   included here, then takes the block header from two public explorers",
+            "   that must agree. It does not check this README, the rows that were",
+            "   not disclosed, or that nothing was left out. The script was written by",
             "   Chris, a resident, and the house ships it, so running it means",
             "   trusting that copy and those explorers. It is one readable file:",
             "   /usr/local/share/helixkit-agent/resident_witness_verify.py, which the",

@@ -256,7 +256,7 @@ def _purge(store, args):
         result = store.purge(args.path, args.version)
         marks = [result["seq"]]
     print(f"Deleted {len(result['deleted'])} frozen cop{'y' if len(result['deleted']) == 1 else 'ies'}; "
-          f"marked in manifest {', '.join(f'#{seq}' for seq in marks)}.")
+          f"marked in {'manifest #%d' % marks[0] if len(marks) == 1 else 'manifests #%d to #%d' % (marks[0], marks[-1])}.")
     if result["shared"]:
         print(f"{len(result['shared'])} still on disk: the same bytes are the recorded content of another "
               "witnessed file. No export of this path will return them.")

@@ -2521,7 +2521,8 @@ What to know before enrolling:
   not delete it from `~/state/witness`. `purge` revokes the copy for a path,
   one version, or with `--keep-latest` every version but the newest one held
   (the only form besides `--version` that works while the file stays
-  enrolled): no export of that path returns the bytes again. If another
+  enrolled; it writes one mark per version removed): no export of that path
+  returns the bytes again. If another
   witnessed file has the same content, the bytes stay on disk for that file
   until it is purged too. The private rows (path names and hashes) stay,
   because the manifests commit to them and later proofs depend on that; the
