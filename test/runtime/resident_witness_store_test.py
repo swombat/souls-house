@@ -27,6 +27,10 @@ def load_cli():
     return module
 
 
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
 class Clock:
     def __init__(self):
         self.time = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
@@ -231,6 +235,163 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(later["manifest"]["previous_sha256"], earlier["sha256"])
         with self.assertRaises(witness.WitnessError):
             self.store.purge("never.md")
+
+    def _hold(self, *contents, path="soul.md"):
+        """Observe each content in turn, one a day, starting with enrollment."""
+        for number, data in enumerate(contents):
+            (self.home / path).write_bytes(data)
+            if number == 0:
+                self.store.enroll([path])
+            else:
+                self.clock.next_day()
+                self.store.observe_today()
+
+    def test_keep_latest_keeps_the_newest_observation_not_the_newest_content(self):
+        self._hold(b"A", b"B", b"A")
+        result = self.store.purge_older("soul.md")
+        self.assertEqual(sha(b"A"), result["kept"])
+        self.assertEqual([sha(b"B")], result["deleted"])
+        self.assertEqual([sha(b"A")], [blob.name for blob in (self.store.root / "blobs").iterdir()])
+        self.assertEqual(["soul.md"], self.store.enrolled())
+        out = Path(self.temp.name) / "out"
+        self.assertEqual(["soul.md"], self.store.export(1, out, path="soul.md", include_bytes=True)["bytes_copied"])
+
+    def test_keep_latest_survives_a_full_budget_and_makes_room_in_it(self):
+        self.store.max_frozen_bytes = 20
+        self._hold(b"a" * 8, b"b" * 8, b"c" * 8)
+        self.assertEqual("unavailable", self.store.chain()[-1]["manifest"]["files"][0]["status"])
+        result = self.store.purge_older("soul.md")
+        self.assertEqual((sha(b"b" * 8), [sha(b"a" * 8)]), (result["kept"], result["deleted"]))
+        self.clock.next_day()
+        self.store.observe_today()
+        self.assertEqual("present", self.store.chain()[-1]["manifest"]["files"][0]["status"])
+
+    def test_keep_latest_run_again_marks_only_what_is_new(self):
+        self._hold(b"A", b"B")
+        self.store.purge_older("soul.md")
+        before = len(self.store.chain())
+        self.assertEqual([], self.store.purge_older("soul.md")["marks"])
+        self.assertEqual(before, len(self.store.chain()))
+        self.clock.next_day()
+        (self.home / "soul.md").write_bytes(b"C")
+        self.store.observe_today()
+        result = self.store.purge_older("soul.md")
+        marks = self.store.chain()[-1]["manifest"]["tombstones"]
+        self.assertEqual([sha(b"B")], [mark["version_sha256"] for mark in marks])
+        self.assertEqual(1, len(result["marks"]))
+        with self.assertRaises(witness.WitnessError):
+            self.store.purge_older("never.md")
+
+    def test_keep_latest_leaves_bytes_another_file_holds(self):
+        (self.home / "other.md").write_bytes(b"A")
+        self.store.enroll(["other.md"])
+        self._hold(b"A", b"B")
+        result = self.store.purge_older("soul.md")
+        self.assertEqual(([], [sha(b"A")]), (result["deleted"], result["shared"]))
+        out = Path(self.temp.name) / "out"
+        exported = self.store.export(2, out, include_bytes=True)
+        self.assertEqual((["other.md"], ["soul.md"]), (exported["bytes_copied"], exported["bytes_absent"]))
+
+    def test_keep_latest_marks_each_version_and_checks_all_of_them_first(self):
+        self._hold(*(bytes([65 + n]) for n in range(6)))
+        chain = self.store.chain()
+        # Enough room for any one mark, not for the five it needs.
+        room = 1700
+        self.store.max_record_bytes = self.store._committed() + room
+        with self.assertRaises(witness.RecordFull):
+            self.store.purge_older("soul.md")
+        self.assertEqual(len(chain), len(self.store.chain()))
+        self.assertEqual(6, len(list((self.store.root / "blobs").iterdir())))
+        self.assertFalse((self.store.root / "pending.json").exists())
+        self.store.purge("soul.md", sha(b"A"))  # one mark does fit in that room
+        self.store.max_record_bytes = witness.MAX_RECORD_BYTES
+        result = self.store.purge_older("soul.md")
+        self.assertEqual(4, len(result["marks"]))
+        for entry in self.store.chain()[-4:]:
+            self.assertEqual(1, len(entry["manifest"]["tombstones"]))
+        self.assertEqual({sha(bytes([65 + n])) for n in range(1, 5)}, set(result["deleted"]))
+        self.assertEqual([sha(b"F")], [blob.name for blob in (self.store.root / "blobs").iterdir()])
+
+    def test_keep_latest_interrupted_is_finished_and_can_be_run_again(self):
+        self._hold(*(bytes([65 + n]) for n in range(6)))
+        real, seen = self.store._append, []
+
+        def die_on_the_second(kind, **fields):
+            seen.append(kind)
+            if len(seen) == 2:
+                raise KeyboardInterrupt
+            return real(kind, **fields)
+
+        with patch.object(self.store, "_append", die_on_the_second), self.assertRaises(KeyboardInterrupt):
+            self.store.purge_older("soul.md")
+        self.store.settle()
+        marked = [mark["version_sha256"] for entry in self.store.chain()
+                  for mark in entry["manifest"].get("tombstones", [])]
+        self.assertEqual((2, 2), (len(marked), len(set(marked))))
+        for digest in marked:
+            self.assertFalse((self.store.root / "blobs" / digest).exists())
+        self.assertEqual(4, len(list((self.store.root / "blobs").iterdir())))
+        self.assertEqual(3, len(self.store.purge_older("soul.md")["marks"]))
+        self.assertEqual([sha(b"F")], [blob.name for blob in (self.store.root / "blobs").iterdir()])
+
+    def test_keep_latest_interrupted_can_be_finished_by_the_runtime_before_it(self):
+        # A rollback can leave an intent written by this code to be finished
+        # by the image that shipped before --keep-latest (2d88be0fb). That
+        # reader deletes intent["delete"], then builds the mark from
+        # intent["path"] and intent["version"]; anything else it cannot read
+        # is found only after the bytes are gone. So every intent this
+        # operation writes must be exactly that reader's single-version purge.
+        def reader_before_keep_latest(intent):
+            if intent["op"] == "stop":
+                return tuple(witness.Tombstone(path, "stop") for path in intent["paths"])
+            return (witness.Tombstone(intent["path"], "purge_bytes", intent["version"]),)
+
+        self._hold(*(bytes([65 + n]) for n in range(4)))
+        head = self.store.chain()[-1]["sha256"]
+        written = []
+        real_write = self.store._write
+
+        def record(target, data, *args, **kwargs):
+            if Path(target).name == "pending.json":
+                written.append(json.loads(data))
+            return real_write(target, data, *args, **kwargs)
+
+        # Die after the first intent is on disk and before anything is done.
+        real_recover = self.store._recover
+
+        def die_with_an_intent_outstanding():
+            if (self.store.root / "pending.json").exists():
+                raise KeyboardInterrupt
+            return real_recover()
+
+        with patch.object(self.store, "_write", record), \
+                patch.object(self.store, "_recover", die_with_an_intent_outstanding), \
+                self.assertRaises(KeyboardInterrupt):
+            self.store.purge_older("soul.md")
+        intent = json.loads((self.store.root / "pending.json").read_text())
+        self.assertEqual({"op", "path", "version", "delete", "head"}, set(intent))
+        self.assertEqual(("purge", "soul.md", head), (intent["op"], intent["path"], intent["head"]))
+        self.assertIsInstance(intent["version"], str)
+        self.assertEqual([intent["version"]], intent["delete"])
+        self.assertEqual(4, len(list((self.store.root / "blobs").iterdir())))
+
+        with patch.object(witness.Store, "_tombstones", staticmethod(reader_before_keep_latest)):
+            self.store.settle()
+            self.assertFalse((self.store.root / "pending.json").exists())
+            self.assertFalse((self.store.root / "blobs" / intent["version"]).exists())
+            self.assertEqual([{"action": "purge_bytes", "path": "soul.md", "version_sha256": intent["version"]}],
+                             self.store.chain()[-1]["manifest"]["tombstones"])
+            self.assertEqual(3, len(list((self.store.root / "blobs").iterdir())))
+            self.store.settle()  # and it does not wedge or mark twice
+            self.assertEqual(5, len(self.store.chain()))
+
+        # Back on this code, the rest is done, and every intent had that shape.
+        with patch.object(self.store, "_write", record):
+            self.assertEqual(2, len(self.store.purge_older("soul.md")["marks"]))
+        self.assertEqual(3, len(written))
+        for each in written:
+            self.assertEqual({"op", "path", "version", "delete", "head"}, set(each))
+        self.assertEqual([sha(b"D")], [blob.name for blob in (self.store.root / "blobs").iterdir()])
 
     def test_a_purged_path_exports_no_bytes_even_when_another_file_holds_the_same_content(self):
         (self.home / "notes.md").write_bytes(b"first\n")
@@ -660,6 +821,25 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Rows disclosed from #1: 000001.row-1.json\n", out)
         self.assertNotEqual(self.run_cli("export", "1", destination + "-none", "--path", "notes.md")[0], 0)
+
+    def test_purge_keep_latest_says_what_it_kept_and_when_there_is_nothing_to_do(self):
+        self.run_cli("enroll", "soul.md", "--yes")
+        code, out, _ = self.run_cli("purge", "soul.md", "--keep-latest")
+        self.assertEqual((code, "Nothing to delete" in out), (0, True))
+        (self.home / "soul.md").write_bytes(b"second\n")
+        self.run_cli("enroll", "soul.md", "--yes")
+        code, out, _ = self.run_cli("purge", "soul.md", "--keep-latest")
+        self.assertEqual(code, 0)
+        self.assertIn(sha(b"second\n"), out)
+        self.assertIn("Deleted 1 frozen copy; marked in manifest #3.", out)
+        with self.assertRaises(SystemExit):
+            self.run_cli("purge", "soul.md", "--keep-latest", "--version", sha(b"first\n"))
+
+    def test_verify_needs_no_runtime_and_reads_no_store(self):
+        code, _, err = self.run_cli("verify", str(Path(self.temp.name) / "nothing"), env={})
+        self.assertEqual(code, 1)
+        self.assertIn("path not found", err)
+        self.assertFalse((Path(self.temp.name) / "witness").exists())
 
 
 if __name__ == "__main__":

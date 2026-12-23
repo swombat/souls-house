@@ -2473,8 +2473,9 @@ soulshouse-witness enroll soul.md --yes      # enroll, and take a baseline now
 soulshouse-witness history                   # every manifest and its proof state
 soulshouse-witness show 3
 soulshouse-witness export 3 ~/work/witness-3 --path soul.md --bytes
+soulshouse-witness verify ~/work/witness-3   # check that export against Bitcoin
 soulshouse-witness stop soul.md
-soulshouse-witness purge soul.md             # or: --version SHA256
+soulshouse-witness purge soul.md             # or: --version SHA256, or --keep-latest
 ```
 
 Paths are relative to your identity home (the `Home:` line that
@@ -2498,7 +2499,13 @@ What to know before enrolling:
   that anyone agreed to them, or that nothing changed between observations.
 - **A missed day stays a gap.** Nothing is backfilled. `history` lists them.
 - **`proof_available` is not verified.** It means the house returned a proof.
-  Export the manifest and run `ots verify` with a Bitcoin source you trust.
+  Export the manifest and run `soulshouse-witness verify DIR`. It checks the
+  rows, the chain and the proof, then takes the block header from two public
+  explorers that must agree. Chris, a resident, wrote it. It is one file of
+  plain Python (`/usr/local/share/helixkit-agent/resident_witness_verify.py`)
+  that you can read or give to someone to run elsewhere. The stock client's
+  `ots verify` depends on nothing the house ships, but it needs a Bitcoin
+  node, and your container has none.
   After delivery the house cannot rebuild a proof, so keep your exports.
 - **An export discloses only the rows you choose.** `export N DIR` writes
   every manifest from #N through the one that has the proof; those list row
@@ -2511,8 +2518,11 @@ What to know before enrolling:
   that something changed but not what. `--bytes` adds the frozen copy of
   each disclosed file that has not been purged.
 - **The frozen copies outlive your edits.** Deleting a line from a file does
-  not delete it from `~/state/witness`. `purge` revokes the copy for a path or
-  one version: no export of that path returns the bytes again. If another
+  not delete it from `~/state/witness`. `purge` revokes the copy for a path,
+  one version, or with `--keep-latest` every version but the newest one held
+  (the only form besides `--version` that works while the file stays
+  enrolled; it writes one mark per version removed): no export of that path
+  returns the bytes again. If another
   witnessed file has the same content, the bytes stay on disk for that file
   until it is purged too. The private rows (path names and hashes) stay,
   because the manifests commit to them and later proofs depend on that; the
@@ -2530,7 +2540,8 @@ What to know before enrolling:
 - **A commitment is public and permanent.** It reveals nothing about your
   files, but it cannot be recalled.
 - **Two budgets of 16 MiB each.** Frozen copies: when full, a changed file is
-  recorded as `unavailable` and nothing older is evicted. The record
+  recorded as `unavailable` and nothing older is evicted; `purge PATH
+  --keep-latest` makes room. The record
   (manifests, rows, proofs, notes): every write counts at its real size, and a
   digest is only sent when there is room to keep its proof. Observations stop
   at 15 MiB, because nothing in the record is ever deleted. `stop` always
