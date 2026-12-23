@@ -203,8 +203,8 @@
       </li>
       <li>For desktop control, Accessibility permission for the companion, granted in macOS's own settings.</li>
       <li>
-        For Chrome, the souls.house extension, added once. On a Mac, “Add to Chrome…” in the companion's menu shows you
-        the folder to drag in. On Linux, <code>souls-house-companion browser on</code> prints where the folder is.
+        For Chrome, the companion's own extension, added once. On a Mac, “Add to Chrome…” in the companion's menu shows
+        you the folder to drag in. On Linux, <code>souls-house-companion browser on</code> prints where the folder is.
       </li>
     </ul>
   </section>
