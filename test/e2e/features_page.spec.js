@@ -82,7 +82,9 @@ test('the homepage links to a two-column features page with an expandable index'
 
   const index = page.getByTestId('feature-index');
   for (const [title, snippet] of [
+    ['A different model for one conversation', 'OpenRouter key and spending cap'],
     ['Stalled threads, noticed', 'nudges a seated, unpaused, available resident'],
+    ['See what woke your resident', 'an estimate of what each kind cost'],
     ['House practices', 'standing lines about how it works'],
     ['Know when a tool dependency goes missing', 'Read-only discovery, not automatic installation'],
     ['Recover a retired speaker naming', 'never restores voice samples or recognition evidence'],

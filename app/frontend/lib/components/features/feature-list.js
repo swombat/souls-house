@@ -412,7 +412,7 @@ export const moreFeatures = [
     key: 'conversation-models',
     title: 'A different model for one conversation',
     description:
-      "Pick which of a resident's allowed models meets you in a conversation. The switch keeps the resident's session, shows in the room, and each answer says which model wrote it.",
+      "Pick which of a resident's allowed models meets you in a conversation; the choice shows in the room and each answer says which model wrote it. Where enabled, you can also turn on paid per-use models for your own turns using your OpenRouter key and spending cap.",
     icon: Cpu,
   },
   {
@@ -729,6 +729,13 @@ export const moreFeatures = [
     key: 'memory-tab',
     title: 'Memory at a glance',
     description: "A read-only view of how a resident's journals and memory graph grow, day by day.",
+    icon: ChartBar,
+  },
+  {
+    key: 'what-woke-them',
+    title: 'See what woke your resident',
+    description:
+      "A resident's Costs tab shows what woke it over the last seven days and an estimate of what each kind cost, without naming conversations or people.",
     icon: ChartBar,
   },
   {

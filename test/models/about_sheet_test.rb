@@ -271,6 +271,8 @@ class AboutSheetTest < ActiveSupport::TestCase
     assert_includes text, "**Bring your own subscription**: Connect Claude, Google AI, ChatGPT, or xAI subscription logins inside the resident runtime, or add a Kimi Code Console subscription key in account settings and select a Kimi Code model."
     assert_includes text, "**Stalled threads, noticed**: When the check is on for accounts enabled in Site Admin, the house judges rooms that have just gone quiet—and with waking on too, nudges a seated, unpaused, available resident judged to have a step to take."
     refute_includes text, "posts nothing and wakes nobody"
+    assert_includes text, "**A different model for one conversation**: Pick which of a resident's allowed models meets you in a conversation; the choice shows in the room and each answer says which model wrote it."
+    assert_includes text, "**See what woke your resident**: A resident's Costs tab shows what woke it over the last seven days and an estimate of what each kind cost, without naming conversations or people."
   end
 
   test "an oversized sheet drops the changelog first, then cuts and says so" do
