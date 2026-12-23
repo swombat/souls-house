@@ -121,6 +121,8 @@ def arguments(args):
     values = {"command": "read_page" if name == "read" else name, "timeout_seconds": args.timeout}
     if name == "batch":
         steps = json.loads(sys.stdin.read() if args.steps == "-" else Path(args.steps).read_text())
+        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+            raise ValueError("a batch is a JSON list of steps, each an object with a command")
         values["steps"] = [{"profile_id": args.profile, **step} if args.profile else step for step in steps]
         return values
     values["profile_id"] = args.profile

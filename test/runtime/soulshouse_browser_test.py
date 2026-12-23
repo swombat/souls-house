@@ -91,6 +91,13 @@ class SoulshouseBrowserTest(unittest.TestCase):
         self.run_helper("batch", "-", stdin=json.dumps(steps))
         self.assertEqual(self.sent(), {"command": "batch", "steps": steps})
 
+    def test_a_malformed_batch_is_refused_before_anything_is_sent(self):
+        for steps in ({"command": "tabs"}, ["tabs"], 3):
+            done = self.run_helper("batch", "-", stdin=json.dumps(steps))
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("a batch is a JSON list of steps", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+
     def test_a_page_reads_as_text_and_elements_one_per_line(self):
         self.answer({"ok": True, "data": {"title": "Hello", "truncated": False, "text": "line one\nline two"}})
         self.assertIn("\nline one\nline two\n", self.run_helper("read", "4", "--mode", "text").stdout)

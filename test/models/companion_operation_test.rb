@@ -237,7 +237,8 @@ class CompanionOperationTest < ActiveSupport::TestCase
     @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: true, desktop: true, actor: users(:user_1))
     assert_equal "Grant denied", assert_raises(CompanionOperation::Refused) { start_browser("command" => "tabs") }.message
     allow_browser
-    assert start_browser("command" => "tabs")
+    operation = start_browser("command" => "tabs")
+    assert_equal @agent.name, operation.envelope[:resident_name], "Chrome names the resident's tab group with it"
     @device.change_resident_authority!(resident_id: @agent.obfuscated_id, execute: false, desktop: false, actor: users(:user_1))
     @device.change_resident_volume!(resident_id: @agent.obfuscated_id, volume: "fixture-volume", access: "off", actor: users(:user_1))
     assert_equal({ "id" => @agent.obfuscated_id, "volumes" => [], "execute" => false, "browser" => true },

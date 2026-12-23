@@ -240,7 +240,8 @@ class CompanionOperation < ApplicationRecord
 
   def envelope
     { type: "request", request_id: obfuscated_id, device_id: companion_device.obfuscated_id,
-      resident_id: agent.obfuscated_id, grant_revision: grant_revision, connection_epoch: connection_epoch,
+      resident_id: agent.obfuscated_id, resident_name: agent.name,
+      grant_revision: grant_revision, connection_epoch: connection_epoch,
       deadline: deadline.iso8601(6), operation: kind, arguments: arguments, input_required: input_required?,
       policy: companion_device.policy }
   end
