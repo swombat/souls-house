@@ -52,7 +52,7 @@ gem "rack", ">= 3.2.9" # GHSA-frgv-948x-h96g, GHSA-r243-pfwh-7rpx (+3 3.2.9 advi
 gem "bootsnap", require: false
 
 # Deploy this application anywhere as a Docker container [https://kamal-deploy.org]
-gem "kamal", "~> 2.12.0", require: false
+gem "kamal", "~> 2.13.0", require: false
 
 # Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]
 gem "thruster", require: false
