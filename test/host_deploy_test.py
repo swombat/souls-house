@@ -21,6 +21,7 @@ import worker
 REAL_MOUNTED_SOURCES = worker.mounted_sources
 REAL_PRUNE_BUILD_CACHES = worker.prune_build_caches
 REAL_TRIM = worker.trim
+REAL_KAMAL_BUILDER = worker.kamal_builder
 
 
 class WorkflowAuthorityTest(unittest.TestCase):
@@ -817,7 +818,24 @@ class WorkerTest(unittest.TestCase):
                 self.w.execute()
         self.assertEqual("failed", self.w.data["state"])
 
-    def test_prune_build_caches_limits_both_builders(self):
+    # The same name is pinned against Kamal itself in house/stone_deploy_test.rb.
+    def test_kamal_builder_is_named_after_the_registry_account(self):
+        with tempfile.TemporaryDirectory() as config, patch.object(worker, "CONFIG", Path(config)):
+            env = Path(config) / "house.env"
+            for line in ("HOUSE_REGISTRY_USER=yourregistry", 'HOUSE_REGISTRY_USER="yourregistry"',
+                         "HOUSE_REGISTRY_USER=oldname\nHOUSE_REGISTRY_USER=yourregistry"):
+                env.write_text(f"# HOUSE_REGISTRY_USER=other\nHOUSE_IMAGE=x/y\n{line}\n")
+                self.assertEqual("buildx_buildkit_kamal-local-docker-container-6d794cc2b5580",
+                                 REAL_KAMAL_BUILDER())
+            env.write_text("HOUSE_REGISTRY_USER=oldname\nHOUSE_REGISTRY_USER=\n")
+            done = subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(worker, "kamal_builder", REAL_KAMAL_BUILDER), \
+                 patch.object(worker, "build_cache_bytes", return_value=None), \
+                 patch.object(worker.subprocess, "run", return_value=done):
+                self.assertEqual("failed", REAL_PRUNE_BUILD_CACHES(30)["kamal"])
+
+    @patch.object(worker, "kamal_builder", return_value="kamal-builder")
+    def test_prune_build_caches_limits_both_builders(self, _builder):
         done = subprocess.CompletedProcess([], 0, "", "")
         running = subprocess.CompletedProcess([], 0, "true\n", "")
         default_du = subprocess.CompletedProcess([], 0, b'{"BuildCache":[{"Size":32000000001},'
@@ -834,17 +852,18 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("/var/run/docker.sock", first)
         self.assertTrue(first[-1].endswith("/system/df?type=build-cache"))
         self.assertEqual(third, fourth)
-        self.assertEqual(["docker", "exec", worker.KAMAL_BUILDER, "buildctl", "du",
+        self.assertEqual(["docker", "exec", "kamal-builder", "buildctl", "du",
                           "--format", "{{json .}}"], third)
         self.assertEqual(["docker", "builder", "prune", "--force", "--max-used-space", "30g"], default)
         self.assertNotIn("--all", default)
-        self.assertEqual(worker.KAMAL_BUILDER, inspect[-1])
-        self.assertEqual(["docker", "exec", worker.KAMAL_BUILDER, "buildctl", "prune",
+        self.assertEqual("kamal-builder", inspect[-1])
+        self.assertEqual(["docker", "exec", "kamal-builder", "buildctl", "prune",
                           "--keep-storage", "30000"], kamal)
         for c in run.call_args_list:
             self.assertLessEqual(c.kwargs["timeout"], worker.PRUNE_TIMEOUT)
 
-    def test_cache_read_failures_neither_skip_prunes_nor_turn_into_zero(self):
+    @patch.object(worker, "kamal_builder", return_value="kamal-builder")
+    def test_cache_read_failures_neither_skip_prunes_nor_turn_into_zero(self, _builder):
         done = subprocess.CompletedProcess([], 0, "", "")
         running = subprocess.CompletedProcess([], 0, "true\n", "")
         bad = subprocess.CompletedProcess([], 0, b'{"BuildCache":[{"Size":7},{"Size":true}]}')
@@ -857,14 +876,16 @@ class WorkerTest(unittest.TestCase):
                               "kamal_bytes": {"before": None, "after": 8}}, REAL_PRUNE_BUILD_CACHES())
         self.assertEqual(2, sum("prune" in c.args[0] for c in run.call_args_list))
 
-    def test_unreadable_or_incomplete_cache_totals_are_unknown(self):
+    @patch.object(worker, "kamal_builder", return_value="kamal-builder")
+    def test_unreadable_or_incomplete_cache_totals_are_unknown(self, _builder):
         for data in (b"", b"\xff", b"{}", b'{"BuildCache":null}', b'{"BuildCache":[{}]}',
                      b'{"BuildCache":[{"Size":-1}]}', b'{"BuildCache":[{"Size":"12GB"}]}'):
             with self.subTest(data=data), patch.object(worker.subprocess, "run",
                                                        return_value=subprocess.CompletedProcess([], 0, data)):
                 self.assertIsNone(worker.build_cache_bytes("default"))
 
-    def test_prune_build_caches_reports_a_missing_stopped_or_failing_builder(self):
+    @patch.object(worker, "kamal_builder", return_value="kamal-builder")
+    def test_prune_build_caches_reports_a_missing_stopped_or_failing_builder(self, _builder):
         done = subprocess.CompletedProcess([], 0, "", "")
         failed = subprocess.CompletedProcess([], 1, "", "boom")
         missing = subprocess.CompletedProcess([], 1, "", "Error: No such container: x")

@@ -187,8 +187,9 @@ remove the shared proxy. Main-house automatic TLS does not change either way.
 
 ## Pinned upstream evidence
 
-Repository: `Gemfile.lock` and `ops/deploy/Dockerfile` pin Kamal **2.12.0**.
-Its proxy default/minimum is **v0.9.2**, not proof of the live host's version.
+Repository: `Gemfile.lock` and `ops/deploy/Dockerfile` pin Kamal **2.13.0**.
+Its proxy default/minimum is **v0.10.5**, not proof of the live host's version.
+The links below were read at Kamal 2.12.0 and kamal-proxy v0.9.2.
 
 - [Kamal proxy version](https://github.com/basecamp/kamal/blob/v2.12.0/lib/kamal/configuration/proxy/run.rb): lines 2, 56–69.
 - [Kamal custom SSL configuration](https://github.com/basecamp/kamal/blob/v2.12.0/lib/kamal/configuration/docs/proxy.yml): lines 50–64.

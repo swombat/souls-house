@@ -46,7 +46,7 @@ class StoneDeployTest < Minitest::Test
   def test_pinned_kamal_passes_wildcard_and_static_certificate_paths_to_proxy
     with_deploy("SOULSHOUSE_STONES_DOMAIN" => "example.net") do |config|
       with_kamal(config, certificate_secrets) do |kamal|
-        assert_equal "2.12.0", Gem.loaded_specs.fetch("kamal").version.to_s
+        assert_equal "2.13.0", Gem.loaded_specs.fetch("kamal").version.to_s
         web = kamal.role("web")
         stones = kamal.role("stones")
         assert_equal web.hosts, stones.hosts
@@ -100,8 +100,19 @@ class StoneDeployTest < Minitest::Test
             "--volume kamal-proxy-config:/home/kamal-proxy/.config/kamal-proxy " \
             "--volume $PWD/.kamal/proxy/apps-config:/home/kamal-proxy/.apps-config " \
             "--publish 80:80 --publish 443:443 --log-opt max-size=10m " \
-            "basecamp/kamal-proxy:v0.10.3 kamal-proxy run", run
+            "basecamp/kamal-proxy:v0.10.5 kamal-proxy run", run
         end
+      end
+    end
+  end
+
+  # ops/deploy/worker.py prunes this builder's cache by name. The same name is
+  # pinned against the worker in host_deploy_test.py; change both together.
+  def test_pinned_kamal_names_the_local_builder_the_deploy_worker_prunes
+    with_deploy("HOUSE_REGISTRY_USER" => "yourregistry", "HOUSE_BUILDER_REMOTE" => "") do |config|
+      with_kamal(config, "") do |kamal|
+        create = Kamal::Commands::Builder.new(kamal).create.join(" ")
+        assert_includes create, "--name kamal-local-docker-container-6d794cc2b558 "
       end
     end
   end
