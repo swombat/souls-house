@@ -91,30 +91,6 @@ class ResidentHealthMailer < ApplicationMailer
     mail(to: @owner.email_address, subject: "#{@agent.name}'s scheduled runs are completing again")
   end
 
-  # HookWarningNotice (YXQWOe): a resident's runs have carried a Chaos hook
-  # warning for a day or more. Quotes the newest warning, which names events
-  # and hook ids only, never a command or its output.
-  def hook_warning_open(notice)
-    load(notice)
-    data = notice.data || {}
-    @since = format_time(data["since"])
-    @count = data["count"].to_i
-    @warning = data["warning"].to_s.delete_prefix("Chaos hooks: ").delete_suffix(".")
-    @settings_url = edit_account_agent_url(@account, @agent, tab: "settings")
-    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks have shown a warning for a day")
-  end
-
-  # Sent only when a checked run came back with no warning after an emailed
-  # notice; switching the events off ends the notice without this email. It
-  # says what was seen, not that hooks fired: a run can report its hooks
-  # without saying whether each one ran (Mira, #1420).
-  def hook_warning_cleared(notice, cleared)
-    load(notice)
-    @since = format_time(notice.data&.dig("since"))
-    @at = format_time(cleared.data&.dig("at"))
-    mail(to: @owner.email_address, subject: "#{@agent.name}'s Chaos hooks no longer show a warning")
-  end
-
   # A resident's provider subscription sign-in was marked expired (#844).
   # Sent the moment the house first sees it, to each confirmed owner and
   # admin of the resident's account (whoever runs the account reconnects

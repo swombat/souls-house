@@ -13,6 +13,8 @@ module Notices
           items << plan_offer_question(agent)
           agent.plan_offer_ask_surfaced!
         end
+        hook_problem = HookProblemLine.for(agent)
+        items << hook_problem if hook_problem
         custody = agent.portability_custody
         if custody.present?
           items << "- [platform custody, not authored memory] This body was restored as a separate copy from archive-declared resident #{custody['source_resident_id']} (installation #{custody['source_installation']}), export #{custody['export_id']} created #{custody['created_at']} by #{custody['exported_by']}; imported #{custody['imported_at']} by #{custody['imported_by']}. The source is preserved. Conversations/session history and old service availability are not inherited; credentials, integrations and local hook trust require deliberate reconnection/review."

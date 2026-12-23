@@ -43,26 +43,12 @@ class Agent < ApplicationRecord
 
     with_lock do
       expectations = (hook_expectations || {}).deep_dup
-      now = Time.current
-      # When the event was last switched off survives switching it back on:
-      # HookWarningNotice counts a streak only from after it (Mira, #1420).
-      # An entry switched off before off_at existed has only `at`, to the
-      # second: seed from it, the whole second counting as before (Mira).
-      previous = expectations[event] || {}
-      off_at = if state == "off" then now.iso8601(6)
-      elsif previous["off_at"].present? then previous["off_at"]
-      elsif previous["state"] == "off" && previous["at"].present? then (Time.iso8601(previous["at"]) + 1.second).iso8601(6)
-      end
-      expectations[event] = { "state" => state, "source" => source.to_s, "at" => now.iso8601, "off_at" => off_at }.compact
+      expectations[event] = { "state" => state, "source" => source.to_s, "at" => Time.current.iso8601 }
       update!(hook_expectations: expectations)
     end
     # Only switching off clears marks at once; switching an event to expected
     # waits for the next run, so old warnings never gain a newly expected event.
-    return unless state == "off"
-
-    HookPresence.reevaluate_warned!(self)
-    # A streak the owner just acknowledged ends here, without a "fixed" email.
-    HookWarningNotice.observe!(self)
+    HookPresence.reevaluate_warned!(self) if state == "off"
   end
 
   belongs_to :account

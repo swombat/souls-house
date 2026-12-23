@@ -47,8 +47,8 @@ class HookPresence
 
   attr_reader :interaction, :report
 
-  def self.evaluate!(interaction, recheck: false)
-    new(interaction).evaluate!(recheck: recheck)
+  def self.evaluate!(interaction)
+    new(interaction).evaluate!
   end
 
   # After an event is switched off, re-check the newest run in each conversation
@@ -61,7 +61,7 @@ class HookPresence
     newest = agent.agent_runtime_interactions.where.not(chat_id: nil).where.not(finished_at: nil)
       .select("DISTINCT ON (chat_id) id").order(:chat_id, id: :desc)
     agent.agent_runtime_interactions.where(id: newest)
-      .where("COALESCE(hook_warning, '') <> ''").find_each { |run| evaluate!(run, recheck: true) }
+      .where("COALESCE(hook_warning, '') <> ''").find_each { |run| evaluate!(run) }
   end
 
   def initialize(interaction)
@@ -72,23 +72,12 @@ class HookPresence
 
   # Records newly observed expectations, then stores and returns the warning
   # (nil when every expectation was met or nothing was reported).
-  #
-  # The run's own check also records what it found, once, in
-  # `hook_check_warned`, in the same write as the mark: a run is either checked
-  # with its result or not checked at all. A recheck after an event is switched
-  # off (reevaluate_warned!) moves only the yellow mark; the first result stays,
-  # so HookWarningNotice never reads a settings edit as a run that came back
-  # clean (Mira, #1420).
-  def evaluate!(recheck: false)
+  def evaluate!
     return nil unless report && interaction.agent
 
     observe!
     warning = warning_text
-    if recheck
-      interaction.update_column(:hook_warning, warning) if interaction.hook_warning != warning
-    else
-      interaction.update_columns(hook_warning: warning, hook_check_warned: warning.present?)
-    end
+    interaction.update_column(:hook_warning, warning) if interaction.hook_warning != warning
     warning
   end
 
