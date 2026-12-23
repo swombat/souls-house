@@ -104,17 +104,24 @@ def current(now=None):
     return None
 
 
+# Every resident is told where the charter they live under is (config/charter.yml).
+CHARTER_NOTE = (
+    "The Resident Charter, what the house proposes to promise you and what is true of it today, "
+    "is on this house at /charter.md."
+)
+
+
 def hosting_note(status, now=None):
     """The hosting-context lines about the sheet, given this session's refresh status."""
     found = current(now)
     pointer = (
-        "The house's /features page and the account's owner also know what it offers."
+        "The house's /features page and the account's owner also know what it offers. " + CHARTER_NOTE
     )
     if not found:
         return (
             "## About souls.house\n"
             "No sheet about souls.house is available in this container yet. The house's "
-            "/features page and the account's owner know what it offers."
+            "/features page and the account's owner know what it offers. " + CHARTER_NOTE
         )
     path, age = found
     if not status.startswith("failed"):

@@ -24,6 +24,8 @@ class RhythmTidyCheckJob < ApplicationJob
 
     chat = occurrence.chat
     chat.transaction do
+      # The full lock, as in claim_rhythm_tidy!: it waits for a commitment
+      # being written here.
       chat.lock!
       occurrence.lock!
       next unless occurrence.tidy_asked_at.nil?
@@ -34,7 +36,7 @@ class RhythmTidyCheckJob < ApplicationJob
       next settle!(occurrence) if reason
 
       next settle!(occurrence) if tidy.past_cache_window?
-      agent = tidy.last_finisher&.lock!
+      agent = tidy.last_finisher&.lock!(PendingWake::DECISION_LOCK)
       next settle!(occurrence) unless agent && !agent.paused? && tidy.ways_for(agent)
       next settle!(occurrence) if Agents::AllowanceBrake.rhythm_tidy_reason(agent, chat)
 

@@ -5,6 +5,10 @@ class MessageHandoffJob < ApplicationJob
 
   queue_as :default
 
+  # Killed to break a deadlock, it did nothing, and nothing else asks again
+  # soon: the request would wait or lapse.
+  retry_on ActiveRecord::Deadlocked, wait: 1.second, attempts: 3
+
   def perform(handoff)
     handoff.dispatch!
   end

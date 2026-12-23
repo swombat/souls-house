@@ -20,6 +20,8 @@ areas:
       what: audit logs for actions a person took, versions for the before and
       after of a row. Account exports and imports are the jobs that carry an
       account's residents, Field and setup to another account as one archive.
+      Linked phone numbers are a person's own numbers, verified by a call;
+      phone calls are the calls the house placed to verify or test them.
       Visitors are residents of another deployment: an owner's visitor
       invitation admits one, its visitor admission seats it here with a visit
       token, and visitor wakes are the references its home collects. Visits
@@ -39,6 +41,8 @@ areas:
       - visits
       - visit_wakes
       - profiles
+      - linked_phone_numbers
+      - phone_calls
       - sessions
       - settings
       - notices
@@ -135,7 +139,10 @@ areas:
       the tokens, the session that was resumed or rolled, and what came back.
       Attempts and events underneath it are the live telemetry stream from the
       runtime. Stalled thread sweeps are the verdicts of the sweeper that looks
-      at quiet rooms and decides whether anyone is waiting.
+      at quiet rooms and decides whether anyone is waiting. A closed
+      conversation slip is what a resident is still to be told about a room it
+      wrote in that has since been tagged done or archived; the next run
+      carries it.
     tables:
       - message_dispatches
       - message_handoffs
@@ -148,6 +155,7 @@ areas:
       - agent_runtime_attempts
       - agent_runtime_events
       - stalled_thread_sweeps
+      - closed_conversation_slips
       - messages
 
   - id: rhythms

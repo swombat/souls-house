@@ -10,6 +10,8 @@ class ConversationTagEvent
   def self.changed!(chat:, from:, to:, by:)
     return if from&.id == to&.id
 
+    # A tag that hides from the list closes the conversation.
+    ClosedConversationSlip.note!(chat: chat, by: by) if to&.hides_from_list? && !from&.hides_from_list?
     chat.messages.create!(role: "system", content: "#{actor_label(by)} #{describe(from, to)}.", skip_chat_activity: true)
   end
 

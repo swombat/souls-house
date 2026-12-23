@@ -290,11 +290,11 @@ proxy:
     - <%= house_domain %>
   app_port: 3000
   response_timeout: 120
-  # The shared kamal-proxy on the host. Kamal 2.12 would otherwise create
-  # v0.9.2, which has no client timeouts (GHSA-g8jf-9mcc-x4f2, fixed in
-  # v0.10.2). Same ports, volumes and plain `kamal-proxy run` as before.
+  # The shared kamal-proxy on the host. Kamal 2.13 refuses to deploy through
+  # anything older than v0.10.5, so a Kamal bump that raises that minimum needs
+  # the running proxy upgraded first. Plain `kamal-proxy run`, ports 80 and 443.
   run:
-    version: v0.10.3
+    version: v0.10.5
 
 builder:
   arch: amd64

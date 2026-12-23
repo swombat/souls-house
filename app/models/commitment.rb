@@ -730,7 +730,7 @@ class Commitment < ApplicationRecord
   # lock is taken inside, so the order is always commitment, then chat.
   def wake!
     chat = activation_chat
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       result = chat.trigger_agent_response!(agent, wake_source_kinds: [ "scheduled" ])
       unless result.is_a?(AgentRuntimeInteraction)
         next update!(wake_state: "retrying", wake_reason: "no run to follow", last_wake_at: Time.current)

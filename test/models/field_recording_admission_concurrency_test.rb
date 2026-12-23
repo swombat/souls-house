@@ -1,11 +1,13 @@
 require "test_helper"
 require "support/field_recording_helpers"
+require "support/overlapping_transactions"
 
 # Two probes finishing together must not both fit when only one does (spec §6),
 # and a discard racing admission must leave no pending reservation behind.
 class FieldRecordingAdmissionConcurrencyTest < ActiveSupport::TestCase
 
   include FieldRecordingHelpers
+  include OverlappingTransactions
 
   self.use_transactional_tests = false
 
@@ -24,9 +26,9 @@ class FieldRecordingAdmissionConcurrencyTest < ActiveSupport::TestCase
   end
 
   test "two hour-long recordings can't both fit in ninety minutes" do
-    results = concurrently(2) { |i| FieldRecording.find(@recordings[i].id).admit!(1.hour.in_milliseconds) }
+    admit = ->(recording) { FieldRecording.find(recording.id).admit!(1.hour.in_milliseconds) }
 
-    assert_equal [ :admitted, :rejected ], results.sort
+    assert_equal [ :admitted, :rejected ], overlapping(-> { admit.(@recordings.first) }, -> { admit.(@recordings.last) })
     assert_equal 1.hour.in_milliseconds, FieldRecordingReservation.used_ms(@account)
   end
 

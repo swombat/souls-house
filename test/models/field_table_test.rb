@@ -1,4 +1,5 @@
 require "test_helper"
+require "support/overlapping_transactions"
 
 class FieldTableTest < ActiveSupport::TestCase
 
@@ -179,6 +180,8 @@ end
 
 class FieldTableConcurrencyTest < ActiveSupport::TestCase
 
+  include OverlappingTransactions
+
   self.use_transactional_tests = false
 
   setup do
@@ -192,43 +195,27 @@ class FieldTableConcurrencyTest < ActiveSupport::TestCase
 
   test "two adds racing for the last free row: exactly one lands" do
     FieldTableRow.insert_all(Array.new(FieldTable::Limits::ROWS - 1) { { field_table_id: @table.id, data: {} } })
-    results = concurrently(2) do |i|
-      FieldTable.find(@table.id).add_rows!([ { "n" => i } ], by: nil)
-      :added
-    rescue FieldTable::Refused
-      :refused
-    end
-    assert_equal %i[added refused], results.sort
+    add = -> { attempt { FieldTable.find(@table.id).add_rows!([ { "n" => 1 } ], by: nil) } }
+
+    assert_equal %i[added refused], overlapping(add, add)
     assert_equal FieldTable::Limits::ROWS, @table.live_rows.count
   end
 
   test "two creates racing for the last table: exactly one lands" do
     (FieldTable::Limits::TABLES - 2).times { |i| FieldTable.create_in!(@account, name: "t#{i}") }
-    results = concurrently(2) do |i|
-      FieldTable.create_in!(Account.find(@account.id), name: "last #{i}")
-      :added
-    rescue FieldTable::Refused
-      :refused
-    end
-    assert_equal %i[added refused], results.sort
+    create = ->(name) { attempt { FieldTable.create_in!(Account.find(@account.id), name: name) } }
+
+    assert_equal %i[added refused], overlapping(-> { create.("last") }, -> { create.("one too many") })
+    assert_equal FieldTable::Limits::TABLES, @account.field_tables.kept.count
   end
 
   private
 
-  def concurrently(count)
-    ready, start = Queue.new, Queue.new
-    threads = count.times.map do |i|
-      Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << true
-          start.pop
-          yield i
-        end
-      end
-    end
-    count.times { ready.pop }
-    count.times { start << true }
-    threads.map(&:value)
+  def attempt
+    yield
+    :added
+  rescue FieldTable::Refused
+    :refused
   end
 
 end

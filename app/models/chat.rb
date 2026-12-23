@@ -33,6 +33,7 @@ class Chat < ApplicationRecord
   has_many :chat_participants, dependent: :delete_all
   has_many :agent_runtime_interactions, dependent: :nullify
   has_many :phone_photo_requests, dependent: :delete_all
+  has_many :closed_conversation_slips, dependent: :delete_all
   validates :agents, length: { minimum: 1, message: "must include at least one resident" },
     if: -> { new_record? && manual_responses? }
   # Public creation helpers cannot start bare-model conversations. Historical
@@ -119,7 +120,10 @@ class Chat < ApplicationRecord
   # ...and which room a working resident's spinner turns in. A rhythm run's
   # update may also be a listing change (a person's reply, or one discarded,
   # touches it; Chat::QuietRhythmRun), and only listed conversations spin.
-  after_update_commit :refresh_room_activity, if: -> { saved_change_to_discarded_at? || saved_change_to_room_id? || rhythm_run? }
+  # Making it private takes it out of the counts everyone sees.
+  after_update_commit :refresh_room_activity, if: -> {
+    saved_change_to_discarded_at? || saved_change_to_room_id? || saved_change_to_private? || rhythm_run?
+  }
 
   # nil is Main; :all is every room.
   scope :in_room, ->(room) { room == :all ? all : where(room_id: room&.id) }
@@ -560,7 +564,13 @@ class Chat < ApplicationRecord
       AgentRuntimeInteraction.reserve!(agent: agent, chat: self, enqueue: true, wake_source_kinds: wake_source_kinds,
         requested_by_user: requested_by_user, requested_by_agent: requested_by_agent)
     else
-      ManualAgentResponseJob.perform_later(self, agent, wake_source_kinds: wake_source_kinds)
+      # After the commit: the queue has its own database, so a job enqueued
+      # inside the caller's transaction would survive its rollback, and the
+      # caller trying again would ask twice.
+      ActiveRecord.after_all_transactions_commit do
+        ManualAgentResponseJob.perform_later(self, agent, wake_source_kinds: wake_source_kinds)
+      end
+      true
     end
   end
 
@@ -590,7 +600,7 @@ class Chat < ApplicationRecord
   # still refused. Returns :triggered or :queued.
   def request_agent_response!(agent, requested_by:, user: nil, requester_agent: nil, wake_source_kinds: nil)
     wake_source_kinds ||= WakeProvenance.for(user: user, requester_agent: requester_agent)
-    with_lock do
+    with_lock(PendingWake::DECISION_LOCK) do
       trigger_agent_response!(agent, wake_source_kinds: wake_source_kinds, requested_by_user: requester_agent ? nil : user,
         requested_by_agent: requester_agent)
       :triggered
@@ -610,7 +620,7 @@ class Chat < ApplicationRecord
     raise ArgumentError, "No residents in this conversation" if agents.empty?
     raise ArgumentError, "This conversation is archived or deleted" unless respondable?
 
-    with_lock do
+    with_lock(PendingWake::DECISION_LOCK) do
       ordered_agents = agents.where.not(id: except_agent_ids).order(:id).to_a
       unless ordered_agents.any?(&:eligible_for_conversation?)
         raise Agent::RuntimeAvailability::Unavailable.new("No available residents in this conversation", code: "no_available_agents")
@@ -641,7 +651,7 @@ class Chat < ApplicationRecord
   def queue_wakes_for_busy!(busy_agents, requested_by:, message:)
     return [] if busy_agents.empty?
 
-    with_lock do
+    with_lock(PendingWake::DECISION_LOCK) do
       busy_agents.each do |agent|
         PendingWake.queue!(chat: self, agent: agent, requested_by: requested_by, message: message)
       end

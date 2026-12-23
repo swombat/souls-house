@@ -2,6 +2,7 @@
 """Host-owned worker. Raw subprocess output never crosses the SSH boundary."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -176,14 +177,13 @@ def prune_checkouts(mounted=None):
 
 # The two build caches a deploy fills (#1133). Rails images are built by
 # Kamal's local BuildKit container, which Kamal creates (and recreates) as
-# the builder `kamal-local-docker-container`; its cache lives in that
-# container's own state volume, outside the daemon's. Runtime images are
+# the builder kamal_builder() names; its cache lives in that container's own
+# state volume, outside the daemon's. Runtime images are
 # built by `docker build`, in the daemon's default builder. Neither had a
 # limit: on 28 Nov 2026 they held 99.7 GB and 85.4 GB. Kamal's registry
 # cache (config/deploy.yml, mode=max) still has every layer, so what the
 # limit drops locally is a slower build, never a lost one. BuildKit drops
 # the least recently used records first and never one a build is using.
-KAMAL_BUILDER = "buildx_buildkit_kamal-local-docker-container0"
 BUILD_CACHE_KEEP_GB = 30
 # Bounded so a deploy waiting for the lock never waits on a long prune. After
 # the first one (by hand: `worker.py prune-caches`), each prune drops about
@@ -202,6 +202,25 @@ RUNTIME_IMAGES_KEPT = 3
 LIST_TIMEOUT = 120
 
 
+def kamal_builder():
+    """The BuildKit container behind Kamal's local builder. Since 2.13 Kamal
+    names the builder after the registry account (Commands::Builder::Base
+    #registry_digest). config/deploy.yml sets no registry server, so the server
+    is Docker Hub. stone_deploy_test.rb pins the same name against Kamal itself."""
+    # Read as House.parse does: the last assignment wins, one layer of quotes off.
+    user = ""
+    for line in (CONFIG / "house.env").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "HOUSE_REGISTRY_USER":
+            user = value.strip()
+            if len(user) >= 2 and user[0] == user[-1] and user[0] in "\"'":
+                user = user[1:-1]
+    if not user:
+        raise ValueError("house.env names no HOUSE_REGISTRY_USER")
+    digest = hashlib.sha256(f"docker.io\0{user}".encode()).hexdigest()[:12]
+    return f"buildx_buildkit_kamal-local-docker-container-{digest}0"
+
+
 def build_cache_bytes(builder):
     """Include shared records, as in du's Total. Buildx rounds even JSON sizes,
     so ask the local engine and Kamal's running BuildKit for raw bytes (#1380)."""
@@ -211,7 +230,7 @@ def build_cache_bytes(builder):
                 "http://localhost/v1.47/system/df?type=build-cache"]
         key = "Size"
     else:
-        args = ["docker", "exec", KAMAL_BUILDER, "buildctl", "du", "--format", "{{json .}}"]
+        args = ["docker", "exec", kamal_builder(), "buildctl", "du", "--format", "{{json .}}"]
         key = "size"
     try:
         result = subprocess.run(args, capture_output=True, timeout=15, check=True)
@@ -255,9 +274,10 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
 
     prune("default", ["docker", "builder", "prune", "--force", "--max-used-space", f"{keep_gb}g"])
     try:
+        kamal = kamal_builder()
         state = subprocess.run(["docker", "container", "inspect", "--format", "{{.State.Running}}",
-                                KAMAL_BUILDER], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
+                                kamal], capture_output=True, text=True, timeout=60)
+    except (OSError, ValueError, subprocess.SubprocessError):
         outcomes["kamal"] = "failed"
         return outcomes
     if state.returncode:
@@ -266,7 +286,7 @@ def prune_build_caches(keep_gb=BUILD_CACHE_KEEP_GB):
         outcomes["kamal"] = "stopped"
     else:
         # buildctl's limit is in MB.
-        prune("kamal", ["docker", "exec", KAMAL_BUILDER, "buildctl", "prune",
+        prune("kamal", ["docker", "exec", kamal, "buildctl", "prune",
                         "--keep-storage", str(keep_gb * 1000)])
     return outcomes
 

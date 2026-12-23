@@ -79,6 +79,13 @@ class Message < ApplicationRecord
   end
 
   scope :sorted, -> { order(created_at: :asc) }
+  # What a resident sent itself, with its own key or from a run. The house also
+  # writes lines in a resident's name ("Mira is currently unreachable", a
+  # rhythm's opening), which are no sign that it was there.
+  scope :posted_by_resident, -> {
+    without_safeguard_label.where(role: "assistant").where.not(agent_id: nil)
+      .where("messages.api_key_id IS NOT NULL OR messages.runtime_interaction_id IS NOT NULL")
+  }
 
   # viewer: whose search this is. Private conversations they aren't in are
   # left out entirely (Chat.visible_to); without a viewer, private ones are.
@@ -110,7 +117,7 @@ class Message < ApplicationRecord
   def record_chat_message_time
     return if skip_chat_activity
 
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       if chat.last_message_at.nil? || created_at > chat.last_message_at
         chat.update!(last_message_at: created_at)
       end
@@ -170,7 +177,7 @@ class Message < ApplicationRecord
   private :trigger_single_resident_response
 
   def trigger_single_resident_directly
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       return unless chat.respondable?
 
       resident = chat.sole_resident

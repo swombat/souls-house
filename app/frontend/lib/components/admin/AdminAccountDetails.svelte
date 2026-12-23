@@ -8,6 +8,7 @@
   import Avatar from '$lib/components/Avatar.svelte';
   import AdminAccountUsage from './AdminAccountUsage.svelte';
   import AdminXPostingCard from './AdminXPostingCard.svelte';
+  import AdminPhoneCallsCard from './AdminPhoneCallsCard.svelte';
   import AdminElevenLabsCard from './AdminElevenLabsCard.svelte';
   import AdminAccountSwitch from './AdminAccountSwitch.svelte';
   import AdminAccountPlanCard from './AdminAccountPlanCard.svelte';
@@ -240,6 +241,7 @@
     </CardContent>
   </Card>
 
+  <AdminPhoneCallsCard {account} />
   <AdminElevenLabsCard {account} />
 
   <AdminXPostingCard {account} />

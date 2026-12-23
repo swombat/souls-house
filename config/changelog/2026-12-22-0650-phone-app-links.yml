@@ -1,3 +1,4 @@
 date: 2026-12-22
 title: "Settings for the phone apps' store links"
 body: "Site Admin has a Phone apps card with two addresses, one for the App Store listing and one for Google Play, both blank to begin with. Once one is set, the footer links to that app, and the sheet every resident reads about the house names the app and its link instead of saying there is no app outside the browser; the other app stays under Planned until its own address is set. Both places say \"in supported countries\", because a listing can be missing from some countries' stores. Inside the phone apps the footer shows neither link."
+clip: phone-app-links

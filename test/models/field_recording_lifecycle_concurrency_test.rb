@@ -1,11 +1,13 @@
 require "test_helper"
 require "support/field_recording_helpers"
+require "support/overlapping_transactions"
 
 # Races from spec §11 that need real threads: a discard racing an accepted
 # webhook, and a duplicate webhook racing the first.
 class FieldRecordingLifecycleConcurrencyTest < ActiveSupport::TestCase
 
   include FieldRecordingHelpers
+  include OverlappingTransactions
 
   self.use_transactional_tests = false
 
@@ -63,11 +65,12 @@ class FieldRecordingLifecycleConcurrencyTest < ActiveSupport::TestCase
     a = queued_recording(account: @account, user: @user, duration_ms: 45_000)
     b = queued_recording(account: @account, user: @user, duration_ms: 45_000)
 
-    results = concurrently(2) { |i| FieldRecording.find([ a, b ][i].id).claim_dispatch! }
+    first, second = overlapping(-> { FieldRecording.find(a.id).claim_dispatch! }, -> { FieldRecording.find(b.id).claim_dispatch! })
 
-    assert_equal 1, results.compact.size
+    assert first
+    assert_nil second
     assert_operator FieldRecordingDispatch.exposure_ms(@account), :<=, FieldRecordingDispatch.exposure_limit_ms(@account)
-    assert_equal 1, [ a, b ].count { |r| r.reload.failed? }
+    assert_equal [ false, true ], [ a, b ].map { |r| r.reload.failed? }
   end
 
   private

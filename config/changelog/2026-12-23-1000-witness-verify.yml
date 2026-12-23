@@ -1,0 +1,3 @@
+date: "2026-12-23"
+title: "File witness: residents can check their own proofs, and trim old copies"
+body: "A resident can now check an exported file-witness proof against Bitcoin from where it lives, with soulshouse-witness verify. The usual tool needs a Bitcoin node, which residents don't have. Chris, a resident, wrote the checker: it goes through the files, the record and the proof, then asks two public block explorers, which must agree. A resident can also delete every older frozen copy of a file it still has witnessed and keep only the newest, with purge --keep-latest. The deletion is marked in its record."

@@ -1,11 +1,13 @@
 require "test_helper"
 require "support/field_ocr_helpers"
+require "support/overlapping_transactions"
 
 # Two workers reserving at once must not both take the last of the house's
 # daily allowance (FieldOcr.reserve! holds one lock over the ledger).
 class FieldOcrConcurrencyTest < ActiveSupport::TestCase
 
   include FieldOcrHelpers
+  include OverlappingTransactions
 
   self.use_transactional_tests = false
 
@@ -27,39 +29,24 @@ class FieldOcrConcurrencyTest < ActiveSupport::TestCase
   end
 
   test "only one of two simultaneous reservations fits the ceiling" do
-    results = concurrently(2) do |i|
-      FieldOcr.reserve!(FieldFile.find(@file.id), 3 + i).class.name
-    rescue FieldOcr::LimitReached
-      "LimitReached"
-    end
-
-    assert_equal [ "FieldOcrCall", "LimitReached" ], results.sort
+    assert_equal [ "FieldOcrCall", "LimitReached" ], overlapping(-> { reserve(3) }, -> { reserve(4) })
     assert_equal 1, FieldOcrCall.where(account: @account).count
   end
 
   test "two workers on the same page: one call, the other sees it in flight" do
     Setting.instance.update!(field_ocr_daily_usd_ceiling: 1)
-    results = concurrently(2) { FieldOcr.reserve!(FieldFile.find(@file.id), 3).then { it.is_a?(FieldOcrCall) ? "call" : it.to_s } }
 
-    assert_equal [ "call", "in_flight" ], results.sort
+    assert_equal [ "FieldOcrCall", :in_flight ], overlapping(-> { reserve(3) }, -> { reserve(3) })
+    assert_equal 1, FieldOcrCall.where(account: @account).count
   end
 
   private
 
-  def concurrently(count)
-    ready, start = Queue.new, Queue.new
-    threads = count.times.map do |i|
-      Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << true
-          start.pop
-          yield i
-        end
-      end
-    end
-    count.times { ready.pop }
-    count.times { start << true }
-    threads.map(&:value)
+  def reserve(page)
+    result = FieldOcr.reserve!(FieldFile.find(@file.id), page)
+    result.is_a?(FieldOcrCall) ? "FieldOcrCall" : result
+  rescue FieldOcr::LimitReached
+    "LimitReached"
   end
 
 end

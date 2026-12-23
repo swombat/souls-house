@@ -29,9 +29,11 @@ module AgentRuntimeInteraction::LiveActivity
 
     # A deadline (a message dispatch's expiry) caps the preparation window, so
     # a run reserved late cannot start later than its request allowed.
+    # The locks are a wake decision's (PendingWake::DECISION_LOCK): a release
+    # already holds both rows at that strength when it reserves.
     def reserve!(agent:, chat:, enqueue: false, response_chain_agent_ids: [], message_dispatch: nil, deadline: nil, follow_through_of: nil,
       stalled_thread_sweep: nil, provider_retry_of: nil, wake_source_kinds: [], requested_by_user: nil, requested_by_agent: nil, requested_at: nil)
-      chat.with_lock do
+      chat.with_lock(PendingWake::DECISION_LOCK) do
         raise ArgumentError, "Conversation unavailable" unless chat.respondable? && chat.manual_responses? && chat.agents.exists?(agent.id)
         requested_at ||= message_dispatch&.accepted_at || Time.current
         raise Chat::ParticipantChanged, "Resident's conversation seat has changed" unless chat.agent_seated_for_request?(agent.id, requested_at)
@@ -39,7 +41,7 @@ module AgentRuntimeInteraction::LiveActivity
         chat.agent_runtime_interactions.where(agent: agent, finished_at: nil).each(&:reconcile_activity!)
         raise Chat::AlreadyResponding, "#{agent.name} is already responding" if chat.agent_response_active?(agent)
 
-        agent.with_lock do
+        agent.with_lock(PendingWake::DECISION_LOCK) do
           raise Agent::RuntimeAvailability::Unavailable, "Resident backup is pending" if Backup::VmResident.held?(agent)
           create!(
             agent: agent, chat: chat, trigger_kind: "conversation",
@@ -75,7 +77,21 @@ module AgentRuntimeInteraction::LiveActivity
   # Checked here, under the dispatch lock, because anything can change while
   # the run is queued. Once a claim wins, the run may reach the runtime and
   # nothing here can recall it.
+  #
+  # A claim Postgres kills to break a deadlock rolled back whole and reached no
+  # runtime, so it is made once more. Left to fail, the run ends there and the
+  # request is lost.
   def claim_dispatch!
+    deadlocks ||= 0
+    claim_dispatch_once!
+  rescue ActiveRecord::Deadlocked
+    raise if (deadlocks += 1) > 1
+
+    reload
+    retry
+  end
+
+  def claim_dispatch_once!
     return claim_released_wake! if released_pending_wake
     return claim_handoff! if message_handoffs.exists?
     return claim_stalled_sweep! if stalled_thread_sweep_id
@@ -188,9 +204,11 @@ module AgentRuntimeInteraction::LiveActivity
   # resident isn't paused or past its allowance brake (never essential), and
   # it is still within RhythmTidy::CACHE_WINDOW of the turn it continues. Otherwise it is cancelled, not deferred: the
   # question is asked once. Lock order: chat, agent, then this interaction.
+  # The chat takes the full lock: a commitment being written here flags the
+  # run, and only its foreign key says so until it commits.
   def claim_rhythm_tidy!(occurrence)
     chat.with_lock do
-      agent.with_lock do
+      agent.with_lock(PendingWake::DECISION_LOCK) do
         tidy = RhythmTidy.new(occurrence)
         refused = agent.paused? || tidy.refusal_reason(except: self) || tidy.past_cache_window? ||
           Agents::AllowanceBrake.interaction_reason(self)
@@ -209,7 +227,7 @@ module AgentRuntimeInteraction::LiveActivity
   # lands first and stops the run, or lands after the claim. Lock order:
   # agent, then this interaction.
   def claim_stalled_sweep!
-    agent.with_lock do
+    agent.with_lock(PendingWake::DECISION_LOCK) do
       next claim_dispatch_unchecked! unless StalledThreadWake.refusal_reason(chat: chat, agent: agent)
 
       with_lock do
@@ -226,8 +244,8 @@ module AgentRuntimeInteraction::LiveActivity
   # the resident's here since the failure, caps not reached. Checked under
   # the room's lock, then the resident's, then this run's.
   def claim_provider_retry!
-    chat.with_lock do
-      agent.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
+      agent.with_lock(PendingWake::DECISION_LOCK) do
         next claim_dispatch_unchecked! unless ProviderEdgeRetry.new(provider_retry_of).refusal_reason(agent, woken: self)
 
         with_lock do
@@ -387,7 +405,7 @@ module AgentRuntimeInteraction::LiveActivity
 
   private
 
-  private :prepare_activity_configuration!, :claim_dispatch_unchecked!, :claim_released_wake!
+  private :prepare_activity_configuration!, :claim_dispatch_once!, :claim_dispatch_unchecked!, :claim_released_wake!
 
   def enqueue_live_dispatch
     ManualAgentResponseJob.perform_later(chat, agent, runtime_interaction_id: id)

@@ -209,14 +209,14 @@ class SafeguardConversationTest < ActiveSupport::TestCase
 
     message.safeguard_detection.reclaim!(reason: "Mine.")
     line = request.send(:format_transcript_line, message.reload)
-    assert line.start_with?("#{@agent.name} [#{message.obfuscated_id}]:")
+    assert line.match?(/\A#{Regexp.escape(@agent.name)} \[#{message.obfuscated_id} · [^\]]+\]:/)
   end
 
   test "other residents read the labelled form naming the resident" do
     message = labelled_message
     other = Agent.where.not(id: @agent.id).first
     line = ExternalAgentResponseRequest.new(agent: other, chat: @chat).send(:format_transcript_line, message)
-    assert line.start_with?("souls.house [#{message.obfuscated_id}]")
+    assert line.match?(/\Asouls\.house \[#{message.obfuscated_id} · \d+ \w+ \d{4} \d\d:\d\d\] \(could/)
     assert_includes line, "not #{@agent.name}'s confirmed speech"
     assert_includes line, "<<<\n#{SCRIPT}\n>>>"
   end

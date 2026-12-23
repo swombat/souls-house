@@ -13,6 +13,8 @@ class CompanionDevice < ApplicationRecord
   class RetryConflict < StandardError; end
   class AboveCeiling < StandardError; end
 
+  # What a resident may be allowed on a computer besides folders.
+  POWERS = %w[execute desktop browser].freeze
   ACCESS_RANK = { "off" => 0, "read" => 1, "write" => 2 }.freeze
 
   belongs_to :account
@@ -94,32 +96,30 @@ class CompanionDevice < ApplicationRecord
     end
   end
 
-  # The owner's switch for one resident's execute/desktop authority on an
+  # The owner's switch for one resident's execute/desktop/browser authority on an
   # enrolled device. Volumes are not changed here. The revision bump makes
   # every in-flight operation undeliverable; active ones are cancelled. The
   # device's own local ceiling, scope and switch still apply on top.
   #
   # A nil flag means "leave it as it is": the current value is read under
   # the lock, so a caller that changes one permission (the Computers page)
-  # can never write back a stale value for the other.
-  def change_resident_authority!(resident_id:, actor:, execute: nil, desktop: nil)
-    flags = [ execute, desktop ]
-    raise ArgumentError, "booleans required" unless flags.all? { |f| [ true, false, nil ].include?(f) }
-    raise ArgumentError, "nothing to change" if flags.all?(&:nil?)
+  # can never write back a stale value for the others.
+  def change_resident_authority!(resident_id:, actor:, execute: nil, desktop: nil, browser: nil)
+    changes = { "execute" => execute, "desktop" => desktop, "browser" => browser }.compact
+    raise ArgumentError, "nothing to change" if changes.empty?
+    raise ArgumentError, "booleans required" unless changes.values.all? { |f| [ true, false ].include?(f) }
 
     with_lock do
       raise ArgumentError, "device revoked" if revoked_at
       residents = policy.fetch("residents").map(&:dup)
       resident = residents.find { |r| r["id"] == resident_id }
       raise ArgumentError, "resident not on this device" unless resident
-      before = { "execute" => resident["execute"], "desktop" => resident["desktop"] == true }
-      execute = before["execute"] if execute.nil?
-      desktop = before["desktop"] if desktop.nil?
-      after = { "execute" => execute, "desktop" => desktop }
+      before = POWERS.index_with { |power| resident[power] == true }
+      after = before.merge(changes)
       return false if before == after
 
-      resident["execute"] = execute
-      desktop ? resident["desktop"] = true : resident.delete("desktop")
+      # normalize_policy drops an optional power that is false.
+      resident.merge!(after)
       next_policy = CompanionEnrollmentGrant.normalize_policy(account, { "residents" => residents })
       update!(policy: next_policy, grant_revision: grant_revision + 1)
       AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.authority_changed",
@@ -131,7 +131,7 @@ class CompanionDevice < ApplicationRecord
   end
 
   # The owner's change to one folder for one resident: off, read or write.
-  # Every other folder and both execute/desktop flags are read under the lock
+  # Every other folder and each power (POWERS) are read under the lock
   # and kept, so a stale page can only change the folder it names.
   #
   # Widening (off to read, anything to write) must stay within the ceiling

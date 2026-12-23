@@ -331,6 +331,16 @@ class Admin::SettingsControllerTest < ActionDispatch::IntegrationTest
     assert_nil Setting.instance.reload.companion_mac_download_url
   end
 
+  test "a site admin lists the host's operators for the charter page" do
+    sign_in @admin
+    patch admin_settings_path, params: { setting: { charter_operators: "Ada Lovelace: owns the host" } }
+    assert_equal "Ada Lovelace: owns the host", Setting.instance.reload.charter_operators
+    assert_equal Date.current, Setting.instance.charter_operators_updated_on
+
+    get charter_path
+    assert_equal [ "Ada Lovelace: owns the host" ], inertia_shared_props.dig("charter", "operators")
+  end
+
   test "a site admin sets and clears the phone apps' store links, each only on its own store" do
     sign_in @admin
     ios = "https://apps.apple.com/app/souls-house/id6844099599"

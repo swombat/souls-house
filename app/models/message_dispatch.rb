@@ -84,7 +84,7 @@ class MessageDispatch < ApplicationRecord
   def self.invoke!(chat:, user:, client_invocation_id:, agent:)
     dispatch = nil
     transaction do
-      chat.lock!
+      chat.lock!(PendingWake::DECISION_LOCK)
       targets = agent ? [ agent.id ] : chat.agents.order(:id).ids
       if agent.nil?
         busy = chat.agents.where(id: targets).order(:id).find { |a| a.eligible_for_conversation? && chat.agent_response_active?(a) }

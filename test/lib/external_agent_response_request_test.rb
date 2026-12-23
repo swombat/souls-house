@@ -373,7 +373,7 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
     text = ExternalAgentResponseRequest.new(agent: agent, chat: chat).send(:request_text)
     attachment = message.attachments_attachments.first
 
-    assert_includes text, "#{agent.name} [#{message.obfuscated_id}]: I made this."
+    assert_includes text, "#{agent.name} [#{request_reference(message)}]: I made this."
     assert_includes text, "filename: generated.png"
     assert_includes text, "content_type: image/png"
     assert_includes text, Rails.application.routes.url_helpers.api_v1_conversation_message_attachment_path(
@@ -396,8 +396,48 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
     request = ExternalAgentResponseRequest.new(agent: agent, chat: chat)
     line = request.send(:format_transcript_line, message)
 
-    assert_equal "#{agent.name} [#{message.obfuscated_id}]: #{message.content}", line
+    assert_equal "#{agent.name} [#{request_reference(message)}]: #{message.content}", line
     assert_includes request.send(:request_text), line
+  end
+
+  test "full and delta transcripts carry each message's time in the owner's zone and the newest human message's age" do
+    travel_to Time.utc(2026, 12, 21, 5, 4) do
+      agent, chat, cursor = timed_delta_chat(zone: "Madrid")
+      asked = chat.messages.create!(role: "user", user: users(:user_1), content: "Please look", created_at: 880.minutes.ago)
+      thanks = chat.messages.create!(role: "user", user: users(:user_1), content: "Thanks", created_at: 4.minutes.ago)
+      reply = chat.messages.create!(role: "assistant", agent: agent, content: "A peer line", created_at: 1.minute.ago)
+
+      request = ExternalAgentResponseRequest.new(agent: agent, chat: chat)
+      [ request.send(:request_text), request.send(:request_delta_text) ].each do |text|
+        assert_includes text, "[#{asked.obfuscated_id} · 20 Dec 2026 15:24]: Please look"
+        assert_includes text, "[#{thanks.obfuscated_id} · 21 Dec 2026 06:00]: Thanks"
+        assert_includes text, "#{agent.name} [#{reply.obfuscated_id} · 21 Dec 2026 06:03]: A peer line"
+        assert_equal 1, text.scan("Europe/Madrid").size
+        assert_includes text, "Current time: 21 Dec 2026 06:04 (Europe/Madrid; message times below use this timezone)"
+        assert_includes text, "Newest human message below: #{thanks.obfuscated_id}, 4 minutes old at this wake"
+      end
+      refute_includes request.send(:request_delta_text), cursor.obfuscated_id
+    end
+  end
+
+  test "a peer-only delta gives the time but no human message age, and an ownerless zone is UTC" do
+    travel_to Time.utc(2026, 12, 21, 5, 4) do
+      agent, chat, = timed_delta_chat(zone: nil)
+      chat.messages.create!(role: "assistant", agent: agent, content: "Peer only")
+
+      delta = ExternalAgentResponseRequest.new(agent: agent, chat: chat).send(:request_delta_text)
+
+      assert_includes delta, "Current time: 21 Dec 2026 05:04 (Etc/UTC;"
+      refute_includes delta, "Newest human message"
+    end
+  end
+
+  test "message ages are exact enough to tell minutes from a night" do
+    request = ExternalAgentResponseRequest.new(agent: agents(:research_assistant), chat: nil)
+    { -5 => "less than a minute", 59 => "less than a minute", 60 => "1 minute", 59.minutes => "59 minutes",
+      880.minutes => "14 h 40 min", 48.hours => "2 days" }.each do |age, words|
+      assert_equal words, request.send(:age_in_words, age)
+    end
   end
 
   test "rich UI contributes only a compact summary to full and delta transcripts" do
@@ -1059,6 +1099,26 @@ class ExternalAgentResponseRequestTest < ActiveSupport::TestCase
 
     assert_includes ExternalAgentResponseRequest.new(agent: agent, chat: chat).send(:request_delta_text),
       "- Mark finished threads done."
+  end
+
+  def request_reference(message)
+    "#{message.obfuscated_id} · #{message.created_at.utc.strftime("%-d %b %Y %H:%M")}"
+  end
+
+  # A persistent chat whose first message the session has already seen.
+  def timed_delta_chat(zone:)
+    agent = agents(:research_assistant)
+    agent.update!(persistent_session: true)
+    agent.account.owner.profile.update!(timezone: zone)
+    chat = agent.account.chats.create!(model_id: "openrouter/auto", title: "Timed transcript")
+    chat.agents << agent
+    cursor = chat.messages.create!(role: "user", user: users(:user_1), content: "Seen already", created_at: 2.days.ago)
+    AgentRuntimeInteraction.create!(
+      agent: agent, chat: chat, trigger_kind: "conversation", session_id: "s",
+      requested_by: "test", started_at: 1.day.ago, last_included_message_id: cursor.id,
+      chaos_session_id: "chaos-1", transport_status: 200, runtime_status: "ok"
+    )
+    [ agent, chat, cursor ]
   end
 
 end

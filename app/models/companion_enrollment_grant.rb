@@ -10,6 +10,8 @@ class CompanionEnrollmentGrant < ApplicationRecord
   # A phone enrols itself from inside the app (PhoneEnrollment); no pairing
   # code, no minting resident, no residents yet.
   KINDS = (CompanionPairing::KINDS + %w[phone]).freeze
+  # Powers a resident's entry carries only when they are on.
+  OPTIONAL_POWERS = %w[desktop browser].freeze
   INSTALLATION_DIGEST = /\A[0-9a-f]{64}\z/
 
   class InvalidPolicy < StandardError; end
@@ -20,6 +22,9 @@ class CompanionEnrollmentGrant < ApplicationRecord
   DESKTOP_WARNING = "Desktop grants let a resident operate the apps the computer's owner lists locally, while the " \
     "owner's timed switch is on. Operating an app that can run commands (Terminal, an editor, a browser " \
     "console) is shell authority through the user interface.".freeze
+  BROWSER_WARNING = "Chrome access lets a resident see and use every tab in the Chrome you are signed in to on this " \
+    "computer: read pages, click, type and run scripts, on any site, as you. Turn it on only for a resident " \
+    "you would hand your open browser to.".freeze
   WRITE_WARNING = "Write access to a volume containing the service user's home must be treated as deferred " \
     "arbitrary code execution as that user (for example, by modifying .bashrc or other startup files), " \
     "even without an execute grant.".freeze
@@ -57,14 +62,14 @@ class CompanionEnrollmentGrant < ApplicationRecord
     volume_count = 0
     normalized = residents.map do |resident|
       invalid.call unless resident.is_a?(Hash) &&
-        [ %w[execute id volumes], %w[desktop execute id volumes] ].include?(resident.keys.sort)
+        (resident.keys - OPTIONAL_POWERS).sort == %w[execute id volumes]
       id = resident["id"]
       invalid.call unless id.is_a?(String) && PUBLIC_ID.match?(id)
       agent = account.agents.find_by(id: Agent.decode_id(id))
       invalid.call unless agent && agent.to_param == id && !ids.include?(id)
       ids << id
       invalid.call unless [ true, false ].include?(resident["execute"])
-      invalid.call if resident.key?("desktop") && ![ true, false ].include?(resident["desktop"])
+      invalid.call unless resident.slice(*OPTIONAL_POWERS).values.all? { |v| [ true, false ].include?(v) }
       volumes = resident["volumes"]
       invalid.call unless volumes.is_a?(Array) && volumes.size <= 128
       volume_count += volumes.size
@@ -79,10 +84,10 @@ class CompanionEnrollmentGrant < ApplicationRecord
         { "volume" => key, "access" => volume["access"] }
       end
       entry = { "id" => id, "volumes" => normalized_volumes, "execute" => resident["execute"] }
-      # Desktop is its own authority: never implied by execute or volumes. It
-      # is written only when true, so companions that predate it see the
-      # policy shape they already know.
-      entry["desktop"] = true if resident["desktop"] == true
+      # Desktop and browser are each their own authority: never implied by
+      # execute, volumes or each other. Each is written only when true, so
+      # companions that predate it see the policy shape they already know.
+      OPTIONAL_POWERS.each { |power| entry[power] = true if resident[power] == true }
       entry
     end
     { "residents" => normalized }
@@ -101,6 +106,9 @@ class CompanionEnrollmentGrant < ApplicationRecord
     end
     if residents.any? { |resident| resident["desktop"] }
       warnings << DESKTOP_WARNING
+    end
+    if residents.any? { |resident| resident["browser"] }
+      warnings << BROWSER_WARNING
     end
     warnings
   end
@@ -193,7 +201,7 @@ class CompanionEnrollmentGrant < ApplicationRecord
     residents = policy.is_a?(Hash) ? Array(policy["residents"]) : []
     resident = residents.first
     unless residents.size == 1 && resident["volumes"] == [] && resident["execute"] == false &&
-        !resident.key?("desktop") && resident["id"] == minting_agent&.to_param
+        !resident.keys.intersect?(OPTIONAL_POWERS) && resident["id"] == minting_agent&.to_param
       errors.add(:policy, "a pocket device serves one resident with no volumes or commands")
     end
     unless chat && chat.account_id == account_id && chat.agent_ids == [ minting_agent_id ]

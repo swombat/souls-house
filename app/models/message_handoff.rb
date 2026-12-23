@@ -92,7 +92,7 @@ class MessageHandoff < ApplicationRecord
     recipients = recipient_ids_for(message, explicit_ids: explicit_ids, tags: tags)
     return [] if recipients.empty?
 
-    chat.lock!
+    chat.lock!(PendingWake::DECISION_LOCK)
     cap = chat.account.resident_handoff_cap
     # Stalled-thread sweeper wakes share this budget (StalledThreadWake).
     counted = counted_since_last_human_message(chat) + StalledThreadWake.wakes_in_chain(chat).count
@@ -177,7 +177,7 @@ class MessageHandoff < ApplicationRecord
   # The job's work: knock for this request once. Idempotent under the chat
   # lock; anything but a pending request returns without effect.
   def dispatch!
-    chat.with_lock do
+    chat.with_lock(PendingWake::DECISION_LOCK) do
       reload
       next unless pending?
       next deliver! if delivered_by?(chat.agent_transcript_cursor(recipient_agent))
@@ -227,10 +227,10 @@ class MessageHandoff < ApplicationRecord
   # waited for and one already committed is seen. The caller holds a
   # transaction.
   def claim_refusal_reason
-    Message.where(id: message_id).lock("FOR NO KEY UPDATE").load
-    chat.lock!
-    Account.where(id: chat.account_id).lock.load
-    Agent.where(id: recipient_agent_id).lock.load
+    Message.where(id: message_id).lock(PendingWake::DECISION_LOCK).load
+    chat.lock!(PendingWake::DECISION_LOCK)
+    Account.where(id: chat.account_id).lock(PendingWake::DECISION_LOCK).load
+    Agent.where(id: recipient_agent_id).lock(PendingWake::DECISION_LOCK).load
     ChatAgent.where(chat_id: chat_id, agent_id: [ recipient_agent_id, requester_agent_id ].compact).order(:id).lock.load
 
     return "discarded" if message.reload.discarded?

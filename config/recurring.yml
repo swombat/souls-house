@@ -21,6 +21,11 @@ production:
     queue: default
     schedule: every hour at minute 35
 
+  phone_call_purge:
+    class: PhoneCall::PurgeJob
+    queue: default
+    schedule: every hour at minute 25
+
   abandoned_app_uploads:
     class: AbandonedAppUploadsJob
     queue: default

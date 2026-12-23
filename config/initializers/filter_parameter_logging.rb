@@ -60,10 +60,20 @@ Rails.application.config.filter_parameters += [ /\Aphone\z/ ]
 # `pairing_phone_code`, masked here in SQL binds too.
 Rails.application.config.filter_parameters += [ /\A(?:phone_number|pairing_phone_code)\z/ ]
 
+# People's own numbers and the ones they ring (Users::PhoneNumbersController,
+# PhoneCall), and Twilio's callback fields for a call.
+Rails.application.config.filter_parameters += [
+  /\A(?:number|to|to_number|from_number|validation_code|From|To|Caller|Called)\z/
+]
+
 # Companion device credentials and temporary file bodies never enter logs.
 Rails.application.config.filter_parameters += [
   /\A(?:device_credential|credential_digest|previous_credential_digest|body_base64|argv|stdin|stdin_base64)\z/
 ]
+
+# What a resident asks a computer to do (POST .../operations): typed text, page
+# addresses and scripts for a person's own browser and apps.
+Rails.application.config.filter_parameters += [ /\Aarguments\z/ ]
 
 # A transcription webhook carries the whole transcript: its text and every
 # timed word (about 1.6 MB for a 50-minute meeting). Logged in full, eight

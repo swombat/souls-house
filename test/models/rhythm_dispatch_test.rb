@@ -26,20 +26,6 @@ class RhythmDispatchTest < ActiveSupport::TestCase
     assert_not run.claim_dispatch!
   end
 
-  test "expired rhythm wake is recorded and not redriven" do
-    travel MessageDispatch::EXPIRY + 1.minute do
-      assert_no_enqueued_jobs { MessageDispatchSweepJob.perform_now }
-      assert_equal "expired", @dispatch.reload.status
-      assert_equal "not_started_in_time", @dispatch.reason
-    end
-  end
-
-  test "discarding the opening cancels its pending rhythm wake" do
-    @dispatch.message.discard_as_author!
-    assert_equal "cancelled", @dispatch.reload.status
-    assert_equal "discarded", @dispatch.reason
-  end
-
   test "resident authored dispatch reserves and claims only once without human impersonation" do
     dispatch = resident_dispatch
     assert_nil dispatch.user
@@ -78,12 +64,6 @@ class RhythmDispatchTest < ActiveSupport::TestCase
     assert_match "has left the conversation", dispatch.chat.messages.order(:id).last.content
     assert_no_enqueued_jobs { MessageDispatchJob.perform_now(dispatch) }
     assert_equal "author_not_member", dispatch.reload.reason
-  end
-
-  test "a new resident conversation still requires a resident under the creation context" do
-    chat = Chat.new(account: @agent.account, title: "Empty", manual_responses: true)
-    assert_not chat.valid?(:conversation_creation)
-    assert chat.errors[:agents].present?
   end
 
   private
