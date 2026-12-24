@@ -23,6 +23,7 @@
   </label>
   <p class="text-xs text-muted-foreground">
     That setting is in the privacy or data controls of your Claude, ChatGPT, or other AI account.
-    <a class="underline underline-offset-4" href={privacyPath()} target="_blank">Privacy Policy</a>
+    <a class="underline underline-offset-4" href={privacyPath()} target="_blank" rel="noopener noreferrer"
+      >Privacy Policy</a>
   </p>
 </div>
