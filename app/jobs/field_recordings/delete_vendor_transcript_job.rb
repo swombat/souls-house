@@ -17,7 +17,11 @@ module FieldRecordings
     NOT_FOUND_WAITS = [ 10.minutes, 30.minutes, 2.hours, 6.hours ].freeze
     NOT_FOUND = "not found at the vendor after #{NOT_FOUND_WAITS.size + 1} tries".freeze
 
-    retry_on ElevenLabsScribe::TransientError, wait: :polynomially_longer, attempts: 3 do |job, error|
+    # Six tries over about sixteen minutes, to outlast a short outage at the
+    # vendor: a deletion that gives up is never tried again, and the
+    # transcript stays there. Under StuckSweepJob::RECONCILE_AFTER, so the
+    # sweep doesn't start a second one meanwhile.
+    retry_on ElevenLabsScribe::TransientError, wait: :polynomially_longer, attempts: 6 do |job, error|
       FieldRecordingDispatch.where(id: job.arguments.first).update_all(vendor_delete_error: error.message.truncate(255))
     end
 

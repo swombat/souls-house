@@ -80,10 +80,12 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
   end
 
   test "busy before the upload waits and asks again, without claiming" do
+    freeze_time
     client = FakeLocal.new(busy: true)
 
-    assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
+    # The count goes up by one each time: it is what ends the waiting.
+    assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob, args: [ @recording.id, { busy_waits: 8 } ], at: 1.minute.from_now) do
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, busy_waits: 7, client:, enabled: true)
     end
     @recording.reload
     assert @recording.queued?
@@ -95,8 +97,8 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
   test "a 503 after the claim undoes the attempt and waits; it isn't a failure" do
     client = FakeLocal.new(answer: LocalTranscription::Busy.new)
 
-    assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob) do
-      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client:, enabled: true)
+    assert_enqueued_with(job: FieldRecordings::LocalTranscribeJob, args: [ @recording.id, { busy_waits: 8 } ]) do
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, busy_waits: 7, client:, enabled: true)
     end
     @recording.reload
     assert @recording.queued?
@@ -146,6 +148,16 @@ class FieldRecordings::LocalTranscribeJobTest < ActiveJob::TestCase
       assert_equal 1, scribe.submissions.size
       assert_equal 1, @recording.reload.dispatch_count
     end
+  end
+
+  test "a house transcript queues name suggestions when they're on, as Scribe's does" do
+    ENV["SOULSHOUSE_FIELD_SUGGESTIONS"] = "on"
+    assert_enqueued_with(job: FieldRecordings::SuggestSpeakersJob, args: [ @recording.id ]) do
+      FieldRecordings::LocalTranscribeJob.perform_now(@recording.id, client: FakeLocal.new(answer: result), enabled: true)
+    end
+    assert_no_enqueued_jobs(only: FieldRecordings::DeleteVendorTranscriptJob)
+  ensure
+    ENV.delete("SOULSHOUSE_FIELD_SUGGESTIONS")
   end
 
   test "speakers of a house transcript aren't used for voiceprints" do

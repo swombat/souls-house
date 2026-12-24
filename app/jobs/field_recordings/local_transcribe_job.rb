@@ -41,9 +41,12 @@ module FieldRecordings
       case outcome
       when LocalTranscription::Result
         dispatch.update!(engine: outcome.engine)
-        recording.accept_transcript!(dispatch, {
+        accepted = recording.accept_transcript!(dispatch, {
           "words" => outcome.words, "overlap_spans" => outcome.overlap_spans, "language_code" => "eng"
         })
+        # As TranscriptReceiver does for Scribe's. Its other steps don't apply:
+        # nothing is at the vendor, and these voices aren't recognised yet.
+        SuggestSpeakersJob.perform_later(recording.id) if accepted == :accepted && FieldSuggestions.enabled?
       when LocalTranscription::Ineligible
         hand_back(recording, dispatch, "Not a split-channel English call (#{outcome.reason}).")
       end

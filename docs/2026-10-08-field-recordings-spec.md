@@ -293,7 +293,7 @@ Every step below runs under the lifecycle contract in §5a.
    and in slice B enqueue suggestions.
 
 `DeleteVendorTranscriptJob` calls Scribe's DELETE with the dispatch's
-`transcription_id`, retrying up to 3 times, and records
+`transcription_id`, trying up to 6 times over about 16 minutes, and records
 `vendor_deleted_at` or the error (never content). **If no
 `transcription_id` ever arrives** (neither the POST response nor the webhook
 carries one, and the docs mark both nullable), we can't delete. The

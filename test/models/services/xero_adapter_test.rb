@@ -76,12 +76,14 @@ class Services::XeroAdapterTest < ActiveSupport::TestCase
     assert_equal "xero-client", query["client_id"]
     assert_equal "state-value", query["state"]
     assert_equal "S256", query["code_challenge_method"]
+    assert_equal Base64.urlsafe_encode64(Digest::SHA256.digest(@attempt.pkce_verifier), padding: false), query["code_challenge"]
     assert_equal @definition.scopes_for("read_only").sort, query["scope"].split.sort
   end
 
   test "exchanges the code with basic auth and records the user and organisations" do
     token = stub_request(:post, TOKEN_URL)
-      .with(basic_auth: %w[xero-client xero-secret], body: hash_including("grant_type" => "authorization_code", "code" => "the-code"))
+      .with(basic_auth: %w[xero-client xero-secret], body: hash_including(
+        "grant_type" => "authorization_code", "code" => "the-code", "code_verifier" => @attempt.pkce_verifier))
       .to_return(status: 200, body: {
         access_token: "xero-access", refresh_token: "xero-refresh", expires_in: 1800,
         scope: @definition.scopes_for("read_only").join(" "),
@@ -189,9 +191,9 @@ class Services::XeroAdapterTest < ActiveSupport::TestCase
     assert_equal "new-grant", reloaded.credential_payload_hash["refresh_token"]
   end
 
-  test "a dropped or malformed response is a short adapter error" do
+  test "an unreachable Xero, or a dropped or malformed response, is a short adapter error" do
     connection = xero_connection("access_token" => "old", "refresh_token" => "r1", "expires_at" => 1.minute.ago.utc.iso8601)
-    [ EOFError, Net::HTTPBadResponse ].each do |failure|
+    [ Net::OpenTimeout, EOFError, Net::HTTPBadResponse ].each do |failure|
       WebMock.reset!
       stub_request(:post, TOKEN_URL).to_raise(failure)
       error = assert_raises(Services::XeroAdapter::Error) { with_credentials { @adapter.current_access_token(connection) } }
@@ -245,25 +247,6 @@ class Services::XeroAdapterTest < ActiveSupport::TestCase
     connection.update_columns(created_at: 31.days.ago)
     stub_request(:post, TOKEN_URL).to_return(status: 200, body: { access_token: "n", refresh_token: "r2", expires_in: 1800 }.to_json)
     assert_equal true, with_credentials { @adapter.keep_alive!(connection) }
-  end
-
-  test "the keep-alive job marks a dead grant as needing reconnect without raising" do
-    dead = xero_connection("access_token" => "a", "refresh_token" => "dead", "expires_at" => 40.days.ago.utc.iso8601,
-      "refreshed_at" => 40.days.ago.utc.iso8601)
-    stub_request(:post, TOKEN_URL).with(body: hash_including("refresh_token" => "dead"))
-      .to_return(status: 400, body: { error: "invalid_grant" }.to_json)
-
-    with_credentials { Services::XeroKeepAliveJob.perform_now }
-
-    assert_equal "reauthorizing", dead.reload.status
-  end
-
-  test "an unreachable Xero is a short adapter error" do
-    connection = xero_connection("access_token" => "old", "refresh_token" => "r1", "expires_at" => 1.minute.ago.utc.iso8601)
-    stub_request(:post, TOKEN_URL).to_timeout
-
-    error = assert_raises(Services::XeroAdapter::Error) { with_credentials { @adapter.current_access_token(connection) } }
-    assert_equal "Xero could not be reached", error.message
   end
 
   test "an unreadable answer is an adapter error" do

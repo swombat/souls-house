@@ -45,6 +45,31 @@ class FieldRecordings::DeleteVendorTranscriptJobTest < ActiveJob::TestCase
     assert_match "403", @dispatch.vendor_delete_error
   end
 
+  # The last try is the only chance: nothing sweeps a deletion that gave up.
+  test "an outage at the vendor is retried for at least ten minutes, then recorded" do
+    @dispatch.learn_ids!(transcription_id: "tr_1")
+    client = FakeScribe.new(delete_error: ElevenLabsScribe::TransientError.new("Scribe returned 503"))
+    started = Time.current
+    job = FieldRecordings::DeleteVendorTranscriptJob.new(@dispatch.id, client:)
+
+    # The fake client can't be serialised, so the same job is run again at
+    # each time it asks for, instead of going through the queue.
+    retries = []
+    job.define_singleton_method(:enqueue) { |options = {}| retries << options[:wait] }
+    loop do
+      asked = retries.size
+      job.perform_now
+      break if retries.size == asked
+
+      assert_nil @dispatch.reload.vendor_delete_error, "still trying"
+      travel retries.last
+    end
+
+    assert_operator Time.current - started, :>=, 10.minutes
+    assert_match "503", @dispatch.reload.vendor_delete_error
+    assert_nil @dispatch.vendor_deleted_at
+  end
+
   test "abandoned attempt, late id, no webhook: cleanup starts, waits through early 404s, then deletes" do
     @recording.attempt_failed!(@dispatch, "no result", permanent: false) # the sweep gave up; no id yet
 
@@ -67,10 +92,19 @@ class FieldRecordings::DeleteVendorTranscriptJobTest < ActiveJob::TestCase
   test "repeated 404s for an attempt we never accepted stop after a bounded number of tries, visibly" do
     @recording.attempt_failed!(@dispatch, "no result", permanent: false)
     @dispatch.learn_ids!(transcription_id: "tr_ghost")
-    attempts = FieldRecordings::DeleteVendorTranscriptJob::NOT_FOUND_WAITS.size + 1
+    waits = [ 10.minutes, 30.minutes, 2.hours, 6.hours ]
+    attempts = waits.size + 1
     client = FakeScribe.new(delete_results: [ :not_found ] * attempts)
+    freeze_time
 
-    attempts.times { FieldRecordings::DeleteVendorTranscriptJob.perform_now(@dispatch.id, client:) }
+    waits.each do |wait|
+      assert_enqueued_with(job: FieldRecordings::DeleteVendorTranscriptJob, args: [ @dispatch.id ], at: wait.from_now) do
+        FieldRecordings::DeleteVendorTranscriptJob.perform_now(@dispatch.id, client:)
+      end
+    end
+    assert_no_enqueued_jobs(only: FieldRecordings::DeleteVendorTranscriptJob) do
+      FieldRecordings::DeleteVendorTranscriptJob.perform_now(@dispatch.id, client:)
+    end
 
     @dispatch.reload
     assert_nil @dispatch.vendor_deleted_at
@@ -99,9 +133,7 @@ class FieldRecordings::DeleteVendorTranscriptJobTest < ActiveJob::TestCase
     end
     assert_equal "superseded", @dispatch.reload.outcome
 
-    perform_enqueued_jobs(only: FieldRecordings::DeleteVendorTranscriptJob) do
-      FieldRecordings::DeleteVendorTranscriptJob.perform_now(@dispatch.id, client: FakeScribe.new)
-    end
+    FieldRecordings::DeleteVendorTranscriptJob.perform_now(@dispatch.id, client: FakeScribe.new)
     assert @dispatch.reload.vendor_deleted_at
   end
 

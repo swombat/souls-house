@@ -54,15 +54,19 @@ class FieldRecordings::TranscribeJobTest < ActiveJob::TestCase
   end
 
   test "a transient error requeues with backoff, and the third failure is final" do
+    freeze_time
     client = FakeScribe.new(submit: ElevenLabsScribe::TransientError.new("Scribe returned 503"))
 
-    assert_enqueued_with(job: FieldRecordings::TranscribeJob) do
+    [ 1.minute, 5.minutes ].each do |wait|
+      assert_enqueued_with(job: FieldRecordings::TranscribeJob, args: [ @recording.id ], at: wait.from_now) do
+        FieldRecordings::TranscribeJob.perform_now(@recording.id, client:, configured: true)
+      end
+      assert @recording.reload.queued?
+    end
+
+    assert_no_enqueued_jobs(only: FieldRecordings::TranscribeJob) do
       FieldRecordings::TranscribeJob.perform_now(@recording.id, client:, configured: true)
     end
-    assert @recording.reload.queued?
-
-    FieldRecordings::TranscribeJob.perform_now(@recording.id, client:, configured: true)
-    FieldRecordings::TranscribeJob.perform_now(@recording.id, client:, configured: true)
     @recording.reload
     assert @recording.failed?
     assert_equal 3, @recording.dispatch_count
