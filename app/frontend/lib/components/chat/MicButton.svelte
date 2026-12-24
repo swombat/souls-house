@@ -1,6 +1,7 @@
 <script>
   import { Microphone, MicrophoneSlash, Spinner } from 'phosphor-svelte';
   import { onDestroy, onMount } from 'svelte';
+  import { micHeadStart } from '$lib/mic-head-start';
   import { holdForRecording } from '$lib/recording-guard';
   import { abandonRecorder, micErrorMessage, stopStream, voiceNoteRecorder } from '$lib/mic-recorder';
   import {
@@ -22,6 +23,10 @@
   let state = $state('idle');
 
   let mediaRecorder = null;
+  const mic = micHeadStart({
+    isIdle: () => state === 'idle' && !disabled,
+  });
+  $effect(() => void (disabled && mic.drop()));
   let destroyed = false;
   let recordingSince = 0;
   // Held from the moment recording starts until the transcript (or an error) is back, so a
@@ -69,6 +74,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    mic.end();
     if (mediaRecorder?.state === 'recording') abandonRecorder(mediaRecorder);
     release();
     failureHold?.();
@@ -97,7 +103,7 @@
     const pressedAt = performance.now();
     let stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await mic.take();
       const micOpenMs = Math.round(performance.now() - pressedAt);
       // Left the conversation while the prompt was open: start nothing, hold nothing.
       if (destroyed) {
@@ -253,10 +259,13 @@
   }
 </script>
 
+<svelte:document onvisibilitychange={() => document.hidden && mic.drop()} />
+
 <div class="relative">
   <button
     type="button"
     onclick={toggleRecording}
+    {...mic.handlers}
     disabled={disabled || isTranscribing || isFailed}
     class="h-10 w-10 p-0 inline-flex items-center justify-center rounded-md transition-colors
            {isRecording

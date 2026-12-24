@@ -37,7 +37,7 @@ beforeEach(() => {
     value: {
       getUserMedia: () =>
         new Promise((resolve) => {
-          const track = { stop: vi.fn() };
+          const track = { readyState: 'live', stop: vi.fn() };
           tracks.push(track);
           pendingMic.push(() => resolve({ getTracks: () => [track] }));
         }),
@@ -116,4 +116,77 @@ test('leaving while the microphone prompt is open, then granting it, starts noth
   expect(recorders).toHaveLength(0);
   expect(tracks[0].stop).toHaveBeenCalled();
   expect(isRecordingHeld()).toBe(false);
+});
+
+describe('the head start', () => {
+  const pointer = (type) =>
+    document
+      .querySelector('button')
+      .dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerType: 'mouse', button: 0 }));
+
+  beforeEach(() =>
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: { query: async () => ({ state: 'granted' }) },
+    })
+  );
+  afterEach(() => delete navigator.permissions);
+
+  test('the click records from the microphone that began opening at mouse-down', async () => {
+    render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u' });
+    pointer('pointerdown');
+    await vi.waitFor(() => expect(pendingMic).toHaveLength(1));
+    expect(recorders).toHaveLength(0);
+
+    await fireEvent.click(document.querySelector('button'));
+    pendingMic[0]();
+    await vi.waitFor(() => expect(recorders).toHaveLength(1));
+    expect(recorders[0].state).toBe('recording');
+    expect(pendingMic).toHaveLength(1);
+  });
+
+  test('an unclaimed microphone closes when the button is disabled, the tab is hidden or the page moves on', async () => {
+    const { rerender, unmount } = render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u' });
+    const open = async (n) => {
+      pointer('pointerdown');
+      await vi.waitFor(() => expect(pendingMic).toHaveLength(n));
+      pendingMic[n - 1]();
+      await tick();
+    };
+
+    await open(1);
+    await rerender({ disabled: true });
+    await vi.waitFor(() => expect(tracks[0].stop).toHaveBeenCalled());
+    await rerender({ disabled: false });
+
+    await open(2);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(tracks[1].stop).toHaveBeenCalled());
+    hidden.mockRestore();
+
+    await open(3);
+    unmount();
+    await vi.waitFor(() => expect(tracks[2].stop).toHaveBeenCalled());
+  });
+
+  test('leaving while the permission check is pending never asks for the microphone', async () => {
+    let answer;
+    navigator.permissions.query = () => new Promise((resolve) => (answer = resolve));
+    const { unmount } = render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u' });
+    pointer('pointerdown');
+    await fireEvent.click(document.querySelector('button'));
+    unmount();
+    answer({ state: 'prompt' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pendingMic).toHaveLength(0);
+    expect(recorders).toHaveLength(0);
+  });
+
+  test('a disabled button opens nothing', async () => {
+    render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u', disabled: true });
+    pointer('pointerdown');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pendingMic).toHaveLength(0);
+  });
 });
