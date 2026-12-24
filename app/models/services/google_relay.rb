@@ -8,7 +8,9 @@ module Services
   #
   # Only the addresses behind the products we offer are reachable. The token is
   # good for all of them, and www.googleapis.com serves much more than Drive
-  # and Calendar, so that host is limited by path too.
+  # and Calendar, so that host is limited by path too. Google's /batch addresses
+  # stay out: one batch hides any number of changes inside a multipart body,
+  # where no check here would see them, and gws doesn't use them.
   class GoogleRelay
 
     class Refused < StandardError; end
@@ -20,12 +22,12 @@ module Services
     }.freeze
 
     PATHS = {
-      "www.googleapis.com" => %w[/drive/ /upload/drive/ /batch/drive/ /calendar/ /batch/calendar/ /discovery/],
-      "gmail.googleapis.com" => %w[/gmail/ /upload/gmail/ /batch/gmail/ /$discovery/],
-      "docs.googleapis.com" => %w[/v1/documents /$discovery/],
-      "sheets.googleapis.com" => %w[/v4/spreadsheets /$discovery/],
-      "slides.googleapis.com" => %w[/v1/presentations /$discovery/],
-      "meet.googleapis.com" => %w[/v2/ /$discovery/]
+      "www.googleapis.com" => %w[/drive /upload/drive /calendar /discovery],
+      "gmail.googleapis.com" => %w[/gmail /upload/gmail /$discovery],
+      "docs.googleapis.com" => %w[/v1/documents /$discovery],
+      "sheets.googleapis.com" => %w[/v4/spreadsheets /$discovery],
+      "slides.googleapis.com" => %w[/v1/presentations /$discovery],
+      "meet.googleapis.com" => %w[/v2 /$discovery]
     }.freeze
 
     REQUEST_HEADERS = %w[Accept Range Content-Range If-Match If-None-Match
@@ -39,7 +41,7 @@ module Services
 
     Result = Data.define(:status, :headers, :file)
 
-    # Reads the answer from disk and removes it once it has been sent.
+    # Reads the answer from disk as it is sent.
     class Body
 
       CHUNK = 64.kilobytes
@@ -52,7 +54,7 @@ module Services
         end
       end
 
-      def close = @file.close!
+      def close = @file.close
 
     end
 
@@ -63,7 +65,7 @@ module Services
       # A dot segment, plain or encoded, would let an allowed prefix lead elsewhere.
       decoded = URI::DEFAULT_PARSER.unescape(uri.path)
       raise Refused, "This Google address is not allowed" if decoded.split("/").intersect?(%w[. ..])
-      raise Refused, "This Google address is not allowed" unless prefixes.any? { |prefix| uri.path.start_with?(prefix) }
+      raise Refused, "This Google address is not allowed" unless prefixes.any? { |prefix| uri.path == prefix || uri.path.start_with?("#{prefix}/", "#{prefix}:") }
 
       uri
     rescue URI::InvalidURIError
@@ -104,7 +106,8 @@ module Services
     end
 
     def receive(response)
-      file = Tempfile.new("google-relay", binmode: true)
+      # Anonymous: it has no name on disk, so a killed worker leaves nobody's mail behind.
+      file = Tempfile.create("google-relay", anonymous: true, binmode: true)
       response.read_body do |chunk|
         raise TooLarge, "Google's answer is larger than #{MAX_RESPONSE_BYTES / 1.megabyte} MB; ask for part of it with Range" if file.size + chunk.bytesize > MAX_RESPONSE_BYTES
 
@@ -114,7 +117,7 @@ module Services
       headers = RESPONSE_HEADERS.filter_map { |name| [ name, response[name] ] if response[name] }.to_h
       Result.new(status: response.code.to_i, headers: headers, file: file)
     rescue StandardError
-      file&.close!
+      file&.close
       raise
     end
 

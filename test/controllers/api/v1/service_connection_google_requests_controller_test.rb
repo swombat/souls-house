@@ -69,6 +69,10 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
       "https://www.googleapis.com.evil.example/drive/v3/files",
       "http://www.googleapis.com/drive/v3/files",
       "https://storage.googleapis.com/drive/v3/files",
+      "https://www.googleapis.com/drivelike/v3/files",
+      "https://docs.googleapis.com/v1/documentsearch",
+      "https://gmail.googleapis.com/batch/gmail/v1",
+      "https://www.googleapis.com/batch/drive/v3",
       "file:///etc/passwd", "not a url", ""
     ].each do |url|
       relay("GET", url)
@@ -77,6 +81,19 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
     relay("CONNECT", FILES)
     assert_response :forbidden
     assert_not_requested :any, /.*/
+  end
+
+  test "a product's own address, a file under it, and a sheet's action are all reachable" do
+    %w[https://docs.googleapis.com/v1/documents https://docs.googleapis.com/v1/documents/1
+      https://sheets.googleapis.com/v4/spreadsheets/1/values/A1:B2:append].each do |url|
+      assert_equal url, Services::GoogleRelay.target(url).to_s
+    end
+  end
+
+  test "error reports leave out the address, which can carry someone's search words" do
+    assert_includes Honeybadger.config.params_filters, "HTTP_X_GOOGLE_URL"
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    assert_equal "[FILTERED]", filter.filter("HTTP_X_GOOGLE_URL" => "x")["HTTP_X_GOOGLE_URL"]
   end
 
   test "a redirect is handed back, not followed" do
@@ -118,6 +135,7 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
     @connection.update!(status: "reauthorizing")
     relay("GET", FILES)
     assert_response :conflict
+    assert_equal "provider_reauth_required", response.parsed_body["error"]
 
     @connection.update!(status: "connected")
     @access.update!(enabled: false)

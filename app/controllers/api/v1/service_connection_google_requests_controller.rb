@@ -16,6 +16,7 @@ class Api::V1::ServiceConnectionGoogleRequestsController < ActionController::API
       .merge(AgentServiceAccess.effective)
       .where(provider: "google_workspace")
       .find_by_public_id!(params[:service_connection_id])
+    return render_reauthorization(connection) if connection.status == "reauthorizing"
     return render_error("This service connection is not currently connected", :conflict) unless connection.status == "connected"
 
     result = Services::GoogleRelay.call(
@@ -36,8 +37,8 @@ class Api::V1::ServiceConnectionGoogleRequestsController < ActionController::API
     render_error(e.message, :forbidden)
   rescue Services::GoogleRelay::TooLarge => e
     render_error(e.message, :content_too_large)
-  rescue Services::GoogleWorkspaceAdapter::ReauthorizationRequired => e
-    render json: { error: "provider_reauth_required", message: e.message, connection_id: connection.public_id }, status: :conflict
+  rescue Services::GoogleWorkspaceAdapter::ReauthorizationRequired
+    render_reauthorization(connection)
   rescue Services::AdapterError => e
     render_error(e.message, :bad_gateway)
   rescue Net::OpenTimeout, Net::ReadTimeout, SocketError, SystemCallError, OpenSSL::SSL::SSLError, EOFError => e
@@ -48,6 +49,15 @@ class Api::V1::ServiceConnectionGoogleRequestsController < ActionController::API
 
   def forwarded_headers
     (Services::GoogleRelay::REQUEST_HEADERS + [ "Content-Type" ]).index_with { |name| request.headers["X-Google-#{name}"] }
+  end
+
+  def render_reauthorization(connection)
+    render json: {
+      error: "provider_reauth_required",
+      message: Services::GoogleWorkspaceAdapter::REAUTHORIZATION_MESSAGE,
+      connection_id: connection.public_id,
+      last_good_refresh: connection.last_refreshed_at&.utc&.iso8601
+    }, status: :conflict
   end
 
   def render_error(message, status)
