@@ -37,7 +37,7 @@ beforeEach(() => {
     value: {
       getUserMedia: () =>
         new Promise((resolve) => {
-          const track = { stop: vi.fn() };
+          const track = { readyState: 'live', stop: vi.fn() };
           tracks.push(track);
           pendingMic.push(() => resolve({ getTracks: () => [track] }));
         }),
@@ -116,4 +116,28 @@ test('leaving while the microphone prompt is open, then granting it, starts noth
   expect(recorders).toHaveLength(0);
   expect(tracks[0].stop).toHaveBeenCalled();
   expect(isRecordingHeld()).toBe(false);
+});
+
+test('a press after the mouse settled on the button records from the microphone already opening', async () => {
+  localStorage.setItem('mic-button-used', '1');
+  Object.defineProperty(navigator, 'permissions', {
+    configurable: true,
+    value: { query: async () => ({ state: 'granted' }) },
+  });
+  try {
+    render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u' });
+    const button = document.querySelector('button');
+    button.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }));
+    await vi.waitFor(() => expect(pendingMic).toHaveLength(1));
+    expect(recorders).toHaveLength(0);
+
+    await fireEvent.click(button);
+    pendingMic[0]();
+    await vi.waitFor(() => expect(recorders).toHaveLength(1));
+    expect(recorders[0].state).toBe('recording');
+    expect(pendingMic).toHaveLength(1);
+  } finally {
+    localStorage.clear();
+    delete navigator.permissions;
+  }
 });
