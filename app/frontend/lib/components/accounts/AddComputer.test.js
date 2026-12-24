@@ -113,3 +113,25 @@ test('a pocket asks for one resident, says what it creates, and approves without
     expect.any(Object)
   );
 });
+
+test('a computer that shares no disks can still be added', async () => {
+  respond(200, { ...offer, volumes: [] });
+  await enterCode('abcd-efgh');
+  expect(await screen.findByTestId('pairing-no-disks')).toHaveTextContent('No disks are shared through file tools.');
+  expect(screen.queryAllByTestId('pairing-access')).toEqual([]);
+  await fireEvent.click(screen.getByTestId('pairing-approve'));
+  expect(router.post).toHaveBeenLastCalledWith(
+    '/accounts/acct/computers/pairings',
+    { code: 'abcd-efgh', pairing_id: 'pairingA', resident_ids: ['nexus'], accesses: {} },
+    expect.any(Object)
+  );
+});
+
+test('every disk can be turned off', async () => {
+  respond(200, offer);
+  await enterCode('abcd-efgh');
+  for (const disk of await screen.findAllByTestId('pairing-access'))
+    await fireEvent.change(disk, { target: { value: 'off' } });
+  await fireEvent.click(screen.getByTestId('pairing-approve'));
+  expect(router.post.mock.lastCall[1].accesses).toEqual({ 'darwin-volume:main': 'off', 'darwin-volume:usb': 'off' });
+});
