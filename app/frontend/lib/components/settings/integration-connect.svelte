@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/shadcn/button';
   import { serviceIconClass } from '$lib/service-presentation';
   import { submitNativePost } from '$lib/integration-forms';
+  import GoogleDataNotice from './google-data-notice.svelte';
   import TailscaleKeyNote from './tailscale-key-note.svelte';
   import ServiceAuthoritySelector from '$lib/components/service-authority-selector.svelte';
   let { account, focusedService, canManageAccount = false } = $props();
@@ -27,6 +28,8 @@
   let selectedProfiles = $state({});
   let authoritySelections = $state({});
   let credentialValues = $state({});
+  let googleDataAccepted = $state(false);
+  let needsGoogleConsent = $derived(focusedService.key === 'google_workspace' && !googleDataAccepted);
   function profileFor(service) {
     return selectedProfiles[service.key] || service.access_profiles.find((profile) => profile.default)?.key;
   }
@@ -41,6 +44,7 @@
       data.authority_selection = JSON.stringify(authorityFor(service));
       delete data.access_profile;
     }
+    if (service.key === 'google_workspace') data.google_data_accepted = '1';
     submitNativePost(`/accounts/${account.id}/service_authorizations`, data);
   }
 
@@ -267,11 +271,15 @@
     </select>
   {/if}
 
+  {#if focusedService.key === 'google_workspace'}
+    <GoogleDataNotice bind:accepted={googleDataAccepted} />
+  {/if}
+
   <div class="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:justify-end">
     <Button variant="outline" href={`/accounts/${account.id}/integrations`}>Cancel</Button>
     <Button
       type="button"
-      disabled={focusedService.authority_groups.length > 0 && !hasAuthority(focusedService)}
+      disabled={needsGoogleConsent || (focusedService.authority_groups.length > 0 && !hasAuthority(focusedService))}
       onclick={() =>
         ['credentials', 'pairing'].includes(focusedService.connection_method)
           ? connectCredentials(focusedService)

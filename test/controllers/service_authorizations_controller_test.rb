@@ -85,6 +85,7 @@ class ServiceAuthorizationsControllerTest < ActionDispatch::IntegrationTest
     begin
       post account_service_authorizations_path(@account), params: {
         provider: "google_workspace",
+        google_data_accepted: "1",
         management_scope: "personal",
         access_profile: "read_only"
       }
@@ -123,6 +124,7 @@ class ServiceAuthorizationsControllerTest < ActionDispatch::IntegrationTest
     begin
       post account_service_authorizations_path(@account), params: {
         provider: "google_workspace",
+        google_data_accepted: "1",
         management_scope: "personal",
         authority_selection: JSON.generate(selection)
       }
@@ -139,10 +141,31 @@ class ServiceAuthorizationsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes attempt.requested_scopes, "https://www.googleapis.com/auth/colaboratory"
   end
 
+  test "Google authorization needs the data notice accepted, and records that it was" do
+    params = { provider: "google_workspace", management_scope: "personal", access_profile: "read_only" }
+
+    assert_no_difference "ServiceAuthorizationAttempt.count" do
+      post account_service_authorizations_path(@account), params: params
+    end
+    assert_redirected_to account_integrations_path(@account)
+    assert_match(/Google data notice/, flash[:alert])
+
+    adapter = Services::Definition.fetch("google_workspace").adapter
+    adapter.stub(:client_id, "google-client-id") do
+      Services::GoogleWorkspaceAdapter.stub(:new, adapter) do
+        assert_difference -> { AuditLog.where(action: "accept_google_data_notice", user: @user).count }, 1 do
+          post account_service_authorizations_path(@account), params: params.merge(google_data_accepted: "1")
+        end
+      end
+    end
+    assert_equal "accounts.google.com", URI(response.location).host
+  end
+
   test "rejects forged Google authority options" do
     assert_no_difference "ServiceAuthorizationAttempt.count" do
       post account_service_authorizations_path(@account), params: {
         provider: "google_workspace",
+        google_data_accepted: "1",
         management_scope: "personal",
         authority_selection: JSON.generate(
           drive: "admin", docs: "none", sheets: "none", slides: "none",
@@ -183,6 +206,7 @@ class ServiceAuthorizationsControllerTest < ActionDispatch::IntegrationTest
     definition.stub(:adapter, adapter) do
       post account_service_authorizations_path(@account), params: {
         provider: "google_workspace",
+        google_data_accepted: "1",
         management_scope: "personal",
         service_connection_id: connection.public_id,
         authority_selection: JSON.generate(

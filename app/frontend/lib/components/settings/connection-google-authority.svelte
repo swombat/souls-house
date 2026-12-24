@@ -2,7 +2,9 @@
   import { Button } from '$lib/components/shadcn/button';
   import { submitNativePost } from '$lib/integration-forms';
   import ServiceAuthoritySelector from '$lib/components/service-authority-selector.svelte';
+  import GoogleDataNotice from './google-data-notice.svelte';
   let { connection, services, account } = $props();
+  let googleDataAccepted = $state(false);
   let connectionAuthoritySelections = $state({});
   let editingConnections = $state({});
   function connectionAuthority(connection) {
@@ -21,6 +23,7 @@
       management_scope: connection.management_scope,
       service_connection_id: connection.id,
       authority_selection: JSON.stringify(connectionAuthority(connection)),
+      google_data_accepted: '1',
     });
   }
 
@@ -53,6 +56,7 @@
     const next = { ...editingConnections };
     delete next[connection.id];
     editingConnections = next;
+    googleDataAccepted = false;
     const selections = { ...connectionAuthoritySelections };
     delete selections[connection.id];
     connectionAuthoritySelections = selections;
@@ -79,13 +83,18 @@
             service={googleService}
             selection={connectionAuthority(connection)}
             onchange={(selection) => updateConnectionAuthority(connection, selection)} />
+          <GoogleDataNotice bind:accepted={googleDataAccepted} />
           <div class="flex justify-end gap-2">
             {#if connection.status !== 'reauthorizing'}
               <Button type="button" variant="ghost" size="sm" onclick={() => cancelEditingConnection(connection)}>
                 Cancel
               </Button>
             {/if}
-            <Button type="button" size="sm" onclick={() => reconnectGoogle(connection, googleService)}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!googleDataAccepted}
+              onclick={() => reconnectGoogle(connection, googleService)}>
               {connection.status === 'reauthorizing' ? 'Finish reconnecting' : 'Save and reconnect'}
             </Button>
           </div>
