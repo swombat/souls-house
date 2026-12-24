@@ -2,6 +2,7 @@
   import { editAccountAgentPath } from '@/routes';
   import { chatTimelineItems } from '$lib/chat-timeline';
   import * as Card from '$lib/components/shadcn/card/index.js';
+  import PendingVoiceNote from '$lib/components/chat/PendingVoiceNote.svelte';
   import MessageBubble from '$lib/components/chat/MessageBubble.svelte';
   import AgentRuntimeActivityCard from '$lib/components/chat/AgentRuntimeActivityCard.svelte';
   import { Spinner } from 'phosphor-svelte';
@@ -26,6 +27,7 @@
     lastMessageIsHiddenThinking = false,
     shouldShowSendingPlaceholder = false,
     isTimedOut = false,
+    pendingVoiceNote = null,
     streamingThinking = {},
     shikiTheme = 'catppuccin-latte',
     showAgentPrompt = false,
@@ -46,6 +48,7 @@
   // following the bottom may already be more than 100px away from it.
   $effect.pre(() => {
     timelineItems;
+    pendingVoiceNote;
     const container = messagesContainer;
     if (!container) return;
     const following = container.scrollTop + container.clientHeight >= container.scrollHeight - 100;
@@ -71,7 +74,10 @@
   onscroll={handleScroll}
   data-testid="chat-messages"
   class="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4">
-  <div class="space-y-4" class:h-full={timelineItems.length === 0 && setupAgents.length === 0} data-chat-content>
+  <div
+    class="space-y-4"
+    class:h-full={timelineItems.length === 0 && setupAgents.length === 0 && !pendingVoiceNote}
+    data-chat-content>
     {#if loadingMore}
       <div class="flex justify-center py-4">
         <Spinner size={24} class="animate-spin text-muted-foreground" />
@@ -84,7 +90,9 @@
       </div>
     {/if}
 
-    {#if !Array.isArray(timelineItems) || timelineItems.length === 0}
+    {#if pendingVoiceNote && !timelineItems?.length}
+      <!-- Their first message is on its way: the note below, not the invitation to write one. -->
+    {:else if !Array.isArray(timelineItems) || timelineItems.length === 0}
       <div class="flex items-center justify-center" class:h-full={setupAgents.length === 0}>
         <div class="text-center text-muted-foreground">
           <p>Start the conversation by sending a message below.</p>
@@ -143,7 +151,7 @@
       {/if}
 
       <!-- Sending message placeholder (show while waiting for assistant response) -->
-      {#if shouldShowSendingPlaceholder}
+      {#if shouldShowSendingPlaceholder && !pendingVoiceNote}
         <div class="flex justify-start">
           <div class="max-w-[85%] md:max-w-[70%]">
             <Card.Root>
@@ -176,6 +184,9 @@
           </div>
         </div>
       {/if}
+    {/if}
+    {#if pendingVoiceNote}
+      <PendingVoiceNote note={pendingVoiceNote} />
     {/if}
     {#each setupAgents as agent (agent.id)}
       <p role="status" aria-label="Resident setup" class="rounded-lg border p-4 text-sm text-muted-foreground">

@@ -14,6 +14,7 @@
   import { withTranscript } from '$lib/voice-note-recovery';
   import { takeVoiceStart } from '$lib/voice-mode-start';
   import { wantsEditLast } from '$lib/edit-last-message';
+  import { postChatMessage } from '$lib/post-chat-message';
   import { accountChatMessagesPath } from '@/routes';
   import * as logging from '$lib/logging';
 
@@ -36,6 +37,8 @@
     // Up arrow in an empty box (desktop): asks the page to edit your last
     // message, passing the textarea to refocus afterwards. Returns true when it did.
     oneditlast,
+    // ({ durationMs }) when a voice note stops, null once its message is in or it failed.
+    onvoicenote,
   } = $props();
 
   let selectedFiles = $state([]);
@@ -48,6 +51,12 @@
   let voiceOpen = $state(false);
   let voiceNotice = $state('');
   let micDictating = $state(false);
+  let voiceNote = $state(null);
+
+  function setVoiceNote(note) {
+    if (voiceNote !== note) onvoicenote?.(note);
+    voiceNote = note;
+  }
 
   const composerEmpty = $derived(!draftState.content.trim() && selectedFiles.length === 0);
   const showWave = $derived(
@@ -76,6 +85,8 @@
       url: `${accountChatMessagesPath(accountId, chatId).replace(/\/messages$/, '')}/draft`,
       onchange: (state) => {
         draftState = state;
+        // Its words were cleared, here or on another device, so a note waiting for Send goes too.
+        if (!state.content.trim() && !submitting && !voiceNote) setPendingAudio(null);
         tick().then(autoResize);
       },
     });
@@ -92,6 +103,7 @@
       unwatch();
       draft.dispose();
       setPendingAudio(null);
+      setVoiceNote(null);
     };
   });
 
@@ -105,7 +117,7 @@
       return;
     }
 
-    if (!draftState.content.trim() && selectedFiles.length === 0) {
+    if (composerEmpty) {
       logging.debug('Empty message and no files, returning');
       return;
     }
@@ -117,29 +129,18 @@
 
     try {
       const sent = await draft.beginSend();
-      const formData = new FormData();
-      formData.append('message[content]', sent.content);
-      formData.append('draft_revision', sent.revision);
-      selectedFiles.forEach((file) => formData.append('files[]', file));
-      if (pendingAudioSignedId) formData.append('audio_signed_id', pendingAudioSignedId);
-
-      const response = await fetch(accountChatMessagesPath(accountId, chatId), {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || '',
-          'X-Draft-User': userId,
-        },
-        credentials: 'same-origin',
-        body: formData,
+      const { ok, data, error } = await postChatMessage({
+        accountId,
+        chatId,
+        userId,
+        sent,
+        files: selectedFiles,
+        audioSignedId: pendingAudioSignedId,
       });
 
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
+      if (!ok) {
         draft.failed(data.draft);
-        const errorPayload = data?.errors || ['Failed to send message'];
-        throw new Error(Array.isArray(errorPayload) ? errorPayload.join(', ') : errorPayload);
+        throw new Error(error);
       }
 
       if (!data.draft) {
@@ -162,30 +163,30 @@
       submitting = false;
       // The draft keeps the text for a retry; keep the voice note's audio (and its hold) too.
       onerror?.(error?.message || 'Failed to send message');
+    } finally {
+      setVoiceNote(null);
     }
   }
 
   function handleTranscription(text, audioSignedId, { retry = false } = {}) {
     setPendingAudio(audioSignedId || null);
-    // A retried voice note fills the composer and waits for the person to send it: they may
-    // have typed meanwhile, or come back after a reload. Their text is kept ahead of it.
-    if (retry) {
-      draft.edit(withTranscript(draftState.content, text));
+    // Sent at once only into an empty box. Text already there, or a retry, waits for Send.
+    const waits = retry || !!draftState.content.trim();
+    draft.edit(withTranscript(draftState.content, text));
+    if (waits) {
+      setVoiceNote(null);
       tick().then(autoResize);
       return;
     }
-    draft.edit(text);
     sendMessage();
-  }
-
-  function handleTranscriptionError(message) {
-    onerror?.(message);
+    if (!submitting) setVoiceNote(null); // nothing went out
   }
 
   function handleKeydown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      // Not during a voice note: its own send must be the one that goes (it carries the audio).
+      if (!micDictating && !voiceNote) sendMessage();
       return;
     }
     const busy = submitting || disabled || draftState.locked || !!draftState.conflict;
@@ -239,7 +240,8 @@
       <div class="min-w-0 col-start-2 row-start-1">
         <textarea
           bind:this={textareaRef}
-          value={draftState.content}
+          value={voiceNote && submitting ? '' : draftState.content}
+          readonly={!!voiceNote}
           onpaste={handlePaste}
           onkeydown={handleKeydown}
           oninput={(event) => {
@@ -255,16 +257,18 @@
           rows="1"></textarea>
       </div>
       <div class="col-start-3 row-start-1">
+        <!-- One recording per message: a note waiting for Send is sent, or cleared, first. -->
         <MicButton
-          disabled={submitting || disabled}
+          disabled={submitting || disabled || !!pendingAudioSignedId}
           {accountId}
           {chatId}
           {userId}
           onsuccess={handleTranscription}
-          onerror={handleTranscriptionError}
+          onerror={(message) => onerror?.(message)}
+          onstopped={setVoiceNote}
           onrecordingchange={(active) => (micDictating = active)} />
       </div>
-      {#if micDictating}
+      {#if micDictating || voiceNote}
         <!-- Recording or transcribing: stop is the only control (voice mode here lost the note). -->
       {:else if showWave}
         <VoiceModeButton {voiceMode} bind:notice={voiceNotice} onopen={() => (voiceOpen = true)} />

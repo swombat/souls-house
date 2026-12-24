@@ -182,3 +182,135 @@ test('while a voice note is recording, the wave button is gone', async () => {
   expect(screen.queryByRole('button', { name: 'Start voice mode' })).toBeNull();
   expect(screen.queryByTestId('voice-mode-button')).toBeNull();
 });
+
+// Daniel, 24 Dec (eVNGPe): pressing stop should feel finished. The note goes to the page at the
+// press, no spinner stands in for the button, and the note leaves when its message is in.
+describe('a stopped voice note', () => {
+  let transcription;
+  let recorder;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    globalThis.MediaRecorder = class {
+      constructor(_stream, options) {
+        this.options = options;
+        this.state = 'inactive';
+        this.mimeType = 'audio/webm';
+        recorder = this;
+      }
+      static isTypeSupported() {
+        return true;
+      }
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable({ data: new Blob(['x'.repeat(this.bytes ?? 2000)]) });
+        this.onstop();
+      }
+    };
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+    });
+    const answer = (status, body) => new Response(JSON.stringify(body), { status });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url) => {
+        if (String(url).endsWith('/transcription')) {
+          return new Promise((resolve) => (transcription = (status, body) => resolve(answer(status, body))));
+        }
+        if (String(url).endsWith('/draft'))
+          return Promise.resolve(answer(200, { draft: { content: '', revision: 0 } }));
+        return Promise.resolve(answer(201, { id: 'm1', draft: { content: '', revision: 2 } }));
+      })
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function recordAndStop({ bytes, typed } = {}) {
+    const onVoiceNote = vi.fn();
+    const onSent = vi.fn();
+    const { container } = render(ChatInputArea, { chat, accountId: 'account', onVoiceNote, onSent });
+    await settle();
+    if (typed) await fireEvent.input(screen.getByRole('textbox'), { target: { value: typed } });
+    await fireEvent.click(screen.getByTitle('Record voice message'));
+    await settle();
+    recorder.bytes = bytes;
+    await fireEvent.click(screen.getByTitle('Stop recording'));
+    return { container, onVoiceNote, onSent };
+  }
+
+  test('is handed to the page at the press, and taken back once its message is in', async () => {
+    const { container, onVoiceNote, onSent } = await recordAndStop();
+    expect(onVoiceNote.mock.calls).toEqual([[{ durationMs: expect.any(Number) }]]);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+
+    onSent.mockImplementation(() => expect(onVoiceNote).toHaveBeenCalledTimes(1));
+    transcription(200, { text: 'Hello there', audio_signed_id: 'signed' });
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
+    await vi.waitFor(() => expect(onVoiceNote).toHaveBeenLastCalledWith(null));
+    expect(onVoiceNote).toHaveBeenCalledTimes(2);
+  });
+
+  test('is taken back when the transcription fails, leaving the recovery card', async () => {
+    const { onVoiceNote } = await recordAndStop();
+    transcription(422, { error: 'No speech detected', saved: true, audio_signed_id: 's' });
+    await vi.waitFor(() => expect(onVoiceNote).toHaveBeenLastCalledWith(null));
+    expect(screen.getByText(/No speech detected/)).toBeInTheDocument();
+  });
+
+  // Mira, #1461: Enter on a typed draft sent it from under the note and could drop the note's
+  // audio; and an unfinished draft must not be published because a note was dictated after it.
+  test('over a typed draft, Enter sends nothing and the two wait together for Send', async () => {
+    const { onVoiceNote, onSent } = await recordAndStop({ typed: 'Typed first' });
+    const box = screen.getByRole('textbox');
+    const sends = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/messages'));
+    await fireEvent.keyDown(box, { key: 'Enter' });
+    await settle();
+    expect(sends()).toHaveLength(0);
+    expect(onVoiceNote).toHaveBeenCalledTimes(1);
+
+    transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
+    await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
+    expect(onVoiceNote).toHaveBeenLastCalledWith(null);
+    expect(sends()).toHaveLength(0);
+    // A second note would take the first one's audio with it.
+    expect(screen.getByTitle('Record voice message')).toBeDisabled();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
+    const body = sends()[0][1].body;
+    expect(body.get('message[content]')).toBe('Typed first\n\nThen said');
+    expect(body.get('audio_signed_id')).toBe('signed');
+  });
+
+  test.each([
+    ['here', (box) => fireEvent.input(box, { target: { value: '' } })],
+    [
+      'on another device',
+      async () => {
+        const saved = () => fetch.mock.calls.some(([, options]) => options?.method === 'PATCH');
+        await vi.waitFor(() => expect(saved()).toBe(true), { timeout: 3000 });
+        await settle();
+        window.dispatchEvent(new Event('focus')); // the server's draft is empty by now
+      },
+    ],
+  ])('waiting for Send is let go when its words are cleared %s', async (_where, clear) => {
+    await recordAndStop({ typed: 'Typed first' });
+    transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
+    const box = screen.getByRole('textbox');
+    await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
+    expect(screen.getByTitle('Record voice message')).toBeDisabled();
+    await clear(box);
+    await vi.waitFor(() => expect(box).toHaveValue(''));
+    expect(screen.getByTitle('Record voice message')).toBeEnabled();
+  });
+
+  test('is taken back when it was too short to send', async () => {
+    const { onVoiceNote } = await recordAndStop({ bytes: 10 });
+    await settle();
+    expect(onVoiceNote).toHaveBeenLastCalledWith(null);
+  });
+});

@@ -123,6 +123,7 @@
     listenKey = `${engine}|${chat.id}`;
   });
 
+  let pendingVoiceNote = $state(null);
   function sent(message) {
     history.append(message);
     window.dispatchEvent(new CustomEvent('runtime-activity-refresh'));
@@ -201,6 +202,7 @@
           lastMessageIsHiddenThinking={lastMessageIsHiddenThinking(history.messages)}
           shouldShowSendingPlaceholder={response.placeholder}
           isTimedOut={response.timedOut}
+          {pendingVoiceNote}
           {shikiTheme}
           showAgentPrompt={response.agentPrompt}
           handleScroll={history.handleScroll}
@@ -229,7 +231,8 @@
       onWaiting={response.wait}
       onError={sendFailed}
       onAgentPrompt={response.prompt}
-      onEditLast={editLast} />
+      onEditLast={editLast}
+      onVoiceNote={(note) => (pendingVoiceNote = note)} />
   </main>
 </div>
 

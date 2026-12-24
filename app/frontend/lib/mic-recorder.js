@@ -9,6 +9,21 @@ export function recorderOptions(Recorder = globalThis.MediaRecorder) {
   return mimeType ? { mimeType } : {};
 }
 
+// A recorder for one chat voice note on an open stream. When it stops, the
+// microphone closes and `onstop` gets the audio (null if there was none).
+export function voiceNoteRecorder(stream, onstop) {
+  const recorder = new MediaRecorder(stream, recorderOptions());
+  const chunks = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+  recorder.onstop = () => {
+    stopStream(stream);
+    onstop(chunks.length ? new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }) : null);
+  };
+  return recorder;
+}
+
 // Stops a recorder the button has lost track of, without transcribing it, and closes its mic.
 export function abandonRecorder(recorder) {
   if (!recorder) return;
