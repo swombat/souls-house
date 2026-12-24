@@ -169,9 +169,10 @@ class PhoneEnrollment
         if device
           rotate!(device, credential)
         else
-          device = CompanionDevice.create!(account: account, companion_enrollment_grant: grant, name: grant.name,
-            policy: { "residents" => [] }, credential_digest: CompanionDevice.digest(credential), grant_revision: 1,
-            kind: "phone", offered_capabilities: grant.offered_capabilities, installation_digest: grant.installation_digest)
+          device = CompanionDevice.create!(account: account, companion_enrollment_grant: grant,
+            name: chosen_name(account, user, grant.installation_digest) || grant.name, policy: { "residents" => [] },
+            credential_digest: CompanionDevice.digest(credential), grant_revision: 1, kind: "phone",
+            offered_capabilities: grant.offered_capabilities, installation_digest: grant.installation_digest)
         end
         response = { "device_id" => device.obfuscated_id, "device_credential" => credential, "kind" => "phone",
           "account_id" => account.to_param, "name" => device.name }
@@ -183,6 +184,16 @@ class PhoneEnrollment
         response
       end
     end
+  end
+
+  # The name this person's phone was given on the Computers page before it was signed out or removed,
+  # or nil if it still had the one the phone gave itself.
+  def self.chosen_name(account, user, installation_digest)
+    last = CompanionDevice.joins(:companion_enrollment_grant)
+      .where(account: account, kind: "phone", installation_digest: installation_digest,
+        companion_enrollment_grants: { created_by_user_id: user.id })
+      .order(:id).last
+    last.name if last && last.name != last.companion_enrollment_grant.name
   end
 
   # The same phone signing in again: a new credential, and the old one and
@@ -197,6 +208,6 @@ class PhoneEnrollment
       end
     end
   end
-  private_class_method :latest_revocation_at, :redeem_grant!, :rotate!
+  private_class_method :latest_revocation_at, :redeem_grant!, :chosen_name, :rotate!
 
 end

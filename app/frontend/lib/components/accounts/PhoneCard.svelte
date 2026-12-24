@@ -8,6 +8,7 @@
   import { DeviceMobile } from 'phosphor-svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import DeviceName from '$lib/components/accounts/DeviceName.svelte';
   import PhoneLocationControls from '$lib/components/accounts/PhoneLocationControls.svelte';
   import { dormantFrom, isDirty, savePayload, tickedFrom } from '$lib/phoneGrants.js';
 
@@ -66,7 +67,10 @@
     list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 </script>
 
-<article class="overflow-hidden rounded-2xl border bg-card shadow-sm" data-testid="phone" data-status={deviceState}>
+<article
+  class="group/device overflow-hidden rounded-2xl border bg-card shadow-sm"
+  data-testid="phone"
+  data-status={deviceState}>
   <div class="p-4 sm:px-5">
     <div class="flex items-start gap-3 sm:gap-4">
       <div
@@ -81,7 +85,7 @@
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 class="truncate font-semibold leading-snug">{device.name}</h3>
+          <DeviceName {device} {manages} {busy} {onsend} />
           {#if thisPhone}
             <span
               data-testid="this-phone"
