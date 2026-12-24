@@ -27,7 +27,9 @@ class PhoneCall < ApplicationRecord
   # requested: written, no answer from Twilio yet. refused: Twilio said no.
   # unknown: Twilio never answered, so it may have rung.
   STATUSES = (%w[requested queued initiated ringing in-progress refused unknown] + FINISHED).freeze
-  DISPLAYED = %w[mine other hidden unsure].freeze
+  # silent: the phone never rang. A busy signal doesn't say whether the phone
+  # was engaged or a network turned the call away, so the person says.
+  DISPLAYED = %w[mine other hidden unsure silent].freeze
 
   RING_SECONDS = 30
   LONGEST_SECONDS = 45
@@ -157,8 +159,12 @@ class PhoneCall < ApplicationRecord
   def page_json
     { id: to_param, to: to_number, from: from_number, status: status, duration: duration,
       sip_response_code: sip_response_code, error_code: error_code, error_message: error_message,
-      displayed: displayed, open: open?, created_at: created_at.iso8601 }
+      displayed: displayed, open: open?, ended_after: ended_after, created_at: created_at.iso8601 }
   end
+
+  # Seconds from asking to the end the house saw. A poll sets the end, so it
+  # is a few seconds coarse.
+  def ended_after = finished_at && (finished_at - created_at).round
 
   private
 

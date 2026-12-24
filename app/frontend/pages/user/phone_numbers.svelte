@@ -22,6 +22,10 @@
 
   const verified = $derived(numbers.filter((entry) => entry.status === 'verified'));
   const chosen = $derived(verified.some((entry) => entry.id === from) ? from : (verified[0]?.id ?? ''));
+  // Seen on 23 Dec 2026: a +34 number shown on a call to a +34 phone got a
+  // busy signal at once and the phone never rang.
+  const spanish = (value) => /^(\+|00)34/.test(value.replace(/[\s().-]/g, ''));
+  const blockedInSpain = $derived(spanish(verified.find((entry) => entry.id === chosen)?.number ?? '') && spanish(to));
   const working = $derived(
     available && (numbers.some((entry) => entry.status === 'pending') || calls.some((call) => call.open))
   );
@@ -132,6 +136,12 @@
         <div>
           <Label for="to">Ring this number</Label>
           <Input id="to" type="tel" autocomplete="off" placeholder="+34 600 333 444" bind:value={to} />
+          {#if blockedInSpain}
+            <p class="mt-2 text-sm text-muted-foreground" data-testid="spain-note">
+              This call will probably not ring. Spanish operators are required to block calls from abroad that show a
+              Spanish number, and these calls are placed from outside Spain. You can still try it.
+            </p>
+          {/if}
         </div>
         <Button type="submit" disabled={busy || !to.trim()}>Call now</Button>
       </form>

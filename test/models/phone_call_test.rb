@@ -23,6 +23,17 @@ class PhoneCallTest < ActiveSupport::TestCase
     assert_equal [ "completed", 12, false ], [ call.status, call.duration, call.open? ]
   end
 
+  test "the page is told how long after asking a call ended, and nothing while it is going on" do
+    call = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "ringing")
+    assert_nil call.page_json[:ended_after]
+
+    travel 2.seconds do
+      twilio_call("CA9", status: "busy", duration: "0", end_time: Time.current)
+      call.refresh!
+    end
+    assert_equal [ "busy", 2 ], call.page_json.values_at(:status, :ended_after)
+  end
+
   test "a slow poll doesn't reopen a call another poll saw end" do
     call = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "ringing")
     slow = Object.new

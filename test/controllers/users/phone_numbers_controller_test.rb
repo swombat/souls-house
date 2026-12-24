@@ -64,6 +64,8 @@ class Users::PhoneNumbersControllerTest < ActionDispatch::IntegrationTest
     call = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", status: "completed", finished_at: 1.hour.ago)
     patch user_phone_call_path(call), params: { displayed: "other" }
     assert_equal "other", call.reload.displayed
+    patch user_phone_call_path(call), params: { displayed: "silent" }
+    assert_equal "silent", call.reload.displayed
     patch user_phone_call_path(call), params: { displayed: "nonsense" }
     assert_response :unprocessable_entity
   end
