@@ -67,7 +67,16 @@ test('a resident who joined after pairing can be added, and commands say why the
   expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Run commands')).toBeDisabled();
   expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
-  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('choose Reed too');
+  // Never "pair again": the computer's owner says yes once, there.
+  const note = () => screen.getByTestId('unknown-locally');
+  expect(note()).toHaveTextContent('later-residents on');
+
+  const mac = { ...reed, volumes: [{ volume: 'darwin-volume:ab12', access: 'read' }] };
+  await rerender({ ...props, devices: [{ ...device, residents: [mac], addable_residents: [] }] });
+  expect(note()).toHaveTextContent('Include residents added later');
+
+  await rerender({ ...props, devices: [{ ...device, connected: false, residents: [reed], addable_residents: [] }] });
+  expect(note()).toHaveTextContent('Reconnect it');
 });
 
 test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {

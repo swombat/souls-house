@@ -151,8 +151,8 @@ class CompanionDevice < ApplicationRecord
 
   # Adds a resident who wasn't chosen when this computer was paired (often one
   # born since), with everything off. Chrome and apps can then be turned on
-  # here. Commands and folders are also bounded by the computer's own list of
-  # residents, written at pairing: see unknown_locally?.
+  # here. Commands and folders also need the computer's own yes to residents
+  # added later (companion v0.7.3): see unknown_locally?.
   def add_resident!(agent:, actor:)
     raise ArgumentError, "computers only" if phone? || pocket?
 
@@ -255,9 +255,10 @@ class CompanionDevice < ApplicationRecord
   end
 
   # True when this resident isn't on the computer's own list, so it will refuse
-  # them commands and folders whatever the house grants. The list is what the
-  # computer last reported or, if it never has, what it was paired with. It
-  # holds while the computer is offline or reconnecting (Mira, #1457).
+  # them commands and folders whatever the house grants: its owner hasn't said
+  # yes there to residents added later, or it hasn't reported since. The list
+  # is what the computer last reported or, if it never has, what it was paired
+  # with. It holds while the computer is offline or reconnecting (Mira, #1457).
   def unknown_locally?(resident_id)
     list = reported_ceiling || companion_enrollment_grant.policy
     list.fetch("residents").none? { |r| r["id"] == resident_id }

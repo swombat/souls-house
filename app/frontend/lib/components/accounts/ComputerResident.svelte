@@ -22,9 +22,22 @@
     {#if resident.unknown_locally}
       <p class="flex gap-1.5 px-4 py-3 text-xs text-muted-foreground" data-testid="unknown-locally">
         <WarningCircle size={14} class="mt-px shrink-0" />
-        {resident.name} was added after {device.name} was paired. You can turn on {platform === 'windows'
-          ? 'apps'
-          : 'apps and Chrome'} here. For commands or folders, add this computer again and choose {resident.name} too.
+        <span>
+          {#if !device.connected}
+            {device.name} is offline and hasn't said what {resident.name} may do there. Reconnect it to check what's available.
+          {:else if platform === 'mac'}
+            {device.name} doesn't include residents added after it was paired. In the companion's menu on that Mac, choose
+            “Include residents added later…”. If it isn't there,
+            <a class="underline" href="/companion">update the app</a>.
+          {:else}
+            {device.name} doesn't include residents added after it was paired.
+            {#if !platform}On a Mac, choose “Include residents added later…” in the companion's menu. Otherwise, on{:else}On{/if}
+            that computer, run <code class="font-mono">souls-house-companion later-residents on</code>. If it doesn't
+            know that command,
+            <a class="underline" href="/companion">update the companion</a>.
+          {/if}
+          {#if device.connected}If you've only just added {resident.name}, reload first.{/if}
+        </span>
       </p>
     {/if}
     <div class="px-4 py-3">
