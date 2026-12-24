@@ -8,16 +8,27 @@ Usage:
 
 `helixkit-gws` is a permanent alias for this command.
 
-The Google refresh token and OAuth client secret remain in Souls. This helper
-requests only a short-lived access token and passes it to gws through the
-GOOGLE_WORKSPACE_CLI_TOKEN environment variable.
+Google's keys stay in the house. gws runs against a relay on this machine that
+hands each request to the house, which adds the token and calls Google. gws
+itself is given a placeholder instead of a token.
+
+An older house offers no relay address; then this helper asks it for a
+short-lived access token and passes that to gws, as before.
 """
 
+import http.client
+import http.server
 import io
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
+import ssl
+import subprocess
 import sys
+import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -72,6 +83,9 @@ def main() -> int:
 
     try:
         connection = select_connection(manifest, connection_id)
+        relay_endpoint = connection["credentials"].get("request_endpoint")
+        if relay_endpoint:
+            return run_through_house(relay_endpoint, bearer_token, gws_args)
         endpoint = connection["credentials"]["access_token_endpoint"]
         access_token = fetch_access_token(endpoint, bearer_token)
     except (KeyError, ValueError) as error:
@@ -87,12 +101,158 @@ def main() -> int:
 
     environment = os.environ.copy()
     environment["GOOGLE_WORKSPACE_CLI_TOKEN"] = access_token
-    binary = (
-        environment.get("SOULSHOUSE_GWS_BINARY")
-        or environment.get("HELIXKIT_GWS_BINARY")
+    binary = gws_binary()
+    os.execvpe(binary, [binary, *gws_args], environment)
+
+
+def gws_binary() -> str:
+    return (
+        os.environ.get("SOULSHOUSE_GWS_BINARY")
+        or os.environ.get("HELIXKIT_GWS_BINARY")
         or "/usr/local/bin/gws"
     )
-    os.execvpe(binary, [binary, *gws_args], environment)
+
+
+# gws has no setting for another address, but it does honour HTTPS_PROXY and
+# SSL_CERT_FILE. So it talks to a proxy on localhost that answers as Google
+# with a certificate made for this one run, and passes each request on.
+GOOGLE_HOSTS = [f"{name}.googleapis.com" for name in ("www", "gmail", "docs", "sheets", "slides", "meet")]
+SYSTEM_CERTIFICATES = "/etc/ssl/certs/ca-certificates.crt"
+RELAYED_HEADERS = ("Content-Type", "Accept", "Range", "Content-Range", "If-Match", "If-None-Match",
+                   "X-Upload-Content-Type", "X-Upload-Content-Length")
+RETURNED_HEADERS = ("Content-Type", "Content-Range", "Content-Disposition", "Location", "Range", "ETag", "Retry-After")
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+                   "NO_PROXY", "no_proxy")
+
+
+def run_through_house(endpoint: str, bearer_token: str, gws_args: list[str]) -> int:
+    directory = Path(tempfile.mkdtemp(prefix="soulshouse-gws-"))
+    try:
+        context, trust = make_certificates(directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), relay_handler(endpoint, bearer_token, context))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        environment = {key: value for key, value in os.environ.items() if key not in PROXY_VARIABLES}
+        environment.update(
+            GOOGLE_WORKSPACE_CLI_TOKEN="held-by-the-house",
+            HTTPS_PROXY=f"http://127.0.0.1:{server.server_port}",
+            SSL_CERT_FILE=str(trust),
+        )
+        process = subprocess.Popen([gws_binary(), *gws_args], env=environment)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, lambda received, _frame: process.send_signal(received))
+        status = process.wait()
+        return status if status >= 0 else 128 - status
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def make_certificates(directory: Path) -> tuple[ssl.SSLContext, Path]:
+    def openssl(*arguments):
+        subprocess.run(["openssl", *arguments], cwd=directory, check=True, capture_output=True)
+
+    new_key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    openssl("req", "-x509", *new_key, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
+            "-subj", "/CN=soulshouse-gws local relay", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign")
+    openssl("req", *new_key, "-keyout", "relay.key", "-out", "relay.csr", "-subj", "/CN=soulshouse-gws")
+    (directory / "names").write_text("subjectAltName=" + ",".join(f"DNS:{host}" for host in GOOGLE_HOSTS))
+    openssl("x509", "-req", "-in", "relay.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+            "-out", "relay.pem", "-days", "2", "-extfile", "names")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(directory / "relay.pem", directory / "relay.key")
+    context.set_alpn_protocols(["http/1.1"])
+    trust = directory / "trust.pem"
+    system = Path(SYSTEM_CERTIFICATES)
+    trust.write_text((system.read_text() if system.exists() else "") + (directory / "ca.pem").read_text())
+    return context, trust
+
+
+def relay_handler(endpoint: str, bearer_token: str, context: ssl.SSLContext):
+    class Relay(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        google_host = None
+
+        def log_message(self, *_arguments):
+            pass
+
+        def do_CONNECT(self):
+            host, _, port = self.path.partition(":")
+            if host not in GOOGLE_HOSTS or port != "443":
+                self.send_error(403, "soulshouse-gws only reaches Google Workspace")
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.close_connection = True
+            try:
+                connection = context.wrap_socket(self.connection, server_side=True)
+            except (ssl.SSLError, OSError):
+                return
+            type("GoogleRelay", (Relay,), {"google_host": host})(connection, self.client_address, self.server)
+
+        def relay(self):
+            if not self.google_host:
+                self.send_error(403, "soulshouse-gws only reaches Google Workspace")
+                return
+            body = self.read_body()
+            headers = {
+                "Authorization": f"Bearer {bearer_token}",
+                "Content-Type": "application/octet-stream",
+                "X-Google-Method": self.command,
+                "X-Google-Url": f"https://{self.google_host}{self.path}",
+            }
+            for name in RELAYED_HEADERS:
+                if self.headers.get(name):
+                    headers[f"X-Google-{name}"] = self.headers[name]
+            request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+            try:
+                with NO_REDIRECT_OPENER.open(request, timeout=115) as response:
+                    self.answer(int(response.headers["X-Google-Status"]), response.headers, response)
+            except urllib.error.HTTPError as error:
+                self.refuse(error.code, error.read())
+            except (urllib.error.URLError, http.client.HTTPException, OSError, TypeError) as error:
+                self.refuse(502, f"The house could not be reached: {error}".encode())
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = relay
+
+        def read_body(self) -> bytes:
+            if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
+                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            parts = []
+            while size := int(self.rfile.readline().split(b";")[0], 16):
+                parts.append(self.rfile.read(size))
+                self.rfile.readline()
+            while self.rfile.readline().strip():
+                pass
+            return b"".join(parts)
+
+        def answer(self, status, headers, response):
+            self.send_response(status)
+            for name in RETURNED_HEADERS:
+                if headers.get(f"X-Google-{name}"):
+                    self.send_header(name, headers[f"X-Google-{name}"])
+            if status != 204:
+                self.send_header("Content-Length", headers.get("Content-Length") or "0")
+            self.end_headers()
+            shutil.copyfileobj(response, self.wfile)
+
+        def refuse(self, status, body):
+            """The house said no. In Google's error shape, so gws prints the reason."""
+            text = body.decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(text)
+                text = payload.get("message") or payload.get("error") or text
+            except (ValueError, AttributeError):
+                pass
+            answer = json.dumps({"error": {"code": status, "message": f"souls.house: {text}",
+                                           "status": "FAILED_PRECONDITION"}}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+    return Relay
 
 
 def parse_args(arguments: list[str]) -> tuple[str | None, list[str]]:

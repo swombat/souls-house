@@ -202,7 +202,7 @@ module Services
         "Use soulshouse-gws to call Gmail, Calendar, Drive, Docs, Sheets, Slides, and Meet through gws.",
         "Run soulshouse-gws --help or soulshouse-gws <service> --help to inspect available commands.",
         "When Colab access is enabled, use soulshouse-colab to check Colab access or run commands with a short-lived token.",
-        "The helper obtains a current short-lived token without exposing the refresh token."
+        "soulshouse-gws sends each request through the house, which holds Google's keys and adds them. Use it rather than fetching a token yourself: the token address will stop answering for Google."
       ],
       adapter_class: "Services::GoogleWorkspaceAdapter"
     )
