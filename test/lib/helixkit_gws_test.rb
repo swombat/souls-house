@@ -148,6 +148,13 @@ class HelixkitGwsTest < ActiveSupport::TestCase
     end
   end
 
+  test "a download that can't be written says so, not that a token failed" do
+    _out, err, status = run_through_house([], "recorder", "download", "https://recorder.google.com/#{RECORDING}", "/nonexistent/a.m4a")
+
+    assert_equal 1, status.exitstatus
+    assert_includes err, "The recording was not downloaded: [Errno 2]"
+  end
+
   test "requires an explicit choice when several Drive identities are present" do
     manifest = Tempfile.new([ "services", ".yml" ])
     manifest.write({

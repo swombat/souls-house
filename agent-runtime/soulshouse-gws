@@ -166,7 +166,7 @@ def download_recording(endpoint: str | None, bearer_token: str, arguments: list[
         raise ValueError("Expected a link like https://recorder.google.com/01234567-89ab-cdef-0123-456789abcdef")
 
     destination = Path(arguments[2])
-    partial = destination.with_name(destination.name + ".part")
+    partial = destination.with_name(f"{destination.name}.{os.getpid()}.part")
     try:
         with partial.open("wb") as file:
             size, total = 0, None
@@ -192,6 +192,9 @@ def download_recording(endpoint: str | None, bearer_token: str, arguments: list[
                 file.write(piece)
                 size = end
         partial.replace(destination)
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        print(f"The recording was not downloaded: {error}", file=sys.stderr)
+        return 1
     finally:
         partial.unlink(missing_ok=True)
     print(f"{destination}: {size} bytes")
