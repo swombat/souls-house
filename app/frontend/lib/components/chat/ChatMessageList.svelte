@@ -74,7 +74,10 @@
   onscroll={handleScroll}
   data-testid="chat-messages"
   class="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4">
-  <div class="space-y-4" class:h-full={timelineItems.length === 0 && setupAgents.length === 0} data-chat-content>
+  <div
+    class="space-y-4"
+    class:h-full={timelineItems.length === 0 && setupAgents.length === 0 && !pendingVoiceNote}
+    data-chat-content>
     {#if loadingMore}
       <div class="flex justify-center py-4">
         <Spinner size={24} class="animate-spin text-muted-foreground" />
@@ -87,7 +90,9 @@
       </div>
     {/if}
 
-    {#if !Array.isArray(timelineItems) || timelineItems.length === 0}
+    {#if pendingVoiceNote && !timelineItems?.length}
+      <!-- Their first message is on its way: the note below, not the invitation to write one. -->
+    {:else if !Array.isArray(timelineItems) || timelineItems.length === 0}
       <div class="flex items-center justify-center" class:h-full={setupAgents.length === 0}>
         <div class="text-center text-muted-foreground">
           <p>Start the conversation by sending a message below.</p>

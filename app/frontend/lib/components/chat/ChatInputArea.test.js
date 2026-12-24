@@ -229,11 +229,12 @@ describe('a stopped voice note', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  async function recordAndStop(bytes) {
+  async function recordAndStop({ bytes, typed } = {}) {
     const onVoiceNote = vi.fn();
     const onSent = vi.fn();
     const { container } = render(ChatInputArea, { chat, accountId: 'account', onVoiceNote, onSent });
     await settle();
+    if (typed) await fireEvent.input(screen.getByRole('textbox'), { target: { value: typed } });
     await fireEvent.click(screen.getByTitle('Record voice message'));
     await settle();
     recorder.bytes = bytes;
@@ -260,28 +261,31 @@ describe('a stopped voice note', () => {
     expect(screen.getByText(/No speech detected/)).toBeInTheDocument();
   });
 
-  // Mira, #1461: Enter on a typed draft sent it from under the note, cleared the bubble early,
-  // and could drop the note's audio when that send came back.
-  test('is the only thing sent when Enter is pressed over a typed draft, and keeps that draft', async () => {
-    const { onVoiceNote, onSent } = await recordAndStop();
+  // Mira, #1461: Enter on a typed draft sent it from under the note and could drop the note's
+  // audio; and an unfinished draft must not be published because a note was dictated after it.
+  test('over a typed draft, Enter sends nothing and the two wait together for Send', async () => {
+    const { onVoiceNote, onSent } = await recordAndStop({ typed: 'Typed first' });
     const box = screen.getByRole('textbox');
-    await fireEvent.input(box, { target: { value: 'Typed first' } });
-    await fireEvent.keyDown(box, { key: 'Enter' });
     const sends = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/messages'));
+    await fireEvent.keyDown(box, { key: 'Enter' });
     await settle();
     expect(sends()).toHaveLength(0);
     expect(onVoiceNote).toHaveBeenCalledTimes(1);
 
     transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
+    await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
+    expect(onVoiceNote).toHaveBeenLastCalledWith(null);
+    expect(sends()).toHaveLength(0);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
-    expect(sends()).toHaveLength(1);
     const body = sends()[0][1].body;
     expect(body.get('message[content]')).toBe('Typed first\n\nThen said');
     expect(body.get('audio_signed_id')).toBe('signed');
   });
 
   test('is taken back when it was too short to send', async () => {
-    const { onVoiceNote } = await recordAndStop(10);
+    const { onVoiceNote } = await recordAndStop({ bytes: 10 });
     await settle();
     expect(onVoiceNote).toHaveBeenLastCalledWith(null);
   });

@@ -78,3 +78,9 @@ test('shows setup instructions before an automatic wake needs the manual button'
     '/accounts/account/residents/resident/edit'
   );
 });
+
+test('a voice note on its way into an empty conversation stands alone, without the invitation to write', () => {
+  render(ChatMessageList, { chat: { id: 'chat' }, accountId: 'account', pendingVoiceNote: { durationMs: 21_400 } });
+  expect(screen.getByTestId('pending-voice-note')).toHaveTextContent('Voice note, 0:21');
+  expect(screen.queryByText(/Start the conversation/)).toBeNull();
+});

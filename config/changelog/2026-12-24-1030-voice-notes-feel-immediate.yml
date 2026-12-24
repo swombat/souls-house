@@ -1,3 +1,3 @@
 date: 2026-12-24
 title: Voice notes go into the conversation when you press stop
-body: When you stop a voice note, it now appears in the conversation straight away as "Voice note, 0:21", and your words replace it when they are ready. The microphone button no longer shows a spinner while you wait. Anything you had already typed is kept and sent ahead of the note.
+body: When you stop a voice note, it now appears in the conversation straight away as "Voice note, 0:21", and your words replace it when they are ready. The microphone button no longer shows a spinner while you wait. If you had already typed something, it is no longer replaced: your words are added after it, and nothing goes until you press send.

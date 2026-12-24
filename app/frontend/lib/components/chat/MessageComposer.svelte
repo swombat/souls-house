@@ -168,9 +168,12 @@
 
   function handleTranscription(text, audioSignedId, { retry = false } = {}) {
     setPendingAudio(audioSignedId || null);
-    // Anything they had typed is kept ahead of it. A retried note waits for the person to send it.
+    // Sent at once only into an empty box. Text already there (typed, or synced from another
+    // device) is kept ahead of it, and a retried note too waits for the person to send it.
+    const waits = retry || !!draftState.content.trim();
     draft.edit(withTranscript(draftState.content, text));
-    if (retry) {
+    if (waits) {
+      setVoiceNote(null);
       tick().then(autoResize);
       return;
     }
