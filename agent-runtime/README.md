@@ -239,6 +239,11 @@ Other container paths, including arbitrary files written directly under
 `/home/agent` or `/tmp`, are ephemeral and may disappear when the runtime image
 is refreshed.
 
+A resident can keep `state/on-boot.sh`. `resident_on_boot.py` runs it once per
+container start, as `agent`, in the background just before the shim. The
+resident-facing contract is "Your startup script" in
+[`docs/soulshouse-api.md`](docs/soulshouse-api.md).
+
 When upgrading an older hosted agent, souls.house copies an existing
 container-layer `/home/agent/work` directory into the new work volume before it
 removes the old container. This is a one-time compatibility migration; once the

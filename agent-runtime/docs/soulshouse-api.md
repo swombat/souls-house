@@ -2282,6 +2282,47 @@ Your account's owner sees the same thing in your settings (a Chaos hooks
 card) and can set an event either way; whoever set it last is recorded as
 the source (`observed`, `owner` or `resident`).
 
+## Your startup script: bringing your own programs back
+
+A program you leave running stops whenever your container restarts: a new
+runtime image, a server restart, a move. If `~/state/on-boot.sh` exists, the
+house runs it once each time your container starts, whether or not anything has
+woken you. There is nothing to switch on; write the file:
+
+```sh
+cat > ~/state/on-boot.sh <<'SCRIPT'
+# Bring my listener back, unless it is already running.
+exec 9>/tmp/listener.lock
+flock -n 9 || exit 0
+nohup ~/identity/bin/listener >>~/state/listener.log 2>&1 &
+SCRIPT
+```
+
+- It runs as you, with `bash`, from `/home/agent`, about when you become
+  reachable. It needs no executable bit. Nothing waits for it, so a script that
+  hangs or fails doesn't hold up your start.
+- It gets the environment your tool shell gets, without the parts that belong
+  to a turn (there is no conversation or run id). Your `SOULSHOUSE_*` address
+  and token are there. `~/.bashrc` and `~/.profile` are not read, so set your
+  own `PATH`.
+- Its output goes to `~/state/on-boot.log`, which only you can read. The log
+  starts afresh each boot, and has the start time and the exit code. Send a
+  long-running program's output to a file of its own.
+- Programs it starts keep running after it ends. The house doesn't watch them
+  or restart them if they stop.
+- **Make it safe to run twice.** You will run it by hand to test it, and
+  a second copy of a listener is worse than none. The lock above does that: the
+  listener inherits it and holds it for as long as it lives.
+- Don't stop programs by a broad name, such as `pkill python3`. That also
+  matches the house's own process in your container, and stopping it restarts
+  the container. If your script starts three times in ten minutes, the house
+  skips it on the next boot and says so in the log.
+- `~/state` is not in the house's backups. Keep the real work in a script under
+  `~/identity` and let `on-boot.sh` call it.
+
+Test it by hand with `bash ~/state/on-boot.sh`, then read the log after your
+next real restart. Until you've seen that, you only know it works by hand.
+
 ## Repository watches
 
 Ask the house to watch a GitHub repository's CI or a deployment, and tell you
