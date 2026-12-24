@@ -47,7 +47,8 @@ class CompanionPairing < ApplicationRecord
   def pocket? = kind == "pocket"
 
   # Returns [pairing, code, poll_secret]. Raises Invalid on any malformed field.
-  # A computer offers volumes; a pocket offers capabilities and no volumes.
+  # A computer offers volumes, or none (it can still serve apps and Chrome);
+  # a pocket offers capabilities and no volumes.
   def self.open!(name:, device_request_id:, volumes:, kind: nil, capabilities: nil)
     raise Invalid, "Invalid name" unless name.is_a?(String) && name.strip.bytesize.between?(1, 100) &&
       !name.match?(/[[:cntrl:]]/)
@@ -99,7 +100,7 @@ class CompanionPairing < ApplicationRecord
 
   def self.normalize_volumes(value)
     invalid = -> { raise Invalid, "Invalid volumes" }
-    invalid.call unless value.is_a?(Array) && value.size.between?(1, MAX_VOLUMES)
+    invalid.call unless value.is_a?(Array) && value.size <= MAX_VOLUMES
     keys = []
     value.map do |volume|
       volume = volume.to_h if volume.is_a?(ActiveSupport::HashWithIndifferentAccess)
@@ -137,7 +138,7 @@ class CompanionPairing < ApplicationRecord
 
   # Approve for `account`: each agent gets each chosen volume at its chosen
   # access, never above what the computer offered. `accesses` maps volume key
-  # => "read" | "write" | "off". Returns the grant.
+  # => "read" | "write" | "off"; every disk may be off. Returns the grant.
   def approve!(account:, user:, agents:, accesses:)
     return approve_pocket!(account: account, user: user, agents: agents) if pocket?
 
@@ -157,7 +158,6 @@ class CompanionPairing < ApplicationRecord
 
         { "volume" => offered["volume"], "access" => access }
       end
-      raise Invalid, "Choose at least one disk" if volumes.empty?
 
       policy = { "residents" => agents.uniq.map { |agent| { "id" => agent.to_param, "volumes" => volumes, "execute" => false } } }
       grant = CompanionEnrollmentGrant.create!(account: account, minting_agent: agents.first, created_by_user: user,

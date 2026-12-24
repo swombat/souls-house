@@ -71,7 +71,6 @@
 
   const choices = (volume) => ['off', 'read', 'write'].filter((a) => ACCESS_RANK[a] <= ACCESS_RANK[volume.access]);
   let residentIds = $derived(Object.keys(chosen).filter((id) => chosen[id]));
-  let anyDisk = $derived(Object.values(accesses).some((a) => a !== 'off'));
   let anyWrite = $derived(Object.values(accesses).includes('write'));
   let isPocket = $derived(offer?.kind === 'pocket');
   let pocketResidentName = $derived(offer?.residents.find((r) => r.id === pocketResident)?.name);
@@ -80,7 +79,7 @@
   function approve() {
     if (isPocket) {
       if (busy || !pocketResident) return;
-    } else if (busy || !residentIds.length || !anyDisk) {
+    } else if (busy || !residentIds.length) {
       return;
     }
     busy = true;
@@ -209,6 +208,10 @@
                 {/each}
               </select>
             </div>
+          {:else}
+            <p class="text-sm text-muted-foreground" data-testid="pairing-no-disks">
+              {offer.name} isn't sharing any disks, so residents can't reach its files.
+            </p>
           {/each}
         </div>
         {#if anyWrite && warnings.write}
@@ -219,7 +222,7 @@
         {/if}
         <Dialog.Footer>
           <Button variant="outline" onclick={reset} disabled={busy}>Back</Button>
-          <Button onclick={approve} disabled={busy || !residentIds.length || !anyDisk} data-testid="pairing-approve">
+          <Button onclick={approve} disabled={busy || !residentIds.length} data-testid="pairing-approve">
             Add {offer.name}
           </Button>
         </Dialog.Footer>
