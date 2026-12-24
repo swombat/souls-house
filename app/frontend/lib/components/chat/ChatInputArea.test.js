@@ -276,12 +276,23 @@ describe('a stopped voice note', () => {
     await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
     expect(onVoiceNote).toHaveBeenLastCalledWith(null);
     expect(sends()).toHaveLength(0);
+    // A second note would take the first one's audio with it.
+    expect(screen.getByTitle('Record voice message')).toBeDisabled();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
     const body = sends()[0][1].body;
     expect(body.get('message[content]')).toBe('Typed first\n\nThen said');
     expect(body.get('audio_signed_id')).toBe('signed');
+  });
+
+  test('waiting for Send is let go when its words are cleared, and the microphone is free again', async () => {
+    await recordAndStop({ typed: 'Typed first' });
+    transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
+    const box = screen.getByRole('textbox');
+    await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
+    await fireEvent.input(box, { target: { value: '' } });
+    expect(screen.getByTitle('Record voice message')).toBeEnabled();
   });
 
   test('is taken back when it was too short to send', async () => {

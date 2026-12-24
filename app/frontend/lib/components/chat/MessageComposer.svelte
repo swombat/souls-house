@@ -245,6 +245,7 @@
           onkeydown={handleKeydown}
           oninput={(event) => {
             draft?.edit(event.currentTarget.value);
+            if (!event.currentTarget.value.trim()) setPendingAudio(null); // its words were cleared
             autoResize();
           }}
           {placeholder}
@@ -256,8 +257,9 @@
           rows="1"></textarea>
       </div>
       <div class="col-start-3 row-start-1">
+        <!-- One recording per message: a note waiting for Send is sent, or cleared, first. -->
         <MicButton
-          disabled={submitting || disabled}
+          disabled={submitting || disabled || !!pendingAudioSignedId}
           {accountId}
           {chatId}
           {userId}
