@@ -21,6 +21,25 @@ class CompanionChannelTest < ActionCable::Channel::TestCase
     assert_nil @device.reload.connection_epoch
   end
 
+  test "a connected computer can start its next session straight away, but its old credential can't" do
+    credential = "shcd_#{SecureRandom.urlsafe_base64(32)}"
+    @device.update!(credential_digest: CompanionDevice.digest(credential))
+    session = CompanionDevice.create_session!(credential, "session-1")
+    assert_raises(CompanionDevice::RetryConflict) do
+      CompanionDevice.create_session!(session["device_credential"], "session-2")
+    end
+
+    subscribe
+    assert subscription.confirmed?
+    unsubscribe
+
+    assert_raises(CompanionDevice::InvalidCredential) { CompanionDevice.create_session!(credential, "session-1") }
+    assert_raises(CompanionDevice::RetryConflict) do
+      CompanionDevice.create_session!(session["device_credential"], "session-1")
+    end
+    assert CompanionDevice.create_session!(session["device_credential"], "session-2")["cable_ticket"]
+  end
+
   test "all unrelated channel classes reject device before subscribed runs" do
     Rails.application.eager_load!
     classes = ApplicationCable::Channel.descendants.reject { |klass| klass == CompanionChannel || klass.name.blank? }
