@@ -152,7 +152,7 @@ class CompanionDevice < ApplicationRecord
   # Adds a resident who wasn't chosen when this computer was paired (often one
   # born since), with everything off. Chrome and apps can then be turned on
   # here. Commands and folders also need the computer's own yes to residents
-  # added later (companion v0.7.3, on for new pairings): see unknown_locally?.
+  # added later (companion v0.7.3): see unknown_locally?.
   def add_resident!(agent:, actor:)
     raise ArgumentError, "computers only" if phone? || pocket?
 
