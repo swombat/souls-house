@@ -22,9 +22,17 @@
     {#if resident.unknown_locally}
       <p class="flex gap-1.5 px-4 py-3 text-xs text-muted-foreground" data-testid="unknown-locally">
         <WarningCircle size={14} class="mt-px shrink-0" />
-        {resident.name} was added after {device.name} was paired. You can turn on {platform === 'windows'
-          ? 'apps'
-          : 'apps and Chrome'} here. For commands or folders, add this computer again and choose {resident.name} too.
+        {#if device.connected}
+          <span>
+            {device.name} doesn't know {resident.name} yet, so commands and folders stay off for them. Reload in a minute;
+            if this is still here, update <a class="underline" href="/companion">the companion</a> on that computer.
+          </span>
+        {:else}
+          <span>
+            {device.name} is offline and doesn't know {resident.name} yet. Commands and folders can be turned on once it
+            connects.
+          </span>
+        {/if}
       </p>
     {/if}
     <div class="px-4 py-3">

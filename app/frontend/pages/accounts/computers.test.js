@@ -67,7 +67,11 @@ test('a resident who joined after pairing can be added, and commands say why the
   expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Run commands')).toBeDisabled();
   expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
-  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('choose Reed too');
+  // Never "pair again": an up-to-date companion takes a newcomer on by itself.
+  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('update the companion on that computer');
+
+  await rerender({ ...props, devices: [{ ...device, connected: false, residents: [reed], addable_residents: [] }] });
+  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('once it connects');
 });
 
 test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {
