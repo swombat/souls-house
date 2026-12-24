@@ -207,7 +207,7 @@
         class="mx-auto mt-6 max-w-md list-decimal space-y-2 pl-5 text-left text-sm text-muted-foreground"
         data-testid="companion-enrol-steps">
         <li>Download the companion and install it on the computer.</li>
-        <li>In its menu, choose “Pair this Mac…”, tick the disks {$siteName} may reach, and get a code.</li>
+        <li>In its menu, choose “Pair this Mac…”, tick any disks you want to share, and get a code.</li>
         <li>Here, click “Add a computer”, type the code, and choose which residents may use it.</li>
       </ol>
       <p class="mx-auto mt-3 max-w-md text-left text-xs text-muted-foreground">
