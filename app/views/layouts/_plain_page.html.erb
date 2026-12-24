@@ -14,6 +14,8 @@
     #plain-page a { text-decoration: underline; }
     #plain-page nav a { color: inherit; }
     #plain-page nav a:first-child { font-weight: 600; }
+    #plain-page footer nav { margin: 3rem 0 0; }
+    #plain-page footer nav a:first-child { font-weight: inherit; }
     #plain-page h1 { font-size: 1.875rem; font-weight: 600; line-height: 1.25; margin: 0 0 1rem; }
     #plain-page h2 { font-size: 1.25rem; font-weight: 600; line-height: 1.35; margin: 2rem 0 0.75rem; }
     #plain-page h3 { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; margin: 1.5rem 0 0.5rem; }
@@ -51,4 +53,13 @@
   <main>
     <%= render "plain_pages/#{plain_page[:name]}", **plain_page[:locals] %>
   </main>
+  <%# The Svelte footer's legal links. Google's app review expects the home page
+      to link to the privacy policy, for readers without JavaScript too. %>
+  <footer>
+    <nav aria-label="Legal">
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/contact">Contact</a>
+    </nav>
+  </footer>
 </div>

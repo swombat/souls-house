@@ -52,6 +52,14 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "every plain page links to the privacy policy and terms" do
+    %w[/ /features /pricing /contact].each do |path|
+      get path
+      assert plain_page.at_css("footer a[href='#{privacy_path}']"), "#{path} should link to the privacy policy"
+      assert plain_page.at_css("footer a[href='#{terms_path}']"), "#{path} should link to the terms"
+    end
+  end
+
   # The words are copied from the Svelte pages, so each heading and paragraph of
   # the copy has to still be there, word for word. Lists of things the server
   # supplies (plans, entries, features) are marked data-plain-data and skipped.

@@ -95,6 +95,21 @@ class Services::GoogleWorkspaceAdapterTest < ActiveSupport::TestCase
     assert_includes denied["warnings"], "Google did not grant all requested access: Colab."
   end
 
+  test "Gmail write asks only for gmail.modify and reads old and new grants alike" do
+    definition = Services::Definition.fetch("google_workspace")
+    selection = definition.default_authority_selection.merge("gmail" => "write")
+    modify = "https://www.googleapis.com/auth/gmail.modify"
+
+    scopes = definition.scopes_for_authority(selection)
+    assert_equal [ modify ], scopes.grep(/gmail/)
+
+    [ [ modify ], [ modify, "https://www.googleapis.com/auth/gmail.send" ] ].each do |granted|
+      effective = @adapter.effective_authority(granted, requested_selection: selection)
+      assert_equal "write", effective.dig("selection", "gmail")
+      assert_empty effective["warnings"]
+    end
+  end
+
   test "Drive authority floors effective Docs Sheets and Slides authority" do
     effective = @adapter.effective_authority(
       [ "https://www.googleapis.com/auth/drive" ],

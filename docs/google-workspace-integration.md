@@ -64,8 +64,10 @@ Drive scopes grant access to those file types. The UI reflects this implication
 and the server recomputes it rather than trusting submitted values.
 
 Calendar write requests `calendar.readonly` plus `calendar.events`. Gmail write
-requests `gmail.modify` plus `gmail.send`; Souls does not request the broader
-`mail.google.com` scope for new granular connections.
+requests `gmail.modify`, which already includes composing and sending, so
+`gmail.send` is not requested. Souls does not request the broader
+`mail.google.com` scope for new granular connections. Connections made before
+24 December 2026 still hold `gmail.send`; it changes nothing they can do.
 
 The Google Auth Platform Data Access page must contain the union of every scope
 offered by the authority selector. Legacy `read_only` and `full_access` profiles
