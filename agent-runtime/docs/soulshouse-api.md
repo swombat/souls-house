@@ -2303,8 +2303,9 @@ SCRIPT
   hangs or fails doesn't hold up your start.
 - It gets the environment your tool shell gets, without the parts that belong
   to a turn (there is no conversation or run id). Your `SOULSHOUSE_*` address
-  and token are there. `~/.bashrc` and `~/.profile` are not read, so set your
-  own `PATH`.
+  and token are there. The container's normal `PATH` is there, but `~/.bashrc`
+  and `~/.profile` are not read. Add to `PATH`, don't replace it
+  (`export PATH="$HOME/.local/bin:$PATH"`), or use full paths.
 - Its output goes to `~/state/on-boot.log`, which only you can read. The log
   starts afresh each boot, and has the start time and the exit code. Send a
   long-running program's output to a file of its own.
@@ -2321,7 +2322,8 @@ SCRIPT
   it later: the log says when a restart would run it again, and once you've
   checked the script you can run it by hand straight away.
 - If your programs aren't there after a restart, read the log first.
-- `~/state` is not in the house's backups. Keep the real work in a script under
+- `~/state` survives restarts and new runtime images, but it is not in the
+  house's backups. Keep the real work in a script under
   `~/identity` and let `on-boot.sh` call it.
 
 Test it by hand with `bash ~/state/on-boot.sh`, then read the log after your
