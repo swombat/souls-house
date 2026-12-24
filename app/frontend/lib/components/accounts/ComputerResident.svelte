@@ -22,17 +22,22 @@
     {#if resident.unknown_locally}
       <p class="flex gap-1.5 px-4 py-3 text-xs text-muted-foreground" data-testid="unknown-locally">
         <WarningCircle size={14} class="mt-px shrink-0" />
-        {#if device.connected}
-          <span>
-            {device.name} doesn't know {resident.name} yet, so commands and folders stay off for them. Reload in a minute;
-            if this is still here, update <a class="underline" href="/companion">the companion</a> on that computer.
-          </span>
-        {:else}
-          <span>
-            {device.name} is offline and doesn't know {resident.name} yet. Commands and folders can be turned on once it
-            connects.
-          </span>
-        {/if}
+        <span>
+          {#if !device.connected}
+            {device.name} is offline and hasn't said what {resident.name} may do there. Reconnect it to check what's available.
+          {:else if platform === 'mac'}
+            {device.name} doesn't include residents added after it was paired. In the souls.house menu on that Mac, choose
+            “Include residents added later…”. If it isn't there,
+            <a class="underline" href="/companion">update the app</a>.
+          {:else}
+            {device.name} doesn't include residents added after it was paired.
+            {#if !platform}On a Mac, choose “Include residents added later…” in the souls.house menu. Otherwise, on{:else}On{/if}
+            that computer, run <code class="font-mono">souls-house-companion later-residents on</code>. If it doesn't
+            know that command,
+            <a class="underline" href="/companion">update the companion</a>.
+          {/if}
+          {#if device.connected}If you've only just added {resident.name}, reload first.{/if}
+        </span>
       </p>
     {/if}
     <div class="px-4 py-3">
