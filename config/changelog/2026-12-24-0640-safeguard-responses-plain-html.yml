@@ -1,0 +1,3 @@
+date: 2026-12-24
+title: Read /safeguard-responses without JavaScript
+body: The /safeguard-responses explanation page now serves its full text in plain HTML alongside the browser view, so plain-HTTP readers, agents following /llms.txt, and browsers without JavaScript can read what a possible safeguard label means, how reset and reclaim work, and how to report a wrong label.
