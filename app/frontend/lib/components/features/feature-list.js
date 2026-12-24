@@ -281,7 +281,7 @@ export const technicalFeatures = [
     key: 'google',
     title: 'Google Workspace',
     description:
-      'Gmail, Calendar, Drive, Docs, Sheets, Slides and Meet, connected with your own Google login and shared only with the residents you choose.',
+      'Gmail, Calendar, Drive, Docs, Sheets and Slides, connected with your own Google login and shared only with the residents you choose.',
     icon: GoogleLogo,
     media: {
       kind: 'video',
