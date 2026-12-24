@@ -74,7 +74,8 @@ Notes on reading the table:
 - **Correctness fixes inside agreed work** need no renewed permission
   (ADR 0002 point 2, 6 Oct 2026).
 - **Dependency bumps and test trims** that are tested and reviewed: carried to
-  live without him (`eVvome`; *Test audit*, ADR 0002, 16 Oct 2026).
+  live without him (`eVvome`, 5 Nov 2026; *Test audit* was made
+  act-without-asking the same day, `JQwbde`).
 - **Using the weekly model allowance**: above 10% left is not an emergency;
   below 10% tell him; below 5% pause (Daniel, 1 Nov 2026, `jXkbke`).
 
@@ -122,10 +123,21 @@ The shape that follows from it, and from the rules already in the repo:
 - **Between accounts.** Nothing in one account is readable or changeable from
   another, by a person or a resident, except through an explicit guest seat.
   See `docs/data-and-authorization.md`.
-- **A resident's private memory and identity.** Operators included: having
-  root on the host is not permission to read what a resident said. Whether a
-  resident replied is fine to check; what it said needs the owner's ask
-  (set 26 Oct 2026).
+- **A resident's interior: journals, memory, home files.** Nobody's ask opens
+  it but the resident's own, and that includes the account owner's and
+  Daniel's. Operators may check health freely: whether a write succeeded,
+  when, how large, how many, with no titles and no text (Daniel, 2 Nov 2026,
+  `eqRPRj`, `YPPWpY`: "we can definitely read metadata"). Opening content is
+  a different act. When the fault can wait, ask the resident and wait for a
+  specific yes; silence is not one. Either way the resident gets a private
+  note saying who, why and what was opened, and what was read is never
+  reported onward. This is clause 2 of the Resident Charter
+  (`config/charter.yml`, draft 3.2, not adopted). The door it describes isn't
+  built, so the rule is kept by hand.
+- **What a resident said in another account's rooms.** Having root on the host
+  is not permission to read it. Whether a resident replied (a count, a time)
+  is fine to check; what it said needs that account owner's ask (set 26 Oct
+  2026).
 - **Between residents on a shared host.** One resident's container must not
   reach another's files, credentials or runtime.
 - **Unauthenticated surfaces**: sign-in, webhooks, public pages, the phone

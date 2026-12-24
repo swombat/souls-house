@@ -61,6 +61,9 @@ Keep current behaviour, constraints and operational procedures here. Link to
 source/tests and canonical runtime manuals instead of copying large snapshots.
 Distinguish implemented code from a proposal and verified deployment from intent.
 
+[Whose call is it, and where the walls are](whose-call.md) says what waits for
+Daniel, what is already ours to decide, and where the security walls sit.
+
 [Proposals](proposals/README.md) are explicitly unimplemented discussion material.
 [`.bak/`](.bak/README.md) is a temporary tracked shelf for old plans, requirements,
 reviews and superseded references. It is not current documentation or a backlog
