@@ -168,14 +168,12 @@
 
   function handleTranscription(text, audioSignedId, { retry = false } = {}) {
     setPendingAudio(audioSignedId || null);
-    // A retried voice note fills the composer and waits for the person to send it: they may
-    // have typed meanwhile, or come back after a reload. Their text is kept ahead of it.
+    // Anything they had typed is kept ahead of it. A retried note waits for the person to send it.
+    draft.edit(withTranscript(draftState.content, text));
     if (retry) {
-      draft.edit(withTranscript(draftState.content, text));
       tick().then(autoResize);
       return;
     }
-    draft.edit(text);
     sendMessage();
     if (!submitting) setVoiceNote(null); // nothing went out
   }
@@ -183,7 +181,8 @@
   function handleKeydown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      // Not during a voice note: its own send must be the one that goes (it carries the audio).
+      if (!micDictating && !voiceNote) sendMessage();
       return;
     }
     const busy = submitting || disabled || draftState.locked || !!draftState.conflict;

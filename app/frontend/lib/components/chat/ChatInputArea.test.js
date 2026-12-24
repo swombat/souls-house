@@ -260,6 +260,26 @@ describe('a stopped voice note', () => {
     expect(screen.getByText(/No speech detected/)).toBeInTheDocument();
   });
 
+  // Mira, #1461: Enter on a typed draft sent it from under the note, cleared the bubble early,
+  // and could drop the note's audio when that send came back.
+  test('is the only thing sent when Enter is pressed over a typed draft, and keeps that draft', async () => {
+    const { onVoiceNote, onSent } = await recordAndStop();
+    const box = screen.getByRole('textbox');
+    await fireEvent.input(box, { target: { value: 'Typed first' } });
+    await fireEvent.keyDown(box, { key: 'Enter' });
+    const sends = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/messages'));
+    await settle();
+    expect(sends()).toHaveLength(0);
+    expect(onVoiceNote).toHaveBeenCalledTimes(1);
+
+    transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
+    expect(sends()).toHaveLength(1);
+    const body = sends()[0][1].body;
+    expect(body.get('message[content]')).toBe('Typed first\n\nThen said');
+    expect(body.get('audio_signed_id')).toBe('signed');
+  });
+
   test('is taken back when it was too short to send', async () => {
     const { onVoiceNote } = await recordAndStop(10);
     await settle();

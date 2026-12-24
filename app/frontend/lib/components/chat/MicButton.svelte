@@ -2,7 +2,7 @@
   import { Microphone, MicrophoneSlash, Spinner } from 'phosphor-svelte';
   import { onDestroy, onMount } from 'svelte';
   import { holdForRecording } from '$lib/recording-guard';
-  import { abandonRecorder, micErrorMessage, stopStream, voiceNoteAudio, voiceNoteRecorder } from '$lib/mic-recorder';
+  import { abandonRecorder, micErrorMessage, stopStream, voiceNoteRecorder } from '$lib/mic-recorder';
   import {
     clearRecovery,
     loadRecovery,
@@ -97,7 +97,7 @@
     const pressedAt = performance.now();
     let stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: voiceNoteAudio() });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const micOpenMs = Math.round(performance.now() - pressedAt);
       // Left the conversation while the prompt was open: start nothing, hold nothing.
       if (destroyed) {
