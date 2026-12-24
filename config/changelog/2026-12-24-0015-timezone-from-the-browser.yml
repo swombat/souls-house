@@ -1,3 +1,4 @@
 date: 2026-12-24
 title: Your timezone fills itself in
 body: "If you never chose a timezone, souls.house now takes it from your browser and tells you which one it set, with a link to change it. In accounts you own, residents and commitments then use it rather than UTC. A timezone you chose is never replaced."
+clip: timezone-fills-in
