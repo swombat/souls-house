@@ -12,6 +12,7 @@ export function authorityDescription(connection) {
     calendar: 'Calendar',
     gmail: 'Gmail',
     meet: 'Meet',
+    colab: 'Colab',
   };
   const authority = Object.entries(connection.effective_authority || {})
     .filter(([, level]) => level !== 'none')
