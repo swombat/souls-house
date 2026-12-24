@@ -1,5 +1,6 @@
 """The resident's own startup script, ~/state/on-boot.sh (YMxgQJ)."""
 from fnmatch import fnmatchcase
+import errno
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 RUNTIME = Path(__file__).resolve().parents[2] / "agent-runtime"
 sys.path.insert(0, str(RUNTIME))
@@ -88,10 +90,38 @@ class ResidentOnBootTest(unittest.TestCase):
         log = self.log.read_text()
         self.assertIn("clue", log)
         self.assertIn("skipped on-boot.sh: it was started 3 times", log)
+        first = int((self.state / "on-boot.starts").read_text().split()[0])
+        again = time.strftime("%H:%M:%S", time.localtime(first + resident_on_boot.WINDOW_SECONDS))
+        self.assertIn(f"A restart after {again}", log)
 
         old = int(time.time()) - resident_on_boot.WINDOW_SECONDS - 1
         (self.state / "on-boot.starts").write_text(f"{old}\n{old}\nnonsense\n{old}\n")
         self.assertEqual(0, self.boot())
+
+    def test_a_start_that_cannot_be_counted_does_not_happen(self):
+        self.script("echo ran >> count\n")
+        starts = self.state / "on-boot.starts"
+
+        starts.mkdir()  # unreadable: a directory where the count should be
+        self.boot()
+        self.assertFalse((self.home / "count").exists())
+        self.assertIn("could not count its starts", self.log.read_text())
+
+        starts.rmdir()  # readable (absent), but the write fails
+        with patch.object(Path, "write_text", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.boot()
+        self.assertFalse((self.home / "count").exists())
+        self.assertIn("No space left on device", self.log.read_text())
+
+        starts.write_text("one\ntwo\n")
+        with patch.object(os, "replace", side_effect=OSError(errno.EIO, "I/O error")):
+            self.boot()
+        self.assertFalse((self.home / "count").exists())
+        self.assertEqual("one\ntwo\n", starts.read_text())
+
+        starts.write_bytes(b"\xff\xfe junk")  # damaged, but countable again from here
+        self.assertEqual(0, self.boot())
+        self.assertEqual("ran\n", (self.home / "count").read_text())
 
     def test_it_gets_exactly_the_names_a_tool_shell_gets(self):
         env = {name: "x" for name in (

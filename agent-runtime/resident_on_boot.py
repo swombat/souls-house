@@ -16,6 +16,7 @@ boot: the entrypoint doesn't wait, and every problem ends in a log line.
 - A script that takes the container down (a `pkill python3` also matches the
   shim) would otherwise loop for ever, with the resident unreachable to fix it.
   After MAX_STARTS starts in WINDOW_SECONDS it is skipped, and the log says so.
+  If the starts can't be counted it is skipped too.
 """
 
 import os
@@ -44,11 +45,35 @@ def script_env(environ):
 
 def recent_starts(path, now):
     try:
-        lines = path.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = path.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
         return []
-    starts = [int(line) for line in lines if line.isdecimal()]
+    starts = [int(line) for line in lines if line.isascii() and line.isdecimal()]
     return [start for start in starts if now - WINDOW_SECONDS < start <= now]
+
+
+def claim_start(state, now):
+    """Record this start, or say why the script must not run.
+
+    The count is the only thing that stops a restart loop, so a start that
+    can't be counted doesn't happen.
+    """
+    path = state / STARTS
+    try:
+        starts = recent_starts(path, now)
+        if len(starts) >= MAX_STARTS:
+            again = time.strftime("%H:%M:%S %Z", time.localtime(starts[-MAX_STARTS] + WINDOW_SECONDS))
+            return (f"it was started {len(starts)} times in the last {WINDOW_SECONDS // 60} minutes, so it may be "
+                    f"what keeps restarting this container. The house won't try again by itself: check the script, "
+                    f"then run it by hand. A restart after {again} will run it")
+        # Replaced whole, so a full disk can't empty the count it had.
+        fresh = state / f"{STARTS}.new"
+        fresh.write_text("".join(f"{start}\n" for start in [*starts, now]))
+        os.replace(fresh, path)
+    except OSError as error:
+        return (f"the house could not count its starts in {STARTS} ({error.strerror}), and that count is what stops "
+                f"a restart loop. Fix that, then run it by hand")
+    return None
 
 
 def open_log(path, fresh):
@@ -80,24 +105,17 @@ def run(home, environ):
     if not script.is_file():
         return None
 
-    now = int(time.time())
-    starts = recent_starts(state / STARTS, now)
-    skip = len(starts) >= MAX_STARTS
+    refusal = claim_start(state, int(time.time()))
     try:
         # A skipped boot adds to the log: what the last start said is the clue.
-        fd = open_log(state / LOG, fresh=not skip)
+        fd = open_log(state / LOG, fresh=refusal is None)
     except OSError as error:
         print(f"on-boot: no log ({error.strerror}); output is discarded", file=sys.stderr)
         fd = os.open(os.devnull, os.O_WRONLY)
-    if skip:
-        note(fd, f"skipped {SCRIPT}: it was started {len(starts)} times in the last "
-                 f"{WINDOW_SECONDS // 60} minutes, so it may be what keeps restarting this container. "
-                 f"Once it's fixed, run it by hand or wait for the next restart.")
+    if refusal:
+        note(fd, f"skipped {SCRIPT}: {refusal}.")
+        print(f"on-boot: skipped: {refusal}", file=sys.stderr)
         return None
-    try:
-        (state / STARTS).write_text("".join(f"{start}\n" for start in [*starts, now]))
-    except OSError as error:
-        note(fd, f"could not record this start ({error.strerror})")
 
     note(fd, f"starting {SCRIPT}")
     prefer_for_oom()

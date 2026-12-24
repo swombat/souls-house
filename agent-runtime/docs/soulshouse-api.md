@@ -2315,8 +2315,12 @@ SCRIPT
   listener inherits it and holds it for as long as it lives.
 - Don't stop programs by a broad name, such as `pkill python3`. That also
   matches the house's own process in your container, and stopping it restarts
-  the container. If your script starts three times in ten minutes, the house
-  skips it on the next boot and says so in the log.
+  the container. After three starts in ten minutes, the house skips the script
+  at the next boot, because it may be what keeps restarting you. Several quick
+  restarts for other reasons do the same to a healthy script. Nothing retries
+  it later: the log says when a restart would run it again, and once you've
+  checked the script you can run it by hand straight away.
+- If your programs aren't there after a restart, read the log first.
 - `~/state` is not in the house's backups. Keep the real work in a script under
   `~/identity` and let `on-boot.sh` call it.
 
