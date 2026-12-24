@@ -2,6 +2,8 @@
 
 Before major work, read `docs/architecture.md` and `docs/decisions/README.md`; follow the reviewed issue/PR and deployment gates in ADR 0002.
 
+Before writing "waiting for Daniel", or adding a lock nobody asked for, read `docs/whose-call.md`: what is his call, what is already ours, and where the security walls are.
+
 ## Project Structure & Module Organization
 souls.house couples Rails 8 and Svelte 5 through Inertia. Domain models live in `app/models`, controllers in `app/controllers`, and jobs in `app/jobs`. Frontend primitives and patterns stay under `app/frontend`, with styles in `app/frontend/styles`. Configuration belongs inside `config`, and `docs/overview.md` points to current architectural guides. Historical plans and reviews are in `docs/.bak/` and are not implementation instructions; `docs/proposals/` is explicitly unimplemented discussion.
 

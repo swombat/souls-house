@@ -2,6 +2,8 @@
 
 Before major work, read `docs/architecture.md` and `docs/decisions/README.md`; follow the reviewed issue/PR and deployment gates in ADR 0002.
 
+Before writing "waiting for Daniel", or adding a lock nobody asked for, read `docs/whose-call.md`: what is his call, what is already ours, and where the security walls are.
+
 Every user-visible change adds an entry under `config/changelog/` in the same PR (and new capabilities go on the features page): see `CONTRIBUTING.md`.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.

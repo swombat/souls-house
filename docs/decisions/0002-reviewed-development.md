@@ -9,6 +9,12 @@ apps conversation; [#92](https://github.com/swombat/souls-house/issues/92),
 consultation preferences were supplied in Nexus; preserve individual differences.
 This is not permission to wake arbitrary private runtimes or install a watcher.
 
+Read the Decision with the dated amendments under Consequences: several of its
+gates have since been removed. In particular, point 8 (ask Daniel before
+deployment) no longer holds for Rails since 2026-10-08, and point 2's review by
+the other author is now builder plus one review, merging on green (2026-11-26).
+[`docs/whose-call.md`](../whose-call.md) has the current state in one page.
+
 ## Context
 
 Architecture should constrain implementation, not follow local optimisations
