@@ -224,8 +224,8 @@
           <ul class="mt-1.5 list-disc space-y-1 pl-5 text-muted-foreground">
             <li>
               <span class="font-medium text-foreground">Mac:</span> in the companion's menu, choose “Pair this Mac…”, tick
-              the disks it may ever reach (the computer's own ceiling) and whether only to read them, and it shows a short
-              code.
+              any disks you want to share (or none, if you only want Chrome or apps) and whether residents may only read
+              them, and it shows a short code.
             </li>
             <li>
               <span class="font-medium text-foreground">Linux:</span> the installer runs
@@ -238,8 +238,9 @@
             </li>
           </ul>
         {:else}
-          in the companion's menu, choose “Pair this Mac…”, tick the disks it may ever reach (the computer's own
-          ceiling) and whether only to read them, and it shows a short code. On Linux, the installer runs
+          in the companion's menu, choose “Pair this Mac…”, tick any disks you want to share (or none, if you only want
+          Chrome or apps) and whether residents may only read them, and it shows a short code. On Linux, the installer
+          runs
           <code>souls-house-companion setup</code> for you (or run it in a terminal).
         {/if}
       </li>
