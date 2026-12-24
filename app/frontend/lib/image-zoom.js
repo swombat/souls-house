@@ -131,15 +131,11 @@ export function imageZoom(node, params = {}) {
     const wasTap = gesture?.kind === 'pan' && !gesture.moved && pointers.size === 1;
     const swipe = event.type === 'pointerup' ? swipeDirection(event) : 0;
     pointers.delete(event.pointerId);
-    if (event.type === 'pointercancel') {
-      lastTap = null;
-      startGesture();
-      return;
-    }
-    if (wasTap) handleTap(event);
+    if (event.type === 'pointercancel') lastTap = null;
+    else if (wasTap) handleTap(event);
     // Lifting one finger of a pinch hands over to a pan from where it is now.
     startGesture();
-    // ...and the finger left behind is not a tap when it lifts.
+    // ...and the finger left behind is neither a tap nor a swipe when it lifts.
     if (fromPinch && gesture) gesture.moved = gesture.fromPinch = true;
     if (swipe) onswipe?.(swipe);
   }

@@ -24,11 +24,11 @@ function fixture(key = 'a.png', onswipe = undefined) {
 }
 
 let clock = 1000;
-function pointer(node, type, id, x, y, { advance = 10 } = {}) {
+function pointer(node, type, id, x, y, { advance = 10, pointerType = 'touch' } = {}) {
   clock += advance;
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
   Object.defineProperty(event, 'pointerId', { value: id });
-  Object.defineProperty(event, 'pointerType', { value: 'touch' });
+  Object.defineProperty(event, 'pointerType', { value: pointerType });
   Object.defineProperty(event, 'timeStamp', { value: clock });
   node.dispatchEvent(event);
   return event;
@@ -160,10 +160,10 @@ test('a touch pinch that also fires gesture events zooms once, by the pointers',
   expect(scaleOf(img)).toBe(2);
 });
 
-function drag(node, from, to, { id = 1 } = {}) {
-  pointer(node, 'pointerdown', id, ...from, { advance: 1000 });
-  pointer(node, 'pointermove', id, ...to);
-  pointer(node, 'pointerup', id, ...to);
+function drag(node, from, to, { id = 1, pointerType } = {}) {
+  pointer(node, 'pointerdown', id, ...from, { advance: 1000, pointerType });
+  pointer(node, 'pointermove', id, ...to, { pointerType });
+  pointer(node, 'pointerup', id, ...to, { pointerType });
 }
 
 test('a sideways swipe steps; short, vertical and zoomed drags do not', () => {
@@ -184,13 +184,22 @@ test('a sideways swipe steps; short, vertical and zoomed drags do not', () => {
   expect(steps).toEqual([1, -1]);
 });
 
-test('the finger left over from a pinch is not a swipe', () => {
+test.each(['pointerup', 'pointercancel'])('the finger left over from a pinch is not a swipe (%s)', (ending) => {
   const steps = [];
   const { node } = fixture('a.png', (direction) => steps.push(direction));
   pointer(node, 'pointerdown', 1, 80, 50);
   pointer(node, 'pointerdown', 2, 120, 50);
-  pointer(node, 'pointerup', 2, 120, 50);
+  pointer(node, ending, 2, 120, 50);
   pointer(node, 'pointermove', 1, 10, 50);
   pointer(node, 'pointerup', 1, 10, 50);
   expect(steps).toEqual([]);
+});
+
+test('a mouse drag is not a swipe', () => {
+  const steps = [];
+  const { node } = fixture('a.png', (direction) => steps.push(direction));
+  drag(node, [150, 50], [50, 50], { pointerType: 'mouse' });
+  expect(steps).toEqual([]);
+  drag(node, [150, 50], [50, 50]);
+  expect(steps).toEqual([1]);
 });
