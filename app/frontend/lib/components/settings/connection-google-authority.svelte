@@ -28,6 +28,14 @@
     return services.find((service) => service.key === connection.provider);
   }
 
+  // Held by an older connection but no longer offered: reconnecting drops it.
+  function withdrawnAccess(connection, service) {
+    const offered = new Set(service.authority_groups.map((group) => group.key));
+    return Object.entries(connection.effective_authority || {})
+      .filter(([product, level]) => level !== 'none' && !offered.has(product))
+      .map(([product]) => product.charAt(0).toUpperCase() + product.slice(1));
+  }
+
   function shortScope(scope) {
     return scope
       .replace('https://www.googleapis.com/auth/', '')
@@ -79,6 +87,12 @@
             service={googleService}
             selection={connectionAuthority(connection)}
             onchange={(selection) => updateConnectionAuthority(connection, selection)} />
+          {#if withdrawnAccess(connection, googleService).length > 0}
+            <p class="text-sm text-amber-700 dark:text-amber-400" data-testid="withdrawn-access">
+              Reconnecting removes {withdrawnAccess(connection, googleService).join(' and ')} access, which is no longer
+              offered.
+            </p>
+          {/if}
           <div class="flex justify-end gap-2">
             {#if connection.status !== 'reauthorizing'}
               <Button type="button" variant="ghost" size="sm" onclick={() => cancelEditingConnection(connection)}>
