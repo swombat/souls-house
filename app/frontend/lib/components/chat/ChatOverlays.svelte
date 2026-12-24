@@ -25,7 +25,8 @@
     manageResidentsOpen = $bindable(false),
     manageResidentsProcessing = false,
     lightboxOpen = $bindable(false),
-    lightboxImage = null,
+    lightboxImage = $bindable(null),
+    lightboxImages = [],
     onEditSaved = () => {},
     onEditClosed = () => {},
     onError = () => {},
@@ -71,4 +72,4 @@
   processing={manageResidentsProcessing}
   onsave={onSaveResidents} />
 
-<ImageLightbox bind:open={lightboxOpen} file={lightboxImage} />
+<ImageLightbox bind:open={lightboxOpen} bind:file={lightboxImage} files={lightboxImages} />

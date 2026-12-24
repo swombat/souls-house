@@ -750,6 +750,13 @@ module TestSupport
           content_type: "image/png"
         )
       end
+      if params[:attach_second_image]
+        message.attachments.attach(
+          io: Rails.root.join("test/fixtures/files/test_photo.jpg").open,
+          filename: "second-image.jpg",
+          content_type: "image/jpeg"
+        )
+      end
       if params[:reply_attention_email]
         user = chat.account.users.find_by!(email_address: params[:reply_attention_email])
         chat.with_lock { ReplyExpectation.record!(message: message, user: user, score: 0.99) }

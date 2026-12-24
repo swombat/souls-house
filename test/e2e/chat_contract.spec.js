@@ -283,6 +283,56 @@ test.describe('browser contracts', () => {
     await expect(zoomFrame).toHaveAttribute('data-zoomed', 'false');
   });
 
+  test('the lightbox steps through the images of one post', async ({ page, request }, testInfo) => {
+    await login(page, setup.primary_user, setup.password);
+    const chatId = await startGroupChat(page, setup.account_id, 'Please make two test images.');
+    const post = (data) => request.post('/test/e2e/assistant_message', { data: { chat_id: chatId, ...data } });
+    expect((await post({ content: 'Two images.', attach_image: true, attach_second_image: true })).ok()).toBe(true);
+    expect((await post({ content: 'Another post.', attach_image: true })).ok()).toBe(true);
+
+    await page.reload();
+    await expect(page.getByText('Another post.')).toBeVisible();
+    await page.getByRole('img', { name: 'agent-generated-image.png' }).first().click();
+
+    const position = page.getByTestId('image-lightbox-position');
+    const shown = page.getByTestId('image-lightbox-zoom').getByRole('img');
+    const previous = page.getByRole('button', { name: 'Previous image' });
+    const next = page.getByRole('button', { name: 'Next image' });
+    await expect(position).toHaveText('1 of 2');
+    await expect(previous).toHaveAttribute('aria-disabled', 'true');
+
+    await page.keyboard.press('ArrowRight');
+    await expect(position).toHaveText('2 of 2');
+    await expect(shown).toHaveAttribute('alt', 'second-image.jpg');
+    await page.screenshot({ path: testInfo.outputPath('lightbox-desktop.png') });
+    // The next post's image is not reached.
+    await page.keyboard.press('ArrowRight');
+    await expect(position).toHaveText('2 of 2');
+    await page.keyboard.press('ArrowLeft');
+    await expect(position).toHaveText('1 of 2');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await next.click();
+    await expect(position).toHaveText('2 of 2');
+    // Focus is on the button that just reached its end; the keys still work.
+    await page.keyboard.press('ArrowLeft');
+    await expect(position).toHaveText('1 of 2');
+    await next.click();
+    await shown.dblclick();
+    await expect(page.getByTestId('image-lightbox-zoom')).toHaveAttribute('data-zoomed', 'true');
+    await previous.click();
+    await expect(page.getByTestId('image-lightbox-zoom')).toHaveAttribute('data-zoomed', 'false');
+    await expect(shown).toHaveAttribute('alt', 'agent-generated-image.png');
+    await page.screenshot({ path: testInfo.outputPath('lightbox-mobile.png') });
+    await page.keyboard.press('Escape');
+    await expect(position).toHaveCount(0);
+
+    // A post with one image has nothing to step through.
+    await page.getByRole('img', { name: 'agent-generated-image.png' }).last().click();
+    await expect(page.getByText('View full size original')).toBeVisible();
+    await expect(next).toHaveCount(0);
+  });
+
   test('resident cards show memory counts instead of token budgets on desktop and mobile', async ({
     page,
   }, testInfo) => {

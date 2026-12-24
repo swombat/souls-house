@@ -12,6 +12,7 @@ export function createChatActions(context, history) {
     manageResidentsProcessing: false,
     lightboxOpen: false,
     lightboxImage: null,
+    lightboxImages: [],
     editDrawerOpen: false,
     editingMessageId: null,
     editingContent: '',
@@ -103,8 +104,9 @@ export function createChatActions(context, history) {
     saveResidents,
     deleteMessage,
     requestVoice,
-    openImage(file) {
+    openImage(file, images = [file]) {
       ui.lightboxImage = file;
+      ui.lightboxImages = images;
       ui.lightboxOpen = true;
     },
     // returnFocus: where focus goes when the drawer closes (the composer, when

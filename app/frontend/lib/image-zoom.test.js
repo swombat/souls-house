@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 // A 200x100 frame centred at (100, 50) holding a 200x100 image.
-function fixture(key = 'a.png') {
+function fixture(key = 'a.png', onswipe = undefined) {
   const node = document.createElement('div');
   node.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 });
   const img = document.createElement('img');
@@ -18,7 +18,7 @@ function fixture(key = 'a.png') {
   Object.defineProperty(img, 'offsetHeight', { value: 100 });
   node.appendChild(img);
   document.body.appendChild(node);
-  const action = imageZoom(node, { key });
+  const action = imageZoom(node, { key, onswipe });
   cleanup.push(() => action.destroy());
   return { node, img, action };
 }
@@ -123,7 +123,9 @@ test('ctrl+wheel (trackpad pinch) zooms; a plain wheel is left alone', () => {
 
 test('a new image resets the zoom', () => {
   const { node, img, action } = fixture('a.png');
-  node.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true, clientX: 100, clientY: 50 }));
+  node.dispatchEvent(
+    new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true, clientX: 100, clientY: 50 })
+  );
   expect(scaleOf(img)).toBeGreaterThan(1);
   action.update({ key: 'b.png' });
   expect(img.style.transform).toBe('');
@@ -156,4 +158,39 @@ test('a touch pinch that also fires gesture events zooms once, by the pointers',
   pointer(node, 'pointermove', 2, 140, 50);
   gesture(node, 'gesturechange', 4);
   expect(scaleOf(img)).toBe(2);
+});
+
+function drag(node, from, to, { id = 1 } = {}) {
+  pointer(node, 'pointerdown', id, ...from, { advance: 1000 });
+  pointer(node, 'pointermove', id, ...to);
+  pointer(node, 'pointerup', id, ...to);
+}
+
+test('a sideways swipe steps; short, vertical and zoomed drags do not', () => {
+  const steps = [];
+  const { node } = fixture('a.png', (direction) => steps.push(direction));
+  drag(node, [150, 50], [80, 60]);
+  drag(node, [50, 50], [120, 40]);
+  expect(steps).toEqual([1, -1]);
+
+  drag(node, [100, 50], [70, 50]);
+  drag(node, [100, 10], [40, 90]);
+  expect(steps).toEqual([1, -1]);
+
+  node.dispatchEvent(
+    new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true, clientX: 100, clientY: 50 })
+  );
+  drag(node, [150, 50], [50, 50]);
+  expect(steps).toEqual([1, -1]);
+});
+
+test('the finger left over from a pinch is not a swipe', () => {
+  const steps = [];
+  const { node } = fixture('a.png', (direction) => steps.push(direction));
+  pointer(node, 'pointerdown', 1, 80, 50);
+  pointer(node, 'pointerdown', 2, 120, 50);
+  pointer(node, 'pointerup', 2, 120, 50);
+  pointer(node, 'pointermove', 1, 10, 50);
+  pointer(node, 'pointerup', 1, 10, 50);
+  expect(steps).toEqual([]);
 });
