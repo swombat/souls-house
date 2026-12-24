@@ -37,7 +37,7 @@
         {group.parent ? '↳ ' : ''}{group.name}
       </span>
       <select
-        class="min-w-44 rounded-md border bg-background px-3 py-1.5 text-sm"
+        class="w-56 shrink-0 rounded-md border bg-background px-3 py-1.5 text-sm"
         value={groupValue(group)}
         {disabled}
         onchange={(event) => update(group, event.currentTarget.value)}>

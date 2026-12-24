@@ -9,6 +9,8 @@ class ServiceAuthorizationsController < ApplicationController
     raise ArgumentError, "This service uses direct credential entry" unless definition.connection_method == "oauth2"
     raise ArgumentError, "This service is not available on this house" unless definition.available?
 
+    require_google_data_consent!(definition)
+
     management_scope = params.require(:management_scope)
     authorize_management_scope!(management_scope)
     connection = connection_for_reauthorization(definition, management_scope)
@@ -28,6 +30,10 @@ class ServiceAuthorizationsController < ApplicationController
       audit(:reauthorize_service, connection,
             provider: connection.provider,
             requested_authority: attempt.authority_selection)
+    end
+    if definition.key == "google_workspace"
+      audit(:accept_google_data_notice, attempt.account,
+            provider: definition.key, connection_id: connection&.public_id)
     end
 
     redirect_to definition.adapter.authorization_url(
@@ -73,6 +79,15 @@ class ServiceAuthorizationsController < ApplicationController
   end
 
   private
+
+  # Google requires affirmative consent, recorded, to a notice shown directly
+  # before its own consent page (google-data-notice.svelte).
+  def require_google_data_consent!(definition)
+    return unless definition.key == "google_workspace"
+    return if params[:google_data_accepted] == "1"
+
+    raise ArgumentError, "Please read and accept the Google data notice first"
+  end
 
   def authorize_management_scope!(scope)
     case scope

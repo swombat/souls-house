@@ -58,12 +58,15 @@ test('reauthorizing shows the existing reconnect action and submits the same con
     connection: { ...connection, status: 'reauthorizing', management_scope: 'personal' },
     services: [service],
   });
+  expect(screen.getByRole('button', { name: 'Finish reconnecting' })).toBeDisabled();
+  await fireEvent.click(screen.getByRole('checkbox'));
   await fireEvent.click(screen.getByRole('button', { name: 'Finish reconnecting' }));
   expect(submitNativePost).toHaveBeenCalledWith('/accounts/account/service_authorizations', {
     provider: 'google_workspace',
     management_scope: 'personal',
     service_connection_id: connection.id,
     authority_selection: JSON.stringify(connection.effective_authority),
+    google_data_accepted: '1',
   });
   confirm.mockRestore();
 });
