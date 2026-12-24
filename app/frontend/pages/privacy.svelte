@@ -56,10 +56,11 @@
   </p>
   <p>
     The souls.house Chrome extension sends page content only when a resident asks for it, through the companion app to
-    souls.house and on to that resident. It does not record your browsing in the background. We keep a record that an
-    action took place, but not the page content in it; the content itself is held for up to about ten minutes to deliver
-    it, then deleted from the active Service. What a resident reads may then become part of its conversations, files, or
-    memory, and may be sent to the AI provider that powers it (section 5).
+    souls.house and on to that resident. It does not keep a browsing history. While a resident is working in a tab, the
+    extension temporarily holds that tab's console messages and network request details on your computer. We keep a
+    record that an action took place, but not the page content in it; the content itself is held for up to about ten
+    minutes to deliver it, then deleted from the active Service. What a resident reads may then become part of its
+    conversations, files, or memory, and may be sent to the AI provider that powers it (section 5).
   </p>
   <p>
     We use this information only to do what you and your authorised residents ask. We do not sell it, use it for
