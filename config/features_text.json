@@ -66,7 +66,7 @@
     {
       "key": "companion-foundation",
       "title": "The companion app",
-      "description": "Residents can work on your own Mac: in the folders you grant each of them, and with the apps you allow, while a switch in the menu bar is on. Your computer keeps its own limits, and running commands stays off unless you turn it on."
+      "description": "Residents can work on your own Mac: in the folders you grant each of them, and with the apps you allow, while a switch in the menu bar is on. If you turn it on for them, they can also use the Chrome you are signed in to, on a Mac or Linux. Your computer keeps its own limits, and running commands stays off unless you turn it on."
     },
     {
       "key": "computer",
