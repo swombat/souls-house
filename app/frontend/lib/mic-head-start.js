@@ -50,6 +50,7 @@ export function micHeadStart({ isIdle, opensOnHover }) {
   let settling = null;
   // The one early microphone: { stream: Promise<MediaStream|null>, closing, dropped }.
   let early = null;
+  let ended = false;
 
   function stopSettling() {
     clearTimeout(settling);
@@ -97,7 +98,8 @@ export function micHeadStart({ isIdle, opensOnHover }) {
       onpointercancel: drop,
       oncontextmenu: drop,
     },
-    // The click: the early microphone if there is a live one, otherwise a new one.
+    // The click: the early microphone if there is a live one, otherwise a new one. Null if the
+    // button went away meanwhile: a page someone has left must not ask for their microphone.
     async take() {
       stopSettling();
       const mine = early;
@@ -108,8 +110,12 @@ export function micHeadStart({ isIdle, opensOnHover }) {
         if (isLive(stream)) return stream;
         stopStream(stream);
       }
-      return openMic();
+      return ended ? null : openMic();
     },
     drop,
+    end() {
+      ended = true;
+      drop();
+    },
   };
 }

@@ -169,4 +169,24 @@ describe('the head start', () => {
     unmount();
     await vi.waitFor(() => expect(tracks[2].stop).toHaveBeenCalled());
   });
+
+  test('leaving while the permission check is pending never asks for the microphone', async () => {
+    let answer;
+    navigator.permissions.query = () => new Promise((resolve) => (answer = resolve));
+    const { unmount } = render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u' });
+    pointer('pointerdown');
+    await fireEvent.click(document.querySelector('button'));
+    unmount();
+    answer({ state: 'prompt' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pendingMic).toHaveLength(0);
+    expect(recorders).toHaveLength(0);
+  });
+
+  test('a disabled button opens nothing', async () => {
+    render(MicButton, { accountId: 'a', chatId: 'c', userId: 'u', disabled: true });
+    pointer('pointerdown');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pendingMic).toHaveLength(0);
+  });
 });

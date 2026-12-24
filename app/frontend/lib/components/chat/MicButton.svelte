@@ -23,7 +23,10 @@
   let state = $state('idle');
 
   let mediaRecorder = null;
-  const mic = micHeadStart({ isIdle: () => state === 'idle', opensOnHover: () => micOpensOnHover(userId) });
+  const mic = micHeadStart({
+    isIdle: () => state === 'idle' && !disabled,
+    opensOnHover: () => micOpensOnHover(userId),
+  });
   $effect(() => void (disabled && mic.drop()));
   let destroyed = false;
   let recordingSince = 0;
@@ -72,7 +75,7 @@
 
   onDestroy(() => {
     destroyed = true;
-    mic.drop();
+    mic.end();
     if (mediaRecorder?.state === 'recording') abandonRecorder(mediaRecorder);
     release();
     failureHold?.();
