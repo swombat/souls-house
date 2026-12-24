@@ -85,6 +85,8 @@
       url: `${accountChatMessagesPath(accountId, chatId).replace(/\/messages$/, '')}/draft`,
       onchange: (state) => {
         draftState = state;
+        // Its words were cleared, here or on another device, so a note waiting for Send goes too.
+        if (!state.content.trim() && !submitting && !voiceNote) setPendingAudio(null);
         tick().then(autoResize);
       },
     });
@@ -168,8 +170,7 @@
 
   function handleTranscription(text, audioSignedId, { retry = false } = {}) {
     setPendingAudio(audioSignedId || null);
-    // Sent at once only into an empty box. Text already there (typed, or synced from another
-    // device) is kept ahead of it, and a retried note too waits for the person to send it.
+    // Sent at once only into an empty box. Text already there, or a retry, waits for Send.
     const waits = retry || !!draftState.content.trim();
     draft.edit(withTranscript(draftState.content, text));
     if (waits) {
@@ -245,7 +246,6 @@
           onkeydown={handleKeydown}
           oninput={(event) => {
             draft?.edit(event.currentTarget.value);
-            if (!event.currentTarget.value.trim()) setPendingAudio(null); // its words were cleared
             autoResize();
           }}
           {placeholder}

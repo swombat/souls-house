@@ -286,12 +286,25 @@ describe('a stopped voice note', () => {
     expect(body.get('audio_signed_id')).toBe('signed');
   });
 
-  test('waiting for Send is let go when its words are cleared, and the microphone is free again', async () => {
+  test.each([
+    ['here', (box) => fireEvent.input(box, { target: { value: '' } })],
+    [
+      'on another device',
+      async () => {
+        const saved = () => fetch.mock.calls.some(([, options]) => options?.method === 'PATCH');
+        await vi.waitFor(() => expect(saved()).toBe(true), { timeout: 3000 });
+        await settle();
+        window.dispatchEvent(new Event('focus')); // the server's draft is empty by now
+      },
+    ],
+  ])('waiting for Send is let go when its words are cleared %s', async (_where, clear) => {
     await recordAndStop({ typed: 'Typed first' });
     transcription(200, { text: 'Then said', audio_signed_id: 'signed' });
     const box = screen.getByRole('textbox');
     await vi.waitFor(() => expect(box).toHaveValue('Typed first\n\nThen said'));
-    await fireEvent.input(box, { target: { value: '' } });
+    expect(screen.getByTitle('Record voice message')).toBeDisabled();
+    await clear(box);
+    await vi.waitFor(() => expect(box).toHaveValue(''));
     expect(screen.getByTitle('Record voice message')).toBeEnabled();
   });
 
