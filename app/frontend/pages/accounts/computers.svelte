@@ -21,6 +21,7 @@
   import PocketCard from '$lib/components/accounts/PocketCard.svelte';
   import PhoneCard from '$lib/components/accounts/PhoneCard.svelte';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import DeviceName from '$lib/components/accounts/DeviceName.svelte';
   import DeviceConfirmDialog from '$lib/components/accounts/DeviceConfirmDialog.svelte';
   import { diskName } from '$lib/companion-volumes.js';
   import { createDynamicSync } from '$lib/use-sync';
@@ -63,7 +64,7 @@
 
   const path = (device) => `/accounts/${account.id}/computers/${device.id}`;
 
-  function send(device, data) {
+  function send(device, data, done) {
     if (busy) return;
     busy = true;
     router.patch(path(device), data, {
@@ -72,6 +73,7 @@
         busy = false;
         pending = null;
         redraw += 1;
+        done?.();
       },
     });
   }
@@ -259,7 +261,7 @@
           {state}
           manages={manages(device)}
           {busy}
-          onsend={(data) => send(device, data)}
+          onsend={(data, done) => send(device, data, done)}
           onremove={() => remove(device)} />
       {:else if device.kind === 'phone'}
         <PhoneCard
@@ -268,11 +270,11 @@
           thisPhone={device.id === thisPhoneId}
           manages={manages(device)}
           {busy}
-          onsend={(data) => send(device, data)}
+          onsend={(data, done) => send(device, data, done)}
           onremove={() => remove(device)} />
       {:else}
         <article
-          class="overflow-hidden rounded-2xl border bg-card shadow-sm"
+          class="group/device overflow-hidden rounded-2xl border bg-card shadow-sm"
           data-testid="computer"
           data-status={state}>
           <div class="relative p-4 sm:px-5">
@@ -309,7 +311,11 @@
 
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <h3 class="truncate font-semibold leading-snug">{device.name}</h3>
+                  <DeviceName
+                    {device}
+                    manages={manages(device)}
+                    {busy}
+                    onsend={(data, done) => send(device, data, done)} />
                   <span
                     data-testid="computer-status"
                     class={`rounded-full px-2 py-0.5 text-xs font-medium ${

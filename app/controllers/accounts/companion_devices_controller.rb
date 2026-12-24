@@ -43,6 +43,8 @@ class Accounts::CompanionDevicesController < ApplicationController
       change_phone_grant(device)
     elsif params[:control] == "phone_location"
       change_phone_location(device)
+    elsif params[:control] == "rename"
+      change_name(device)
     elsif CompanionDevice::CONTROLS.include?(params[:control])
       control = params[:control]
       device.apply_control!(control) { audit("companion_#{control}", device) }
@@ -53,6 +55,14 @@ class Accounts::CompanionDevicesController < ApplicationController
   end
 
   private
+
+  def change_name(device)
+    changed = device.rename!(params[:name], actor: Current.user)
+    redirect_to account_companion_devices_path(@account),
+      notice: changed ? "Renamed to #{device.name}." : "Nothing changed"
+  rescue ArgumentError, ActiveRecord::RecordInvalid
+    redirect_to account_companion_devices_path(@account), alert: "A name needs 1 to 100 characters, on one line"
+  end
 
   # The stone's conversation (eKmnrJ): pick one the owner can see, or start
   # a new one, private if asked. Only the owner; the model enforces it too.

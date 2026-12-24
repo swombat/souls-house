@@ -22,7 +22,7 @@ class CompanionDevice < ApplicationRecord
   has_many :companion_cable_tickets, dependent: :delete_all
 
   encrypts :session_response
-  attr_readonly :account_id, :companion_enrollment_grant_id, :name
+  attr_readonly :account_id, :companion_enrollment_grant_id
 
   validates :name, presence: true, length: { maximum: 100 }
   validates :credential_digest, presence: true, uniqueness: true
@@ -31,7 +31,7 @@ class CompanionDevice < ApplicationRecord
 
   # What the Computers page shows. A change to any of these tells an open
   # page to reload, so "Offline" doesn't outlive the gap after a change.
-  STATUS_COLUMNS = %w[connection_epoch paused revoked_at policy grant_revision ceiling_reported_at
+  STATUS_COLUMNS = %w[name connection_epoch paused revoked_at policy grant_revision ceiling_reported_at
     execute_lifecycle_accepted mic_enabled camera_enabled].freeze
   # Why a device stopped: nil is a person's removal (and everything revoked
   # before reasons were kept). A phone removed that way stays removed until
@@ -93,6 +93,25 @@ class CompanionDevice < ApplicationRecord
       with_phone_installation_lock { apply_control_locked!(control, reason: reason, &block) }
     else
       apply_control_locked!(control, reason: reason, &block)
+    end
+  end
+
+  # The name people and residents see. The enrolment grant keeps the one the
+  # device gave itself; nothing finds a device by its name, so this touches
+  # neither its authority nor work already running.
+  def rename!(new_name, actor:)
+    raise ArgumentError, "name required" unless new_name.is_a?(String) && !new_name.match?(/[[:cntrl:]]/)
+
+    new_name = new_name.strip
+    with_lock do
+      raise ArgumentError, "device revoked" if revoked_at
+      before = name
+      return false if before == new_name
+
+      update!(name: new_name)
+      AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.renamed",
+        data: { device_id: obfuscated_id, before: before, after: new_name })
+      true
     end
   end
 

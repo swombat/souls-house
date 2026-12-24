@@ -131,6 +131,27 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, @device.reload.grant_revision
   end
 
+  test "renaming a computer changes its name and nothing about its authority, with an audit row" do
+    sign_in @owner
+    before = @device.attributes.except("name", "updated_at")
+    patch path, params: { control: "rename", name: "  Studio Mac " }
+    assert_redirected_to account_companion_devices_path(@account)
+    assert_equal "Studio Mac", @device.reload.name
+    assert_equal before, @device.attributes.except("name", "updated_at")
+    log = AuditLog.where(action: "companion.device.renamed").sole
+    assert_equal [ @owner, "Daniel's Mac", "Studio Mac" ], [ log.user, log.data["before"], log.data["after"] ]
+  end
+
+  test "a name that is blank, too long, not text or over one line is refused" do
+    sign_in @owner
+    [ "  ", "x" * 101, "two\nlines", { a: "b" } ].each do |name|
+      patch path, params: { control: "rename", name: name }
+      assert_equal "A name needs 1 to 100 characters, on one line", flash[:alert]
+    end
+    assert_equal "Daniel's Mac", @device.reload.name
+    assert_not AuditLog.exists?(action: "companion.device.renamed")
+  end
+
   test "a member who is not an admin sees the page read-only and cannot change anything" do
     agent = agents(:other_account_agent)
     team = agent.account
@@ -158,7 +179,9 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     newcomer = team.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: agent.model_id)
     patch team_path, params: { control: "add_resident", resident_id: newcomer.to_param }
     patch team_path, params: { control: "revoke" }
+    patch team_path, params: { control: "rename", name: "Mine now" }
     device.reload
+    assert_equal "Team Mac", device.name
     assert_equal [], device.policy.dig("residents", 0, "volumes")
     assert_equal false, device.policy.dig("residents", 0, "execute")
     assert_nil device.revoked_at

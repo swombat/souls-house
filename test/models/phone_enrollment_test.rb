@@ -204,6 +204,15 @@ class PhoneEnrollmentTest < ActiveSupport::TestCase
     assert PhoneEnrollment.redeem!(token, @secret, "req-2")
   end
 
+  test "a phone that was renamed keeps its name when its person signs in again" do
+    _grant, token = open!
+    device = CompanionDevice.authenticate(PhoneEnrollment.redeem!(token, @secret, "req-1").fetch("device_credential"))
+    device.rename!("Kitchen phone", actor: @owner)
+    device.revoke!(reason: "signed_out")
+    _grant, token = open!(request_id: "req-2")
+    assert_equal "Kitchen phone", PhoneEnrollment.redeem!(token, @secret, "req-2").fetch("name")
+  end
+
   test "an expired grant, a disabled house and a malformed digest are refused" do
     _grant, token = open!
     travel PhoneEnrollment::LIFETIME + 1.second
