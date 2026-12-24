@@ -38,6 +38,24 @@ module Api
         assert_not json.key?("refresh_token")
       end
 
+      test "handing out Google's own token leaves a record without the token; other services leave none" do
+        headers = { "Authorization" => "Bearer #{@api_key.raw_token}", "User-Agent" => "own-script/1" }
+        assert_no_difference -> { AuditLog.count } do
+          get api_v1_service_connection_access_token_url(@connection.public_id), headers: headers
+        end
+
+        @connection.update!(provider: "google_workspace")
+        assert_difference -> { AuditLog.where(action: "google_access_token_issued").count }, 1 do
+          get api_v1_service_connection_access_token_url(@connection.public_id), headers: headers
+        end
+
+        assert_response :ok
+        record = AuditLog.where(action: "google_access_token_issued").last
+        assert_equal [ @connection, @agent.account, @agent.id, "own-script/1" ],
+          [ record.auditable, record.account, record.data["agent_id"], record.user_agent ]
+        assert_not_includes record.attributes.to_s, "current-access"
+      end
+
       # The house holds proxied credentials itself; a resident with access
       # reaches them only through the proxy, never as a token in hand.
       test "a connection the house proxies yields no token, and a person's key gets nothing" do
