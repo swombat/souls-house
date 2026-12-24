@@ -257,7 +257,8 @@
   bind:manageResidentsOpen={actions.ui.manageResidentsOpen}
   manageResidentsProcessing={actions.ui.manageResidentsProcessing}
   bind:lightboxOpen={actions.ui.lightboxOpen}
-  lightboxImage={actions.ui.lightboxImage}
+  bind:lightboxImage={actions.ui.lightboxImage}
+  lightboxImages={actions.ui.lightboxImages}
   onEditSaved={actions.editSaved}
   onEditClosed={actions.editClosed}
   onError={actions.notify}

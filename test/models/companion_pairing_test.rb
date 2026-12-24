@@ -25,7 +25,7 @@ class CompanionPairingTest < ActiveSupport::TestCase
   end
 
   test "malformed offers are refused" do
-    [ [], nil, [ { "volume" => "x", "access" => "read" } ],
+    [ nil, [ { "volume" => "x", "access" => "read" } ],
       [ { "volume" => "x", "label" => "X", "access" => "admin" } ],
       [ { "volume" => "x", "label" => "X", "access" => "read" }, { "volume" => "x", "label" => "Y", "access" => "read" } ],
       Array.new(17) { |i| { "volume" => "v#{i}", "label" => "V", "access" => "read" } } ].each do |volumes|
@@ -60,16 +60,13 @@ class CompanionPairingTest < ActiveSupport::TestCase
     assert AuditLog.exists?(action: "companion.pairing.approved", account: @account, user: @owner)
   end
 
-  test "approval never goes above the offer, needs a resident and a disk, and happens once" do
+  test "approval never goes above the offer, needs a resident, and happens once" do
     pairing, = open_pairing
     assert_raises(CompanionPairing::Invalid) do
       pairing.approve!(account: @account, user: @owner, agents: [ @agent ], accesses: { "darwin-volume:usb" => "write" })
     end
     assert_raises(CompanionPairing::Invalid) do
       pairing.approve!(account: @account, user: @owner, agents: [], accesses: { "darwin-volume:main" => "read" })
-    end
-    assert_raises(CompanionPairing::Invalid) do
-      pairing.approve!(account: @account, user: @owner, agents: [ @agent ], accesses: {})
     end
     assert_raises(CompanionPairing::Invalid) do
       pairing.approve!(account: @account, user: @owner, agents: [ agents(:other_account_agent) ],
@@ -81,6 +78,17 @@ class CompanionPairingTest < ActiveSupport::TestCase
       pairing.approve!(account: @account, user: @owner, agents: [ @agent ], accesses: { "darwin-volume:main" => "read" })
     end
     assert_nil CompanionPairing.find_pending_by_code("anything")
+  end
+
+  test "a computer can pair sharing no disks, or be approved with every disk off" do
+    none, = open_pairing(volumes: [])
+    all_off, = open_pairing
+    [ [ none, {} ], [ all_off, { "darwin-volume:main" => "off", "darwin-volume:usb" => "off" } ] ].each do |pairing, accesses|
+      pairing.approve!(account: @account, user: @owner, agents: [ @agent ], accesses: accesses)
+      device, = CompanionEnrollmentGrant.enroll!(pairing.reload.enrollment_token, "pair-abc")
+      assert_equal [ { "id" => @agent.to_param, "volumes" => [], "execute" => false } ], device.policy.fetch("residents")
+      device.destroy!
+    end
   end
 
   test "an expired pairing can't be found or approved, and a wrong secret gets nothing" do

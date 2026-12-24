@@ -86,6 +86,72 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_not @device.reload.policy.dig("residents", 0).key?("browser")
   end
 
+  test "an owner adds a resident who joined after pairing, with everything off, then allows Chrome" do
+    newcomer = @account.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: @agent.model_id)
+    page = -> {
+      get account_companion_devices_path(@account), headers: inertia
+      inertia_shared_props.fetch("devices").sole
+    }
+    sign_in @owner
+    assert_includes page.call.fetch("addable_residents"), { "id" => newcomer.to_param, "name" => "Newcomer" }
+    assert_not_includes page.call.fetch("addable_residents").pluck("id"), @agent.to_param
+
+    before = @device.reload.policy.fetch("residents").first
+    2.times { patch path, params: { control: "add_resident", resident_id: newcomer.to_param } }
+    assert_equal [ before, { "id" => newcomer.to_param, "volumes" => [], "execute" => false } ], @device.reload.policy.fetch("residents")
+    assert_equal 2, @device.grant_revision
+    assert_equal @owner, AuditLog.where(action: "companion.device.resident_added").sole.user
+
+    device = page.call
+    assert_not_includes device.fetch("addable_residents").pluck("id"), newcomer.to_param
+    # Before any report, offline, and after a report that doesn't name them.
+    assert_equal [ false, true ], device.fetch("residents").pluck("unknown_locally")
+    report = ->(ids) {
+      assert @device.reload.record_ceiling_report!(epoch: "epoch", claimed_epoch: "epoch",
+        ceiling: { "residents" => ids.map { |id| { "id" => id, "volumes" => [] } } })
+    }
+    report.call([ @agent.to_param ])
+    @device.update!(connection_epoch: nil)
+    assert_equal [ false, true ], page.call.fetch("residents").pluck("unknown_locally")
+    @device.update!(connection_epoch: "epoch")
+    report.call([ @agent.to_param, newcomer.to_param ])
+    assert_equal [ false, false ], page.call.fetch("residents").pluck("unknown_locally")
+
+    patch path, params: { control: "authority", resident_id: newcomer.to_param, permission: "browser", value: "true" }
+    assert_equal true, @device.reload.policy.dig("residents", 1, "browser")
+  end
+
+  test "only this account's residents can be added, and only by someone who may change the computer" do
+    outsider = agents(:other_account_agent)
+    sign_in @owner
+    [ outsider.to_param, "nonsense", "" ].each do |id|
+      patch path, params: { control: "add_resident", resident_id: id }
+      assert_redirected_to account_companion_devices_path(@account)
+    end
+    assert_equal 1, @device.reload.grant_revision
+  end
+
+  test "renaming a computer changes its name and nothing about its authority, with an audit row" do
+    sign_in @owner
+    before = @device.attributes.except("name", "updated_at")
+    patch path, params: { control: "rename", name: "  Studio Mac " }
+    assert_redirected_to account_companion_devices_path(@account)
+    assert_equal "Studio Mac", @device.reload.name
+    assert_equal before, @device.attributes.except("name", "updated_at")
+    log = AuditLog.where(action: "companion.device.renamed").sole
+    assert_equal [ @owner, "Daniel's Mac", "Studio Mac" ], [ log.user, log.data["before"], log.data["after"] ]
+  end
+
+  test "a name that is blank, too long, not text or over one line is refused" do
+    sign_in @owner
+    [ "  ", "x" * 101, "two\nlines", { a: "b" } ].each do |name|
+      patch path, params: { control: "rename", name: name }
+      assert_equal "A name needs 1 to 100 characters, on one line", flash[:alert]
+    end
+    assert_equal "Daniel's Mac", @device.reload.name
+    assert_not AuditLog.exists?(action: "companion.device.renamed")
+  end
+
   test "a member who is not an admin sees the page read-only and cannot change anything" do
     agent = agents(:other_account_agent)
     team = agent.account
@@ -103,14 +169,19 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "Team Mac" ], inertia_shared_props.fetch("devices").map { |d| d.fetch("name") }
     # Members keep the read-only page and never receive what the computer reported.
     assert_nil inertia_shared_props.fetch("devices").sole["ceiling"]
+    assert_equal [], inertia_shared_props.fetch("devices").sole["addable_residents"]
     assert_not_includes response.body, "\"access\":\"write\""
 
     team_path = account_companion_device_path(team, device)
     patch team_path, params: { control: "authority", resident_id: agent.obfuscated_id, permission: "execute", value: "true" }
     assert_redirected_to account_companion_devices_path(team)
     patch team_path, params: { control: "volume", resident_id: agent.obfuscated_id, volume: "Data", access: "write" }
+    newcomer = team.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: agent.model_id)
+    patch team_path, params: { control: "add_resident", resident_id: newcomer.to_param }
     patch team_path, params: { control: "revoke" }
+    patch team_path, params: { control: "rename", name: "Mine now" }
     device.reload
+    assert_equal "Team Mac", device.name
     assert_equal [], device.policy.dig("residents", 0, "volumes")
     assert_equal false, device.policy.dig("residents", 0, "execute")
     assert_nil device.revoked_at

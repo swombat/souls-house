@@ -24,9 +24,14 @@ class Api::V1::Companion::PairingsControllerTest < ActionDispatch::IntegrationTe
     assert_response :not_found
   end
 
-  test "bad offers get 422" do
+  test "a computer may offer no disks, but must say so" do
     post api_v1_companion_pairings_path, params: { name: "Mac", device_request_id: "pair-1", volumes: [] }, as: :json
-    assert_response :unprocessable_entity
+    assert_response :created
+    assert_equal [], CompanionPairing.find_pending_by_code(response.parsed_body["code"]).offered_volumes
+    [ nil, "all" ].each do |volumes|
+      post api_v1_companion_pairings_path, params: { name: "Mac", device_request_id: "pair-1", volumes: volumes }, as: :json
+      assert_response :unprocessable_entity
+    end
   end
 
 end

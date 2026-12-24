@@ -22,7 +22,7 @@ class CompanionDevice < ApplicationRecord
   has_many :companion_cable_tickets, dependent: :delete_all
 
   encrypts :session_response
-  attr_readonly :account_id, :companion_enrollment_grant_id, :name
+  attr_readonly :account_id, :companion_enrollment_grant_id
 
   validates :name, presence: true, length: { maximum: 100 }
   validates :credential_digest, presence: true, uniqueness: true
@@ -31,7 +31,7 @@ class CompanionDevice < ApplicationRecord
 
   # What the Computers page shows. A change to any of these tells an open
   # page to reload, so "Offline" doesn't outlive the gap after a change.
-  STATUS_COLUMNS = %w[connection_epoch paused revoked_at policy grant_revision ceiling_reported_at
+  STATUS_COLUMNS = %w[name connection_epoch paused revoked_at policy grant_revision ceiling_reported_at
     execute_lifecycle_accepted mic_enabled camera_enabled].freeze
   # Why a device stopped: nil is a person's removal (and everything revoked
   # before reasons were kept). A phone removed that way stays removed until
@@ -96,6 +96,25 @@ class CompanionDevice < ApplicationRecord
     end
   end
 
+  # The name people and residents see. The enrolment grant keeps the one the
+  # device gave itself; nothing finds a device by its name, so this touches
+  # neither its authority nor work already running.
+  def rename!(new_name, actor:)
+    raise ArgumentError, "name required" unless new_name.is_a?(String) && !new_name.match?(/[[:cntrl:]]/)
+
+    new_name = new_name.strip
+    with_lock do
+      raise ArgumentError, "device revoked" if revoked_at
+      before = name
+      return false if before == new_name
+
+      update!(name: new_name)
+      AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.renamed",
+        data: { device_id: obfuscated_id, before: before, after: new_name })
+      true
+    end
+  end
+
   # The owner's switch for one resident's execute/desktop/browser authority on an
   # enrolled device. Volumes are not changed here. The revision bump makes
   # every in-flight operation undeliverable; active ones are cancelled. The
@@ -125,6 +144,28 @@ class CompanionDevice < ApplicationRecord
       AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.authority_changed",
         data: { device_id: obfuscated_id, resident_id: resident_id, before: before, after: after,
           grant_revision: grant_revision })
+      stop_work_under_old_policy!
+      true
+    end
+  end
+
+  # Adds a resident who wasn't chosen when this computer was paired (often one
+  # born since), with everything off. Chrome and apps can then be turned on
+  # here. Commands and folders are also bounded by the computer's own list of
+  # residents, written at pairing: see unknown_locally?.
+  def add_resident!(agent:, actor:)
+    raise ArgumentError, "computers only" if phone? || pocket?
+
+    with_lock do
+      raise ArgumentError, "device revoked" if revoked_at
+      residents = policy.fetch("residents")
+      return false if residents.any? { |r| r["id"] == agent.to_param }
+
+      entry = { "id" => agent.to_param, "volumes" => [], "execute" => false }
+      next_policy = CompanionEnrollmentGrant.normalize_policy(account, { "residents" => residents + [ entry ] })
+      update!(policy: next_policy, grant_revision: grant_revision + 1)
+      AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.resident_added",
+        data: { device_id: obfuscated_id, resident_id: agent.to_param, grant_revision: grant_revision })
       stop_work_under_old_policy!
       true
     end
@@ -211,6 +252,15 @@ class CompanionDevice < ApplicationRecord
 
     resident = reported_ceiling&.fetch("residents", nil)&.find { |r| r["id"] == resident_id }
     resident&.fetch("execute", nil) == false
+  end
+
+  # True when this resident isn't on the computer's own list, so it will refuse
+  # them commands and folders whatever the house grants. The list is what the
+  # computer last reported or, if it never has, what it was paired with. It
+  # holds while the computer is offline or reconnecting (Mira, #1457).
+  def unknown_locally?(resident_id)
+    list = reported_ceiling || companion_enrollment_grant.policy
+    list.fetch("residents").none? { |r| r["id"] == resident_id }
   end
 
   # The access the last report allows, or nil when there is no report or it

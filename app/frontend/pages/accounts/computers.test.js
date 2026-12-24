@@ -53,6 +53,23 @@ test('Chrome is a switch of its own that asks first and says what else it needs'
   expect(screen.getByText(/its extension added to Chrome/)).toBeInTheDocument();
 });
 
+test('a resident who joined after pairing can be added, and commands say why they stay off', async () => {
+  const { rerender } = render(Computers, {
+    ...props,
+    devices: [{ ...device, addable_residents: [{ id: 'reed', name: 'Reed' }] }],
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Reed' }));
+  expect(router.patch.mock.calls[0][1]).toEqual({ control: 'add_resident', resident_id: 'reed' });
+  router.patch.mock.calls[0][2].onFinish();
+
+  const reed = { id: 'reed', name: 'Reed', execute: false, desktop: false, volumes: [], unknown_locally: true };
+  await rerender({ ...props, devices: [{ ...device, residents: [reed], addable_residents: [] }] });
+  expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Run commands')).toBeDisabled();
+  expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
+  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('choose Reed too');
+});
+
 test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {
   const residents = [{ ...device.residents[0], volumes: [{ volume: 'windows-folder:ab12', access: 'read' }] }];
   render(Computers, { ...props, devices: [{ ...device, residents }] });
@@ -400,4 +417,38 @@ test('the owner can point the stone at a new private conversation; nobody else s
   render(Computers, { ...props, devices: [mine] });
   const picker = screen.getByTestId('pocket-conversation');
   expect(picker.textContent).toContain('A new conversation');
+});
+
+test('the pencil renames a computer without opening its card, and the field closes when the server has answered', async () => {
+  const two = [device, { ...device, id: 'dev2', name: 'Dell' }];
+  render(Computers, { ...props, devices: two });
+  await fireEvent.click(screen.getByRole('button', { name: 'Rename Dell' }));
+  const field = screen.getByLabelText('Name of this device');
+  expect(field).toHaveValue('Dell');
+  await fireEvent.input(field, { target: { value: ' Studio Dell ' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+  expect(router.patch).toHaveBeenCalledExactlyOnceWith(
+    '/accounts/acct/computers/dev2',
+    { control: 'rename', name: 'Studio Dell' },
+    expect.any(Object)
+  );
+  expect(screen.getByLabelText('Name of this device')).toBeInTheDocument();
+  router.patch.mock.calls[0][2].onFinish();
+  await vi.waitFor(() => expect(screen.queryByLabelText('Name of this device')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: 'Show settings for Dell' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Escape leaves the name alone', async () => {
+  render(Computers, props);
+  await fireEvent.click(screen.getByRole('button', { name: "Rename Daniel's Mac" }));
+  const field = screen.getByLabelText('Name of this device');
+  await fireEvent.input(field, { target: { value: 'Oops' } });
+  await fireEvent.keyDown(field, { key: 'Escape' });
+  expect(screen.queryByLabelText('Name of this device')).not.toBeInTheDocument();
+  expect(router.patch).not.toHaveBeenCalled();
+});
+
+test('someone who cannot change a computer gets no pencil', () => {
+  render(Computers, { ...props, can_manage: false });
+  expect(screen.queryByRole('button', { name: /^Rename/ })).not.toBeInTheDocument();
 });

@@ -5,6 +5,7 @@
   import { Switch } from '$lib/components/shadcn/switch';
   import { Label } from '$lib/components/shadcn/label/index.js';
   import DeviceControls from '$lib/components/accounts/DeviceControls.svelte';
+  import DeviceName from '$lib/components/accounts/DeviceName.svelte';
 
   let { account, device, state: deviceState, manages = false, busy = false, onsend, onremove } = $props();
 
@@ -31,7 +32,10 @@
   }
 </script>
 
-<article class="overflow-hidden rounded-2xl border bg-card shadow-sm" data-testid="pocket" data-status={deviceState}>
+<article
+  class="group/device overflow-hidden rounded-2xl border bg-card shadow-sm"
+  data-testid="pocket"
+  data-status={deviceState}>
   <div class="p-4 sm:px-5">
     <div class="flex items-start gap-3 sm:gap-4">
       <div
@@ -46,7 +50,7 @@
       </div>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 class="truncate font-semibold leading-snug">{device.name}</h3>
+          <DeviceName {device} {manages} {busy} {onsend} />
           <span
             data-testid="computer-status"
             class={`rounded-full px-2 py-0.5 text-xs font-medium ${

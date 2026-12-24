@@ -6,6 +6,8 @@
 //
 // Usage: <div use:imageZoom={{ key }}><img data-zoom-target ... /></div>
 // Changing `key` (a new image) resets the zoom.
+// `onswipe(1 | -1)` (optional) is called for a sideways one-finger swipe on an
+// unzoomed image: 1 for the next image (finger moves left), -1 for the previous.
 
 export const MIN_SCALE = 1;
 export const MAX_SCALE = 5;
@@ -13,6 +15,7 @@ export const DOUBLE_TAP_SCALE = 2.5;
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_SLOP = 24;
 const TAP_SLOP = 8;
+const SWIPE_DISTANCE = 50;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -38,6 +41,7 @@ export function zoomAbout(state, nextScale, focus) {
 
 export function imageZoom(node, params = {}) {
   let key = params.key;
+  let onswipe = params.onswipe;
   let state = { scale: 1, x: 0, y: 0 };
   const pointers = new Map();
   let gesture = null;
@@ -61,8 +65,7 @@ export function imageZoom(node, params = {}) {
     const height = img?.offsetHeight || 0;
     state = next.scale <= MIN_SCALE ? { scale: 1, x: 0, y: 0 } : clampTranslation(next, width, height);
     if (img) {
-      img.style.transform =
-        state.scale === 1 ? '' : `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
+      img.style.transform = state.scale === 1 ? '' : `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
       img.style.cursor = state.scale > 1 ? 'grab' : 'zoom-in';
     }
     node.dataset.zoomed = state.scale > 1 ? 'true' : 'false';
@@ -126,17 +129,26 @@ export function imageZoom(node, params = {}) {
     if (!pointers.has(event.pointerId)) return;
     const fromPinch = gesture?.kind === 'pinch';
     const wasTap = gesture?.kind === 'pan' && !gesture.moved && pointers.size === 1;
+    const swipe = event.type === 'pointerup' ? swipeDirection(event) : 0;
     pointers.delete(event.pointerId);
-    if (event.type === 'pointercancel') {
-      lastTap = null;
-      startGesture();
-      return;
-    }
-    if (wasTap) handleTap(event);
+    if (event.type === 'pointercancel') lastTap = null;
+    else if (wasTap) handleTap(event);
     // Lifting one finger of a pinch hands over to a pan from where it is now.
     startGesture();
-    // ...and the finger left behind is not a tap when it lifts.
-    if (fromPinch && gesture) gesture.moved = true;
+    // ...and the finger left behind is neither a tap nor a swipe when it lifts.
+    if (fromPinch && gesture) gesture.moved = gesture.fromPinch = true;
+    if (swipe) onswipe?.(swipe);
+  }
+
+  // A mouse drag is not a swipe, nor is a pan of a zoomed image or the finger
+  // left over from a pinch.
+  function swipeDirection(event) {
+    if (event.pointerType === 'mouse' || pointers.size !== 1) return 0;
+    if (gesture?.kind !== 'pan' || gesture.fromPinch || gesture.start.scale > 1) return 0;
+    const dx = event.clientX - gesture.origin.x;
+    const dy = event.clientY - gesture.origin.y;
+    if (Math.abs(dx) < SWIPE_DISTANCE || Math.abs(dx) < 2 * Math.abs(dy)) return 0;
+    return dx < 0 ? 1 : -1;
   }
 
   function handleTap(event) {
@@ -176,9 +188,7 @@ export function imageZoom(node, params = {}) {
   function onGestureChange(event) {
     event.preventDefault();
     if (!webkitGesture || pointers.size >= 2 || !event.scale) return;
-    const focus = Number.isFinite(event.clientX)
-      ? relative({ x: event.clientX, y: event.clientY })
-      : { x: 0, y: 0 };
+    const focus = Number.isFinite(event.clientX) ? relative({ x: event.clientX, y: event.clientY }) : { x: 0, y: 0 };
     apply(zoomAbout(webkitGesture.start, webkitGesture.start.scale * event.scale, focus));
   }
   function onGestureEnd(event) {
@@ -199,6 +209,7 @@ export function imageZoom(node, params = {}) {
 
   return {
     update(next = {}) {
+      onswipe = next.onswipe;
       if (next.key !== key) {
         key = next.key;
         reset();
