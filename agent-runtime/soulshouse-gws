@@ -5,6 +5,7 @@ Run Google's official gws CLI with a current Souls service-connection token.
 Usage:
   soulshouse-gws drive files list --params '{"pageSize": 10}'
   soulshouse-gws --connection svc_123 drive files list
+  soulshouse-gws recorder download RECORDING_LINK FILE
 
 `helixkit-gws` is a permanent alias for this command.
 
@@ -22,6 +23,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import ssl
@@ -84,6 +86,8 @@ def main() -> int:
     try:
         connection = select_connection(manifest, connection_id)
         relay_endpoint = connection["credentials"].get("request_endpoint")
+        if gws_args[0] == "recorder":
+            return download_recording(relay_endpoint, bearer_token, gws_args[1:])
         if relay_endpoint:
             return run_through_house(relay_endpoint, bearer_token, gws_args)
         endpoint = connection["credentials"]["access_token_endpoint"]
@@ -147,6 +151,65 @@ def run_through_house(endpoint: str, bearer_token: str, gws_args: list[str]) -> 
         shutil.rmtree(directory, ignore_errors=True)
 
 
+RECORDING_LINK = re.compile(r"https://recorder\.google\.com/(?:u/\d+/)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?(?:[?#].*)?")
+
+
+def download_recording(endpoint: str | None, bearer_token: str, arguments: list[str]) -> int:
+    """gws knows nothing of Google Recorder. Google sends the audio in pieces of
+    a few megabytes, whatever is asked for, so keep asking for the rest."""
+    if len(arguments) != 3 or arguments[0] != "download":
+        raise ValueError("Usage: soulshouse-gws recorder download RECORDING_LINK FILE")
+    if not endpoint:
+        raise ValueError("This house does not offer Recorder downloads")
+    link = RECORDING_LINK.fullmatch(arguments[1])
+    if not link:
+        raise ValueError("Expected a link like https://recorder.google.com/01234567-89ab-cdef-0123-456789abcdef")
+
+    destination = Path(arguments[2])
+    partial = destination.with_name(destination.name + ".part")
+    try:
+        with partial.open("wb") as file:
+            size, total = 0, None
+            while total is None or size < total:
+                request = house_request(endpoint, bearer_token, "GET",
+                                        f"https://usercontent.recorder.google.com/download/playback/{link[1]}",
+                                        {"Range": f"bytes={size}-"})
+                try:
+                    with NO_REDIRECT_OPENER.open(request, timeout=115) as response:
+                        status = int(response.headers["X-Google-Status"])
+                        content_range = response.headers.get("X-Google-Content-Range") or ""
+                        piece = response.read()
+                except urllib.error.HTTPError as error:
+                    print(f"souls.house: {error.read().decode('utf-8', errors='replace')}", file=sys.stderr)
+                    return 1
+                announced = re.fullmatch(r"bytes \d+-\d+/(\d+)", content_range)
+                total = total or int(announced[1] if announced else 0)
+                end = size + len(piece)
+                if status != 206 or not piece or end > total or content_range != f"bytes {size}-{end - 1}/{total}":
+                    print(f"Google answered {status} at byte {size}, and not with the next piece. The recording must belong to this "
+                          "connection's Google account, or be shared with it.", file=sys.stderr)
+                    return 1
+                file.write(piece)
+                size = end
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f"{destination}: {size} bytes")
+    return 0
+
+
+def house_request(endpoint: str, bearer_token: str, method: str, url: str, google_headers: dict,
+                  body: bytes = b"") -> urllib.request.Request:
+    headers = {
+        "Authorization": f"Bearer {bearer_token}",
+        "Content-Type": "application/octet-stream",
+        "X-Google-Method": method,
+        "X-Google-Url": url,
+    }
+    headers.update({f"X-Google-{name}": value for name, value in google_headers.items()})
+    return urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+
+
 def make_certificates(directory: Path) -> tuple[ssl.SSLContext, Path]:
     def openssl(*arguments):
         subprocess.run(["openssl", *arguments], cwd=directory, check=True, capture_output=True)
@@ -195,16 +258,9 @@ def relay_handler(endpoint: str, bearer_token: str, context: ssl.SSLContext):
                 self.send_error(403, "soulshouse-gws only reaches Google Workspace")
                 return
             body = self.read_body()
-            headers = {
-                "Authorization": f"Bearer {bearer_token}",
-                "Content-Type": "application/octet-stream",
-                "X-Google-Method": self.command,
-                "X-Google-Url": f"https://{self.google_host}{self.path}",
-            }
-            for name in RELAYED_HEADERS:
-                if self.headers.get(name):
-                    headers[f"X-Google-{name}"] = self.headers[name]
-            request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+            headers = {name: self.headers[name] for name in RELAYED_HEADERS if self.headers.get(name)}
+            request = house_request(endpoint, bearer_token, self.command, f"https://{self.google_host}{self.path}",
+                                    headers, body)
             try:
                 with NO_REDIRECT_OPENER.open(request, timeout=115) as response:
                     self.answer(int(response.headers["X-Google-Status"]), response.headers, response)

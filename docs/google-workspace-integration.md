@@ -139,6 +139,11 @@ placeholder token.
 
 - `GoogleRelay::PATHS` lists the reachable addresses: the products we offer,
   nothing else. Redirects are returned, never followed.
+- `GoogleRelay::RECORDING` adds Recorder's download address, `GET` only. It is not a documented Google API: it
+  gives the audio of one recording to someone who has its link, needs no extra
+  permission, and serves `soulshouse-gws recorder download`. Google may change
+  it without notice. If Google's review objects to it, remove
+  `RECORDING`: only that command depends on it.
 - Google's method, URL and headers travel in `X-Google-*` headers and the body
   as `application/octet-stream`, so nobody's mail or files reach Rails params
   or the log. Google's status comes back in `X-Google-Status`.
