@@ -4,12 +4,15 @@
 
   let { files = [], onImageClick = null, class: className = '' } = $props();
 
+  // The lightbox steps through these: this post's images, in the order shown.
+  const images = $derived(files.filter((file) => file.thumb_url));
+  const openImage = $derived(onImageClick ? (file) => onImageClick(file, images) : null);
   const downloadable = $derived(files.filter((file) => file.url));
 </script>
 
 <div class="space-y-2 {className}">
   {#each files as file}
-    <FileAttachment {file} {onImageClick} />
+    <FileAttachment {file} onImageClick={openImage} />
   {/each}
   {#if downloadable.length > 1}
     <button
