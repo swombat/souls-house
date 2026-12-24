@@ -130,6 +130,28 @@ class CompanionDevice < ApplicationRecord
     end
   end
 
+  # Adds a resident who wasn't chosen when this computer was paired (often one
+  # born since), with everything off. Chrome and apps can then be turned on
+  # here. Commands and folders are also bounded by the computer's own list of
+  # residents, written at pairing: see unknown_locally?.
+  def add_resident!(agent:, actor:)
+    raise ArgumentError, "computers only" if phone? || pocket?
+
+    with_lock do
+      raise ArgumentError, "device revoked" if revoked_at
+      residents = policy.fetch("residents")
+      return false if residents.any? { |r| r["id"] == agent.to_param }
+
+      entry = { "id" => agent.to_param, "volumes" => [], "execute" => false }
+      next_policy = CompanionEnrollmentGrant.normalize_policy(account, { "residents" => residents + [ entry ] })
+      update!(policy: next_policy, grant_revision: grant_revision + 1)
+      AuditLog.create!(user: actor, account: account, auditable: self, action: "companion.device.resident_added",
+        data: { device_id: obfuscated_id, resident_id: agent.to_param, grant_revision: grant_revision })
+      stop_work_under_old_policy!
+      true
+    end
+  end
+
   # The owner's change to one folder for one resident: off, read or write.
   # Every other folder and each power (POWERS) are read under the lock
   # and kept, so a stale page can only change the folder it names.
@@ -211,6 +233,15 @@ class CompanionDevice < ApplicationRecord
 
     resident = reported_ceiling&.fetch("residents", nil)&.find { |r| r["id"] == resident_id }
     resident&.fetch("execute", nil) == false
+  end
+
+  # True only when the computer's current connection reported its own list of
+  # residents and this one isn't on it, so it will refuse them commands and
+  # folders whatever the house grants. Not knowing is false.
+  def unknown_locally?(resident_id)
+    return false unless connection_epoch.present? && ceiling_epoch == connection_epoch && reported_ceiling
+
+    reported_ceiling.fetch("residents").none? { |r| r["id"] == resident_id }
   end
 
   # The access the last report allows, or nil when there is no report or it

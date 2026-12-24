@@ -86,6 +86,42 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_not @device.reload.policy.dig("residents", 0).key?("browser")
   end
 
+  test "an owner adds a resident who joined after pairing, with everything off, then allows Chrome" do
+    @device.record_ceiling_report!(epoch: "epoch", claimed_epoch: "epoch",
+      ceiling: { "residents" => [ { "id" => @agent.obfuscated_id, "volumes" => [] } ] })
+    newcomer = @account.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: @agent.model_id)
+    page = -> {
+      get account_companion_devices_path(@account), headers: inertia
+      inertia_shared_props.fetch("devices").sole
+    }
+    sign_in @owner
+    assert_includes page.call.fetch("addable_residents"), { "id" => newcomer.to_param, "name" => "Newcomer" }
+    assert_not_includes page.call.fetch("addable_residents").pluck("id"), @agent.to_param
+
+    before = @device.reload.policy.fetch("residents").first
+    2.times { patch path, params: { control: "add_resident", resident_id: newcomer.to_param } }
+    assert_equal [ before, { "id" => newcomer.to_param, "volumes" => [], "execute" => false } ], @device.reload.policy.fetch("residents")
+    assert_equal 2, @device.grant_revision
+    assert_equal @owner, AuditLog.where(action: "companion.device.resident_added").sole.user
+
+    device = page.call
+    assert_not_includes device.fetch("addable_residents").pluck("id"), newcomer.to_param
+    assert_equal [ false, true ], device.fetch("residents").pluck("unknown_locally")
+
+    patch path, params: { control: "authority", resident_id: newcomer.to_param, permission: "browser", value: "true" }
+    assert_equal true, @device.reload.policy.dig("residents", 1, "browser")
+  end
+
+  test "only this account's residents can be added, and only by someone who may change the computer" do
+    outsider = agents(:other_account_agent)
+    sign_in @owner
+    [ outsider.to_param, "nonsense", "" ].each do |id|
+      patch path, params: { control: "add_resident", resident_id: id }
+      assert_redirected_to account_companion_devices_path(@account)
+    end
+    assert_equal 1, @device.reload.grant_revision
+  end
+
   test "a member who is not an admin sees the page read-only and cannot change anything" do
     agent = agents(:other_account_agent)
     team = agent.account
@@ -103,12 +139,15 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "Team Mac" ], inertia_shared_props.fetch("devices").map { |d| d.fetch("name") }
     # Members keep the read-only page and never receive what the computer reported.
     assert_nil inertia_shared_props.fetch("devices").sole["ceiling"]
+    assert_equal [], inertia_shared_props.fetch("devices").sole["addable_residents"]
     assert_not_includes response.body, "\"access\":\"write\""
 
     team_path = account_companion_device_path(team, device)
     patch team_path, params: { control: "authority", resident_id: agent.obfuscated_id, permission: "execute", value: "true" }
     assert_redirected_to account_companion_devices_path(team)
     patch team_path, params: { control: "volume", resident_id: agent.obfuscated_id, volume: "Data", access: "write" }
+    newcomer = team.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: agent.model_id)
+    patch team_path, params: { control: "add_resident", resident_id: newcomer.to_param }
     patch team_path, params: { control: "revoke" }
     device.reload
     assert_equal [], device.policy.dig("residents", 0, "volumes")

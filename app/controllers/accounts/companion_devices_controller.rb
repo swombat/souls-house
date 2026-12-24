@@ -33,6 +33,8 @@ class Accounts::CompanionDevicesController < ApplicationController
       change_capture(device)
     elsif params[:control] == "authority"
       change_authority(device)
+    elsif params[:control] == "add_resident"
+      add_resident(device)
     elsif params[:control] == "volume"
       change_volume(device)
     elsif params[:control] == "conversation"
@@ -91,6 +93,17 @@ class Accounts::CompanionDevicesController < ApplicationController
     notice = changed ? "Saved. Work already running on #{device.name} was stopped." : "Nothing changed"
     redirect_to account_companion_devices_path(@account), notice: notice
   rescue ArgumentError, CompanionEnrollmentGrant::InvalidPolicy
+    redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
+  end
+
+  def add_resident(device)
+    agent = @account.agents.find_by(id: Agent.decode_id(params[:resident_id].to_s))
+    raise ArgumentError, "resident not in this account" unless agent
+
+    added = device.add_resident!(agent: agent, actor: Current.user)
+    notice = added ? "#{agent.name} is on #{device.name}. Now choose what they may do there." : "Nothing changed"
+    redirect_to account_companion_devices_path(@account), notice: notice
+  rescue ArgumentError, Hashids::InputError, CompanionEnrollmentGrant::InvalidPolicy
     redirect_to account_companion_devices_path(@account), alert: "That change wasn't possible"
   end
 
@@ -261,6 +274,7 @@ class Accounts::CompanionDevicesController < ApplicationController
       activity: activity.fetch(device.id, { days: [], failed: 0, last_job_at: nil }),
       can_manage: manages?(device),
       ceiling: (ceiling_json(device) if manages?(device)),
+      addable_residents: addable_residents(device),
       residents: device.policy.fetch("residents").map do |resident|
         agent = agents[resident["id"]]
         {
@@ -270,6 +284,7 @@ class Accounts::CompanionDevicesController < ApplicationController
           commands_off_locally: device.commands_off_locally?(resident["id"]),
           desktop: resident["desktop"] == true,
           browser: resident["browser"] == true,
+          unknown_locally: device.unknown_locally?(resident["id"]),
           volumes: resident.fetch("volumes")
         }
       end
@@ -345,6 +360,16 @@ class Accounts::CompanionDevicesController < ApplicationController
       .latest.limit(30).map { |chat| { id: chat.to_param, title: chat.title_or_default, private: chat.private? } }
   rescue Hashids::InputError
     []
+  end
+
+  # The account's residents this computer doesn't serve yet, for those who may
+  # add them. The same residents the pairing step offers.
+  def addable_residents(device)
+    return [] if device.phone? || device.pocket? || !manages?(device)
+
+    @account_residents ||= @account.agents.order(:name).map { |agent| { id: agent.to_param, name: agent.name } }
+    present = device.policy.fetch("residents").pluck("id")
+    @account_residents.reject { |resident| present.include?(resident[:id]) }
   end
 
   def resident_ids(device)

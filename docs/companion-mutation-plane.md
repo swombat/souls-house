@@ -39,6 +39,16 @@ opened: turning it on is the decision. The other half is one switch on the
 computer (`souls-house-companion browser on|off`, the menu bar, the tray or the
 extension's own button). There is no Windows support yet.
 
+### Adding a resident after enrollment
+
+On the Computers page, whoever may change the computer can add a resident of the
+account who wasn't chosen at pairing (`control: "add_resident"`, website only).
+They start with nothing granted. Desktop and browser can then be turned on,
+because those are bounded by the computer's own switches. Execute and volumes
+are also bounded by the resident list the computer stored at pairing, which the
+house can't write, so those still need the computer to be enrolled again. The
+audit row is `companion.device.resident_added`.
+
 ### Changing execute, desktop or browser after enrollment
 
 A confirmed owner/admin with a human API key:

@@ -19,6 +19,14 @@
     <p class="min-w-0 flex-1 truncate font-medium">{resident.name}</p>
   </div>
   <div class="divide-y">
+    {#if resident.unknown_locally}
+      <p class="flex gap-1.5 px-4 py-3 text-xs text-muted-foreground" data-testid="unknown-locally">
+        <WarningCircle size={14} class="mt-px shrink-0" />
+        {resident.name} was added after {device.name} was paired. You can turn on {platform === 'windows'
+          ? 'apps'
+          : 'apps and Chrome'} here. For commands or folders, add this computer again and choose {resident.name} too.
+      </p>
+    {/if}
     <div class="px-4 py-3">
       <div class="flex items-center justify-between gap-4">
         <Label for="execute-{device.id}-{resident.id}" class="flex min-w-0 items-center gap-2.5 font-normal">
@@ -28,10 +36,10 @@
         <Switch
           id="execute-{device.id}-{resident.id}"
           checked={resident.execute}
-          disabled={!manages || busy}
+          disabled={!manages || busy || (resident.unknown_locally && !resident.execute)}
           onCheckedChange={(value) => onpower('execute', value)} />
       </div>
-      {#if resident.execute && (resident.commands_off_locally ?? device.commands_off_locally)}
+      {#if resident.execute && !resident.unknown_locally && (resident.commands_off_locally ?? device.commands_off_locally)}
         <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground" data-testid="commands-off-locally">
           <WarningCircle size={14} class="mt-px shrink-0" />
           {#if platform === 'mac'}

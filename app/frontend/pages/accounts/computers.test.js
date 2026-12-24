@@ -53,6 +53,23 @@ test('Chrome is a switch of its own that asks first and says what else it needs'
   expect(screen.getByText(/its extension added to Chrome/)).toBeInTheDocument();
 });
 
+test('a resident who joined after pairing can be added, and commands say why they stay off', async () => {
+  const { rerender } = render(Computers, {
+    ...props,
+    devices: [{ ...device, addable_residents: [{ id: 'reed', name: 'Reed' }] }],
+  });
+  await fireEvent.click(screen.getByRole('button', { name: 'Reed' }));
+  expect(router.patch.mock.calls[0][1]).toEqual({ control: 'add_resident', resident_id: 'reed' });
+  router.patch.mock.calls[0][2].onFinish();
+
+  const reed = { id: 'reed', name: 'Reed', execute: false, desktop: false, volumes: [], unknown_locally: true };
+  await rerender({ ...props, devices: [{ ...device, residents: [reed], addable_residents: [] }] });
+  expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Run commands')).toBeDisabled();
+  expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
+  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('choose Reed too');
+});
+
 test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {
   const residents = [{ ...device.residents[0], volumes: [{ volume: 'windows-folder:ab12', access: 'read' }] }];
   render(Computers, { ...props, devices: [{ ...device, residents }] });
