@@ -339,7 +339,7 @@ GEM
       minitest (~> 6.1)
     padded_cell (0.5.1-x86_64-linux-musl)
       minitest (~> 6.1)
-    pagy (43.8.10)
+    pagy (43.8.11)
       json
       uri
       yaml
@@ -669,7 +669,7 @@ DEPENDENCIES
   minitest (~> 6.1)
   minitest-mock
   padded_cell (~> 0.5.1)
-  pagy (~> 43.8.10)
+  pagy (~> 43.8.11)
   paper_trail (~> 17.0)
   pg (~> 1.7)
   public_suffix (~> 7.1)
