@@ -117,7 +117,7 @@ test('a pocket asks for one resident, says what it creates, and approves without
 test('a computer that shares no disks can still be added', async () => {
   respond(200, { ...offer, volumes: [] });
   await enterCode('abcd-efgh');
-  expect(await screen.findByTestId('pairing-no-disks')).toHaveTextContent("Paulina's Mac isn't sharing any disks");
+  expect(await screen.findByTestId('pairing-no-disks')).toHaveTextContent('No disks are shared through file tools.');
   expect(screen.queryAllByTestId('pairing-access')).toEqual([]);
   await fireEvent.click(screen.getByTestId('pairing-approve'));
   expect(router.post).toHaveBeenLastCalledWith(

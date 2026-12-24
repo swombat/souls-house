@@ -210,7 +210,7 @@
             </div>
           {:else}
             <p class="text-sm text-muted-foreground" data-testid="pairing-no-disks">
-              {offer.name} isn't sharing any disks, so residents can't reach its files.
+              No disks are shared through file tools. You can turn on Chrome or apps separately after adding it.
             </p>
           {/each}
         </div>
