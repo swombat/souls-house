@@ -87,8 +87,6 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "an owner adds a resident who joined after pairing, with everything off, then allows Chrome" do
-    @device.record_ceiling_report!(epoch: "epoch", claimed_epoch: "epoch",
-      ceiling: { "residents" => [ { "id" => @agent.obfuscated_id, "volumes" => [] } ] })
     newcomer = @account.agents.create!(name: "Newcomer", system_prompt: "Hi", model_id: @agent.model_id)
     page = -> {
       get account_companion_devices_path(@account), headers: inertia
@@ -106,7 +104,18 @@ class Accounts::CompanionDevicesControllerTest < ActionDispatch::IntegrationTest
 
     device = page.call
     assert_not_includes device.fetch("addable_residents").pluck("id"), newcomer.to_param
+    # Before any report, offline, and after a report that doesn't name them.
     assert_equal [ false, true ], device.fetch("residents").pluck("unknown_locally")
+    report = ->(ids) {
+      assert @device.reload.record_ceiling_report!(epoch: "epoch", claimed_epoch: "epoch",
+        ceiling: { "residents" => ids.map { |id| { "id" => id, "volumes" => [] } } })
+    }
+    report.call([ @agent.to_param ])
+    @device.update!(connection_epoch: nil)
+    assert_equal [ false, true ], page.call.fetch("residents").pluck("unknown_locally")
+    @device.update!(connection_epoch: "epoch")
+    report.call([ @agent.to_param, newcomer.to_param ])
+    assert_equal [ false, false ], page.call.fetch("residents").pluck("unknown_locally")
 
     patch path, params: { control: "authority", resident_id: newcomer.to_param, permission: "browser", value: "true" }
     assert_equal true, @device.reload.policy.dig("residents", 1, "browser")

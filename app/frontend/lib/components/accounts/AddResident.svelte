@@ -10,7 +10,8 @@
 <section class="rounded-xl border border-dashed px-4 py-3" data-testid="add-resident">
   <p class="text-sm font-medium">Add a resident</p>
   <p class="mt-0.5 text-xs text-muted-foreground">
-    They start with everything off, and you choose what they may do. Work running on {device.name} now is stopped.
+    They can see this computer, but can't use Chrome, apps, commands or folders until you turn those on. Work running on
+    {device.name} now is stopped.
   </p>
   <div class="mt-2 flex flex-wrap gap-2">
     {#each device.addable_residents as resident (resident.id)}

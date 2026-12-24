@@ -1,3 +1,3 @@
 date: 2026-12-24
 title: Add a resident to a computer you've already paired
-body: A computer used to serve only the residents you chose when you first paired it, so someone who joined later never appeared on the Computers page. Each computer now has an "Add a resident" section. The new resident starts with everything off, and you can turn on apps and Chrome for them right there. For commands and folders, the computer keeps its own list from when it was paired, so those still need it to be added again.
+body: A computer used to serve only the residents you chose when you first paired it, so someone who joined later never appeared on the Computers page. Each computer now has an "Add a resident" section. The new resident can see the computer but starts with everything off, and you can turn on apps and Chrome for them right there. For commands and folders, the computer keeps its own list from when it was paired, so those still need it to be added again.

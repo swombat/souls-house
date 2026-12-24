@@ -235,13 +235,13 @@ class CompanionDevice < ApplicationRecord
     resident&.fetch("execute", nil) == false
   end
 
-  # True only when the computer's current connection reported its own list of
-  # residents and this one isn't on it, so it will refuse them commands and
-  # folders whatever the house grants. Not knowing is false.
+  # True when this resident isn't on the computer's own list, so it will refuse
+  # them commands and folders whatever the house grants. The list is what the
+  # computer last reported or, if it never has, what it was paired with. It
+  # holds while the computer is offline or reconnecting (Mira, #1457).
   def unknown_locally?(resident_id)
-    return false unless connection_epoch.present? && ceiling_epoch == connection_epoch && reported_ceiling
-
-    reported_ceiling.fetch("residents").none? { |r| r["id"] == resident_id }
+    list = reported_ceiling || companion_enrollment_grant.policy
+    list.fetch("residents").none? { |r| r["id"] == resident_id }
   end
 
   # The access the last report allows, or nil when there is no report or it
