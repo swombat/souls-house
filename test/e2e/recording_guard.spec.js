@@ -173,7 +173,7 @@ test.describe('recording survives a deploy', () => {
     expect(await chatCount()).toBe(before + 1);
   });
 
-  test('the microphone starts opening at mouse-down, and on hover only for someone who chose that', async ({
+  test('the microphone starts opening at mouse-down, never on hover, and records from the click', async ({
     page,
     request,
   }) => {
@@ -203,22 +203,10 @@ test.describe('recording survives a deploy', () => {
     await page.mouse.up();
     await expect(recording).toHaveCount(0);
 
-    await page.goto('/user/edit');
-    const setting = page.getByRole('switch', { name: 'Start voice notes sooner' });
-    await expect(setting).not.toBeChecked();
-    await setting.click();
-    await expect(setting).toBeChecked();
-
-    await openConversation(page, request);
     await button.hover();
-    await expect.poll(mics).toEqual(['live']);
-    await page.mouse.move(0, 0);
-    await expect.poll(mics).toEqual(['ended']);
-    await expect(recording).toHaveCount(0);
-
-    await button.hover();
+    await page.mouse.down();
     await expect.poll(mics).toEqual(['ended', 'live']);
-    await button.click();
+    await page.mouse.up();
     await expect(recording).toBeVisible();
     // Longer than an unused microphone is kept: the recording is not cut off.
     await page.waitForTimeout(3500);

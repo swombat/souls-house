@@ -1,7 +1,7 @@
 <script>
   import { Microphone, MicrophoneSlash, Spinner } from 'phosphor-svelte';
   import { onDestroy, onMount } from 'svelte';
-  import { micHeadStart, micOpensOnHover } from '$lib/mic-head-start';
+  import { micHeadStart } from '$lib/mic-head-start';
   import { holdForRecording } from '$lib/recording-guard';
   import { abandonRecorder, micErrorMessage, stopStream, voiceNoteRecorder } from '$lib/mic-recorder';
   import {
@@ -25,7 +25,6 @@
   let mediaRecorder = null;
   const mic = micHeadStart({
     isIdle: () => state === 'idle' && !disabled,
-    opensOnHover: () => micOpensOnHover(userId),
   });
   $effect(() => void (disabled && mic.drop()));
   let destroyed = false;

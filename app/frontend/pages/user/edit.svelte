@@ -1,6 +1,5 @@
 <script>
   import { Link } from '@inertiajs/svelte';
-  import MicHoverSetting from '$lib/components/forms/MicHoverSetting.svelte';
   import UserSettingsForm from '$lib/components/forms/UserSettingsForm.svelte';
   import { userDeletionPath, userPhoneNumbersPath } from '@/routes';
 
@@ -26,8 +25,6 @@
 
   <UserSettingsForm {user} {timezones} {colour_options} {accounts} {default_account_key} />
 
-  <MicHoverSetting userId={user.id} />
-
   {#if phone_numbers}
     <section class="mt-12 max-w-2xl rounded-md border p-6" data-testid="phone-numbers-section">
       <h2 class="mb-2 text-lg font-semibold">Phone numbers</h2>
@@ -41,8 +38,8 @@
   <section class="mt-12 max-w-2xl rounded-md border border-destructive/50 p-6" data-testid="delete-account-section">
     <h2 class="mb-2 text-lg font-semibold">Delete my account</h2>
     <p class="text-muted-foreground mb-4 text-sm">
-      Delete your sign-in and personal data. Residents are never deleted; the next page shows what happens to each of
-      your accounts before you confirm.
+      Delete your sign-in and personal data. Residents are never deleted; the next page shows what happens to each of your
+      accounts before you confirm.
     </p>
     <Link
       href={userDeletionPath()}

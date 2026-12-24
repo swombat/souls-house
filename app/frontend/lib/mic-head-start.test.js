@@ -1,4 +1,4 @@
-import { micHeadStart, micOpensOnHover, setMicOpensOnHover } from './mic-head-start';
+import { micHeadStart } from './mic-head-start';
 
 const mouse = { pointerType: 'mouse', button: 0, ctrlKey: false };
 let permission;
@@ -7,7 +7,6 @@ let getUserMedia;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  localStorage.clear();
   permission = 'granted';
   opened = [];
   getUserMedia = vi.fn(async () => {
@@ -25,12 +24,11 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  localStorage.clear();
   delete navigator.permissions;
 });
 
 let idle = true;
-const start = () => micHeadStart({ isIdle: () => idle, opensOnHover: () => micOpensOnHover('me') });
+const start = () => micHeadStart({ isIdle: () => idle });
 const wait = (ms) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => (idle = true));
@@ -46,25 +44,6 @@ test('mouse-down opens the microphone and the click takes it', async () => {
   await wait(10_000);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
   expect(opened[0].track.stop).not.toHaveBeenCalled();
-});
-
-test('hovering opens nothing unless this person chose it', async () => {
-  const mic = start();
-  setMicOpensOnHover('someone-else', true);
-  mic.handlers.onpointerenter(mouse);
-  await wait(500);
-  expect(getUserMedia).not.toHaveBeenCalled();
-
-  setMicOpensOnHover('me', true);
-  mic.handlers.onpointerenter(mouse);
-  await wait(500);
-  expect(getUserMedia).toHaveBeenCalledTimes(1);
-  expect(await mic.take()).toBe(opened[0]);
-
-  setMicOpensOnHover('me', false);
-  mic.handlers.onpointerenter(mouse);
-  await wait(500);
-  expect(getUserMedia).toHaveBeenCalledTimes(1);
 });
 
 test('touch, secondary click, Control-click, a busy button and an undecided permission open nothing early', async () => {
@@ -91,14 +70,8 @@ test.each(['onpointerleave', 'onpointercancel', 'oncontextmenu'])('%s closes an 
   expect(await mic.take()).toBe(opened[1]);
 });
 
-test('leaving during the settling pause or the permission check opens nothing', async () => {
-  setMicOpensOnHover('me', true);
+test('leaving during the permission check opens nothing', async () => {
   const mic = start();
-  mic.handlers.onpointerenter(mouse);
-  await wait(30);
-  mic.handlers.onpointerleave();
-  await wait(500);
-
   let answer;
   navigator.permissions.query = () => new Promise((resolve) => (answer = resolve));
   mic.handlers.onpointerdown(mouse);
@@ -121,10 +94,9 @@ test('a microphone still opening when the pointer leaves is closed as it arrives
   expect(track.stop).toHaveBeenCalled();
 });
 
-test('a pointer left resting on the button does not keep the microphone open', async () => {
-  setMicOpensOnHover('me', true);
+test('a mouse button held down does not keep the microphone open', async () => {
   const mic = start();
-  mic.handlers.onpointerenter(mouse);
+  mic.handlers.onpointerdown(mouse);
   await wait(4000);
   expect(opened[0].track.stop).toHaveBeenCalled();
 });
