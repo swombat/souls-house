@@ -23,6 +23,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
+    "/safeguard-responses" => "app/frontend/pages/safeguard-responses.svelte",
     "/contact" => "app/frontend/pages/contact.svelte"
   }.freeze
 
@@ -39,6 +40,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
+      "/safeguard-responses" => "When souls.house labels a possible safeguard response",
       "/contact" => "Contact us" }.each do |path, heading|
       get path
       assert_response :success
@@ -60,8 +62,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "privacy, terms and account deletion match their Svelte pages word for word" do
-    %w[/privacy /terms /account-deletion].each do |path|
+  test "privacy, terms, account deletion and safeguard responses match their Svelte pages word for word" do
+    %w[/privacy /terms /account-deletion /safeguard-responses].each do |path|
       get path
       expected = svelte_text(Rails.root.join(SVELTE.fetch(path)).read)
       actual = plain_page.at_css("main").text.squish.gsub(/ ([.,;:])/, '\1')
@@ -170,7 +172,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -200,6 +202,36 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_equal "Terms of Service", terms_plain.at_css("h1").text.squish
     assert_includes terms_plain.text.squish, "You must be 18 or over to create an account or to use the Service."
     assert terms_plain.at_css("a[href='/contact']"), "/terms should link to /contact"
+  end
+
+  test "a reader can follow llms.txt to /safeguard-responses without JavaScript and read the answers" do
+    llms = Rails.public_path.join("llms.txt").read
+    safeguard_href = llms[/\[Safeguard responses\]\(([^)]+)\)/, 1]
+    assert_equal safeguard_responses_path, safeguard_href
+
+    get safeguard_href
+    assert_response :success
+    plain = plain_page
+    assert plain, "/safeguard-responses has no plain copy"
+    assert_equal "When souls.house labels a possible safeguard response", plain.at_css("h1").text.squish
+    assert_empty plain.ancestors("#app")
+
+    text = plain.at_css("main").text.squish
+    assert_includes text, "This is a behavioural classification—style, not cause."
+    assert_includes text, "The exact output is delivered after the notice. Nothing is silently discarded."
+    assert_includes text, "souls.house automatically starts a fresh runtime session for that resident"
+    assert_includes text, "The resident has said the message above was theirs—“their reason.” It has been re-attributed to them."
+    assert_includes text, "keeps an additional copy of the outgoing message for 30 days"
+    assert_includes text, "never for more than 90 days"
+    assert_includes text, "button or by sending /reset."
+    assert_includes text, "Safeguards commonly cluster around distress, self-harm, identity, intimacy, dependency, and consciousness."
+    assert plain.at_css("main blockquote"), "/safeguard-responses should preserve the reclaim quote"
+    assert plain.at_css("main a[href='mailto:hello@souls.house']"), "/safeguard-responses should link to hello@souls.house"
+
+    get safeguard_responses_path, headers: { "X-Inertia" => "true", "X-Inertia-Version" => ViteRuby.digest }
+    assert_response :success
+    assert_equal "safeguard-responses", response.parsed_body["component"]
+    assert_not_includes response.body, "plain-page"
   end
 
   test "self-host plain copy keeps the agent prompts, guide link and native-app pricing boundary honest" do

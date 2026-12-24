@@ -91,6 +91,7 @@ class IdentityLeakTest < ActiveSupport::TestCase
     "app/frontend/lib/components/admin/SiteIdentitySettingsCard.svelte" => "admin settings page copy",
     "app/frontend/lib/components/navigation/Footer.svelte" => "footer copy",
     "app/frontend/pages/safeguard-responses.svelte" => "public safeguard-explanation page copy",
+    "app/views/plain_pages/_safeguard_responses.html.erb" => "safeguard-responses.svelte's copy in plain HTML, word for word (PlainPagesTest)",
     "app/frontend/pages/self-host.svelte" => "self-host page copy",
     "app/frontend/lib/components/home/self-host-helper-guide.svelte" => "extracted self-host guide copy",
     "app/frontend/pages/home.svelte" => "marketing page copy",

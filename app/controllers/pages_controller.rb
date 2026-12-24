@@ -144,6 +144,7 @@ class PagesController < ApplicationController
 
   def safeguard_responses
     @link_preview = LinkPreview.for(:safeguard_responses)
+    plain_page :safeguard_responses
     render inertia: "safeguard-responses"
   end
 
