@@ -1,3 +1,3 @@
 date: 2026-12-24
-title: The microphone button starts sooner on a computer
-body: "On a computer, recording a voice note now starts sooner after you click. Once you have recorded a voice note in a browser, the microphone begins opening when your pointer settles on the button. Your browser's microphone indicator may come on a moment early, but nothing is recorded until you click, and the microphone closes again after a few seconds if you don't."
+title: Voice notes can start sooner on a computer
+body: "The microphone now starts opening when you press the mouse button, not when you let go. If you want it sooner still, there is a new choice in your user settings, off unless you turn it on: open the microphone when your mouse rests on the button. Your browser will show that the microphone is on, but nothing is recorded until you click, and it switches off when the mouse moves away."

@@ -1,6 +1,6 @@
-import { micHeadStart, rememberMicUsed } from './mic-head-start';
+import { micHeadStart, micOpensOnHover, setMicOpensOnHover } from './mic-head-start';
 
-const mouse = { pointerType: 'mouse' };
+const mouse = { pointerType: 'mouse', button: 0, ctrlKey: false };
 let permission;
 let opened;
 let getUserMedia;
@@ -29,72 +29,120 @@ afterEach(() => {
   delete navigator.permissions;
 });
 
-test('the press gets the microphone that began opening when the mouse settled', async () => {
-  rememberMicUsed();
-  const mic = micHeadStart();
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
+let idle = true;
+const start = () => micHeadStart({ isIdle: () => idle, opensOnHover: () => micOpensOnHover('me') });
+const wait = (ms) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => (idle = true));
+
+test('mouse-down opens the microphone and the click takes it', async () => {
+  const mic = start();
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
 
   expect(await mic.take()).toBe(opened[0]);
-  await vi.advanceTimersByTimeAsync(10_000);
+  mic.handlers.onpointerleave();
+  await wait(10_000);
   expect(getUserMedia).toHaveBeenCalledTimes(1);
   expect(opened[0].track.stop).not.toHaveBeenCalled();
 });
 
-test('without a press the microphone closes, and a later press opens a new one', async () => {
-  rememberMicUsed();
-  const mic = micHeadStart();
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(4000);
+test('hovering opens nothing unless this person chose it', async () => {
+  const mic = start();
+  setMicOpensOnHover('someone-else', true);
+  mic.handlers.onpointerenter(mouse);
+  await wait(500);
+  expect(getUserMedia).not.toHaveBeenCalled();
+
+  setMicOpensOnHover('me', true);
+  mic.handlers.onpointerenter(mouse);
+  await wait(500);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(await mic.take()).toBe(opened[0]);
+
+  setMicOpensOnHover('me', false);
+  mic.handlers.onpointerenter(mouse);
+  await wait(500);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+});
+
+test('touch, secondary click, Control-click, a busy button and an undecided permission open nothing early', async () => {
+  const mic = start();
+  mic.handlers.onpointerdown({ ...mouse, pointerType: 'touch' });
+  mic.handlers.onpointerdown({ ...mouse, button: 2 });
+  mic.handlers.onpointerdown({ ...mouse, ctrlKey: true });
+  idle = false;
+  mic.handlers.onpointerdown(mouse);
+  idle = true;
+  permission = 'prompt';
+  mic.handlers.onpointerdown(mouse);
+  await wait(500);
+  expect(getUserMedia).not.toHaveBeenCalled();
+});
+
+test.each(['onpointerleave', 'onpointercancel', 'oncontextmenu'])('%s closes an unclaimed microphone', async (gone) => {
+  const mic = start();
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
+  mic.handlers[gone]();
+  await wait(0);
   expect(opened[0].track.stop).toHaveBeenCalled();
   expect(await mic.take()).toBe(opened[1]);
 });
 
-test('passing over the button, a touch, a first-time user and an unsettled permission open nothing', async () => {
-  const mic = micHeadStart();
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
+test('leaving during the settling pause or the permission check opens nothing', async () => {
+  setMicOpensOnHover('me', true);
+  const mic = start();
+  mic.handlers.onpointerenter(mouse);
+  await wait(30);
+  mic.handlers.onpointerleave();
+  await wait(500);
 
-  rememberMicUsed();
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(30);
-  mic.leave();
-  await vi.advanceTimersByTimeAsync(200);
-
-  mic.settle({ pointerType: 'touch' });
-  await vi.advanceTimersByTimeAsync(200);
-
-  permission = 'prompt';
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
+  let answer;
+  navigator.permissions.query = () => new Promise((resolve) => (answer = resolve));
+  mic.handlers.onpointerdown(mouse);
+  mic.handlers.onpointerleave();
+  answer({ state: 'granted' });
+  await wait(500);
   expect(getUserMedia).not.toHaveBeenCalled();
 });
 
-test('dropping it while the microphone is still opening closes it when it arrives', async () => {
-  rememberMicUsed();
+test('a microphone still opening when the pointer leaves is closed as it arrives', async () => {
   let arrive;
   const track = { readyState: 'live', stop: vi.fn() };
   getUserMedia.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
-  const mic = micHeadStart();
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
-  mic.drop();
+  const mic = start();
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
+  mic.handlers.onpointerleave();
   arrive({ getTracks: () => [track] });
-  await vi.advanceTimersByTimeAsync(0);
+  await wait(0);
   expect(track.stop).toHaveBeenCalled();
 });
 
-test('a press falls back to a new microphone when the early one failed or was unplugged', async () => {
-  rememberMicUsed();
-  const mic = micHeadStart();
+test('a pointer left resting on the button does not keep the microphone open', async () => {
+  setMicOpensOnHover('me', true);
+  const mic = start();
+  mic.handlers.onpointerenter(mouse);
+  await wait(4000);
+  expect(opened[0].track.stop).toHaveBeenCalled();
+});
+
+test('the click opens a new microphone when the early one failed, was unplugged or has no tracks', async () => {
+  const mic = start();
   getUserMedia.mockRejectedValueOnce(new Error('busy'));
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
   expect(await mic.take()).toBe(opened[0]);
 
-  mic.settle(mouse);
-  await vi.advanceTimersByTimeAsync(200);
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
   opened[1].track.readyState = 'ended';
   expect(await mic.take()).toBe(opened[2]);
+
+  getUserMedia.mockResolvedValueOnce({ getTracks: () => [] });
+  mic.handlers.onpointerdown(mouse);
+  await wait(0);
+  expect(await mic.take()).toBe(opened[3]);
 });

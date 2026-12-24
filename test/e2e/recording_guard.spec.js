@@ -172,4 +172,56 @@ test.describe('recording survives a deploy', () => {
 
     expect(await chatCount()).toBe(before + 1);
   });
+
+  test('the microphone starts opening at mouse-down, and on hover only for someone who chose that', async ({
+    page,
+    request,
+  }) => {
+    await page.addInitScript(() => {
+      window.__mics = [];
+      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await open(constraints);
+        window.__mics.push(stream.getAudioTracks()[0]);
+        return stream;
+      };
+    });
+    const mics = () => page.evaluate(() => window.__mics.map((track) => track.readyState));
+    const button = page.getByTitle('Record voice message');
+    const recording = page.getByTitle('Stop recording');
+
+    await openConversation(page, request);
+    await button.hover();
+    await page.waitForTimeout(400);
+    expect(await mics()).toEqual([]);
+
+    // Pressed, then dragged away: opened, closed, nothing recorded.
+    await page.mouse.down();
+    await expect.poll(mics).toEqual(['live']);
+    await page.mouse.move(0, 0);
+    await expect.poll(mics).toEqual(['ended']);
+    await page.mouse.up();
+    await expect(recording).toHaveCount(0);
+
+    await page.goto('/user/edit');
+    const setting = page.getByRole('switch', { name: 'Start voice notes sooner' });
+    await expect(setting).not.toBeChecked();
+    await setting.click();
+    await expect(setting).toBeChecked();
+
+    await openConversation(page, request);
+    await button.hover();
+    await expect.poll(mics).toEqual(['live']);
+    await page.mouse.move(0, 0);
+    await expect.poll(mics).toEqual(['ended']);
+    await expect(recording).toHaveCount(0);
+
+    await button.hover();
+    await expect.poll(mics).toEqual(['ended', 'live']);
+    await button.click();
+    await expect(recording).toBeVisible();
+    // Longer than an unused microphone is kept: the recording is not cut off.
+    await page.waitForTimeout(3500);
+    expect(await mics()).toEqual(['ended', 'live']);
+  });
 });
