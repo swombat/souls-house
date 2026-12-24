@@ -16,6 +16,7 @@
   import CompanionDownload from '$lib/components/companion/CompanionDownload.svelte';
   import AccountSettingsLayout from '$lib/components/accounts/AccountSettingsLayout.svelte';
   import ComputerResident from '$lib/components/accounts/ComputerResident.svelte';
+  import AddResident from '$lib/components/accounts/AddResident.svelte';
   import AddComputer from '$lib/components/accounts/AddComputer.svelte';
   import PocketCard from '$lib/components/accounts/PocketCard.svelte';
   import PhoneCard from '$lib/components/accounts/PhoneCard.svelte';
@@ -426,6 +427,12 @@
                   onpower={(power, value) => authority(device, resident, power, value)}
                   onfolder={(row, access) => folder(device, resident, row, access)} />
               {/each}
+              {#if manages(device) && device.addable_residents?.length}
+                <AddResident
+                  {device}
+                  {busy}
+                  onadd={(id) => send(device, { control: 'add_resident', resident_id: id })} />
+              {/if}
             </div>
           {/if}
         </article>
