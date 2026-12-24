@@ -20,7 +20,7 @@ class CompanionChannel < ApplicationCable::Channel
           .update_all(state: "lost", outcome: "changed")
       end
       @epoch = SecureRandom.uuid
-      device.update!(connection_epoch: @epoch, **(device.computer? ? settled_session : {}))
+      device.update!(connection_epoch: @epoch)
       stream_for(device, coder: ActiveSupport::JSON) { |message| relay(message) }
       ready = { type: "ready", device_id: device.obfuscated_id, connection_epoch: @epoch,
         grant_revision: device.grant_revision, paused: device.paused? }
@@ -68,16 +68,6 @@ class CompanionChannel < ApplicationCable::Channel
   end
 
   private
-
-  # A computer writes its new credential to disk before it opens this socket
-  # (runOnce in the companion's client.go, in every release), so once it is
-  # here the stored answer that would let it retry the rotation has done its
-  # job. Left in place, it refused the reconnect that follows a permission
-  # change for the rest of the 60 seconds, and a computer whose Chrome access
-  # had just been turned on went offline.
-  def settled_session
-    { session_response: nil, session_retry_until: nil }
-  end
 
   # A pocket's replies are checked once more at the socket (Mira, JnwomB):
   # stamped with the epoch they were delivered under, and sent only while

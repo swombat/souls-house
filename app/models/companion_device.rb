@@ -366,6 +366,24 @@ class CompanionDevice < ApplicationRecord
     response
   end
 
+  # A computer writes its new credential to disk before it uses the ticket that
+  # came with it (runOnce in the companion's client.go, in every release). So
+  # the ticket coming back proves this rotation arrived, and the stored answer
+  # that would let the computer retry it has done its job. Left in place, it
+  # refused the reconnect that follows a permission change for the rest of
+  # RECOVERY_WINDOW: a computer whose Chrome access had just been turned on
+  # went offline. Only the current rotation's own ticket settles it: a late
+  # ticket from an earlier one says nothing about this one (Mira, YQvVyx).
+  # The caller holds the device lock.
+  def settle_session!(ticket)
+    return unless session_response.present?
+
+    issued = JSON.parse(session_response)["cable_ticket"].to_s
+    return unless ActiveSupport::SecurityUtils.secure_compare(issued, ticket)
+
+    update!(session_response: nil, session_retry_until: nil)
+  end
+
   # Issues a fresh one-use ActionCable ticket for a device holding the current
   # credential without rotating it (for example, during the 60-second session
   # recovery window). Never accepts previous credentials.
