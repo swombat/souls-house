@@ -185,14 +185,9 @@ module Services
     end
 
     def gmail_level(granted)
-      return "write" if granted.include?("https://mail.google.com/") ||
-        (granted.include?("https://www.googleapis.com/auth/gmail.modify") &&
-          granted.include?("https://www.googleapis.com/auth/gmail.send"))
-      return "read" if (granted & %w[
-        https://www.googleapis.com/auth/gmail.readonly
-        https://www.googleapis.com/auth/gmail.modify
-      ]).any?
-      "none"
+      scope_level(granted,
+        read: %w[https://www.googleapis.com/auth/gmail.readonly],
+        write: %w[https://mail.google.com/ https://www.googleapis.com/auth/gmail.modify])
     end
 
     def calendar_level(granted)

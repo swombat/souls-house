@@ -131,10 +131,8 @@ module Services
           write: {
             name: "Read, organise, and send",
             rank: 2,
-            scopes: [
-              "https://www.googleapis.com/auth/gmail.modify",
-              "https://www.googleapis.com/auth/gmail.send"
-            ]
+            # gmail.modify already covers composing and sending.
+            scopes: [ "https://www.googleapis.com/auth/gmail.modify" ]
           }
         }
       },
