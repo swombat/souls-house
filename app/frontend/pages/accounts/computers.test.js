@@ -401,3 +401,37 @@ test('the owner can point the stone at a new private conversation; nobody else s
   const picker = screen.getByTestId('pocket-conversation');
   expect(picker.textContent).toContain('A new conversation');
 });
+
+test('the pencil renames a computer without opening its card, and the field closes when the server has answered', async () => {
+  const two = [device, { ...device, id: 'dev2', name: 'Dell' }];
+  render(Computers, { ...props, devices: two });
+  await fireEvent.click(screen.getByRole('button', { name: 'Rename Dell' }));
+  const field = screen.getByLabelText('Name of this device');
+  expect(field).toHaveValue('Dell');
+  await fireEvent.input(field, { target: { value: ' Studio Dell ' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+  expect(router.patch).toHaveBeenCalledExactlyOnceWith(
+    '/accounts/acct/computers/dev2',
+    { control: 'rename', name: 'Studio Dell' },
+    expect.any(Object)
+  );
+  expect(screen.getByLabelText('Name of this device')).toBeInTheDocument();
+  router.patch.mock.calls[0][2].onFinish();
+  await vi.waitFor(() => expect(screen.queryByLabelText('Name of this device')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: 'Show settings for Dell' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Escape leaves the name alone', async () => {
+  render(Computers, props);
+  await fireEvent.click(screen.getByRole('button', { name: "Rename Daniel's Mac" }));
+  const field = screen.getByLabelText('Name of this device');
+  await fireEvent.input(field, { target: { value: 'Oops' } });
+  await fireEvent.keyDown(field, { key: 'Escape' });
+  expect(screen.queryByLabelText('Name of this device')).not.toBeInTheDocument();
+  expect(router.patch).not.toHaveBeenCalled();
+});
+
+test('someone who cannot change a computer gets no pencil', () => {
+  render(Computers, { ...props, can_manage: false });
+  expect(screen.queryByRole('button', { name: /^Rename/ })).not.toBeInTheDocument();
+});
