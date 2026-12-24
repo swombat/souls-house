@@ -4,6 +4,8 @@ require "webmock/minitest"
 class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::IntegrationTest
 
   FILES = "https://www.googleapis.com/drive/v3/files"
+  RECORDING = "01234567-89ab-cdef-0123-456789abcdef"
+  PLAYBACK = "https://usercontent.recorder.google.com/download/playback/#{RECORDING}"
 
   setup do
     @agent = agents(:research_assistant)
@@ -84,6 +86,11 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
       "https://docs.googleapis.com/v1/documentsearch",
       "https://gmail.googleapis.com/batch/gmail/v1",
       "https://www.googleapis.com/batch/drive/v3",
+      "https://usercontent.recorder.google.com/download/playback",
+      "https://usercontent.recorder.google.com/download/playback/1",
+      "https://usercontent.recorder.google.com/download/other/#{RECORDING}",
+      "https://recorder.google.com/download/playback/#{RECORDING}",
+      "#{PLAYBACK}?a=b", "#{PLAYBACK}/more", "#{PLAYBACK}\nx",
       "file:///etc/passwd", "not a url", ""
     ].each do |url|
       relay("GET", url)
@@ -98,6 +105,20 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
     %w[https://docs.googleapis.com/v1/documents https://docs.googleapis.com/v1/documents/1
       https://sheets.googleapis.com/v4/spreadsheets/1/values/A1:B2:append].each do |url|
       assert_equal url, Services::GoogleRelay.target(url).to_s
+    end
+  end
+
+  test "one recording's audio can be read, and nothing else done to it" do
+    stub = stub_request(:get, PLAYBACK).with(headers: { "Range" => "bytes=0-" })
+      .to_return(status: 206, body: "abc", headers: { "Content-Range" => "bytes 0-2/3" })
+
+    relay("GET", PLAYBACK, "X-Google-Range" => "bytes=0-")
+    assert_requested stub
+    assert_equal "bytes 0-2/3", response.headers["X-Google-Content-Range"]
+
+    %w[POST PUT PATCH DELETE].each do |http_method|
+      relay(http_method, PLAYBACK)
+      assert_response :forbidden
     end
   end
 

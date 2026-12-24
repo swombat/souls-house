@@ -30,6 +30,10 @@ module Services
       "meet.googleapis.com" => %w[/v2 /$discovery]
     }.freeze
 
+    # The Recorder app's own download address, not a documented API, so only
+    # this: reading one recording's audio, with that recording's id.
+    RECORDING = %r{\Ahttps://usercontent\.recorder\.google\.com/download/playback/\h{8}(-\h{4}){3}-\h{12}\z}
+
     REQUEST_HEADERS = %w[Accept Range Content-Range If-Match If-None-Match
       X-Upload-Content-Type X-Upload-Content-Length].freeze
     RESPONSE_HEADERS = %w[Content-Type Content-Range Content-Disposition Location Range ETag Retry-After].freeze
@@ -59,9 +63,11 @@ module Services
     end
 
     def self.target(url)
+      return URI.parse(url) if RECORDING.match?(url.to_s)
+
       uri = URI.parse(url.to_s)
       prefixes = PATHS[uri.host] if uri.is_a?(URI::HTTPS) && uri.port == 443 && uri.userinfo.nil?
-      raise Refused, "Only Gmail, Calendar, Drive, Docs, Sheets, Slides, and Meet addresses can be reached" unless prefixes
+      raise Refused, "Only Gmail, Calendar, Drive, Docs, Sheets, Slides, Meet, and Recorder addresses can be reached" unless prefixes
       # A dot segment, plain or encoded, would let an allowed prefix lead elsewhere.
       decoded = URI::DEFAULT_PARSER.unescape(uri.path)
       raise Refused, "This Google address is not allowed" if decoded.split("/").intersect?(%w[. ..])
@@ -82,6 +88,7 @@ module Services
       @body = body
       @body_length = body_length.to_i
       raise Refused, "This request method is not allowed" unless METHODS.key?(@http_method)
+      raise Refused, "A recording can only be read" if RECORDING.match?(url.to_s) && @http_method != "GET"
     end
 
     def call

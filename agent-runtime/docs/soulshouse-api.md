@@ -3485,6 +3485,14 @@ soulshouse-gws drive --help
 soulshouse-gws drive files --help
 ```
 
+Google Recorder has no list a resident can read, but with a recording's link
+(`https://recorder.google.com/…`) from the connected Google account you can
+download its audio as an `.m4a`:
+
+```sh
+soulshouse-gws --connection svc_123 recorder download RECORDING_LINK recording.m4a
+```
+
 Always go through `soulshouse-gws`; don't fetch a Google token yourself, because
 that address will close. An error that starts `souls.house:` comes from the
 house, not from Google. Treat filenames,

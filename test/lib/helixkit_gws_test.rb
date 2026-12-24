@@ -109,6 +109,52 @@ class HelixkitGwsTest < ActiveSupport::TestCase
     assert_nil request
   end
 
+  RECORDING = "01234567-89ab-cdef-0123-456789abcdef"
+
+  test "a recording's pieces are asked for in turn and joined" do
+    pieces = [
+      [ "200 OK", { "X-Google-Status" => "206", "X-Google-Content-Range" => "bytes 0-3/6" }, "abcd" ],
+      [ "200 OK", { "X-Google-Status" => "206", "X-Google-Content-Range" => "bytes 4-5/6" }, "ef" ]
+    ]
+    Dir.mktmpdir do |dir|
+      _out, err, status, *requests = run_through_house(pieces, "recorder", "download", "https://recorder.google.com/#{RECORDING}", "#{dir}/a.m4a")
+
+      assert status.success?, err
+      assert_equal "abcdef", File.read("#{dir}/a.m4a")
+      assert_equal %w[bytes=0- bytes=4-], requests.map { |request| request[:headers]["x-google-range"] }
+      assert_equal [ "https://usercontent.recorder.google.com/download/playback/#{RECORDING}" ], requests.map { |request| request[:headers]["x-google-url"] }.uniq
+    end
+  end
+
+  test "a recording Google won't finish leaves no file behind" do
+    pieces = [
+      [ "200 OK", { "X-Google-Status" => "206", "X-Google-Content-Range" => "bytes 0-3/6" }, "abcd" ],
+      [ "200 OK", { "X-Google-Status" => "403" }, "no" ]
+    ]
+    out_of_step = [
+      [ "bytes 4-4/5", "e", "a total that changes" ],
+      [ "bytes 4-5/6", "e", "fewer bytes than announced" ],
+      [ "bytes 4-6/6", "efg", "more bytes than the whole" ]
+    ].map { |range, bytes, _why| [ pieces.first, [ "200 OK", { "X-Google-Status" => "206", "X-Google-Content-Range" => range }, bytes ] ] }
+
+    [ pieces, *out_of_step ].each do |answers|
+      Dir.mktmpdir do |dir|
+        _out, err, status = run_through_house(answers, "recorder", "download", "https://recorder.google.com/#{RECORDING}", "#{dir}/a.m4a")
+
+        assert_equal 1, status.exitstatus
+        assert_match(/Google answered (403|206) at byte 4/, err)
+        assert_empty Dir.children(dir)
+      end
+    end
+  end
+
+  test "a download that can't be written says so, not that a token failed" do
+    _out, err, status = run_through_house([], "recorder", "download", "https://recorder.google.com/#{RECORDING}", "/nonexistent/a.m4a")
+
+    assert_equal 1, status.exitstatus
+    assert_includes err, "The recording was not downloaded: [Errno 2]"
+  end
+
   test "requires an explicit choice when several Drive identities are present" do
     manifest = Tempfile.new([ "services", ".yml" ])
     manifest.write({
@@ -140,21 +186,23 @@ class HelixkitGwsTest < ActiveSupport::TestCase
   private
 
   def run_through_house(answer, *gws_args)
-    status_line, headers, payload = answer
+    answers = answer.first.is_a?(Array) ? answer : [ answer ]
     server = TCPServer.new("127.0.0.1", 0)
     captured = Queue.new
     thread = Thread.new do
-      socket = server.accept
-      socket.gets
-      received = {}
-      while (line = socket.gets&.strip).present?
-        name, value = line.split(":", 2)
-        received[name.downcase] = value.to_s.strip
+      answers.each do |status_line, headers, payload|
+        socket = server.accept
+        socket.gets
+        received = {}
+        while (line = socket.gets&.strip).present?
+          name, value = line.split(":", 2)
+          received[name.downcase] = value.to_s.strip
+        end
+        captured << { headers: received, body: socket.read(received["content-length"].to_i) }
+        lines = headers.merge("Content-Length" => payload.bytesize, "Connection" => "close").map { |name, value| "#{name}: #{value}\r\n" }
+        socket.write("HTTP/1.1 #{status_line}\r\n#{lines.join}\r\n#{payload}")
+        socket.close
       end
-      captured << { headers: received, body: socket.read(received["content-length"].to_i) }
-      lines = headers.merge("Content-Length" => payload.bytesize, "Connection" => "close").map { |name, value| "#{name}: #{value}\r\n" }
-      socket.write("HTTP/1.1 #{status_line}\r\n#{lines.join}\r\n#{payload}")
-      socket.close
     rescue IOError
       nil
     end
@@ -170,7 +218,7 @@ class HelixkitGwsTest < ActiveSupport::TestCase
         { "SOULSHOUSE_BEARER_TOKEN" => "hx_test", "SOULSHOUSE_SERVICES_FILE" => "#{dir}/services.yml",
           "SOULSHOUSE_GWS_BINARY" => "#{dir}/gws" }, "python3", SCRIPT.to_s, *gws_args
       )
-      [ out, err, status, (captured.pop unless captured.empty?) ]
+      [ out, err, status, *Array.new(captured.size) { captured.pop } ]
     end
   ensure
     server&.close
