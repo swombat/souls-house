@@ -22,6 +22,7 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
 
     access_token = connection.definition.adapter.current_access_token(connection)
     payload = connection.reload.credential_payload_hash
+    record_google_token(connection)
     render json: {
       access_token: access_token,
       expires_at: payload["expires_at"]
@@ -33,6 +34,16 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
   end
 
   private
+
+  # Residents reach Google through the house now. What still asks for Google's
+  # own token is soulshouse-colab, an older container or a resident's own
+  # script, and we need to know who before this closes to Google.
+  def record_google_token(connection)
+    return unless connection.provider == "google_workspace"
+
+    AuditLog.create!(action: "google_access_token_issued", account: connection.account, auditable: connection,
+      ip_address: request.remote_ip, user_agent: request.user_agent, data: { agent_id: current_api_agent.id })
+  end
 
   def render_google_reauthorization(connection)
     render json: {
