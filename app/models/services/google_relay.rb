@@ -107,7 +107,8 @@ module Services
 
     def receive(response)
       # Anonymous: it has no name on disk, so a killed worker leaves nobody's mail behind.
-      file = Tempfile.create("google-relay", anonymous: true, binmode: true)
+      # create drops a binmode: option when anonymous, and the first accented letter then raises.
+      file = Tempfile.create("google-relay", anonymous: true).binmode
       response.read_body do |chunk|
         raise TooLarge, "Google's answer is larger than #{MAX_RESPONSE_BYTES / 1.megabyte} MB; ask for part of it with Range" if file.size + chunk.bytesize > MAX_RESPONSE_BYTES
 

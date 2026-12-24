@@ -48,6 +48,17 @@ class Api::V1::ServiceConnectionGoogleRequestsControllerTest < ActionDispatch::I
     Rails.logger.stop_broadcasting_to(extra)
   end
 
+  test "an answer in any language, or not text at all, comes back byte for byte" do
+    [ '{"summary":"Café “Núria” 🎄"}', "\xFF\xD8\x00\r\n\xE2" ].each do |answer|
+      stub_request(:get, FILES).to_return(status: 200, body: answer.b)
+
+      relay("GET", FILES)
+
+      assert_response :ok
+      assert_equal answer.b, response.body.b
+    end
+  end
+
   test "Google's own refusal comes back as Google's, not the house's" do
     stub_request(:get, "#{FILES}/gone").to_return(status: 404, body: '{"error":{"code":404}}')
 
