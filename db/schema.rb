@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_080000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -2596,6 +2596,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_080000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "saw_ringing", default: false, null: false
+    t.datetime "ended_at"
     t.index ["callback_token"], name: "index_phone_calls_on_callback_token", unique: true
     t.index ["created_at"], name: "index_phone_calls_on_created_at"
     t.index ["linked_phone_number_id"], name: "index_phone_calls_on_linked_phone_number_id"

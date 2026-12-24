@@ -29,12 +29,13 @@
   ];
 
   // A busy signal comes back the same whether the phone was engaged or a
-  // network turned the call away, so the page says only what it saw.
+  // network turned the call away, so the page says only what it saw: no poll
+  // saw ringing, and Twilio timed the end within seconds of the asking.
   const STRAIGHT_AWAY = 5;
   const spanish = (number) => number?.startsWith('+34');
   const busy = $derived(entry.status === 'busy');
   const status = $derived(
-    busy && entry.ended_after !== null && entry.ended_after <= STRAIGHT_AWAY
+    busy && !entry.saw_ringing && entry.ended_after !== null && entry.ended_after <= STRAIGHT_AWAY
       ? 'We got a busy signal straight away, before we saw any sign of ringing'
       : (statuses[entry.status] ?? entry.status)
   );

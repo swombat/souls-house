@@ -14,6 +14,7 @@ const call = {
   error_message: null,
   displayed: null,
   open: false,
+  saw_ringing: true,
   ended_after: 14,
   created_at: '2026-12-22T16:00:00Z',
 };
@@ -85,7 +86,14 @@ test('with calling off, numbers can only be removed or renamed', () => {
 
 test("a busy signal straight away says what was seen and lets the person say the phone didn't ring", async () => {
   const patch = vi.spyOn(router, 'patch').mockImplementation(() => {});
-  const refused = { ...call, status: 'busy', duration: 0, sip_response_code: '486', ended_after: 1 };
+  const refused = {
+    ...call,
+    status: 'busy',
+    duration: 0,
+    sip_response_code: '486',
+    saw_ringing: false,
+    ended_after: 1,
+  };
   render(PhoneNumbers, { available: true, numbers: [verified], calls: [refused] });
 
   const row = screen.getByTestId('test-call');
@@ -96,8 +104,12 @@ test("a busy signal straight away says what was seen and lets the person say the
   expect(patch.mock.calls[0].slice(0, 2)).toEqual(['/user/phone_calls/ccc', { displayed: 'silent' }]);
 });
 
-test('a busy signal after a while, between other countries, claims neither haste nor Spain', () => {
-  const engaged = { ...call, from: '+447700900123', status: 'busy', duration: 0, sip_response_code: '486' };
+test.each([
+  ['after a while', { saw_ringing: false, ended_after: 14 }],
+  ['that had rung, however quickly it came', { saw_ringing: true, ended_after: 2 }],
+  ['with no end time from Twilio', { saw_ringing: false, ended_after: null }],
+])('a busy signal %s, between other countries, claims neither haste nor Spain', (_case, seen) => {
+  const engaged = { ...call, from: '+447700900123', status: 'busy', duration: 0, sip_response_code: '486', ...seen };
   render(PhoneNumbers, { available: true, numbers: [verified], calls: [engaged] });
 
   expect(screen.getByTestId('test-call')).toHaveTextContent('Busy signal · 0 seconds · network code 486');

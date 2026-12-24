@@ -23,15 +23,37 @@ class PhoneCallTest < ActiveSupport::TestCase
     assert_equal [ "completed", 12, false ], [ call.status, call.duration, call.open? ]
   end
 
-  test "the page is told how long after asking a call ended, and nothing while it is going on" do
-    call = @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "ringing")
-    assert_nil call.page_json[:ended_after]
+  # Twilio's times are whole seconds, so the asking is put on one.
+  def asked_on_the_second
+    @user.phone_calls.create!(kind: "test", to_number: "+34600333444", twilio_sid: "CA9", status: "queued",
+      created_at: Time.current.change(usec: 0))
+  end
 
-    travel 2.seconds do
-      twilio_call("CA9", status: "busy", duration: "0", end_time: Time.current)
-      call.refresh!
-    end
-    assert_equal [ "busy", 2 ], call.page_json.values_at(:status, :ended_after)
+  test "a busy signal at once: no ringing seen, and the end is Twilio's time, not the poll's" do
+    call = asked_on_the_second
+    assert_equal [ false, nil ], call.page_json.values_at(:saw_ringing, :ended_after)
+
+    twilio_call("CA9", status: "busy", duration: "0", end_time: call.created_at + 1.second)
+    travel(40.seconds) { call.refresh! }
+    assert_equal [ "busy", false, 1 ], call.page_json.values_at(:status, :saw_ringing, :ended_after)
+  end
+
+  test "a call seen ringing stays seen ringing when a quick busy follows" do
+    call = asked_on_the_second
+    twilio_call("CA9", status: "ringing")
+    call.refresh!
+    twilio_call("CA9", status: "busy", duration: "0", end_time: call.created_at + 3.seconds)
+    call.refresh!
+
+    assert_equal [ "busy", true, 3 ], call.page_json.values_at(:status, :saw_ringing, :ended_after)
+  end
+
+  test "a finished call Twilio gives no end time for has none" do
+    call = asked_on_the_second
+    twilio_call("CA9", status: "busy", duration: "0")
+    call.refresh!
+
+    assert_equal [ "busy", nil ], call.page_json.values_at(:status, :ended_after)
   end
 
   test "a slow poll doesn't reopen a call another poll saw end" do
