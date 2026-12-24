@@ -2,6 +2,7 @@
   import { editAccountAgentPath } from '@/routes';
   import { chatTimelineItems } from '$lib/chat-timeline';
   import * as Card from '$lib/components/shadcn/card/index.js';
+  import PendingVoiceNote from '$lib/components/chat/PendingVoiceNote.svelte';
   import MessageBubble from '$lib/components/chat/MessageBubble.svelte';
   import AgentRuntimeActivityCard from '$lib/components/chat/AgentRuntimeActivityCard.svelte';
   import { Spinner } from 'phosphor-svelte';
@@ -26,6 +27,7 @@
     lastMessageIsHiddenThinking = false,
     shouldShowSendingPlaceholder = false,
     isTimedOut = false,
+    pendingVoiceNote = null,
     streamingThinking = {},
     shikiTheme = 'catppuccin-latte',
     showAgentPrompt = false,
@@ -46,6 +48,7 @@
   // following the bottom may already be more than 100px away from it.
   $effect.pre(() => {
     timelineItems;
+    pendingVoiceNote;
     const container = messagesContainer;
     if (!container) return;
     const following = container.scrollTop + container.clientHeight >= container.scrollHeight - 100;
@@ -143,7 +146,7 @@
       {/if}
 
       <!-- Sending message placeholder (show while waiting for assistant response) -->
-      {#if shouldShowSendingPlaceholder}
+      {#if shouldShowSendingPlaceholder && !pendingVoiceNote}
         <div class="flex justify-start">
           <div class="max-w-[85%] md:max-w-[70%]">
             <Card.Root>
@@ -176,6 +179,9 @@
           </div>
         </div>
       {/if}
+    {/if}
+    {#if pendingVoiceNote}
+      <PendingVoiceNote note={pendingVoiceNote} />
     {/if}
     {#each setupAgents as agent (agent.id)}
       <p role="status" aria-label="Resident setup" class="rounded-lg border p-4 text-sm text-muted-foreground">

@@ -26,6 +26,7 @@ class Chats::TranscriptionsController < ApplicationController
       return render_gone if text == :gone
     else
       audio = params.require(:audio)
+      log_mic_open
       blob = store_recording(audio) or return
       charge!(blob, audio.tempfile.path)
       audio.tempfile.rewind
@@ -57,6 +58,13 @@ class Chats::TranscriptionsController < ApplicationController
   # recording isn't for a room yet.
   def transcription_account
     @chat&.account || current_account
+  end
+
+  # How long the person waited for their microphone after pressing the button,
+  # which only the browser can see.
+  def log_mic_open
+    ms = params[:mic_open_ms].to_s
+    Rails.logger.info("[Transcriptions] microphone opened in #{ms}ms") if ms.match?(/\A\d{1,7}\z/)
   end
 
   def keyterms

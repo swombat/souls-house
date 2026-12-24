@@ -57,9 +57,12 @@ test.describe('recording survives a deploy', () => {
     if (setup) await request.post('/test/e2e/cleanup', { data: { run_id: setup.run_id } });
   });
 
-  async function stubTranscription(page, request, text) {
+  async function stubTranscription(page, request, text, { after = 0 } = {}) {
     const blob = await (await request.post('/test/e2e/audio_blob')).json();
-    await page.route('**/transcription', (route) => route.fulfill({ json: { text, audio_signed_id: blob.signed_id } }));
+    await page.route('**/transcription', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, after));
+      await route.fulfill({ json: { text, audio_signed_id: blob.signed_id } });
+    });
   }
 
   async function openConversation(page, request) {
@@ -95,8 +98,10 @@ test.describe('recording survives a deploy', () => {
     expect(await sameDocument(page)).toBe(true);
     await expect(page.getByTitle('Stop recording')).toBeVisible();
 
-    await stubTranscription(page, request, 'A long voice note that must not be lost');
+    await stubTranscription(page, request, 'A long voice note that must not be lost', { after: 1200 });
     await page.getByTitle('Stop recording').click();
+    // The note stands in the conversation while its words are on the way (eVNGPe).
+    await expect(page.getByTestId('pending-voice-note')).toBeVisible({ timeout: 800 });
 
     // Once the message is sent the held refresh goes out, meets the new build, and the page
     // reloads with everything in it.

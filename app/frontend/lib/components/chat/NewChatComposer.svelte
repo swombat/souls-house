@@ -30,6 +30,7 @@
   let voiceNotice = $state('');
   // While a voice note is recording or transcribing, stop is the only control (see MessageComposer).
   let micDictating = $state(false);
+  let noteStopped = $state(false);
   // As in a conversation: the wave stands in for Send while there is nothing
   // to send. It needs a resident to talk to.
   const showWave = $derived(
@@ -68,7 +69,7 @@
         onpaste={handlePaste}
         onkeydown={onKeydown}
         oninput={onInput}
-        {placeholder}
+        placeholder={noteStopped && micDictating ? 'Writing down your voice note…' : placeholder}
         disabled={processing}
         class="w-full resize-none border border-input rounded-md px-2.5 sm:px-3 py-2 text-base md:text-sm bg-background
                focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent
@@ -83,6 +84,7 @@
         disabled={processing || (isGroupChat && selectedAgentIds.length === 0)}
         onsuccess={onTranscription}
         onerror={onError}
+        onstopped={(note) => (noteStopped = !!note)}
         onrecordingchange={(active) => (micDictating = active)} />
     </div>
     {#if micDictating}

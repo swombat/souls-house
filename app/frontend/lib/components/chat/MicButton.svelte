@@ -2,7 +2,7 @@
   import { Microphone, MicrophoneSlash, Spinner } from 'phosphor-svelte';
   import { onDestroy, onMount } from 'svelte';
   import { holdForRecording } from '$lib/recording-guard';
-  import { abandonRecorder, micErrorMessage, recorderOptions, stopStream } from '$lib/mic-recorder';
+  import { abandonRecorder, micErrorMessage, stopStream, voiceNoteAudio, voiceNoteRecorder } from '$lib/mic-recorder';
   import {
     clearRecovery,
     loadRecovery,
@@ -16,13 +16,14 @@
 
   const MIN_AUDIO_BYTES = 1000;
 
-  let { disabled = false, accountId, chatId, userId, onsuccess, onerror, onrecordingchange } = $props();
+  // onstopped({ durationMs }) when a recording stops; onstopped(null) if no words will come of it.
+  let { disabled = false, accountId, chatId, userId, onsuccess, onerror, onrecordingchange, onstopped } = $props();
 
   let state = $state('idle');
 
   let mediaRecorder = null;
   let destroyed = false;
-  let audioChunks = [];
+  let recordingSince = 0;
   // Held from the moment recording starts until the transcript (or an error) is back, so a
   // background refresh after a deploy cannot reload the page and lose the audio.
   let releaseHold = null;
@@ -78,7 +79,9 @@
   const isStarting = $derived(state === 'starting');
   const isTranscribing = $derived(state === 'transcribing');
   const isFailed = $derived(state === 'failed');
-  $effect(() => (onrecordingchange?.(isRecording || isTranscribing), () => onrecordingchange?.(false)));
+  // One value, so going from recording to transcribing does not report an end in between.
+  const isDictating = $derived(isRecording || isTranscribing);
+  $effect(() => (onrecordingchange?.(isDictating), () => onrecordingchange?.(false)));
 
   async function toggleRecording() {
     if (isRecording) {
@@ -91,50 +94,31 @@
   async function startRecording() {
     // Until the mic answers, further clicks must not start a second, unseen recorder.
     state = 'starting';
+    const pressedAt = performance.now();
     let stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: voiceNoteAudio() });
+      const micOpenMs = Math.round(performance.now() - pressedAt);
       // Left the conversation while the prompt was open: start nothing, hold nothing.
       if (destroyed) {
         stopStream(stream);
         return;
       }
 
-      const recorder = new MediaRecorder(stream, recorderOptions());
-      audioChunks = [];
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunks.push(event.data);
-        }
-      };
-      recorder.onstop = async () => {
-        stopStream(stream);
-
-        if (audioChunks.length === 0) {
-          state = 'idle';
-          release();
-          return;
-        }
-        const actualMimeType = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(audioChunks, { type: actualMimeType });
-        audioChunks = [];
-
-        if (blob.size < MIN_AUDIO_BYTES) {
-          state = 'idle';
-          release();
-          onerror?.('Recording too short');
-          return;
-        }
-
-        await transcribe(blob, actualMimeType);
-      };
+      const recorder = voiceNoteRecorder(stream, async (blob) => {
+        if (blob && blob.size >= MIN_AUDIO_BYTES) return transcribe(blob, blob.type, micOpenMs);
+        state = 'idle';
+        release();
+        onstopped?.(null);
+        if (blob) onerror?.('Recording too short');
+      });
 
       // Backstop: never overwrite a recorder or hold without stopping and releasing it.
       if (mediaRecorder && mediaRecorder !== recorder) abandonRecorder(mediaRecorder);
       release();
       recorder.start();
       mediaRecorder = recorder;
+      recordingSince = performance.now();
       state = 'recording';
       releaseHold = holdForRecording();
     } catch (err) {
@@ -147,8 +131,10 @@
 
   function stopRecording() {
     if (mediaRecorder && mediaRecorder.state === 'recording') {
-      mediaRecorder.stop();
+      // Told before the recorder stops, so the note is in the conversation at the press.
+      onstopped?.({ durationMs: performance.now() - recordingSince });
       state = 'transcribing';
+      mediaRecorder.stop();
     }
   }
 
@@ -214,11 +200,12 @@
     syncFailureHold();
     state = 'failed';
     release();
+    onstopped?.(null);
   }
 
-  async function transcribe(blob, mimeType) {
+  async function transcribe(blob, mimeType, micOpenMs) {
     state = 'transcribing';
-    const result = await readTranscription(await request('POST', uploadForm(blob, mimeType)));
+    const result = await readTranscription(await request('POST', uploadForm(blob, mimeType, { micOpenMs })));
     if (result.ok) succeed(result, { retry: false });
     else fail(result, { blob, mimeType });
   }
@@ -285,7 +272,7 @@
           : isFailed
             ? 'Retry or discard the voice note first'
             : 'Record voice message'}>
-    {#if isTranscribing || isStarting}
+    {#if isStarting}
       <Spinner size={18} class="animate-spin" />
     {:else if isRecording}
       <MicrophoneSlash size={18} />

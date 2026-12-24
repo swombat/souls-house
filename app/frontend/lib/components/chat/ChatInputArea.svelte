@@ -23,6 +23,7 @@
     onError = () => {},
     onAgentPrompt = () => {},
     onEditLast = null,
+    onVoiceNote = () => {},
   } = $props();
 </script>
 
@@ -64,5 +65,6 @@
     onwaiting={onWaiting}
     onerror={onError}
     onagentprompt={onAgentPrompt}
-    oneditlast={onEditLast} />
+    oneditlast={onEditLast}
+    onvoicenote={onVoiceNote} />
 {/key}

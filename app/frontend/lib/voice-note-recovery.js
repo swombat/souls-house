@@ -165,10 +165,12 @@ export function transcriptionRequest(where, method, formData, { signal } = {}) {
   }).catch(() => null);
 }
 
-export function uploadForm(blob, mimeType) {
+// micOpenMs: how long the microphone took to open after the press, for the log.
+export function uploadForm(blob, mimeType, { micOpenMs } = {}) {
   const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
   const formData = new FormData();
   formData.append('audio', blob, `recording.${ext}`);
+  if (Number.isFinite(micOpenMs)) formData.append('mic_open_ms', micOpenMs);
   return formData;
 }
 
