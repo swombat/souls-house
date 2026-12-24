@@ -271,8 +271,9 @@ class ServiceConnection < ApplicationRecord
     case credential_strategy
     when "refresh_broker"
       {
-        "access_token_endpoint" => "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_access_token_path(public_id)}"
-      }
+        "access_token_endpoint" => "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_access_token_path(public_id)}",
+        "request_endpoint" => (google_request_endpoint(base) if provider == "google_workspace")
+      }.compact
     when "connector"
       # The payload holds the connector's callback secret. Residents get the
       # read endpoints only, never the payload.
@@ -757,6 +758,10 @@ class ServiceConnection < ApplicationRecord
   end
 
   private
+
+  def google_request_endpoint(base)
+    "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_google_request_path(public_id)}"
+  end
 
   def refresh_integration_status
     IntegrationStatus.refresh!([ account_id, *saved_change_to_account_id ])

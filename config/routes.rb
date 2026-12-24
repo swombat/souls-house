@@ -779,6 +779,8 @@ Rails.application.routes.draw do
         post "postiz/posts", to: "postiz#create", as: :postiz_posts
         post "postiz/uploads", to: "postiz#upload", as: :postiz_uploads
         resource :access_token, only: :show, controller: "service_connection_tokens"
+        # Google through the house: the resident never holds the token.
+        post "google_request", to: "service_connection_google_requests#create", as: :google_request
         # Read-only forwarding for services whose tokens can't be scoped
         # down (Monzo). The adapter decides which paths are readable.
         get "read", to: "service_connection_reads#show", as: :read_proxy_root, format: false

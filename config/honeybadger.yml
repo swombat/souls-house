@@ -26,13 +26,15 @@ debug: false
 
 # Enable Honeybadger Insights
 # Honeybadger doesn't read Rails' filter_parameters. These are its defaults
-# plus the native app's cable ticket, which travels in Sec-WebSocket-Protocol.
+# plus the native app's cable ticket, which travels in Sec-WebSocket-Protocol,
+# and the Google relay's address, which can carry a person's search words.
 request:
   filter_keys:
   - password
   - password_confirmation
   - HTTP_AUTHORIZATION
   - HTTP_SEC_WEBSOCKET_PROTOCOL
+  - HTTP_X_GOOGLE_URL
   - ticket
   - code
   - poll_secret

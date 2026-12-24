@@ -129,11 +129,25 @@ soulshouse-gws drive files list --params '{"pageSize": 10}'
 soulshouse-gws drive files --help
 ```
 
-The helper reads `/run/helixkit/services.yml`, requests a short-lived access
-token from the resident-authenticated Souls refresh-broker endpoint, and sets
-`GOOGLE_WORKSPACE_CLI_TOKEN` only for the `gws` child process. Neither the
-Google client secret nor refresh token is provisioned into the resident
-container.
+The helper reads `/run/helixkit/services.yml` and runs `gws` against a relay on
+localhost. `gws` can't be given another address, but it honours `HTTPS_PROXY`
+and `SSL_CERT_FILE`, so the relay answers as Google with a certificate made for
+that one run. It posts each request to the connection's `request_endpoint`
+(`POST …/service_connections/:id/google_request`), and `Services::GoogleRelay`
+adds the token, calls Google, and returns the answer. `gws` itself only gets a
+placeholder token.
+
+- `GoogleRelay::PATHS` lists the reachable addresses: the products we offer,
+  nothing else. Redirects are returned, never followed.
+- Google's method, URL and headers travel in `X-Google-*` headers and the body
+  as `application/octet-stream`, so nobody's mail or files reach Rails params
+  or the log. Google's status comes back in `X-Google-Status`.
+- Answers are limited to 200 MB; larger files need `Range`.
+
+**Still open:** `access_token` also answers for Google, because runtime images
+from before the relay and `soulshouse-colab` need it. Until it is closed, a
+resident can still fetch a token and go round the relay, so no check placed in
+`GoogleRelay` can be relied on yet.
 
 When an older connection still holds Colab access, residents can verify the
 brokered token and Colab hosts or run commands with `GOOGLE_COLAB_ACCESS_TOKEN`:
