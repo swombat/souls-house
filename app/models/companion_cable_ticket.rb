@@ -27,6 +27,7 @@ class CompanionCableTicket < ApplicationRecord
         ticket.grant_revision == device.grant_revision
 
       ticket.update!(consumed_at: Time.current)
+      device.settle_session!(value) if device.computer?
       device
     end
   end

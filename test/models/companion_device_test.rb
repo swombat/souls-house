@@ -103,6 +103,29 @@ class CompanionDeviceTest < ActiveSupport::TestCase
     assert_nil CompanionCableTicket.redeem(result["cable_ticket"])
   end
 
+  test "using a session's ticket lets a computer start the next session, and ends the old credential" do
+    first = CompanionDevice.create_session!(@credential, "session-1")
+    assert_raises(CompanionDevice::RetryConflict) { CompanionDevice.create_session!(first["device_credential"], "session-2") }
+
+    assert_equal @device, CompanionCableTicket.redeem(first["cable_ticket"])
+
+    assert_raises(CompanionDevice::InvalidCredential) { CompanionDevice.create_session!(@credential, "session-1") }
+    assert_raises(CompanionDevice::RetryConflict) { CompanionDevice.create_session!(first["device_credential"], "session-1") }
+    assert CompanionDevice.create_session!(first["device_credential"], "session-2")["cable_ticket"]
+  end
+
+  test "a late or separate ticket leaves the current session's retry alone" do
+    first = CompanionDevice.create_session!(@credential, "session-1")
+    @device.reload.update!(session_retry_until: 1.second.ago)
+    second = CompanionDevice.create_session!(first["device_credential"], "session-2")
+    separate = CompanionDevice.issue_ticket!(second["device_credential"])
+
+    assert_equal @device, CompanionCableTicket.redeem(first["cable_ticket"])
+    assert_equal @device, CompanionCableTicket.redeem(separate["cable_ticket"])
+
+    assert_equal second, CompanionDevice.create_session!(first["device_credential"], "session-2")
+  end
+
   test "tickets redeem exactly once and expire in 60 seconds" do
     freeze_time do
       result = CompanionDevice.create_session!(@credential, "session-1")
