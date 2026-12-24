@@ -27,7 +27,9 @@ class ResidentWitnessBridge
       stdin_data: JSON.generate(request), unsetenv_others: true
     )
     # A SIGKILL from --kill-after can also take timeout itself (no exit status).
-    raise Unavailable, "witness bridge timed out" if status.signaled? || TIMED_OUT.include?(status.exitstatus)
+    # Any other signal is the bridge crashing: timeout dies of the same one.
+    killed = status.termsig == Signal.list["KILL"]
+    raise Unavailable, "witness bridge timed out" if killed || TIMED_OUT.include?(status.exitstatus)
 
     # The bridge names its own failure on stdout. The exit status can't tell
     # them apart: both are 2, and so is Python failing to find the script.

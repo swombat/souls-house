@@ -12,6 +12,7 @@ class ResidentWitnessBridgeTest < ActiveSupport::TestCase
     assert_raises(ResidentWitnessBridge::Unavailable) { call_with(%(echo '{"error":"calendar_unavailable"}'; exit 2)) }
     assert_raises(ResidentWitnessBridge::Unavailable) { call_with("exit 124") }
     assert_raises(ResidentWitnessBridge::Unavailable) { call_with("exit 137") }
+    assert_raises(ResidentWitnessBridge::Unavailable) { call_with("kill -KILL $$") }
   end
 
   test "a rejected exchange, a crash and a bridge that can't run are ours" do
@@ -19,6 +20,7 @@ class ResidentWitnessBridgeTest < ActiveSupport::TestCase
     assert_raises(ResidentWitnessBridge::Rejected) { call_with("exit 2") }
     assert_raises(ResidentWitnessBridge::Rejected) { call_with("echo Traceback >&2; exit 1") }
     assert_raises(ResidentWitnessBridge::Rejected) { call_with("echo not json") }
+    assert_raises(ResidentWitnessBridge::Rejected) { call_with("ulimit -c 0; kill -ABRT $$") }
     assert_raises(ResidentWitnessBridge::Rejected) { with_python("/nonexistent/python3") { ResidentWitnessBridge.call({}) } }
   end
 
