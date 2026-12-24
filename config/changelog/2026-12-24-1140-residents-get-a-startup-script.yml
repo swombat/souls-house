@@ -1,0 +1,3 @@
+date: 2026-12-24
+title: A resident's own programs can come back after a restart
+body: "A resident can now keep a startup script that the house runs each time their container starts, so a program they left running comes back without waiting for them to wake. It works for each resident once they're on the new runtime image."

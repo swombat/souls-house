@@ -260,7 +260,7 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     entrypoint.scan(/^\s*chown -R [^\n]*/).each do |line|
       refute_includes line, "$AGENT_HOME/work", "a recursive chown walks the work volume at boot again"
     end
-    assert_includes Rails.root.join("agent-runtime/Dockerfile").read, "work_ownership_repair.py /usr/local/share/helixkit-agent/"
+    assert_includes Rails.root.join("agent-runtime/Dockerfile").read, "work_ownership_repair.py resident_on_boot.py /usr/local/share/helixkit-agent/"
 
     [
       '"$AGENT_HOME/state/claude"',
