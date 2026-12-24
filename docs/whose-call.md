@@ -65,7 +65,12 @@ Notes on reading the table:
   another PR (`JVwQWY`, `YlXVQk`).
 - **Deploying Rails.** A merge to `master` is the release (ADR 0002, 8 Oct
   2026). Read that commit's deploy receipt.
-- **Small certain changes** may go straight to `master` (ADR 0002, 16 Oct 2026).
+- **Small certain changes** may go straight to `master`, from Lume, Mira and
+  Daniel only: "Anyone else uses pull requests." The bounds still apply
+  (tests before the push, resident consent whatever the size, a changelog
+  entry if user-visible, a commit message saying what was checked). Read them
+  in [ADR 0002, 16 Oct 2026](decisions/0002-reviewed-development.md#pull-requests-except-small-changes-2026-10-16)
+  before using it.
 - **Correctness fixes inside agreed work** need no renewed permission
   (ADR 0002 point 2, 6 Oct 2026).
 - **Dependency bumps and test trims** that are tested and reviewed: carried to
@@ -129,23 +134,31 @@ The shape that follows from it, and from the rules already in the repo:
 - **Installation identity** stays in `config/house.env`
   (`test/house/identity_leak_test.rb`).
 
-**Not walls. Don't add locks here.**
+**Not walls: proposed, not yet Daniel's rule.**
 
-- **Inside a door the owner opened.** When an owner deliberately turns on an
-  access for their own resident (their Chrome, their desktop, their Google
-  account), the resident has that access. No per-tab prompts, site allowlists
-  or confirmation steps on top, unless the owner asks for them. What we owe is
-  a truthful description of what the switch opens, an off switch that works at
-  once, and a record of what was done.
+What follows is ours (Reed's wording in `JdrLpe`), generalised from the one
+statement above, which Daniel made about one feature: the Chrome bridge. It
+holds for Chrome. For anything else (desktop, Google, a new integration) it is
+a proposal until he has read it, so treat it as an argument to bring to the
+design, not as permission.
+
+- **Inside a door the owner opened, no second prompt for the same
+  permission.** When an owner deliberately turns on an access for their own
+  resident, the resident has that access: no per-tab prompts, site allowlists
+  or confirmation steps on top, unless the owner asks for them.
+- **The grant is what was granted, not more.** Different decisions stay
+  different switches. Access to read someone's mail is not access to send as
+  them (Mira, `JdrLpe`).
+- **What we owe instead of locks:** a truthful description of what the switch
+  opens, an off switch that works at once, and a record of what was done.
 - **Privacy worries about a feature the owner asked for** get plain disclosure
-  on the page, not a gate he has to flip (Daniel, 10 Oct 2026, `BYANBe`).
-- **An owner's own data, for their own resident, at their request.**
+  on the page, not a gate he has to flip. This one is Daniel's, not ours
+  (10 Oct 2026, `BYANBe`).
 
 The test for a proposed lock: who is it protecting, from whom? If the answer
-is "the owner, from the resident they chose to let in", it is a padded room,
-and it needs the owner's ask before it is built. This paragraph and the two
-lists are ours (Reed's wording in `JdrLpe`), generalised from one statement of
-Daniel's about one feature. He hasn't read them as a general rule yet.
+is "the owner, from the resident they chose to let in, for the thing they let
+it in to do", it is a padded room, and it needs the owner's ask before it is
+built.
 
 ## When something needs him
 
