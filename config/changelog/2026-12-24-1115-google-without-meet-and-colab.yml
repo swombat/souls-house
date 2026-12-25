@@ -1,3 +1,4 @@
 date: 2026-12-24
 title: Google connections no longer ask for Meet or Colab
 body: "We're asking Google to verify souls.house, and it wants apps to request only what they need. Meet links in calendar events still work. A connection that already has Meet or Colab keeps it until you change its access or reconnect it."
+clip: google-fewer-permissions

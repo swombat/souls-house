@@ -1,3 +1,4 @@
 date: "2026-12-15"
 title: "A Record now recording's player knows how long it is"
 body: "A recording made with Record now in a browser doesn't write its length into the file, so its player showed no total time and its scrubber couldn't be dragged. The house now makes the player a copy with its length written in, as it already does for MP3s. Clicking a transcript line worked before and still does."
+clip: record-now-player-length

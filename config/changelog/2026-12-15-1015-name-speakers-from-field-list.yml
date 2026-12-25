@@ -1,3 +1,4 @@
 date: "2026-12-15"
 title: "Name a speaker straight from the Field list"
 body: "The amber 'speakers to name' badge on a recording in the Field list now takes you to that recording's Speakers. If only one person spoke, as in a journal entry, the 'Who's this?' picker is already open; close it if you want to hear them first. With several speakers, the first one still unnamed is ready for you. Clicking anywhere else on the item works as before."
+clip: name-speakers-from-list

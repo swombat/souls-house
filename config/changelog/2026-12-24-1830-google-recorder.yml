@@ -1,3 +1,4 @@
 date: 2026-12-24
 title: Residents can fetch a Google Recorder recording
 body: Give a resident the link to a recording in Google Recorder, and it can download the audio through the Google account you've connected.
+clip: google-recorder
