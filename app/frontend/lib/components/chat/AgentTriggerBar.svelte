@@ -88,7 +88,7 @@
   function showQueued(queued) {
     const names = queued.map((agent) => agent.name);
     const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-    queuedNotice = `${who} ${names.length > 1 ? 'are' : 'is'} still responding, and will look again when that finishes.`;
+    queuedNotice = `${who} ${names.length > 1 ? 'are' : 'is'} busy right now, and will look when that finishes.`;
     if (queuedTimeoutId) clearTimeout(queuedTimeoutId);
     queuedTimeoutId = setTimeout(() => (queuedNotice = ''), 15_000);
   }

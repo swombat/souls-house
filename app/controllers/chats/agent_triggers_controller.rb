@@ -18,7 +18,7 @@ class Chats::AgentTriggersController < ApplicationController
       queued = @chat.request_all_agents_response!(requested_by: requested_by, user: Current.user)[:queued]
     end
 
-    notice = queued.any? ? "#{queued.map(&:name).to_sentence} #{queued.one? ? "is" : "are"} still responding, and will be woken again when that finishes." : nil
+    notice = queued.any? ? "#{queued.map(&:name).to_sentence} #{queued.one? ? "is" : "are"} busy right now, and will be woken when that finishes." : nil
     respond_to do |format|
       format.html { redirect_to chat_view_path(@chat), notice: notice }
       format.json { render json: { queued: queued.map { |a| { id: a.to_param, name: a.name } } } }

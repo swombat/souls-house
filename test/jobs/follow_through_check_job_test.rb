@@ -129,6 +129,25 @@ class FollowThroughCheckJobTest < ActiveSupport::TestCase
     assert_not_includes flag, "SECRET"
   end
 
+  test "a resident being backed up is waited for, before the check and at the nudge" do
+    say("I'll open the PR.")
+    Backup::VmResident.stub(:held?, true) do
+      UtilityInference.stub :decide, ->(**) { flunk "must wait for the backup" } do
+        assert_enqueued_with(job: FollowThroughCheckJob, args: [ @run.id, { deferrals: 1 } ]) { perform }
+      end
+    end
+    assert_not @run.reload.follow_through_checked_at?
+
+    # The backup begins while the check is being decided.
+    held = false
+    Backup::VmResident.stub(:held?, ->(_agent) { held }) do
+      UtilityInference.stub :decide, ->(**) { held = true; { FollowThroughCheck::QUESTION_KEY => 0.9 } } do
+        assert_enqueued_with(job: FollowThroughCheckJob, args: [ @run.id, { deferrals: 1 } ]) { perform }
+      end
+    end
+    assert_not @run.reload.follow_through_checked_at?
+  end
+
   test "a resident busy in this room is waited for, not skipped" do
     say("I'll open the PR.")
     running_run

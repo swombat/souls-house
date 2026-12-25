@@ -74,6 +74,7 @@ class PendingWake < ApplicationRecord
     end
     # A run that ended while this transaction was open could not see the
     # wake; this job, after the commit, can. See PendingWakeJob for the rule.
+    # The same holds for a backup that let go meanwhile.
     chat_id, agent_id = chat.id, agent.id
     ActiveRecord.after_all_transactions_commit { PendingWakeJob.perform_later(chat_id, agent_id) }
     wake
@@ -113,6 +114,12 @@ class PendingWake < ApplicationRecord
 
       begin
         result = chat.trigger_agent_response!(agent, wake_source_kinds: wake.standing_source_kinds)
+      rescue Agent::RuntimeAvailability::HeldForBackup
+        # "Not yet", like busy. The backup's release asks again (VmBackup).
+        # Every wake comes through here at least once while held, from its own
+        # after-commit job or from the end of the run it was waiting for.
+        BackupHoldNoticeJob.check_later(wake)
+        next nil
       rescue Agent::RuntimeAvailability::Unavailable => error
         next wake.drop!("unavailable:#{error.code}")
       rescue Chat::AlreadyResponding
@@ -208,7 +215,7 @@ class PendingWake < ApplicationRecord
   end
 
   # Ask again at once for every wake held on this resident, e.g. when its
-  # VM restart has settled (#868).
+  # VM restart has settled (#868) or its backup has let go (#1466).
   def self.release_held_for!(agent)
     agent_id = agent.id
     chat_ids = open.where(agent_id: agent_id).pluck(:chat_id)
@@ -226,9 +233,9 @@ class PendingWake < ApplicationRecord
   def prompt_note
     count = requests_count == 1 ? "A request" : "#{requests_count} requests"
     # Neutral about why (#884 r1): a wake is held for a run still going or
-    # for a VM restart (#868), and the note must not invent a run.
+    # for a VM restart (#868) or backup (#1466), and the note must not invent a run.
     "#{count} for you to respond arrived here when you couldn't take it yet " \
-      "(already responding, or your runtime restarting; most recently from #{requested_by}, " \
+      "(already responding, or your runtime restarting or being backed up; most recently from #{requested_by}, " \
       "at #{last_requested_at.utc.iso8601}). " \
       "They were held until you could. Everything posted since your previous run is in the transcript below."
   end

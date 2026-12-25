@@ -301,6 +301,8 @@ class Chat < ApplicationRecord
     return if sole_resident
     return unless AgentRuntimeInteraction.live_activity_enabled?
 
+    # Nobody is responding in a new conversation yet, but one can be mid-backup.
+    queue_wakes_for_busy!(busy_mentioned_agents(message.content.to_s), requested_by: "a mention from #{message.author_name}", message: message)
     target_ids = mentioned_agent_ids(message.content.to_s)
     return if target_ids.empty?
 
@@ -594,9 +596,9 @@ class Chat < ApplicationRecord
   end
 
   # The trigger entry points (the agent button, a resident's agent_trigger
-  # knock) use these. A resident who is already responding here is not
-  # refused: the request becomes a PendingWake, released as one run when the
-  # busy run finishes. Everything else trigger_agent_response! refuses is
+  # knock) use these. A resident who is already responding here, or is being
+  # backed up, is not refused: the request becomes a PendingWake, released as
+  # one run when that finishes. Everything else trigger_agent_response! refuses is
   # still refused. Returns :triggered or :queued.
   def request_agent_response!(agent, requested_by:, user: nil, requester_agent: nil, wake_source_kinds: nil)
     wake_source_kinds ||= WakeProvenance.for(user: user, requester_agent: requester_agent)
@@ -604,7 +606,7 @@ class Chat < ApplicationRecord
       trigger_agent_response!(agent, wake_source_kinds: wake_source_kinds, requested_by_user: requester_agent ? nil : user,
         requested_by_agent: requester_agent)
       :triggered
-    rescue AlreadyResponding
+    rescue AlreadyResponding, Agent::RuntimeAvailability::HeldForBackup
       PendingWake.queue!(chat: self, agent: agent, requested_by: requested_by, user: user, requester_agent: requester_agent,
         wake_source_kinds: wake_source_kinds)
       :queued
@@ -625,7 +627,7 @@ class Chat < ApplicationRecord
       unless ordered_agents.any?(&:eligible_for_conversation?)
         raise Agent::RuntimeAvailability::Unavailable.new("No available residents in this conversation", code: "no_available_agents")
       end
-      busy, free = ordered_agents.partition { |agent| agent.eligible_for_conversation? && agent_response_active?(agent) }
+      busy, free = ordered_agents.partition { |agent| agent.eligible_for_conversation? && agent_must_wait?(agent) }
       busy.each do |agent|
         PendingWake.queue!(chat: self, agent: agent, requested_by: requested_by, user: user, requester_agent: requester_agent)
       end
@@ -639,10 +641,16 @@ class Chat < ApplicationRecord
     end
   end
 
-  # Mentioned residents who are eligible but already responding: the ones
+  # Can't start a run here this moment, but will be able to shortly without
+  # anyone doing anything: a request for them is held, not dropped.
+  def agent_must_wait?(agent)
+    agent_response_active?(agent) || Backup::VmResident.held?(agent)
+  end
+
+  # Mentioned residents who are eligible but must wait (agent_must_wait?): the ones
   # mentioned_agent_ids skips, and a mention queues instead.
   def busy_mentioned_agents(content)
-    mentioned_agents(content).select { |agent| agent_response_active?(agent) }
+    mentioned_agents(content).select { |agent| agent_must_wait?(agent) }
   end
 
   # Queue a wake for each of these residents. They were busy when the message
@@ -665,10 +673,10 @@ class Chat < ApplicationRecord
   end
 
   # The residents a human message asks for, in mention order: eligible and not
-  # already responding. Resolved once, when the message is accepted (#94 B,
+  # able to start now (agent_must_wait?). Resolved once, when the message is accepted (#94 B,
   # step 4b-ii); an edit never re-resolves them.
   def mentioned_agent_ids(content)
-    mentioned_agents(content).reject { |agent| agent_response_active?(agent) }.map(&:id)
+    mentioned_agents(content).reject { |agent| agent_must_wait?(agent) }.map(&:id)
   end
 
   # Resolve duplicate names before deciding whether to wake now or queue.
