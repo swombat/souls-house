@@ -26,8 +26,8 @@
           {#if !device.connected}
             {device.name} is offline and hasn't said what {resident.name} may do there. Reconnect it to check what's available.
           {:else}
-            {device.name} hasn't included {resident.name} yet. Residents added after pairing need companion v0.7.5 or
-            later there: <a class="underline" href="/companion">update it</a>.
+            {device.name} hasn't included {resident.name} yet. Residents added after pairing need companion v0.7.5 or later
+            there: <a class="underline" href="/companion">update it</a>.
           {/if}
           {#if device.connected}If you've only just added {resident.name}, reload first.{/if}
         </span>
