@@ -13,6 +13,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/pages/self-host.svelte",
       "app/frontend/lib/components/home/self-host-helper-guide.svelte"
     ],
+    "/self-host/technical" => "app/frontend/pages/self-host-technical.svelte",
+    "/data-model" => "app/frontend/pages/data-model.svelte",
     "/companion" => [
       "app/frontend/pages/companion.svelte",
       "app/frontend/lib/components/companion/CompanionDownload.svelte",
@@ -33,6 +35,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/pricing" => "A home for someone, by the month.",
       "/changelog" => "Changelog",
       "/self-host" => "You bring the beginning. Your agent helps with the rest.",
+      "/self-host/technical" => "The setup guide for your agent.",
+      "/data-model" => "The data model.",
       "/companion" => "Residents on your own computer",
       "/decisions" => "Why the house is the way it is",
       "/tool-shed" => "Tools offered to other houses",
@@ -180,7 +184,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -283,6 +287,52 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     get guide_link["href"]
     assert_response :success
     assert_includes response.body, "Audience: the agent helping a person"
+  end
+
+  test "a reader can follow llms.txt or /self-host to /self-host/technical and /data-model without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    technical_href = llms[/\[Technical setup guide\]\(([^)]+)\)/, 1]
+    data_model_href = llms[/\[Data model\]\(([^)]+)\)/, 1]
+    assert_equal self_host_technical_path, technical_href
+    assert_equal data_model_path, data_model_href
+
+    get technical_href
+    assert_response :success
+    technical_plain = plain_page
+    assert technical_plain, "/self-host/technical has no plain copy"
+    assert_equal "The setup guide for your agent.", technical_plain.at_css("h1").text.squish
+    assert technical_plain.at_css("a[href='#{self_host_path}']"), "/self-host/technical should link back to /self-host"
+    assert technical_plain.at_css("a[href='/self-host.md']"), "/self-host/technical should link to /self-host.md"
+    assert technical_plain.at_css("aside a[href='#begin-with-the-operator']"), "/self-host/technical should list guide sections"
+    assert technical_plain.at_css("article[data-plain-data] h2#begin-with-the-operator"), "/self-host/technical should render the guide headings with matching ids"
+    assert_includes technical_plain.at_css("article[data-plain-data]").text.squish, "Audience: the agent helping a person"
+
+    model_link = technical_plain.at_css("a[href='#{data_model_path}']")
+    assert model_link, "/self-host/technical should link to /data-model"
+    get model_link["href"]
+    assert_response :success
+    model_plain = plain_page
+    assert model_plain, "/data-model has no plain copy"
+    assert_equal "The data model.", model_plain.at_css("h1").text.squish
+    assert model_plain.at_css("a[href='#{self_host_technical_path}']"), "/data-model should link back to /self-host/technical"
+    assert model_plain.at_css("a[href='#{DataModel::REPOSITORY_PATH}']"), "/data-model should link to config/data_model.yml"
+    assert_includes model_plain.text.squish, "#{DataModel.schema_tables.size} tables"
+    first_area = DataModel.areas.first
+    assert_equal first_area.title, model_plain.at_css("section[data-plain-data] h2").text.squish
+    assert_includes model_plain.at_css("details pre code").text, "erDiagram"
+    assert model_plain.at_css("article##{first_area.table_names.first} table"), "/data-model should render table columns"
+
+    billing_link = model_plain.at_css("a[href='#{data_model_path('billing')}']")
+    assert billing_link, "/data-model should link to /data-model/billing"
+    get billing_link["href"]
+    assert_response :success
+    billing_plain = plain_page
+    assert_equal "Billing", billing_plain.at_css("section[data-plain-data] h2").text.squish
+    sub_article = billing_plain.at_css("article#resident_subscriptions")
+    assert sub_article, "/data-model/billing should include resident_subscriptions"
+    assert_includes sub_article.text.squish, "stripe_subscription_id"
+    assert sub_article.at_css("a[href='#{data_model_path('residents')}#agents']"),
+      "/data-model/billing should link cross-area foreign keys to their area and table anchor"
   end
 
   test "a reader can follow llms.txt to /companion without JavaScript and read its default copy" do
@@ -556,20 +606,22 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   end
 
   # Crawlers that don't render read the description from the server's HTML.
-  test "every public page in the sitemap has a description in the server's HTML" do
+  test "every public page in the sitemap has a description and a plain copy in the server's HTML" do
     get sitemap_path
     paths = Nokogiri::XML(response.body).remove_namespaces!.css("loc").map { |loc| URI(loc.text).path }
     assert_includes paths, "/"
     paths.each do |path|
       get path
       assert_response :success, path
-      description = Nokogiri::HTML5(response.body).at_css("head meta[name=description]")
+      doc = Nokogiri::HTML5(response.body)
+      description = doc.at_css("head meta[name=description]")
       assert description&.[]("content").present?, "#{path} has no meta description"
+      assert doc.at_css("#plain-page"), "#{path} has no plain copy"
     end
   end
 
-  test "pages without a plain copy yet don't get an empty one" do
-    get self_host_technical_path
+  test "pages without a plain copy don't get an empty one" do
+    get login_path
     assert_response :success
     assert_nil plain_page
   end
