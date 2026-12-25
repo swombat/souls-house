@@ -97,6 +97,7 @@ class PagesController < ApplicationController
 
   def self_host_technical
     @link_preview = LinkPreview.for(:self_host_technical)
+    plain_page :self_host_technical, guide: SelfHostGuide.rendered
     render inertia: "self-host-technical"
   end
 
@@ -107,10 +108,18 @@ class PagesController < ApplicationController
     raise ActiveRecord::RecordNotFound, "no data-model area #{params[:area]}" unless area
 
     @link_preview = params[:area].present? ? LinkPreview.for_data_model_area(area) : LinkPreview.for(:data_model)
+    areas = DataModel.areas_json
+    area_payload = DataModel.area_json(area)
+    table_count = DataModel.schema_tables.size
+    plain_page :data_model,
+      areas: areas.map(&:deep_symbolize_keys),
+      area: area_payload.deep_symbolize_keys,
+      table_count: table_count,
+      map_url: DataModel::REPOSITORY_PATH
     render inertia: "data-model", props: {
-      areas: DataModel.areas_json,
-      area: DataModel.area_json(area),
-      table_count: DataModel.schema_tables.size,
+      areas: areas,
+      area: area_payload,
+      table_count: table_count,
       map_url: DataModel::REPOSITORY_PATH,
       preview: { title: @link_preview.title, description: @link_preview.description }
     }

@@ -11,6 +11,8 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/pricing', 'A home for someone, by the month.'],
     ['/changelog', 'Changelog'],
     ['/self-host', 'You bring the beginning. Your agent helps with the rest.'],
+    ['/self-host/technical', 'The setup guide for your agent.'],
+    ['/data-model', 'The data model.'],
     ['/companion', 'Residents on your own computer'],
     ['/decisions', 'Why the house is the way it is'],
     ['/decisions/free-resident-model', 'Which models a subsidised resident can start on'],
@@ -77,6 +79,13 @@ test('when the JavaScript never loads, the plain copy is still there to read', a
   await helperSummary.click();
   await expect(plain.locator('pre').first()).toBeVisible();
   await expect(plain.locator('pre').first()).toContainText('curl -fsSL https://claude.ai/install.sh | bash');
+  await plain.getByRole('link', { name: 'Read the full technical guide' }).click();
+  await expect(page).toHaveURL(/\/self-host\/technical$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('The setup guide for your agent.');
+  await plain.getByRole('link', { name: 'The data model, by area' }).click();
+  await expect(page).toHaveURL(/\/data-model$/);
+  await expect(plain.getByRole('heading', { level: 1 })).toHaveText('The data model.');
+  await expect(plain.locator('table').first()).toBeVisible();
 
   await page.goto('/companion');
   await expect(plain.getByRole('heading', { level: 1 })).toHaveText('Residents on your own computer');

@@ -1,0 +1,118 @@
+<%# Words from app/frontend/pages/data-model.svelte (the test fails if they drift);
+    schema areas, tables, columns and keys from DataModel. %>
+<% areas_by_id = areas.to_h { |candidate| [ candidate[:id], candidate[:title] ] } %>
+<p><%= link_to "Back to the technical guide", self_host_technical_path %></p>
+<h1>The data model.</h1>
+<p>
+  The house's database one concern at a time, for people reading the open source. Pick an area and you get its
+  tables, their columns, and the keys between them, read from the schema this house is running.
+</p>
+<p data-plain-data>
+  <%= table_count %> tables · the grouping and the prose live in
+  <%= link_to "config/data_model.yml", map_url %>, and a test fails when a table is
+  missing from it
+</p>
+
+<section aria-label="Area" data-plain-data>
+  <ul>
+    <% areas.each do |candidate| %>
+      <li>
+        <%= link_to "#{candidate[:title]} (#{candidate[:table_count]})",
+          data_model_path(candidate[:id]),
+          aria: ({ current: "page" } if candidate[:id] == area[:id]) %>
+      </li>
+    <% end %>
+  </ul>
+</section>
+
+<section data-plain-data>
+  <h2><%= area[:title] %></h2>
+  <p><%= area[:summary] %></p>
+</section>
+
+<section aria-label="Diagram">
+  <h3>Keys between the tables</h3>
+  <p>
+    Each box shows a table's primary and foreign keys; the full columns are below. A box with no keys is a table from
+    another area that one of these points at.
+  </p>
+  <details>
+    <summary>Mermaid source</summary>
+    <pre data-plain-data><code><%= area[:diagram] %></code></pre>
+  </details>
+</section>
+
+<section aria-label="Tables" data-plain-data>
+  <% area[:tables].each do |table| %>
+    <article id="<%= table[:name] %>">
+      <h3><%= table[:name] %></h3>
+      <% other_areas = Array(table[:areas]).reject { |id| id == area[:id] } %>
+      <% if other_areas.any? %>
+        <p>
+          also in
+          <% other_areas.each_with_index do |other, index| %><%= ", " if index > 0 %><%= link_to(areas_by_id[other] || other, "#{data_model_path(other)}##{table[:name]}") %><% end %>
+        </p>
+      <% end %>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Column</th>
+            <th>Type</th>
+            <th>Null</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% table[:columns].each do |column| %>
+            <tr>
+              <td><code><%= column[:name] %></code><%= " 🔑" if column[:primary_key] %></td>
+              <td><%= column[:type] %></td>
+              <td><%= column[:null] ? "yes" : "no" %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+
+      <h4>Points at</h4>
+      <% if table[:references].empty? %>
+        <p>nothing</p>
+      <% else %>
+        <ul>
+          <% table[:references].each do |reference| %>
+            <% href = reference[:area] ? "#{data_model_path(reference[:area][:id])}##{reference[:table]}" : "##{reference[:table]}" %>
+            <li>
+              <code><%= reference[:column] %></code>
+              →
+              <%= link_to reference[:table], href %>
+              <% if reference[:area] %>
+                (<%= reference[:area][:title] %>)
+              <% end %>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+
+      <h4>Pointed at by <%= table[:referenced_by].size %></h4>
+      <% if table[:referenced_by].empty? %>
+        <p>nothing</p>
+      <% elsif table[:referenced_by].size <= 6 %>
+        <ul>
+          <% table[:referenced_by].each do |reference| %>
+            <% href = reference[:area] ? "#{data_model_path(reference[:area][:id])}##{reference[:table]}" : "##{reference[:table]}" %>
+            <li><%= link_to reference[:table], href %>.<code><%= reference[:column] %></code></li>
+          <% end %>
+        </ul>
+      <% else %>
+        <details>
+          <summary>show them</summary>
+          <ul>
+            <% table[:referenced_by].each do |reference| %>
+              <% href = reference[:area] ? "#{data_model_path(reference[:area][:id])}##{reference[:table]}" : "##{reference[:table]}" %>
+              <li><%= link_to reference[:table], href %>.<code><%= reference[:column] %></code></li>
+            <% end %>
+          </ul>
+        </details>
+      <% end %>
+    </article>
+  <% end %>
+</section>
