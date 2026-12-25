@@ -42,7 +42,7 @@ module AgentRuntimeInteraction::LiveActivity
         raise Chat::AlreadyResponding, "#{agent.name} is already responding" if chat.agent_response_active?(agent)
 
         agent.with_lock(PendingWake::DECISION_LOCK) do
-          raise Agent::RuntimeAvailability::Unavailable, "Resident backup is pending" if Backup::VmResident.held?(agent)
+          raise Agent::RuntimeAvailability::HeldForBackup.new(agent) if Backup::VmResident.held?(agent)
           create!(
             agent: agent, chat: chat, trigger_kind: "conversation",
             conversation_obfuscated_id: chat.to_param, requested_by: "souls.house",

@@ -148,6 +148,7 @@ class MessageDispatch < ApplicationRecord
       # the same moment; none waits on another's reply. The dispatch records
       # the first run it reserved; the rest are its runtime_interactions.
       busy = false
+      held = nil
       target_agent_ids.each do |agent_id|
         agent = chat.agents.find_by(id: agent_id) or next
         begin
@@ -157,6 +158,10 @@ class MessageDispatch < ApplicationRecord
             wake_source_kinds: rhythm? ? [ "scheduled" ] : WakeProvenance.for(user: user)
           )
           update!(status: "reserved", runtime_interaction: interaction) if pending?
+        rescue Agent::RuntimeAvailability::HeldForBackup => error
+          raise if invoke? && target_agent_ids.one?
+          held = error
+          hold_for_backup!(agent)
         rescue Agent::RuntimeAvailability::Unavailable
           # One named resident who can't run is the request's answer; in a
           # round, they are skipped as the web's round skips them.
@@ -173,8 +178,12 @@ class MessageDispatch < ApplicationRecord
       end
       next unless pending?
       if invoke?
+        raise held if held
         raise Agent::RuntimeAvailability::Unavailable.new("No available agents in this conversation", code: "no_available_agents")
       end
+      # Held: the wake carries the request from here, as it does for a busy
+      # resident's message, which never gets a dispatch.
+      next settle!("cancelled", "held_for_backup") if held
       settle!("cancelled", busy ? "target_busy" : "no_available_target")
     end
   end
@@ -274,6 +283,17 @@ class MessageDispatch < ApplicationRecord
   end
 
   private
+
+  # The target's VM is being backed up: a minute or two in which nothing may
+  # start. The request waits as a PendingWake, which the backup's release
+  # wakes (#1466), and keeps this dispatch's source: a discard withdraws it.
+  def hold_for_backup!(agent)
+    chat.with_lock(PendingWake::DECISION_LOCK) do
+      source = from_message? ? { message: message, requested_by: "a message from #{message.wake_requester_name}" } :
+        { user: user, requested_by: ResidentFacingName.for(user) }
+      PendingWake.queue!(chat: chat, agent: agent, wake_source_kinds: rhythm? ? [ "scheduled" ] : WakeProvenance.for(user: user), **source)
+    end
+  end
 
   def allowance_brake_reason
     return unless rhythm?

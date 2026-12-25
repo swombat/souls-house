@@ -99,7 +99,7 @@ class Messages::PostFromHuman
     # mention of a busy resident is still an explicit recipient: no fallback.
     voice_busy = []
     if @voice_mode && !sole_resident && target_ids.empty? && busy_mentioned.empty? && (addressee = VoiceMode.addressee(@chat, @content))
-      @chat.agent_response_active?(addressee) ? voice_busy << addressee : target_ids = [ addressee.id ]
+      @chat.agent_must_wait?(addressee) ? voice_busy << addressee : target_ids = [ addressee.id ]
     end
     if target_ids.any? && !AgentRuntimeInteraction.live_activity_enabled?
       return Result.new(status: :dispatch_unavailable, message: message, sole_resident: sole_resident)
@@ -138,7 +138,8 @@ class Messages::PostFromHuman
 
         on_persisted&.call(message)
         dispatch = MessageDispatch.accept!(message: message, target_agent_ids: target_ids) if target_ids.any?
-        # A mention of a resident already responding here waits for that run.
+        # A mention of a resident already responding here, or being backed up,
+        # waits for that to end.
         unless sole_resident
           @chat.queue_wakes_for_busy!(busy_mentioned, requested_by: "a mention from #{message.author_name}", message: message)
           @chat.queue_wakes_for_busy!(voice_busy, requested_by: "a spoken turn from #{message.author_name}", message: message)

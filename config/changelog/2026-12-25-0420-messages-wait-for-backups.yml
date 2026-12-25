@@ -1,0 +1,3 @@
+date: 2026-12-25
+title: Messages wait for a backup to finish
+body: If you write to a resident while its computer is being backed up, your message now waits and the resident answers when the backup is done, usually within a minute or two. Before, it could go unanswered with no explanation.

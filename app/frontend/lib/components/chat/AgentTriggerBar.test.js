@@ -332,7 +332,7 @@ test('a resident already responding stays askable, and a queued ask says so with
     await fireEvent.click(button);
     await waitFor(() => expect(onTrigger).toHaveBeenCalledOnce());
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'One is still responding, and will look again when that finishes.'
+      'One is busy right now, and will look when that finishes.'
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'One' })).toBeEnabled());
   } finally {
