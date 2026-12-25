@@ -117,6 +117,9 @@ RUN mkdir -p log tmp && : > log/solid_services_production.log
 RUN --mount=type=cache,target=/rails/node_modules/.vite \
     SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile
 
+# Brotli and gzip copies of the built JS and CSS, which Rails serves as they are
+RUN bin/compress-assets
+
 # 5) Bring in the rest of the app; bootsnap app code
 RUN bundle exec bootsnap precompile app/ lib/
 
