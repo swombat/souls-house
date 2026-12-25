@@ -12,7 +12,7 @@
     ringing: 'Ringing',
     'in-progress': 'Answered, playing the message',
     completed: 'Answered',
-    busy: 'Busy',
+    busy: 'Busy signal',
     failed: "Couldn't be connected",
     'no-answer': 'Not answered',
     canceled: 'Cancelled',
@@ -25,7 +25,20 @@
     ['other', 'Another number'],
     ['hidden', 'No number'],
     ['unsure', "Don't know"],
+    ['silent', "It didn't ring"],
   ];
+
+  // A busy signal comes back the same whether the phone was engaged or a
+  // network turned the call away, so the page says only what it saw: no poll
+  // saw ringing, and Twilio timed the end within seconds of the asking.
+  const STRAIGHT_AWAY = 5;
+  const spanish = (number) => number?.startsWith('+34');
+  const busy = $derived(entry.status === 'busy');
+  const status = $derived(
+    busy && !entry.saw_ringing && entry.ended_after !== null && entry.ended_after <= STRAIGHT_AWAY
+      ? 'We got a busy signal straight away, before we saw any sign of ringing'
+      : (statuses[entry.status] ?? entry.status)
+  );
 
   const rang = $derived(['completed', 'busy', 'no-answer'].includes(entry.status));
   const details = $derived(
@@ -46,8 +59,18 @@
   <p class="font-medium">{entry.from} to {entry.to}</p>
   <p class="text-muted-foreground">{new Date(entry.created_at).toLocaleString()}</p>
   <p class="mt-1" aria-live="polite">
-    {statuses[entry.status] ?? entry.status}{details.length ? ` · ${details.join(' · ')}` : ''}
+    {status}{details.length ? ` · ${details.join(' · ')}` : ''}
   </p>
+  {#if busy}
+    <p class="mt-2 text-muted-foreground" data-testid="busy-note">
+      A busy signal doesn't say who sent it. The phone may have been on another call, or a network may have refused the
+      call before it rang.
+      {#if spanish(entry.from) && spanish(entry.to)}
+        Spanish operators are required to block calls from abroad that show a Spanish number, and these calls are placed
+        from outside Spain, so if the phone didn't ring, that is the likely reason.
+      {/if}
+    </p>
+  {/if}
   {#if rang}
     <p class="mt-3">What did the other phone show?</p>
     <div class="mt-2 flex flex-wrap gap-2">

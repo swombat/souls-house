@@ -1,0 +1,3 @@
+date: "2026-12-24"
+title: "A test call that got a busy signal says what that does and doesn't mean"
+body: "On the Phone numbers page, a test call that gets a busy signal at once is no longer reported as a phone that rang. The page says what it saw, explains that a busy signal can come from the phone or from a network that refused the call, and you can answer \"It didn't ring\". A Spanish number shown on a call to a Spanish phone is warned about before the call: Spanish operators are required to block calls from abroad that show a Spanish number, so it will probably not ring."
