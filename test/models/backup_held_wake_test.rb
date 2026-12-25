@@ -131,6 +131,33 @@ class BackupHeldWakeTest < ActiveSupport::TestCase
     assert_equal [ @free ], dispatch.runtime_interactions.map(&:agent)
   end
 
+  test "a backup that begins once part of a round is reserved puts the whole round back to waiting" do
+    dispatch = rhythm_dispatch(creator: @user, agents: [ @held, @free ])
+    dispatch.update_columns(target_agent_ids: [ @free.id, @held.id ])
+    reserve = AgentRuntimeInteraction.method(:reserve!)
+    order = []
+    clear_enqueued_jobs
+    AgentRuntimeInteraction.stub(:reserve!, ->(agent:, **options) {
+      order << agent
+      begin_backup if agent == @held
+      reserve.call(agent: agent, **options)
+    }) { dispatch.reserve! }
+
+    assert_equal [ @free, @held ], order
+    assert dispatch.pending?, "the row in hand is as the database has it"
+    assert_nil dispatch.runtime_interaction_id
+    assert dispatch.reload.pending?
+    assert_empty AgentRuntimeInteraction.where(chat: dispatch.chat)
+    assert_no_enqueued_jobs only: ManualAgentResponseJob
+    assert_enqueued_with(job: MessageDispatchJob, args: [ dispatch ])
+
+    # The stubbed issue ran inside the savepoint and went with it.
+    begin_backup unless Backup::VmResident.held?(@held)
+    end_backup
+    assert_enqueued_jobs(2, only: ManualAgentResponseJob) { MessageDispatchJob.perform_now(dispatch) }
+    assert_equal [ @free, @held ], dispatch.reload.runtime_interactions.order(:id).map(&:agent)
+  end
+
   test "deleting the message while it waits withdraws it" do
     begin_backup
     message = post(@alone, "Never mind")

@@ -149,39 +149,49 @@ class MessageDispatch < ApplicationRecord
         next settle!(reason == "not_started_in_time" ? "expired" : "cancelled", reason)
       end
 
-      next recheck_after_backup if waiting_for_backup? && Agent.where(id: target_agent_ids).any? { |agent| Backup::VmResident.held?(agent) }
+      wait = waiting_for_backup?
+      next recheck_after_backup if wait && Agent.where(id: target_agent_ids).any? { |agent| Backup::VmResident.held?(agent) }
 
       # Every target is woken at once (Daniel, MYnRwY, 2026-10-07), each from
       # the same moment; none waits on another's reply. The dispatch records
       # the first run it reserved; the rest are its runtime_interactions.
       busy = false
       held = nil
-      target_agent_ids.each do |agent_id|
-        agent = chat.agents.find_by(id: agent_id) or next
-        begin
-          interaction = AgentRuntimeInteraction.reserve!(
-            agent: agent, chat: chat, enqueue: true, message_dispatch: self, deadline: expires_at,
-            requested_at: accepted_at,
-            wake_source_kinds: rhythm? ? [ "scheduled" ] : WakeProvenance.for(user: user)
-          )
-          update!(status: "reserved", runtime_interaction: interaction) if pending?
-        rescue Agent::RuntimeAvailability::HeldForBackup => error
-          raise if invoke? && target_agent_ids.one?
-          held = error
-          hold_for_backup!(agent) unless rhythm?
-        rescue Agent::RuntimeAvailability::Unavailable
-          # One named resident who can't run is the request's answer; in a
-          # round, they are skipped as the web's round skips them.
-          raise if invoke? && target_agent_ids.one?
-          next
-        rescue ArgumentError
-          # Already responding (or the conversation just became unavailable).
-          # An invoke refuses; a mention drops its request for them, as the
-          # web has always dropped a mention of a busy resident.
-          raise if invoke?
-          busy = true
-          next
+      transaction(requires_new: true) do
+        target_agent_ids.each do |agent_id|
+          agent = chat.agents.find_by(id: agent_id) or next
+          begin
+            interaction = AgentRuntimeInteraction.reserve!(
+              agent: agent, chat: chat, enqueue: true, message_dispatch: self, deadline: expires_at,
+              requested_at: accepted_at,
+              wake_source_kinds: rhythm? ? [ "scheduled" ] : WakeProvenance.for(user: user)
+            )
+            update!(status: "reserved", runtime_interaction: interaction) if pending?
+          rescue Agent::RuntimeAvailability::HeldForBackup => error
+            raise if invoke? && target_agent_ids.one?
+            held = error
+            hold_for_backup!(agent) unless rhythm?
+          rescue Agent::RuntimeAvailability::Unavailable
+            # One named resident who can't run is the request's answer; in a
+            # round, they are skipped as the web's round skips them.
+            raise if invoke? && target_agent_ids.one?
+            next
+          rescue ArgumentError
+            # Already responding (or the conversation just became unavailable).
+            # An invoke refuses; a mention drops its request for them, as the
+            # web has always dropped a mention of a busy resident.
+            raise if invoke?
+            busy = true
+            next
+          end
         end
+        # A backup that began after the check above: undo whoever was already
+        # reserved, so the round still waits and starts together (Mira, #1483).
+        raise ActiveRecord::Rollback if held && wait
+      end
+      if held && wait
+        reload
+        next recheck_after_backup
       end
       next unless pending?
       if invoke?
@@ -190,7 +200,6 @@ class MessageDispatch < ApplicationRecord
       end
       # Held: the wake carries the request from here, as it does for a busy
       # resident's message, which never gets a dispatch.
-      next recheck_after_backup if held && waiting_for_backup?
       next settle!("cancelled", "held_for_backup") if held
       settle!("cancelled", busy ? "target_busy" : "no_available_target")
     end
