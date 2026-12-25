@@ -59,18 +59,15 @@ class CiImageTest(unittest.TestCase):
     def test_ruby_pins_match_local_development(self):
         version = (ROOT / ".ruby-version").read_text().strip()
         self.assertRegex((ROOT / "mise.toml").read_text(), rf'(?m)^ruby = "{re.escape(version)}"$')
+        for path in ("Dockerfile", ".github/ci/Dockerfile"):
+            self.assertIn(f"ARG RUBY_VERSION={version}\n", (ROOT / path).read_text())
         for path in ("agent-runtime/Dockerfile.mira-dev", "ops/deploy/Dockerfile"):
             self.assertIn(f"FROM ruby:{version}-slim-trixie", (ROOT / path).read_text())
-
-    def test_rails_ruby_security_pin(self):
-        # Temporary (#1038): the CI image is published on 4.0.10 first, then the
-        # remaining pins move to it and this folds back into the parity test.
-        for path in ("Dockerfile", ".github/ci/Dockerfile"):
-            self.assertIn("ARG RUBY_VERSION=4.0.10\n", (ROOT / path).read_text())
 
     def test_image_matches_application_pins(self):
         dockerfile = (ROOT / ".github/ci/Dockerfile").read_text()
         pins = dict(re.findall(r"^ARG (\w+)=([^\n]+)$", dockerfile, re.M))
+        self.assertEqual(pins["RUBY_VERSION"], (ROOT / ".ruby-version").read_text().strip())
         package = json.loads((ROOT / "package.json").read_text())
         self.assertEqual(pins["BUN_VERSION"], package["packageManager"].removeprefix("bun@"))
         lock = (ROOT / "bun.lock").read_text()

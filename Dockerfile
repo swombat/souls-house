@@ -4,8 +4,7 @@
 # BASE (from ruby:4.0.10-slim)
 ########################
 
-# Patch public Rails first (Ruby's 2026-11-18 advisory); resync with
-# .ruby-version once the updated CI tooling image is published.
+# Keep Ruby in sync with .ruby-version (test/ci/ci_image_test.py checks).
 ARG RUBY_VERSION=4.0.10
 # Keep Bun in sync with mise.toml.
 ARG BUN_VERSION=1.4.4

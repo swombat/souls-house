@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
-      image: ghcr.io/swombat/souls-house-ci@sha256:c2d55048280922836aaceba00e35b0d894e2ff9d5bb0e6ffab9a1cd2657536f5
+      image: ghcr.io/swombat/souls-house-ci@sha256:5d89eda56a04e3e11443e759e60a85696f77e9a82e673bf88786abc95dd80c77
       options: --ipc=host
     strategy:
       fail-fast: false
