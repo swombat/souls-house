@@ -176,7 +176,7 @@ GEM
     doorkeeper (5.9.10)
       railties (>= 5)
     dotenv (3.2.0)
-    drb (2.3.0)
+    drb (2.3.2)
     dry-cli (1.2.0)
     ed25519 (1.4.0)
     erb (6.1.0)
@@ -343,7 +343,7 @@ GEM
       json
       uri
       yaml
-    paper_trail (17.0.0)
+    paper_trail (17.0.1)
       activerecord (>= 7.1)
       request_store (~> 1.4)
     parallel (2.3.0)
