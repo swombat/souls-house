@@ -301,6 +301,8 @@ class Chat < ApplicationRecord
     return if sole_resident
     return unless AgentRuntimeInteraction.live_activity_enabled?
 
+    # Nobody is responding in a new conversation yet, but one can be mid-backup.
+    queue_wakes_for_busy!(busy_mentioned_agents(message.content.to_s), requested_by: "a mention from #{message.author_name}", message: message)
     target_ids = mentioned_agent_ids(message.content.to_s)
     return if target_ids.empty?
 

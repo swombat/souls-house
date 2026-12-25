@@ -35,6 +35,11 @@ class MessageDispatch < ApplicationRecord
   # a turn may wait queued for capacity. Past it nothing new starts, and the
   # sweeper records what became of the dispatch (close_recovery!).
   RECOVERY_HORIZON = 6.hours
+  # A rhythm's round waits this long for a resident being backed up, looking
+  # again this often. Past it whoever is free starts without them, with time
+  # left before EXPIRY to do so.
+  BACKUP_WAIT = 8.minutes
+  BACKUP_RECHECK = 20.seconds
 
   belongs_to :message, optional: true
   belongs_to :chat
@@ -144,6 +149,8 @@ class MessageDispatch < ApplicationRecord
         next settle!(reason == "not_started_in_time" ? "expired" : "cancelled", reason)
       end
 
+      next recheck_after_backup if waiting_for_backup? && Agent.where(id: target_agent_ids).any? { |agent| Backup::VmResident.held?(agent) }
+
       # Every target is woken at once (Daniel, MYnRwY, 2026-10-07), each from
       # the same moment; none waits on another's reply. The dispatch records
       # the first run it reserved; the rest are its runtime_interactions.
@@ -161,7 +168,7 @@ class MessageDispatch < ApplicationRecord
         rescue Agent::RuntimeAvailability::HeldForBackup => error
           raise if invoke? && target_agent_ids.one?
           held = error
-          hold_for_backup!(agent)
+          hold_for_backup!(agent) unless rhythm?
         rescue Agent::RuntimeAvailability::Unavailable
           # One named resident who can't run is the request's answer; in a
           # round, they are skipped as the web's round skips them.
@@ -183,6 +190,7 @@ class MessageDispatch < ApplicationRecord
       end
       # Held: the wake carries the request from here, as it does for a busy
       # resident's message, which never gets a dispatch.
+      next recheck_after_backup if held && waiting_for_backup?
       next settle!("cancelled", "held_for_backup") if held
       settle!("cancelled", busy ? "target_busy" : "no_available_target")
     end
@@ -291,8 +299,21 @@ class MessageDispatch < ApplicationRecord
     chat.with_lock(PendingWake::DECISION_LOCK) do
       source = from_message? ? { message: message, requested_by: "a message from #{message.wake_requester_name}" } :
         { user: user, requested_by: ResidentFacingName.for(user) }
-      PendingWake.queue!(chat: chat, agent: agent, wake_source_kinds: rhythm? ? [ "scheduled" ] : WakeProvenance.for(user: user), **source)
+      PendingWake.queue!(chat: chat, agent: agent, wake_source_kinds: WakeProvenance.for(user: user), **source)
     end
+  end
+
+  # A rhythm keeps its dispatch instead, and the whole round waits. Its runs
+  # must be the dispatch's own: the invitation in the prompt, the allowance
+  # brake, the rhythm's status and the tidy question are all read from it. A
+  # PendingWake would also drop an opening the resident wrote as "nothing new".
+  def waiting_for_backup?
+    rhythm? && accepted_at > BACKUP_WAIT.ago
+  end
+
+  def recheck_after_backup
+    dispatch = self
+    ActiveRecord.after_all_transactions_commit { MessageDispatchJob.set(wait: BACKUP_RECHECK).perform_later(dispatch) }
   end
 
   def allowance_brake_reason

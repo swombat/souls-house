@@ -62,7 +62,6 @@ class PendingWake < ApplicationRecord
       wake.update!(requests_count: wake.requests_count + 1, last_requested_at: now, requested_by: requested_by)
     else
       wake = create!(chat: chat, agent: agent, requested_by: requested_by, first_requested_at: now, last_requested_at: now)
-      BackupHoldNoticeJob.check_later(wake) if Backup::VmResident.held?(agent)
     end
     if message
       # A resident's message stands on its author's seat in the room, which
@@ -117,6 +116,9 @@ class PendingWake < ApplicationRecord
         result = chat.trigger_agent_response!(agent, wake_source_kinds: wake.standing_source_kinds)
       rescue Agent::RuntimeAvailability::HeldForBackup
         # "Not yet", like busy. The backup's release asks again (VmBackup).
+        # Every wake comes through here at least once while held, from its own
+        # after-commit job or from the end of the run it was waiting for.
+        BackupHoldNoticeJob.check_later(wake)
         next nil
       rescue Agent::RuntimeAvailability::Unavailable => error
         next wake.drop!("unavailable:#{error.code}")
