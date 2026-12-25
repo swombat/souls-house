@@ -71,12 +71,15 @@ class ProviderCreditClassificationTest(unittest.TestCase):
             "subscription_limit",
         )
 
-    def test_openrouter_402_and_insufficient_credits(self):
+    def test_each_billing_refusal_is_enough_alone(self):
         for text in (
             OPENROUTER_402,
-            "HTTP 402 Payment Required",
-            "API Error: 402 Payment Required",
+            # One phrase each, so losing any one pattern shows.
+            "HTTP 402",
+            "API Error: 402",
+            "402 Payment Required",
             "Insufficient credits to complete request",
+            "You exceeded your current quota, please check your plan and billing details.",
         ):
             self.assertEqual(
                 shim.classify_provider_error(failed(stderr=text), "openrouter"),
@@ -143,6 +146,7 @@ class ProviderCreditClassificationTest(unittest.TestCase):
         api_key_resp = self._instrumented(generic, stderr, provider="openai", auth_mode="api_key")
         self.assertEqual(api_key_resp.get("error_kind"), "provider_credit_exhausted")
         failure = api_key_resp["runtime_failure"]
+        self.assertTrue(failure["message"].startswith("turn failed; "), failure["message"])
         self.assertIn("insufficient_quota", failure["message"])
         self.assertNotIn("sk-proj-SECRET1234567890", failure["message"])
         self.assertIn("[redacted]", failure["message"])
@@ -152,8 +156,16 @@ class ProviderCreditClassificationTest(unittest.TestCase):
         long_generic = [{"type": "turn.failed", "error": {"message": "turn failed " + ("x " * 400)}}]
         long_resp = self._instrumented(long_generic, stderr, provider="openai", auth_mode="api_key")
         self.assertEqual(long_resp.get("error_kind"), "provider_credit_exhausted")
+        self.assertTrue(long_resp["runtime_failure"]["message"].startswith("turn failed x"))
         self.assertIn("insufficient_quota", long_resp["runtime_failure"]["message"])
         self.assertLessEqual(len(long_resp["runtime_failure"]["message"]), shim.RUNTIME_FAILURE_LIMIT)
+
+        # Evidence late in a stderr line longer than the cap is what is kept.
+        late = "request log " * 80 + OPENAI_QUOTA
+        late_resp = self._instrumented(generic, late, provider="openai", auth_mode="api_key")
+        self.assertEqual(late_resp.get("error_kind"), "provider_credit_exhausted")
+        self.assertIn("insufficient_quota", late_resp["runtime_failure"]["message"])
+        self.assertLessEqual(len(late_resp["runtime_failure"]["message"]), shim.RUNTIME_FAILURE_LIMIT)
 
         # OAuth subscription runs still classify as subscription_limit.
         oauth_resp = self._instrumented(generic, stderr, provider="openai", auth_mode="oauth_account")

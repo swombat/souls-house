@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
@@ -51,12 +53,16 @@ class House:
         self.proofs = {}
         self.calls = []
         self.off = False
+        self.status = None  # an outage: this status and no body, for everything
+        self.lookup = {}  # overrides for a lookup answer
         self.day = None
 
     def __call__(self, path, body):
         self.calls.append((path, dict(body)))
         if self.off:
             return 404, None
+        if self.status is not None:
+            return self.status, None
         if path.endswith("/entries"):
             existing = self.entries.get(self.day)
             if existing and existing != body["digest"]:
@@ -67,7 +73,7 @@ class House:
             return 404, None
         proof = self.proofs.get(body["digest"])
         return 200, {"day": self.day, "state": "proof_available" if proof else "pending",
-                     "proof": base64.b64encode(proof).decode() if proof else None}
+                     "proof": base64.b64encode(proof).decode() if proof else None, **self.lookup}
 
 
 class StoreTests(unittest.TestCase):
@@ -159,6 +165,12 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(second["submitted"]["digest"], self.store.chain()[-1]["sha256"])
         self.assertEqual(self.store.chain()[-1]["manifest"]["tombstones"], [{"action": "stop", "path": "soul.md"}])
 
+    def test_a_manifest_that_was_never_sent_itself_is_shown_as_covered_by_the_next_one_that_was(self):
+        self.store.enroll(["soul.md"])
+        self.store.stop(["soul.md"])
+        self.store.sync(self.house)
+        self.assertEqual([row["state"] for row in self.store.history()], ["covered by #2 (pending)", "pending"])
+
     def test_house_off_or_refusing_is_reported_and_never_recorded_as_pending(self):
         self.store.enroll(["soul.md"])
         self.house.off = True
@@ -169,6 +181,40 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.sync(self.house)["house"], "refused")
         self.assertEqual([item["state"] for item in self.store.submissions()], ["refused"])
         self.assertEqual(self.store.history()[0]["state"], "refused")
+
+    def test_an_outage_is_reported_and_the_same_digest_goes_out_afterwards(self):
+        self.store.enroll(["soul.md"])
+        for status in (0, 500):
+            self.house.status = status
+            self.assertEqual(self.store.sync(self.house)["house"], f"error {status}")
+            self.assertEqual(self.store.submissions(), [])
+        self.assertEqual(resident_witness_loop.tick(self.store, self.house), "error 500")
+        self.house.status = None
+        self.assertEqual(self.store.sync(self.house)["submitted"]["seq"], 1)
+
+    def test_a_last_mark_that_was_refused_or_expired_is_offered_again_on_a_later_day(self):
+        # Nothing is enrolled any more, so no later manifest will carry it.
+        self.store.enroll(["soul.md"])
+        self.store.stop(["soul.md"])
+        mark = self.store.chain()[-1]["sha256"]
+        self.house.entries[self.house.day] = "f" * 64
+        self.assertEqual(self.store.sync(self.house)["house"], "refused")
+        self.assertIsNone(self.store.sync(self.house)["submitted"])  # not again the same day
+        self.advance()
+        self.assertEqual(self.store.sync(self.house)["submitted"]["digest"], mark)
+
+        self.house.lookup = {"state": "expired"}
+        self.advance()
+        self.store.sync(self.house)
+        self.assertEqual(self.store.history()[-1]["state"], "expired")
+        self.house.lookup = {}
+        self.assertEqual(self.store.sync(self.house)["submitted"]["digest"], mark)
+        self.assertEqual(self.store.history()[-1]["state"], "pending")
+        self.house.proofs[mark] = b"\x00OpenTimestamps-fixture"
+        self.assertEqual(self.store.sync(self.house)["proofs"], [mark])
+        self.advance()
+        self.assertIsNone(self.store.sync(self.house)["submitted"])
+        self.assertEqual(self.store.history()[-1]["state"], "proof_available")
 
     def test_proof_is_stored_and_export_carries_the_chain_to_it(self):
         self.store.enroll(["soul.md"])
@@ -209,7 +255,11 @@ class StoreTests(unittest.TestCase):
         digest = self.store.chain()[-1]["sha256"]
         self.house.proofs[digest] = b"x" * (witness.MAX_PROOF_BYTES + 1)
         self.assertEqual(self.store.sync(self.house)["proofs"], [])
+        for proof in ("", "AAAA*AAAA", None, 7):
+            self.house.lookup = {"state": "proof_available", "proof": proof}
+            self.assertEqual(self.store.sync(self.house)["proofs"], [], proof)
         self.assertEqual(self.store.submissions()[0]["state"], "pending")
+        self.assertEqual(list((self.store.root / "proofs").iterdir()), [])
 
     def test_purge_deletes_bytes_keeps_the_chain_and_leaves_a_mark(self):
         self.store.enroll(["soul.md", "notes.md"])
@@ -219,6 +269,11 @@ class StoreTests(unittest.TestCase):
         first, second = self.store.versions("soul.md")
         with self.assertRaises(witness.WitnessError):
             self.store.purge("soul.md")  # still enrolled: it would be frozen again
+        with self.assertRaises(witness.WitnessError):
+            self.store.purge("soul.md", sha(b"never held\n"))
+        with self.assertRaises(witness.WitnessError):
+            self.store.stop(["soul.md", "never.md"])
+        self.assertEqual(self.store.enrolled(), ["notes.md", "soul.md"])
         one = self.store.purge("soul.md", first)
         self.assertEqual(one["deleted"], [first])
         self.assertFalse((self.store.root / "blobs" / first).exists())
@@ -708,6 +763,15 @@ class StoreTests(unittest.TestCase):
         self.house.day = "x" * 5000
         self.assertEqual(self.store.sync(self.house)["submitted"]["day"], "2026-12-20")
 
+    def test_a_digest_the_house_counts_for_tomorrow_uses_up_tomorrow(self):
+        self.store.enroll(["soul.md"])
+        self.house.day = "2026-12-21"  # its clock passed midnight first
+        self.assertEqual(self.store.sync(self.house)["submitted"]["day"], "2026-12-21")
+        self.clock.next_day()
+        self.store.observe_today()
+        report = self.store.sync(self.house)
+        self.assertEqual((report["submitted"], report["house"]), (None, "ok"))
+
     def test_a_read_finishes_an_interrupted_stop_first(self):
         self.store.enroll(["soul.md"])
         head = self.store.chain()[-1]["sha256"]
@@ -720,6 +784,18 @@ class StoreTests(unittest.TestCase):
         self.store.settle()
         self.assertFalse(self.store.root.exists())
 
+    def test_the_daily_loop_and_a_command_take_turns(self):
+        self.store.enroll(["soul.md"])
+        self.advance()
+        other = witness.Store(self.store.root, self.home, now=self.clock)
+        loop = threading.Thread(target=other.observe_today)
+        with self.store.lock():
+            loop.start()
+            loop.join(0.5)
+            self.assertTrue(loop.is_alive())
+            self.assertEqual(len(self.store.chain()), 1)
+        loop.join(10)
+        self.assertEqual([entry["kind"] for entry in self.store.chain()], ["baseline", "daily"])
 
     def test_the_loop_is_silent_until_something_is_enrolled(self):
         self.assertEqual(resident_witness_loop.tick(self.store, self.house), "idle")
@@ -768,10 +844,10 @@ class CliTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_cli(self, *argv, env=None):
+    def run_cli(self, *argv, env=None, house=lambda path, body: (404, None)):
         out, err = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, env if env is not None else self.env, clear=True), \
-                patch.object(self.cli, "house_post", lambda path, body: (404, None)), \
+                patch.object(self.cli, "house_post", house), \
                 redirect_stdout(out), redirect_stderr(err):
             code = self.cli.main(list(argv))
         return code, out.getvalue(), err.getvalue()
@@ -834,6 +910,58 @@ class CliTests(unittest.TestCase):
         self.assertIn("Deleted 1 frozen copy; marked in manifest #3.", out)
         with self.assertRaises(SystemExit):
             self.run_cli("purge", "soul.md", "--keep-latest", "--version", sha(b"first\n"))
+
+    def test_status_sync_and_show_read_back_what_was_done(self):
+        self.assertIn("Nothing is enrolled", self.run_cli()[1])
+        self.assertIn("No manifests yet", self.run_cli("history")[1])
+        house = House()
+        house.day = datetime.now(timezone.utc).date().isoformat()
+        self.assertIn("with the house", self.run_cli("enroll", "soul.md", "--yes", house=house)[1])
+        code, out, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("Enrolled (1):\n  soul.md\n", out)
+        self.assertIn("Nothing to do.", self.run_cli("sync", house=house)[1])
+        digest = next(iter(house.entries.values()))
+        house.proofs[digest] = b"\x00OpenTimestamps-fixture"
+        self.assertIn("1 new proof(s).", self.run_cli("sync", house=house)[1])
+        code, out, _ = self.run_cli("show", "1")
+        self.assertEqual(code, 0)
+        self.assertIn(f"sha256 {digest}  [proof_available]", out)
+        self.assertIn(sha(b"first\n"), out)
+        self.assertEqual(self.run_cli("show", "2")[0], 65)
+
+    def test_purging_the_version_a_witnessed_file_still_has_says_it_will_come_back(self):
+        self.run_cli("enroll", "soul.md", "--yes")
+        first = sha(b"first\n")
+        self.assertIn("will freeze it again", self.run_cli("purge", "soul.md", "--version", first)[1])
+        (self.home / "soul.md").write_bytes(b"second\n")
+        self.assertNotIn("will freeze it again", self.run_cli("purge", "soul.md", "--version", first)[1])
+
+    def test_the_house_credential_does_not_follow_a_redirect(self):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = {**self.env, "SOULSHOUSE_APP_URL": f"http://127.0.0.1:{server.server_port}"}
+        code, _, err = self.run_cli("enroll", "soul.md", "--yes", env=env, house=self.cli.house_post)
+        self.assertEqual((code, seen), (1, []))
+        self.assertIn("refused to follow a redirect", err)
 
     def test_verify_needs_no_runtime_and_reads_no_store(self):
         code, _, err = self.run_cli("verify", str(Path(self.temp.name) / "nothing"), env={})

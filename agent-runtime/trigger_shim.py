@@ -2932,8 +2932,7 @@ def normalize_subscription_usage(payload, provider, model):
         plan = usage.get("loginMethod") or (usage.get("identity") or {}).get("loginMethod")
         source = payload.get("source") or "cli"
         observed_at = _iso_timestamp(usage.get("updatedAt"))
-        offline = str(source).lower() == "offline" or str(plan or "").lower() == "offline"
-        windows = [] if offline else _codexbar_windows(provider, model, usage)
+        windows = _codexbar_windows(provider, model, usage)
 
     if not _has_usable_model_windows(provider, model, windows):
         windows = []
@@ -3068,16 +3067,12 @@ def _antigravity_window_label(group_name, bucket):
 
 def _codexbar_windows(provider, model, usage):
     candidates = []
-    if provider == "gemini" and usage.get("extraRateWindows"):
-        for item in usage["extraRateWindows"]:
-            candidates.append((item.get("id"), item.get("title"), item.get("window") or {}))
-    else:
-        labels = {"primary": "Session", "secondary": "Weekly", "tertiary": "Additional"}
-        for key, label in labels.items():
-            if isinstance(usage.get(key), dict):
-                candidates.append((key, label, usage[key]))
-        for item in usage.get("extraRateWindows") or []:
-            candidates.append((item.get("id"), item.get("title"), item.get("window") or {}))
+    labels = {"primary": "Session", "secondary": "Weekly", "tertiary": "Additional"}
+    for key, label in labels.items():
+        if isinstance(usage.get(key), dict):
+            candidates.append((key, label, usage[key]))
+    for item in usage.get("extraRateWindows") or []:
+        candidates.append((item.get("id"), item.get("title"), item.get("window") or {}))
 
     windows = []
     seen = set()

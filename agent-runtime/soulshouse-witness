@@ -260,6 +260,9 @@ def _purge(store, args):
     if result["shared"]:
         print(f"{len(result['shared'])} still on disk: the same bytes are the recorded content of another "
               "witnessed file. No export of this path will return them.")
+    if result.get("refreezes"):
+        print(f"{args.path} still has this content and is still enrolled: the next daily observation will freeze "
+              "it again. Change the file or stop witnessing it, then purge once more if a new copy was taken.")
     print("The private rows still hold the path and its hashes; removing them would break later proofs. "
           "Copies you already exported are outside this command.")
     return 0
