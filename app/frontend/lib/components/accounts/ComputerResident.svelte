@@ -25,16 +25,9 @@
         <span>
           {#if !device.connected}
             {device.name} is offline and hasn't said what {resident.name} may do there. Reconnect it to check what's available.
-          {:else if platform === 'mac'}
-            {device.name} doesn't include residents added after it was paired. In the companion's menu on that Mac, choose
-            “Include residents added later…”. If it isn't there,
-            <a class="underline" href="/companion">update the app</a>.
           {:else}
-            {device.name} doesn't include residents added after it was paired.
-            {#if !platform}On a Mac, choose “Include residents added later…” in the companion's menu. Otherwise, on{:else}On{/if}
-            that computer, run <code class="font-mono">souls-house-companion later-residents on</code>. If it doesn't
-            know that command,
-            <a class="underline" href="/companion">update the companion</a>.
+            {device.name} hasn't included {resident.name} yet. Residents added after pairing need companion v0.7.5 or
+            later there: <a class="underline" href="/companion">update it</a>.
           {/if}
           {#if device.connected}If you've only just added {resident.name}, reload first.{/if}
         </span>

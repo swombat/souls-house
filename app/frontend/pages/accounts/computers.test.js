@@ -67,13 +67,9 @@ test('a resident who joined after pairing can be added, and commands say why the
   expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Run commands')).toBeDisabled();
   expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
-  // Never "pair again": the computer's owner says yes once, there.
+  // Never "pair again", and nothing to turn on there: only an update.
   const note = () => screen.getByTestId('unknown-locally');
-  expect(note()).toHaveTextContent('later-residents on');
-
-  const mac = { ...reed, volumes: [{ volume: 'darwin-volume:ab12', access: 'read' }] };
-  await rerender({ ...props, devices: [{ ...device, residents: [mac], addable_residents: [] }] });
-  expect(note()).toHaveTextContent('Include residents added later');
+  expect(note()).toHaveTextContent('v0.7.5');
 
   await rerender({ ...props, devices: [{ ...device, connected: false, residents: [reed], addable_residents: [] }] });
   expect(note()).toHaveTextContent('Reconnect it');
