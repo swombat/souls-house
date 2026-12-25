@@ -26,8 +26,7 @@ class SelfHostGuideTest < ActiveSupport::TestCase
       rendered = SelfHostGuide.rendered(path: Pathname(file.path))
       assert_equal [ { id: "step-one", title: "Step one" } ], rendered[:sections]
       refute_includes rendered[:body_html], "<script>"
-      refute_includes rendered[:body_html], "javascript:"
-      assert_includes rendered[:body_html], 'href="/self-host"'
+      assert_equal [ "/self-host" ], Nokogiri::HTML.fragment(rendered[:body_html]).css("a[href]").map { |a| a["href"] }
     end
   end
 
