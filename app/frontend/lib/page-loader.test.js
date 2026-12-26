@@ -3,8 +3,8 @@ import { createPageLoader } from './page-loader';
 
 vi.mock('$lib/logging', () => ({ error: vi.fn() }));
 
-const HOME = 'https://souls.house/';
-const PRICING = 'https://souls.house/pricing';
+const HOME = 'https://house.test/';
+const PRICING = 'https://house.test/pricing';
 const unavailable = { default: 'unavailable' };
 
 // One browser tab: sessionStorage and the address outlive a page load, the loader doesn't.

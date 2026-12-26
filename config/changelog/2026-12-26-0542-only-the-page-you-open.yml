@@ -1,3 +1,3 @@
 date: 2026-12-26
 title: The house sends only the page you open
-body: Your first visit used to download every page of the house at once. Now it downloads the page you opened, and the others arrive as you go to them. The home page is less than a third of what it was, and a conversation about half. If part of a page can't be downloaded, it reloads once by itself, then shows a Reload button.
+body: Your first visit used to download every page of the house at once. Now it downloads the page you opened, and the others arrive as you go to them. The home page is less than a third of what it was, and a conversation about half. If part of a page can't be downloaded, the page reloads once by itself.
