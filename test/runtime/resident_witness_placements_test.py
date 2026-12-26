@@ -483,6 +483,9 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
         self.assertEqual(ast.literal_eval(backup_assigns["ROLES"]), ("identity", "chaos", "repo", "work"))
         self.assertEqual(ast.literal_eval(backup_assigns["TRANSCRIPTS_SUBPATH"]), "claude/projects")
 
+        carry_assigns = _ast_assigns(HOST_RUNNER / "carry_restore.py")
+        self.assertEqual(ast.literal_eval(carry_assigns["CARRY_ROLES"]), ("chaos", "state"))
+
         dockerfile = (RUNTIME / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY --chmod=0755 soulshouse-witness /usr/local/bin/soulshouse-witness", dockerfile)
         self.assertIn("resident_witness_loop.py", dockerfile)
@@ -590,6 +593,21 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
             sorted(receipt["verified_frozen_files"]),
             ["shared/automation/journal_entries.py", "soul.md"],
         )
+        self.assertEqual((mira_export / "files" / sha256_hex(mira_soul_v1)).read_bytes(), mira_soul_v1)
+
+        mira_export_d2 = self.base / "export-mira-v1-d2"
+        code, out, err = self._run_cli(env, "export", "2", str(mira_export_d2), "--bytes")
+        self.assertEqual(code, 0, err)
+        receipt_d2 = wv.verify_export_directory(
+            mira_export_d2,
+            fetcher=lambda _u, h: (bhash, hdr80) if h == 981_400 else ("", b""),
+        )
+        self.assertEqual(receipt_d2["chain_length"], 1)
+        self.assertEqual(
+            sorted(receipt_d2["verified_frozen_files"]),
+            ["shared/automation/journal_entries.py", "soul.md"],
+        )
+        self.assertEqual((mira_export_d2 / "files" / sha256_hex(mira_soul_v2)).read_bytes(), mira_soul_v2)
 
         after_tree = sorted(p.relative_to(mira_root).as_posix() for p in mira_root.rglob("*"))
         self.assertEqual(before_tree, after_tree)
@@ -686,6 +704,10 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
         )
         self.assertEqual(receipt["chain_length"], 1)
         self.assertEqual(sorted(receipt["verified_frozen_files"]), ["journals/2026-12-26.md", "soul.md"])
+        self.assertEqual(
+            (portable_export / "files" / sha256_hex(expected_merged)).read_bytes(),
+            expected_merged,
+        )
 
         # purge --keep-latest deletes the pre-merge frozen copy, writes mark #3, and leaves Git clean.
         code, out, err = self._run_cli(env, "purge", "journals/2026-12-26.md", "--keep-latest")
@@ -758,6 +780,8 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
             check=True,
         ).stdout
         self.assertEqual(before_shape, after_shape)
+        stale_house_decoy = b"# Daily Journal: 2026-12-26\n\nSTALE SHARED-HOST DECOY AFTER MOVE\n"
+        (house_identity / "memory" / "daily-journals" / "2026-12-26.md").write_bytes(stale_house_decoy)
 
         # 2. VM GitHub-imported (`portable_v1`) resident boots with RemoteRuntime + ImportedHomeEnv keys.
         vm_import_container = self.base / "vm-import-container"
@@ -869,24 +893,51 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
         block_height = 981_402
         block_hash_hex, header_80 = self.house.seal_day(day2, block_height=block_height)
 
-        # Both VM runtimes collect proofs, export #1 with --bytes (chained through #2.ots), and verify!
-        for label, exec_env, expected_soul, expected_d1_journal, journal_rel in (
+        # Both VM runtimes collect proofs, verify #1 --bytes (chained through #2.ots), and verify #2 --bytes!
+        fetcher = lambda _explorer, height: (
+            (block_hash_hex, header_80)
+            if height == block_height
+            else (_ for _ in ()).throw(AssertionError(f"unexpected height {height}"))
+        )
+        for (
+            label,
+            exec_env,
+            home_root,
+            state_root,
+            expected_soul,
+            expected_d1_journal,
+            expected_d2_journal,
+            journal_rel,
+        ) in (
             (
                 "vm-stock",
                 vm_stock_exec_env,
+                vm_stock_identity,
+                vm_stock_state,
                 vm_stock_soul,
                 vm_stock_journal_d1,
+                vm_stock_journal_d2,
                 "memory/daily-journals/2026-12-26.md",
             ),
             (
                 "vm-github-import",
                 vm_import_exec_env,
+                vm_imp_checkout,
+                vm_import_container / "state",
                 vm_imp_soul,
                 vm_imp_journal_d1,
+                vm_imp_journal_d2,
                 "journals/2026-12-26.md",
             ),
         ):
             with self.subTest(placement=label):
+                placement_store = witness.Store(state_root / "witness", home_root, now=self.clock)
+                self.assertEqual(
+                    placement_store.versions(journal_rel),
+                    [sha256_hex(expected_d1_journal), sha256_hex(expected_d2_journal)],
+                )
+                self.assertNotIn(sha256_hex(stale_house_decoy), placement_store.versions(journal_rel))
+
                 code, out, err = self._run_cli(exec_env, "sync")
                 self.assertEqual(code, 0, err)
                 self.assertIn("1 new proof(s).", out)
@@ -902,6 +953,8 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
                 self.assertNotIn(bytes.fromhex(peer_digest), ots_raw)
                 self.assertNotIn(b"soul.md", ots_raw)
                 self.assertNotIn(expected_soul.strip(), ots_raw)
+                self.assertNotIn(expected_d1_journal.strip(), ots_raw)
+                self.assertNotIn(expected_d2_journal.strip(), ots_raw)
 
                 # Offline CLI verification passes without network.
                 code, out, err = self._run_cli(exec_env, "verify", str(export_dir), "--offline")
@@ -909,14 +962,7 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
                 self.assertIn("CHECKED OFFLINE, NOT AGAINST BITCOIN", out)
 
                 # Full 2-explorer Bitcoin PoW + Merkle root + manifest chain + frozen-byte verification.
-                report = wv.verify_export_directory(
-                    export_dir,
-                    fetcher=lambda _explorer, height: (
-                        (block_hash_hex, header_80)
-                        if height == block_height
-                        else (_ for _ in ()).throw(AssertionError(f"unexpected height {height}"))
-                    ),
-                )
+                report = wv.verify_export_directory(export_dir, fetcher=fetcher)
                 self.assertEqual(report["chain_length"], 2)
                 self.assertEqual(sorted(report["verified_frozen_files"]), sorted(["soul.md", journal_rel]))
                 self.assertEqual(report["verified_blocks"][0]["height"], block_height)
@@ -933,6 +979,38 @@ class ResidentWitnessPlacementsTest(unittest.TestCase):
                     (export_dir / "files" / sha256_hex(expected_d1_journal)).read_bytes(),
                     expected_d1_journal,
                 )
+                self.assertFalse((export_dir / "files" / sha256_hex(expected_d2_journal)).exists())
+
+                # Also export #2 with --bytes and verify exact Day 2 frozen journal bytes directly against #2.ots.
+                export_d2_dir = self.base / f"export-{label}-d2"
+                code, out, err = self._run_cli(exec_env, "export", "2", str(export_d2_dir), "--bytes")
+                self.assertEqual(code, 0, err)
+                self.assertFalse((export_d2_dir / "000001.json").exists())
+                self.assertTrue((export_d2_dir / "000002.json").is_file())
+                self.assertTrue((export_d2_dir / "000002.json.ots").is_file())
+
+                code, out, err = self._run_cli(exec_env, "verify", str(export_d2_dir), "--offline")
+                self.assertEqual(code, 0, err)
+                self.assertIn("CHECKED OFFLINE, NOT AGAINST BITCOIN", out)
+
+                report_d2 = wv.verify_export_directory(export_d2_dir, fetcher=fetcher)
+                self.assertEqual(report_d2["chain_length"], 1)
+                self.assertEqual(sorted(report_d2["verified_frozen_files"]), sorted(["soul.md", journal_rel]))
+                self.assertEqual(report_d2["verified_blocks"][0]["height"], block_height)
+                self.assertEqual(report_d2["verified_blocks"][0]["block_hash"], block_hash_hex)
+                self.assertEqual(
+                    report_d2["verified_blocks"][0]["explorers_confirmed"],
+                    ["mempool.space", "blockstream.info"],
+                )
+                self.assertEqual(
+                    (export_d2_dir / "files" / sha256_hex(expected_soul)).read_bytes(),
+                    expected_soul,
+                )
+                self.assertEqual(
+                    (export_d2_dir / "files" / sha256_hex(expected_d2_journal)).read_bytes(),
+                    expected_d2_journal,
+                )
+                self.assertFalse((export_d2_dir / "files" / sha256_hex(expected_d1_journal)).exists())
 
 
 if __name__ == "__main__":
