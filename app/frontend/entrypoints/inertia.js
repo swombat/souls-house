@@ -2,7 +2,9 @@ import { createInertiaApp } from '@inertiajs/svelte';
 import { router } from '@inertiajs/core';
 import { mount } from 'svelte';
 import Layout from '../layouts/Layout.svelte';
+import PageUnavailable from '$lib/components/misc/PageUnavailable.svelte';
 import * as logging from '$lib/logging';
+import { createPageLoader } from '$lib/page-loader';
 
 // Configure CSRF token for all Inertia requests
 // This is the correct way to handle CSRF tokens with Inertia.js and Rails
@@ -15,6 +17,11 @@ router.defaults = {
   },
 };
 
+// One file per page: a visitor downloads the page they open, not all of them.
+const loadPage = createPageLoader(import.meta.glob('../pages/**/*.svelte'), {
+  unavailable: { default: PageUnavailable },
+});
+
 createInertiaApp({
   // Set default page title
   // see https://inertia-rails.dev/guide/title-and-meta
@@ -26,14 +33,8 @@ createInertiaApp({
   // see https://inertia-rails.dev/guide/progress-indicators
   // progress: false,
 
-  resolve: (name) => {
-    const pages = import.meta.glob('../pages/**/*.svelte', {
-      eager: true,
-    });
-    const page = pages[`../pages/${name}.svelte`];
-    if (!page) {
-      logging.error(`Missing Inertia page component: '${name}.svelte'`);
-    }
+  resolve: async (name) => {
+    const page = await loadPage(name);
 
     // To use a default layout, import the Layout component
     // and use the following line.
