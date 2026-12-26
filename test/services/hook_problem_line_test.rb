@@ -19,8 +19,9 @@ class HookProblemLineTest < ActiveSupport::TestCase
     assert_includes line, "switch the event off"
   end
 
-  test "one clean run ends it" do
+  test "one clean run of its own ends it" do
     3.times { finish([]) }
+    finish(%w[session_start], agent: agents(:code_reviewer))
     assert line
     finish(%w[session_start])
     assert_nil line
@@ -85,12 +86,12 @@ class HookProblemLineTest < ActiveSupport::TestCase
     Notices::Renderer.section_for(@agent.reload).to_s.lines.find { |text| text.include?("[your Chaos hooks") }
   end
 
-  def finish(events, status: "ok")
+  def finish(events, status: "ok", agent: @agent)
     @clock += 10.minutes
     travel_to(@clock) do
       hooks = events && { "status" => status, "reason" => ("timed out" unless status == "ok"), "runs_reported" => false, "runs" => [],
         "hooks" => events.map { |event| { "id" => "house-#{event}", "event" => event, "enabled" => true, "approved" => true, "inactive_reason" => nil } } }
-      run = AgentRuntimeInteraction.create!(agent: @agent, trigger_kind: "manual", session_id: SecureRandom.hex(4),
+      run = AgentRuntimeInteraction.create!(agent: agent, trigger_kind: "manual", session_id: SecureRandom.hex(4),
         endpoint_url: "https://runtime.example.test", started_at: Time.current)
       run.record_result!(status: 200, body: { "status" => "ok", "returncode" => 0, "telemetry" => { "hooks" => hooks }.compact })
     end

@@ -40,9 +40,13 @@ class AgentsDeprecateInlineTest < ActiveSupport::TestCase
         Agents::DeprecateInline.call(expected_ids: [ @agent.id ])
       end
     end
-    @agent.update_columns(runtime: "inline", container_name: "do-not-touch")
-    assert_raises(Agents::DeprecateInline::InventoryChanged) do
-      Agents::DeprecateInline.call(expected_ids: [ @agent.id ])
+    { container_name: "do-not-touch", endpoint_url: "https://agent.example.test",
+      outbound_api_key_id: ApiKey.generate_for(users(:user_1), name: "old harness").id, birth_committed_at: Time.current }.each do |attribute, value|
+      @agent.update_columns(runtime: "inline", container_name: nil, endpoint_url: nil, outbound_api_key_id: nil, birth_committed_at: nil)
+      @agent.update_columns(attribute => value)
+      assert_raises(Agents::DeprecateInline::InventoryChanged, attribute.to_s) do
+        Agents::DeprecateInline.call(expected_ids: [ @agent.id ])
+      end
     end
     assert_equal "inline", @agent.reload.runtime
   end
