@@ -76,6 +76,21 @@ test('a layout resize wins even if the visual viewport still reports the old hei
   action.destroy();
 });
 
+// Numbers read from the iOS app on an iPhone 13 mini simulator (iOS 18), keyboard open.
+test('keeps the whole visible area when iOS shrinks innerHeight and pans the page', () => {
+  vi.stubGlobal('innerWidth', 375);
+  vi.stubGlobal('innerHeight', 728);
+  const layout = vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(728);
+  const { viewport, node, action } = fixture();
+  Object.assign(viewport, { width: 375, offsetLeft: 0, height: 382, offsetTop: 346 });
+  vi.stubGlobal('innerHeight', 382);
+  viewport.dispatchEvent(new Event('resize'));
+  expect(node.style.getPropertyValue('--chat-viewport-height')).toBe('382px');
+  expect(node.style.getPropertyValue('--chat-viewport-top')).toBe('346px');
+  action.destroy();
+  layout.mockRestore();
+});
+
 test('clears on navigation away and stops listening after destroy', () => {
   const { viewport, node, action } = fixture();
   action.update(false);
