@@ -330,6 +330,47 @@ class PublicApiDocsContractTest(unittest.TestCase):
                 f"public/ai/api.md references internal-only path {internal_ref!r}",
             )
 
+    def test_pinned_additional_public_endpoints_stay_documented(self) -> None:
+        """Pin public endpoints beyond ApiUsageCard and public/cli/souls that api.md intends to cover."""
+        pinned = {
+            ("GET", "/api/v1/field/files/:*/pages"),
+            ("GET", "/api/v1/field/files/:*/pages/:*"),
+            ("POST", "/api/v1/field/recordings/uploads"),
+            ("GET", "/api/v1/field/recordings/:*/lines"),
+            ("PATCH", "/api/v1/field/recordings/:*/lines/:*"),
+            ("GET", "/api/v1/field/voices/:*/samples"),
+            ("POST", "/api/v1/field/voices/:*/samples"),
+            ("GET", "/api/v1/field/samples/:*"),
+            ("PATCH", "/api/v1/field/samples/:*"),
+            ("DELETE", "/api/v1/field/samples/:*"),
+            ("GET", "/api/v1/field/samples/:*/audio"),
+            ("POST", "/api/v1/field/swarm_search"),
+            ("PATCH", "/api/v1/residents/:*/service_accesses/:*/send_grant"),
+        }
+        missing_routes = sorted(pinned - self.declared_routes)
+        self.assertEqual(missing_routes, [], f"Pinned routes missing from config/routes.rb: {missing_routes}")
+        undocumented = sorted(pinned - self.documented)
+        self.assertEqual(undocumented, [], f"Pinned public endpoints missing from public/ai/api.md: {undocumented}")
+
+    def test_regression_guards_for_verified_controller_contracts(self) -> None:
+        # No invented global per-key rate limit.
+        self.assertNotIn("60 requests per minute", self.api_md_text)
+        self.assertIn("no global per-key rate limit", self.api_md_text.lower())
+
+        # agent_trigger returns 200 with triggered/queued arrays (not 202 / triggered: true).
+        trigger_section = self.api_md_text.split("### Trigger Agent Response", 1)[1].split("### ", 1)[0]
+        self.assertIn("**Response (200):**", trigger_section)
+        self.assertNotIn("Response (202)", trigger_section)
+        self.assertNotIn('"triggered": true', trigger_section)
+        self.assertIn('"triggered": [', trigger_section)
+        self.assertIn('"queued": []', trigger_section)
+
+        # DELETE /api/v1/session warns about deleting a person API key.
+        self.assertIn("permanently deletes the calling person API key", self.api_md_text)
+
+        # Voice sample docs preserve the human-listening boundary.
+        self.assertIn("cannot attest that a human listened to a voice sample", self.api_md_text)
+
 
 if __name__ == "__main__":
     unittest.main()
