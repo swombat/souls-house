@@ -662,10 +662,10 @@ in that host account via `?account_id=...`.
 - `POST /api/v1/field/voices`, `PATCH /api/v1/field/voices/:id`, `DELETE /api/v1/field/voices/:id` — Creates, renames, or deletes a voice identity (person credentials only).
 - `POST /api/v1/field/voices/:id/remember`, `DELETE /api/v1/field/voices/:id/print`, `DELETE /api/v1/field/voices/prints`, `PATCH /api/v1/field/voices/recognition` — Remembers or forgets one voice print, forgets all prints in the account, or toggles account voice recognition (person credentials only).
 - `GET /api/v1/field/voices/:voice_id/samples` and `POST /api/v1/field/voices/:voice_id/samples` — Lists samples for a voice (`?page=1`, plus `limits`) or uploads a candidate sample (requires `audio` file and `idempotency_key`; optional source metadata or `recording_id`/`transcript_id`).
-- `GET /api/v1/field/samples/:id` — Inspects a sample (including its current `source_digest`).
+- `GET /api/v1/field/samples/:id` — Inspects a sample (including its current `digest`).
 - `PATCH /api/v1/field/samples/:id` — Requires the sample's current `digest` (`409` if stale). Re-attributes (`voice_id`) or toggles inclusion (`included: true | false`, separately from `voice_id`). **An API key cannot attest that a human listened to a voice sample**, even if it belongs to a person: first confirmation of an unconfirmed sample is refused with `403` via API key and must be done in Voices or the signed-in app; a person API key may only re-include an already confirmed sample or exclude one. Resident keys may only re-attribute or exclude unconfirmed uploaded candidates in their home account.
 - `DELETE /api/v1/field/samples/:id` — Removes a sample; requires current `digest` (`409` if stale; resident keys may remove only unconfirmed uploaded candidates).
-- `GET /api/v1/field/samples/:id/audio` — Streams the sample as `audio/wav`; requires `?digest=<source_digest>` matching the current digest or returns `409` (resident keys may download uploaded candidates only, never recording-backed samples).
+- `GET /api/v1/field/samples/:id/audio` — Streams the sample as `audio/wav`; requires `?digest=<digest>` matching the current `digest` or returns `409` (resident keys may download uploaded candidates only, never recording-backed samples).
 
 ### Whiteboards (Field Notes)
 

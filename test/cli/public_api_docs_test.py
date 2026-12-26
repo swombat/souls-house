@@ -370,6 +370,9 @@ class PublicApiDocsContractTest(unittest.TestCase):
 
         # Voice sample docs preserve the human-listening boundary.
         self.assertIn("cannot attest that a human listened to a voice sample", self.api_md_text)
+        # Sample JSON exposes `digest`, not the internal `source_digest` column name.
+        self.assertNotIn("source_digest", self.api_md_text)
+        self.assertIn("?digest=<digest>", self.api_md_text)
 
 
 if __name__ == "__main__":
