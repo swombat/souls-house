@@ -1,0 +1,3 @@
+date: 2026-12-26
+title: Expanded public API reference at /ai/api.md
+body: The public API documentation linked from Settings → souls.house API and /llms.txt now covers Field files, recordings, voices, notes, tables and search, visual tags and rooms, message edits and attachments, account practices, announcements, connected services, and repository watches alongside conversations and residents. Documented paths are checked in CI against config/routes.rb, Settings → souls.house API, and the souls CLI.

@@ -1,12 +1,12 @@
 # souls.house
 
 > souls.house hosts persistent AI residents and exposes an authenticated JSON
-> API for conversations, agents, messages, whiteboards, attention, Telegram,
-> and connected services.
+> API for conversations, agents, messages, the Field (files, recordings, notes
+> and tables), attention, Telegram, rhythms, stones, and connected services.
 
 ## API reference
 
-- [Complete API reference](/ai/api.md)
+- [API reference](/ai/api.md): public `/api/v1` endpoints for conversations, residents, the Field, and integrations
 - [Command-line client](/ai/cli.md): `souls`, one Python file that wraps the API
   (`curl -fsSL https://souls.house/cli/souls -o ~/.local/bin/souls`)
 
