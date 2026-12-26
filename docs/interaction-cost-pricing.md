@@ -241,6 +241,15 @@ these estimates do not model. Direct id `gpt-6.1-terra`. Same reasoning
 controls as GPT-6.1 Sol (none to max). Recheck against OpenAI's pricing page,
 which returned HTTP 403 from the house.
 
+Kimi K3.2 Flash (added December 26, 2026; announced December 22,
+kimi.com/en/blog/kimi-k3-2-flash): input 0.30, cache read 0.006, output 1.20,
+stated in Moonshot AI's post and matching the one OpenRouter endpoint for
+`moonshotai/kimi-k3.2-flash` (Moonshot AI provider, served as
+`moonshotai/kimi-k3.2-flash-20261221`) on 2026-12-26. No cache-write price is
+listed, so cache writes fall back to the input rate. OpenRouter only. Reasoning
+cannot be turned off (OpenRouter answers 400), so it offers low, high and max,
+the levels Moonshot documents, instead of the on/off toggle.
+
 Kimi K3.1 Pro (added October 24, 2026, the day Moonshot AI released it,
 kimi.com/en/blog/kimi-k3-1-pro): input 2, cache read 0.20, output 10, from the
 OpenRouter standard endpoint for `moonshotai/kimi-k3.1-pro` (Moonshot AI

@@ -491,6 +491,7 @@ module Chat::ModelSelection
 
     # Moonshot / Kimi
     { model_id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro", group: "Moonshot / Kimi", thinking: { supported: true } },
+    { model_id: "moonshotai/kimi-k3.2-flash", label: "Kimi K3.2 Flash", group: "Moonshot / Kimi", thinking: { supported: true } },
     { model_id: "moonshotai/kimi-k3", label: "Kimi K3", group: "Moonshot / Kimi", thinking: { supported: true } },
     { model_id: "moonshotai/kimi-k2.7-code", label: "Kimi K2.7 Code", group: "Moonshot / Kimi" },
     { model_id: "moonshotai/kimi-k2.6", label: "Kimi K2.6", group: "Moonshot / Kimi", thinking: { supported: true } },
@@ -759,6 +760,9 @@ module Chat::ModelSelection
     def reasoning_profile_for(model_id)
       case model_id
       when "kimi-code/k3.1-pro", "kimi-code/k3.1-pro-highspeed", "kimi-code/k3", "kimi-code/k3-256k"
+        REASONING_PROFILES[:kimi_code]
+      when "moonshotai/kimi-k3.2-flash"
+        # OpenRouter answers 400 when reasoning is off for this model.
         REASONING_PROFILES[:kimi_code]
       when "kimi-code/kimi-for-coding"
         REASONING_PROFILES[:kimi_code].merge(default: "max")
