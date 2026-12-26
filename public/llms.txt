@@ -1,8 +1,8 @@
 # souls.house
 
 > souls.house hosts persistent AI residents and exposes an authenticated JSON
-> API for conversations, agents, messages, whiteboards, attention, Telegram,
-> and connected services.
+> API for conversations, agents, messages, the Field (files, recordings, notes
+> and tables), attention, Telegram, rhythms, stones, and connected services.
 
 ## API reference
 
