@@ -12,7 +12,10 @@ export function chatViewport(node, enabled) {
     const fit = scale === 1 || phone;
     const top = fit ? (viewport?.offsetTop ?? 0) : 0;
     const visibleHeight = viewport ? viewport.height * (fit ? 1 : scale) : window.innerHeight;
-    const height = Math.min(visibleHeight, window.innerHeight - top);
+    // iOS shrinks innerHeight with the keyboard but keeps the layout height, which
+    // offsetTop is measured in. Using innerHeight alone subtracts the keyboard twice.
+    const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    const height = Math.min(visibleHeight, layoutHeight - top);
     if (phone) {
       node.style.setProperty('--chat-viewport-width', `${viewport.width}px`);
       node.style.setProperty('--chat-viewport-left', `${viewport.offsetLeft}px`);
