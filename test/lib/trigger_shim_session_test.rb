@@ -534,8 +534,10 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
           types.SimpleNamespace(stderr=[], wait=lambda: 1),
           "openai",
       )
+      mod._provider_account_status = lambda provider: {"status": "connected", "provider": provider}
       print(json.dumps({
           "result": result,
+          "again": mod.auth_status(),
           "state": mod._auth_state,
           "process_cleared": mod._auth_process is None,
       }))
@@ -543,6 +545,7 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
 
     result = JSON.parse(out)
     assert_equal "expired", result.dig("result", "status")
+    assert_equal result["result"], result["again"]
     assert_equal "expired", result.dig("state", "status")
     assert_equal true, result["process_cleared"]
   end
@@ -812,9 +815,112 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
 
     result = JSON.parse(out)
     assert_equal "finalizing", result.dig("result", "status")
-    assert_equal "secret-once\n", result["stdin"]
+    # Claude Code waits for the rest when it gets the code without its state.
+    assert_equal "secret-once#browser-state\n", result["stdin"]
     assert_not_includes result.fetch("state").to_json, "secret-once"
-    assert_not_includes result["stdin"], "browser-state"
+  end
+
+  test "an incomplete Claude code is refused and leaves the sign-in open" do
+    out = run_shim_python(<<~PY)
+      import io, types
+      process = types.SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+      mod._auth_process = process
+      mod._auth_state = {"status": "awaiting_code", "provider": "anthropic"}
+      mod.jsonify = lambda value: value
+      answers = []
+      for code in ("half", "half#", "#half"):
+          mod.request = types.SimpleNamespace(
+              headers={"Authorization": "Bearer tr_test"},
+              get_json=lambda silent=True: {"provider": "anthropic", "code": code},
+          )
+          answers.append(mod.auth_code())
+      print(json.dumps({"answers": answers, "stdin": process.stdin.getvalue(), "state": mod._auth_state}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal [ 422, 422, 422 ], result["answers"].map(&:second)
+    assert_includes result.dig("answers", 0, 0, "error"), "full code"
+    assert_equal "", result["stdin"]
+    assert_equal "awaiting_code", result.dig("state", "status")
+  end
+
+  test "cancelling one provider leaves another provider's live sign-in alone" do
+    out = run_shim_python(<<~PY)
+      import types
+      terminated = []
+      process = types.SimpleNamespace(poll=lambda: None, terminate=lambda: terminated.append(True))
+      mod._auth_process = process
+      mod._auth_state = {"status": "awaiting_code", "provider": "gemini"}
+      mod.jsonify = lambda value: value
+      answers = []
+      for provider in ("anthropic", "gemini"):
+          mod.request = types.SimpleNamespace(
+              headers={"Authorization": "Bearer tr_test"},
+              get_json=lambda silent=True: {"provider": provider},
+              args={},
+          )
+          answers.append([mod.auth_cancel(), len(terminated)])
+      print(json.dumps(answers))
+    PY
+
+    (refused, untouched), (cancelled, stopped) = JSON.parse(out)
+    assert_equal 409, refused.second
+    assert_equal 0, untouched
+    assert_equal "none", cancelled["status"]
+    assert_equal 1, stopped
+  end
+
+  test "a code never reaches another provider's sign-in" do
+    out = run_shim_python(<<~PY)
+      import io, types
+      process = types.SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+      mod._auth_process = process
+      mod._auth_state = {"status": "awaiting_code", "provider": "gemini"}
+      mod.jsonify = lambda value: value
+      mod.request = types.SimpleNamespace(
+          headers={"Authorization": "Bearer tr_test"},
+          get_json=lambda silent=True: {"provider": "anthropic", "code": "a#b"},
+      )
+      print(json.dumps([mod.auth_code(), process.stdin.getvalue(), mod._auth_state["status"]]))
+    PY
+
+    (_, status), stdin, state = JSON.parse(out)
+    assert_equal 409, status
+    assert_equal "", stdin
+    assert_equal "awaiting_code", state
+  end
+
+  test "a rejected sign-in code is reported, not the account already on disk" do
+    out = run_shim_python(<<~PY)
+      import types
+      mod.jsonify = lambda value: value
+      mod.request = types.SimpleNamespace(
+          headers={"Authorization": "Bearer tr_test"},
+          get_json=lambda silent=True: {},
+          args={"provider": "anthropic"},
+      )
+      mod._provider_account_status = lambda provider: {"status": "connected", "provider": provider}
+      process = types.SimpleNamespace(stdout=[], wait=lambda: 1, poll=lambda: 1)
+      mod._auth_process = process
+      mod._auth_state = {
+          "status": "finalizing",
+          "provider": "anthropic",
+          "expires_at": "2999-01-01T00:00:00+00:00",
+      }
+      before_monitor = mod.auth_status()
+      mod._monitor_auth_process(process, "anthropic")
+      after_monitor = mod.auth_status()
+      again = mod.auth_status()
+      mod.auth_cancel()
+      print(json.dumps([before_monitor, after_monitor, again, mod.auth_status()]))
+    PY
+
+    before_monitor, after_monitor, again, cancelled = JSON.parse(out)
+    assert_equal "finalizing", before_monitor["status"]
+    assert_equal "failed", after_monitor["status"]
+    assert_includes after_monitor["message"], "That code wasn't accepted"
+    assert_equal after_monitor, again
+    assert_equal "connected", cancelled["status"]
   end
 
   test "Gemini browser code is written only to the live Antigravity process" do

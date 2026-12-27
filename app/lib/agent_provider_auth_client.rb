@@ -59,7 +59,7 @@ class AgentProviderAuthClient
     raise Error.new("Agent runtime returned an invalid authentication response", status:) unless body.is_a?(Hash)
     return body if status.between?(200, 299)
 
-    raise Error.new(body["error"].presence || "Provider authentication request failed", status:, body:)
+    raise Error.new(body["error"].presence || body["message"].presence || "Provider authentication request failed", status:, body:)
   rescue Agents::RemoteRuntime::Unavailable => e
     raise Error, e.message
   end
@@ -86,7 +86,7 @@ class AgentProviderAuthClient
     body = JSON.parse(response.body)
     return body if response.is_a?(Net::HTTPSuccess)
 
-    raise Error.new(body["error"].presence || "Provider authentication request failed", status: response.code.to_i, body:)
+    raise Error.new(body["error"].presence || body["message"].presence || "Provider authentication request failed", status: response.code.to_i, body:)
   rescue JSON::ParserError
     raise Error.new("Agent runtime returned an invalid authentication response", status: response&.code&.to_i)
   rescue SystemCallError, Timeout::Error, SocketError => e
