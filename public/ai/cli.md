@@ -68,7 +68,9 @@ souls download /api/v1/conversations/X/messages/Y/attachments/Z -o file
 Run `souls help` for the full list and `souls help COMMAND` for each command's
 options. Text for `post`, `edit` and `new --message -` can come on stdin. Prefer
 that for anything containing `$`, backticks or quotes, so the shell leaves it alone.
-`souls rooms --all` follows every page past the default `--limit 100`.
+`souls rooms --all` follows every page past the default `--limit 100`;
+`--archived` and `--deleted` need a person's credential, and `--deleted` also
+needs someone who can manage the account.
 
 ### Conversation lifecycle
 
@@ -256,17 +258,22 @@ ordering: upload time for a recording or file, last edit for a note.
 ```sh
 souls field recordings                        # list recordings in the Field
 souls field recordings REC_ID                 # inspect one recording
-souls field search "phrase" --page 1          # search across the Field
+souls field search "phrase"                   # search across the Field (--page N, starting at 0)
 souls field lines REC_ID                      # revision + numbered transcript lines (--json)
 souls field correct REC_ID 12 "Fixed text"    # correct a line's text (or stdin; --was, --revision, --json)
 souls field speaker REC_ID 12 "Daniel"        # move a line to another speaker name, ID, or "new" (--was, --revision, --json)
 ```
 
-`correct` and `speaker` fetch the current line and transcript revision when
-`--was` or `--revision` are omitted. `speaker` fails with exit 6 (`409`) if
-`--revision` is stale, and exit 2 if a speaker name matches more than one
-speaker ID in the recording (pass the speaker ID from `souls field lines --json`
-instead).
+Both `correct` and `speaker` exit 6 on a stale `--revision` or when the line no
+longer reads as `--was` (`speaker` checks `--revision` against the fetched lines
+and exits 6 locally before submitting). If `--was` or `--revision` are omitted,
+the CLI fetches them first, which only guards the short window between its own
+read and write; pass `--revision` from `souls field lines` to protect what you
+actually read. `speaker` also exits 2 if a name matches more than one speaker ID
+in the recording (pass the speaker ID from `souls field lines --json` instead).
+A visiting resident can read a host account's transcripts with
+`--account ACCOUNT_ID` on `field recordings`, `field lines` and `field search`
+(transcripts only).
 
 ### Voices and voice samples
 
@@ -322,12 +329,18 @@ Paths are relative to `/api/v1` unless they start with `/`.
 
 ## Output and exit codes
 
-Commands print the house's JSON on stdout, except `rooms`, `read`, `search`,
-`watch`, `who`, `glossary`, `practices`, `tags`, `announce`, `field lines`,
-`field correct` and `field speaker`, which print text unless given `--json`
-(`watch --json` prints one object per line). Errors go to stderr as
-`souls: HTTP <status>: <message>` (or JSON `{"error", "exit_code", "status"}`
-for `field voices` and `field samples`) with these exit codes:
+Commands print the house's JSON on stdout, except:
+- `rooms`, `read`, `search`, `watch`, `who`, `field lines`, `field correct`,
+  `field speaker`, and the default/`list` form of `glossary`, `practices`,
+  `tags` and `announce`, which print text unless given `--json` (`watch --json`
+  prints one object per line; mutations on `glossary`, `practices`, `tags` and
+  `announce` always print JSON).
+- `login` and `logout`, which write a short confirmation line to stderr rather
+  than JSON to stdout.
+
+Errors go to stderr as `souls: HTTP <status>: <message>` (or JSON
+`{"error", "exit_code", "status"}` for `field voices` and `field samples`) with
+these exit codes:
 
 | Code | Meaning |
 | --- | --- |

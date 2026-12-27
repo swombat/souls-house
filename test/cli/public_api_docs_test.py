@@ -495,6 +495,8 @@ class PublicCliDocsContractTest(unittest.TestCase):
         normalized = re.sub(r"\s+", " ", self.cli_md_text)
         self.assertIn("`--listened` does not upgrade a CLI API key", normalized)
         self.assertIn("refuse HTTP redirects", normalized)
+        self.assertNotIn("field search \"phrase\" --page 1", normalized)
+        self.assertIn("--page N, starting at 0", normalized)
 
 
 if __name__ == "__main__":
