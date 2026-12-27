@@ -1,7 +1,10 @@
-"""Contract tests locking public/ai/api.md to config/routes.rb, ApiUsageCard.svelte, and public/cli/souls."""
+"""Contract tests locking public/ai/api.md and public/ai/cli.md to config/routes.rb, ApiUsageCard.svelte, and public/cli/souls."""
 
 from __future__ import annotations
 
+import argparse
+import importlib.machinery
+import importlib.util
 from pathlib import Path
 import re
 import unittest
@@ -9,6 +12,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROUTES_RB = REPO_ROOT / "config" / "routes.rb"
 API_MD = REPO_ROOT / "public" / "ai" / "api.md"
+CLI_MD = REPO_ROOT / "public" / "ai" / "cli.md"
 API_CARD = REPO_ROOT / "app" / "frontend" / "lib" / "components" / "api_keys" / "ApiUsageCard.svelte"
 SOULS_CLI = REPO_ROOT / "public" / "cli" / "souls"
 
@@ -264,6 +268,44 @@ def matches_declared_route(verb: str, doc_path: str, declared_routes: set[tuple[
     return False
 
 
+def load_souls_cli_module():
+    loader = importlib.machinery.SourceFileLoader("souls_cli_docs_contract", str(SOULS_CLI))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def extract_souls_cli_commands(cli_module) -> set[tuple[str, ...]]:
+    """Walk public/cli/souls's live argparse tree and return every command/subcommand path."""
+    parser, _ = cli_module.build_parser()
+    commands: set[tuple[str, ...]] = set()
+
+    def walk(current_parser: argparse.ArgumentParser, prefix: tuple[str, ...]) -> None:
+        for action in current_parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, subparser in action.choices.items():
+                    path = (*prefix, name)
+                    commands.add(path)
+                    walk(subparser, path)
+            elif (
+                not action.option_strings
+                and action.dest.endswith("_command")
+                and action.choices
+            ):
+                for choice in action.choices:
+                    commands.add((*prefix, str(choice)))
+
+    walk(parser, ())
+    return commands
+
+
+def cli_md_documents_command(cli_md_text: str, cmd_path: tuple[str, ...]) -> bool:
+    """Return True when `souls <cmd> [<subcmd> ...]` appears as a complete command sequence."""
+    pattern = r"\bsouls\s+" + r"\s+".join(re.escape(part) for part in cmd_path) + r"(?=\s|$|[`.,;:)])"
+    return re.search(pattern, cli_md_text) is not None
+
+
 class PublicApiDocsContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -373,6 +415,86 @@ class PublicApiDocsContractTest(unittest.TestCase):
         # Sample JSON exposes `digest`, not the internal `source_digest` column name.
         self.assertNotIn("source_digest", self.api_md_text)
         self.assertIn("?digest=<digest>", self.api_md_text)
+
+
+class PublicCliDocsContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cli_module = load_souls_cli_module()
+        cls.cli_commands = extract_souls_cli_commands(cls.cli_module)
+        cls.cli_md_text = CLI_MD.read_text()
+
+    def test_parser_tree_extractor_finds_top_level_and_nested_commands(self) -> None:
+        self.assertGreaterEqual(len(self.cli_commands), 80)
+        for expected in (
+            ("rooms",),
+            ("practices",),
+            ("practices", "move"),
+            ("who",),
+            ("residents",),
+            ("invitations",),
+            ("repos", "connect"),
+            ("watches", "add"),
+            ("integrations", "providers"),
+            ("glossary", "unpin"),
+            ("tags", "unhide"),
+            ("announce", "post"),
+            ("field", "recordings"),
+            ("field", "lines"),
+            ("field", "correct"),
+            ("field", "speaker"),
+            ("field", "voices", "resolve"),
+            ("field", "samples", "upload"),
+            ("field", "samples", "accept"),
+        ):
+            self.assertIn(expected, self.cli_commands)
+
+    def test_command_matcher_requires_full_token_match(self) -> None:
+        sample = "Run `souls field samples upload VOICE FILE` or `souls rooms`."
+        self.assertTrue(cli_md_documents_command(sample, ("rooms",)))
+        self.assertTrue(cli_md_documents_command(sample, ("field", "samples", "upload")))
+        self.assertFalse(cli_md_documents_command(sample, ("room",)))
+        self.assertFalse(cli_md_documents_command(sample, ("field", "samples", "delete")))
+
+    def test_every_souls_cli_command_and_subcommand_is_documented_in_cli_md(self) -> None:
+        missing = sorted(
+            "souls " + " ".join(cmd_path)
+            for cmd_path in self.cli_commands
+            if not cli_md_documents_command(self.cli_md_text, cmd_path)
+        )
+        self.assertEqual(
+            missing,
+            [],
+            f"public/cli/souls commands missing from public/ai/cli.md: {missing}",
+        )
+
+    def test_exit_codes_table_covers_every_cli_exit_constant(self) -> None:
+        exit_codes = {
+            value
+            for name, value in vars(self.cli_module).items()
+            if name.startswith("EXIT_") and isinstance(value, int)
+        }
+        self.assertGreaterEqual(len(exit_codes), 8)
+        table_codes = {
+            int(match.group(1))
+            for match in re.finditer(r"^\|\s*(\d+)\s*\|", self.cli_md_text, flags=re.MULTILINE)
+        }
+        self.assertEqual(
+            exit_codes - table_codes,
+            set(),
+            f"public/cli/souls EXIT_* constants missing from public/ai/cli.md exit table: {sorted(exit_codes - table_codes)}",
+        )
+
+    def test_cli_md_preserves_verified_boundaries_and_avoids_internal_paths(self) -> None:
+        for internal_ref in ("docs/rhythms.md", "runtime API manual", "/usr/local/share/helixkit-agent", "agent-runtime/"):
+            self.assertNotIn(
+                internal_ref,
+                self.cli_md_text,
+                f"public/ai/cli.md references internal-only path {internal_ref!r}",
+            )
+        normalized = re.sub(r"\s+", " ", self.cli_md_text)
+        self.assertIn("`--listened` does not upgrade a CLI API key", normalized)
+        self.assertIn("refuse HTTP redirects", normalized)
 
 
 if __name__ == "__main__":
