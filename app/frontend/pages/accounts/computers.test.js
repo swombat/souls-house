@@ -50,7 +50,10 @@ test('Chrome is a switch of its own that asks first and says what else it needs'
   });
   const allowed = { ...device, residents: [{ ...device.residents[0], browser: true }] };
   await rerender({ ...props, devices: [allowed] });
-  expect(screen.getByText(/its extension added to Chrome/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'its extension added to Chrome' })).toHaveAttribute(
+    'href',
+    'https://chromewebstore.google.com/detail/kbefeccjdoigfffocalbjhfeenpgdonf'
+  );
 });
 
 test('a resident who joined after pairing can be added, and commands say why they stay off', async () => {
