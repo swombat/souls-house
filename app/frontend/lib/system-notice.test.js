@@ -46,3 +46,18 @@ test('parseSystemNotice renders inline code spans and leaves arithmetic asterisk
     '2 ** 3 ** 4 and [Out](https://evil.example/) and [Rel](//evil.example/) and <script>alert(1)</script>';
   expect(parseSystemNotice(untrusted)).toEqual([[{ type: 'text', text: untrusted }]]);
 });
+
+test('parseSystemNotice leaves empty or whitespace-only link labels as plain text', () => {
+  expect(parseSystemNotice('[](/)')).toEqual([[{ type: 'text', text: '[](/)' }]]);
+  expect(parseSystemNotice('[  ](/)')).toEqual([[{ type: 'text', text: '[  ](/)' }]]);
+  expect(parseSystemNotice('[\t \u00a0](/)')).toEqual([[{ type: 'text', text: '[\t \u00a0](/)' }]]);
+  expect(parseSystemNotice('[  ](/foo_**bar**_baz)')).toEqual([[{ type: 'text', text: '[  ](/foo_**bar**_baz)' }]]);
+
+  expect(parseSystemNotice('See [](/) and [  ](/) before [Deploy](/accounts/abc/chats/xyz).')).toEqual([
+    [
+      { type: 'text', text: 'See [](/) and [  ](/) before ' },
+      { type: 'link', label: 'Deploy', href: '/accounts/abc/chats/xyz' },
+      { type: 'text', text: '.' },
+    ],
+  ]);
+});

@@ -9,7 +9,17 @@
 const IN_APP_PATH_RE = /^\/(?![\/\\])[^\s\u0000-\u001f\u007f]*$/;
 
 const INLINE_TOKEN_RE =
-  /\[(?=\S|[^\]]*\S)([^\[\]\n]*(?:\[[^\[\]\n]*\][^\[\]\n]*)*)\]\((\/(?![\/\\])[^\s()<>"'\u0000-\u001f\u007f]*)\)|\*\*(?!\s)((?:(?!\*\*)[^\n])*?\S)\*\*|`([^`\n]+)`/g;
+  /\[([^\[\]\n]*(?:\[[^\[\]\n]*\][^\[\]\n]*)*)\]\((\/(?![\/\\])[^\s()<>"'\u0000-\u001f\u007f]*)\)|\*\*(?!\s)((?:(?!\*\*)[^\n])*?\S)\*\*|`([^`\n]+)`/g;
+
+function pushText(tokens, text) {
+  if (!text) return;
+  const last = tokens[tokens.length - 1];
+  if (last && last.type === 'text') {
+    last.text += text;
+  } else {
+    tokens.push({ type: 'text', text });
+  }
+}
 
 export function isInAppPath(path) {
   return typeof path === 'string' && IN_APP_PATH_RE.test(path);
@@ -26,10 +36,14 @@ export function parseSystemNoticeLine(line) {
   let match;
   while ((match = INLINE_TOKEN_RE.exec(source)) !== null) {
     if (match.index > cursor) {
-      tokens.push({ type: 'text', text: source.slice(cursor, match.index) });
+      pushText(tokens, source.slice(cursor, match.index));
     }
     if (match[1] !== undefined && match[2] !== undefined) {
-      tokens.push({ type: 'link', label: match[1], href: match[2] });
+      if (match[1].trim().length > 0) {
+        tokens.push({ type: 'link', label: match[1], href: match[2] });
+      } else {
+        pushText(tokens, match[0]);
+      }
     } else if (match[3] !== undefined) {
       tokens.push({ type: 'strong', text: match[3] });
     } else if (match[4] !== undefined) {
@@ -39,7 +53,7 @@ export function parseSystemNoticeLine(line) {
   }
 
   if (cursor < source.length) {
-    tokens.push({ type: 'text', text: source.slice(cursor) });
+    pushText(tokens, source.slice(cursor));
   }
   return tokens;
 }
