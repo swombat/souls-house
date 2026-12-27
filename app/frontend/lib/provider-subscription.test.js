@@ -595,10 +595,11 @@ test('a status check cut off while the person is in the browser keeps the form a
 });
 
 test('a refused status check still ends the sign-in and says why', async () => {
-  const requests = stubSignIn({ status: [failure(403, 'Owners only')] });
+  const requests = stubSignIn({ status: [new TypeError('Failed to fetch'), failure(403, 'Owners only')] });
   const view = await openDialog();
   await vi.advanceTimersByTimeAsync(4000);
   expect(view.getByText('Owners only')).toBeInTheDocument();
+  expect(view.queryByText(/Can't check the sign-in right now/)).not.toBeInTheDocument();
   const count = requests.length;
   await vi.advanceTimersByTimeAsync(10000);
   expect(requests).toHaveLength(count);
@@ -673,4 +674,27 @@ test('a sign-in that cannot be resumed is replaced by a new one', async () => {
   // Status answers omit the device code; the dialog has to keep it.
   await vi.advanceTimersByTimeAsync(2000);
   expect(view.getByText('NEW-CODE')).toBeInTheDocument();
+});
+
+test("another provider's open sign-in is left alone and explained", async () => {
+  const requests = stubSignIn({
+    start: [failure(409, 'already in progress')],
+    status: [{ ...awaiting, provider: 'gemini' }],
+  });
+  const view = await openDialog();
+  expect(view.getByText(/sign-in open for another provider/)).toBeInTheDocument();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests).toEqual(['start', 'status']);
+});
+
+test('a sign-in that finished as Connect was pressed is used, not cancelled', async () => {
+  const requests = stubSignIn({
+    start: [failure(409, 'already in progress')],
+    status: [{ status: 'connected', provider: 'anthropic' }],
+  });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/Connected successfully/)).toBeInTheDocument();
+  expect(requests).toEqual(['start', 'status', 'status']);
 });

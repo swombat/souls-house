@@ -534,8 +534,10 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
           types.SimpleNamespace(stderr=[], wait=lambda: 1),
           "openai",
       )
+      mod._provider_account_status = lambda provider: {"status": "connected", "provider": provider}
       print(json.dumps({
           "result": result,
+          "again": mod.auth_status(),
           "state": mod._auth_state,
           "process_cleared": mod._auth_process is None,
       }))
@@ -543,6 +545,7 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
 
     result = JSON.parse(out)
     assert_equal "expired", result.dig("result", "status")
+    assert_equal result["result"], result["again"]
     assert_equal "expired", result.dig("state", "status")
     assert_equal true, result["process_cleared"]
   end
@@ -839,6 +842,32 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_includes result.dig("answers", 0, 0, "error"), "full code"
     assert_equal "", result["stdin"]
     assert_equal "awaiting_code", result.dig("state", "status")
+  end
+
+  test "cancelling one provider leaves another provider's live sign-in alone" do
+    out = run_shim_python(<<~PY)
+      import types
+      terminated = []
+      process = types.SimpleNamespace(poll=lambda: None, terminate=lambda: terminated.append(True))
+      mod._auth_process = process
+      mod._auth_state = {"status": "awaiting_code", "provider": "gemini"}
+      mod.jsonify = lambda value: value
+      answers = []
+      for provider in ("anthropic", "gemini"):
+          mod.request = types.SimpleNamespace(
+              headers={"Authorization": "Bearer tr_test"},
+              get_json=lambda silent=True: {"provider": provider},
+              args={},
+          )
+          answers.append([mod.auth_cancel(), len(terminated)])
+      print(json.dumps(answers))
+    PY
+
+    (refused, untouched), (cancelled, stopped) = JSON.parse(out)
+    assert_equal 409, refused.second
+    assert_equal 0, untouched
+    assert_equal "none", cancelled["status"]
+    assert_equal 1, stopped
   end
 
   test "a rejected sign-in code is reported, not the account already on disk" do

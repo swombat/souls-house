@@ -8,6 +8,8 @@ import {
 
 const LIVE_STATUSES = ['starting', 'awaiting_code', 'pending', 'finalizing'];
 const SIGN_IN_ENDED = 'This sign-in is no longer open. Get a new link and use the code it gives you.';
+const OTHER_SIGN_IN =
+  'This resident has a sign-in open for another provider. Finish or cancel that one first, or wait: it expires within 15 minutes.';
 const CODE_REJECTED =
   "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in link. " +
   'Get a new link and use the code it gives you.';
@@ -282,10 +284,14 @@ export function createProviderSubscription(context) {
     }
     const current = await jsonRequest(statusPath());
     if (version !== generation) return;
-    if (current.provider === agent.provider && LIVE_STATUSES.includes(current.status) && current.status !== 'pending')
+    const waiting = LIVE_STATUSES.includes(current.status);
+    if (waiting && current.provider !== agent.provider) throw new Error(OTHER_SIGN_IN);
+    if (current.status === 'pending') {
+      await post(subscriptionPath(true));
+      if (version !== generation) return;
+    } else if (waiting || current.status === 'connected') {
       return current;
-    await post(subscriptionPath(true));
-    if (version !== generation) return;
+    }
     return post(subscriptionPath());
   }
 
@@ -339,6 +345,7 @@ export function createProviderSubscription(context) {
         interrupted = true;
       } else {
         stopPolling();
+        interrupted = false;
         actionError = error.message;
       }
     } finally {
@@ -469,7 +476,7 @@ export function createProviderSubscription(context) {
       return interrupted;
     },
     get live() {
-      return startingConnection || LIVE_STATUSES.includes(ceremony?.status);
+      return startingConnection || (!actionError && LIVE_STATUSES.includes(ceremony?.status));
     },
     get usage() {
       return usage;

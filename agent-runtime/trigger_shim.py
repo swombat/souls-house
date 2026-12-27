@@ -3688,9 +3688,9 @@ def auth_status():
                     "message": "The sign-in attempt expired. Start again to get a new link.",
                 }
             return jsonify(_public_auth_state())
-        # Say that the attempt failed. The stored account would answer "none",
+        # Say how the attempt ended. The stored account would answer "none",
         # or "connected" when an earlier sign-in is still on disk.
-        if _auth_state.get("status") == "failed" and _auth_state.get("provider") == provider:
+        if _auth_state.get("status") in ("failed", "expired") and _auth_state.get("provider") == provider:
             return jsonify(_public_auth_state())
 
     return jsonify(_provider_account_status(provider))
@@ -3703,6 +3703,9 @@ def auth_cancel():
     provider = _requested_auth_provider()
     with _auth_lock:
         if _auth_process is not None and _auth_process.poll() is None:
+            # One login process serves every provider: leave another's alone.
+            if _auth_state.get("provider") != provider:
+                return jsonify({"error": "Another provider's sign-in is in progress"}), 409
             _auth_process.terminate()
         _auth_process = None
         _auth_state = {"status": "none", "provider": provider}
