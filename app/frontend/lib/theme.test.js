@@ -25,6 +25,22 @@ function contrast(a, b) {
 
 const everyHue = Array.from({ length: 360 }, (_, hue) => hue);
 
+describe('destructive buttons', () => {
+  // The buttons asked for text-destructive-foreground while no such token existed, so Tailwind made no
+  // rule and the text kept the page's own colour.
+  it('has a readable text colour on red, light and dark', () => {
+    expect(stylesheet).toContain('--color-destructive-foreground: var(--destructive-foreground);');
+    const read = (name) =>
+      [...stylesheet.matchAll(new RegExp(`--${name}: oklch\\(([\\d. ]+)\\);`, 'g'))].map((match) =>
+        oklchToHex(...match[1].split(' ').map(Number))
+      );
+    const reds = read('destructive');
+    const texts = read('destructive-foreground');
+    expect([reds.length, texts.length]).toEqual([2, 2]);
+    reds.forEach((red, i) => expect(contrast(red, texts[i])).toBeGreaterThanOrEqual(4.5));
+  });
+});
+
 describe('personal tint', () => {
   it('accepts whole degrees 0-359 and nothing else', () => {
     expect(normaliseHue(0)).toBe(0);

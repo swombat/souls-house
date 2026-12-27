@@ -1,0 +1,3 @@
+date: "2026-12-27"
+title: "Red buttons are easier to read"
+body: "Buttons like Disconnect and Delete, and red error pop-ups, showed black text on red in the light theme and near-white on light red in the dark one. The text is now white in the light theme and dark in the dark one."
