@@ -203,7 +203,7 @@
       </li>
       <li>For desktop control, Accessibility permission for the companion, granted in macOS's own settings.</li>
       <li>
-        For Chrome, the souls.house extension, added once. Open
+        For Chrome, the companion's own extension, added once. Open
         <a
           href="https://chromewebstore.google.com/detail/kbefeccjdoigfffocalbjhfeenpgdonf"
           class="underline underline-offset-4"
