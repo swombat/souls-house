@@ -11,6 +11,8 @@
   let secondsRemaining = $derived(subscription.secondsRemaining);
   let browserCode = $derived(subscription.browserCode);
   let submittingCode = $derived(subscription.submittingCode);
+  let codeError = $derived(subscription.codeError);
+  let interrupted = $derived(subscription.interrupted);
   let isAnthropic = $derived(subscription.isAnthropic);
   let isGemini = $derived(subscription.isGemini);
   const beginConnection = (...args) => subscription.beginConnection(...args);
@@ -27,7 +29,8 @@
   <Dialog.Content
     onInteractOutside={(event) => {
       event.preventDefault();
-      cancelConnection();
+      // A stray tap must not throw away a sign-in that is under way.
+      if (!subscription.live) cancelConnection();
     }}>
     <Dialog.Header>
       <Dialog.Title>
@@ -70,16 +73,17 @@
           <p class="text-sm text-muted-foreground">
             {isGemini
               ? 'Complete sign-in in the browser, then paste the authorization code shown by Antigravity below.'
-              : 'Complete sign-in in the browser. If the final localhost page does not load, copy its full URL from the address bar and paste it below.'}
+              : 'Complete sign-in in the browser, then copy the whole code Claude shows you and paste it below.'}
           </p>
           <input
             class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
             type="text"
             autocomplete="one-time-code"
             bind:value={subscription.browserCode}
-            placeholder={isGemini
-              ? 'Paste the Antigravity authorization code'
-              : 'Paste the localhost callback URL or code'} />
+            placeholder={isGemini ? 'Paste the Antigravity authorization code' : 'Paste the code from Claude'} />
+          {#if codeError}
+            <p role="alert" class="text-sm text-destructive">{codeError}</p>
+          {/if}
           <Button type="button" disabled={!browserCode.trim() || submittingCode} onclick={submitBrowserCode}>
             {submittingCode ? 'Submitting…' : 'Submit code'}
           </Button>
@@ -133,8 +137,16 @@
       {:else if ceremony?.status === 'expired' || ceremony?.status === 'failed'}
         <div class="space-y-3">
           <p class="text-sm text-destructive">{ceremony.message || 'The provider connection was not completed.'}</p>
-          <Button type="button" onclick={beginConnection}>Get a new code</Button>
+          <Button type="button" onclick={beginConnection}>
+            {isAnthropic || isGemini ? 'Get a new link' : 'Get a new code'}
+          </Button>
         </div>
+      {/if}
+      {#if interrupted && subscription.live}
+        <p role="status" class="text-sm text-muted-foreground">
+          Can't check the sign-in right now. What you've entered is kept, and this carries on when the connection is
+          back.
+        </p>
       {/if}
     </div>
 

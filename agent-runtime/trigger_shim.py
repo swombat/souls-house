@@ -165,6 +165,10 @@ PAID_FALLBACK_STRIPPED_ENV = (
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
 )
 AUTH_CODE_TTL_SECS = 15 * 60
+AUTH_CODE_REJECTED = (
+    "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier "
+    "sign-in link. Get a new link and use the code it gives you."
+)
 SUBSCRIPTION_USAGE_TTL_SECS = 60
 SUBSCRIPTION_USAGE_TIMEOUT_SECS = 20
 # Below AgentProviderAuthClient's 20s Net::HTTP read_timeout.
@@ -3631,12 +3635,18 @@ def auth_code():
     _require_shim_auth("/auth/code")
     payload = request.get_json(silent=True) or {}
     provider = payload.get("provider") or AGENT_PROVIDER
-    code = _browser_login_code(payload.get("code"))
+    code = _browser_login_code(payload.get("code"), provider)
     if not _browser_code_provider(provider):
         return jsonify({"error": "This provider does not accept a browser-returned code"}), 422
     if code is None:
         return jsonify({
             "error": "Paste the browser-returned authorization code or callback URL"
+        }), 422
+    # Claude Code (2.1.337) answers a code without both halves by asking again
+    # and waiting, which would leave this sign-in "finalizing" until it expires.
+    if provider == "anthropic" and not all(code.partition("#")):
+        return jsonify({
+            "error": "That doesn't look like the full code. Copy all of it, including the # in the middle."
         }), 422
 
     with _auth_lock:
@@ -3664,7 +3674,9 @@ def auth_status():
     provider = _requested_auth_provider()
 
     with _auth_lock:
-        if _auth_process is not None and _auth_process.poll() is None:
+        # An exited process stays here until its monitor has recorded how it
+        # ended; until then the stored account says nothing about this attempt.
+        if _auth_process is not None:
             expires_at = datetime.fromisoformat(_auth_state["expires_at"])
             if datetime.now(timezone.utc) >= expires_at:
                 process = _auth_process
@@ -3675,6 +3687,10 @@ def auth_status():
                     "provider": provider,
                     "message": "The sign-in attempt expired. Start again to get a new link.",
                 }
+            return jsonify(_public_auth_state())
+        # Say that the attempt failed. The stored account would answer "none",
+        # or "connected" when an earlier sign-in is still on disk.
+        if _auth_state.get("status") == "failed" and _auth_state.get("provider") == provider:
             return jsonify(_public_auth_state())
 
     return jsonify(_provider_account_status(provider))
@@ -3790,12 +3806,17 @@ def _monitor_auth_process(process, provider, credential_before=None):
             provider == "gemini"
             and _antigravity_oauth_token_fingerprint() not in (None, credential_before)
         )
-        status = _provider_account_status(provider) if returncode == 0 or gemini_connected else {
-            "status": "failed",
-            "provider": provider,
-            "message": "Provider connection was not completed.",
-        }
+        status = (
+            _provider_account_status(provider) if returncode == 0 or gemini_connected else {"status": "none"}
+        )
         with _auth_lock:
+            if status["status"] == "none":
+                code_submitted = _auth_process is process and _auth_state.get("status") == "finalizing"
+                status = {
+                    "status": "failed",
+                    "provider": provider,
+                    "message": AUTH_CODE_REJECTED if code_submitted else "Provider connection was not completed.",
+                }
             if _auth_process is process:
                 _auth_state = status
                 _auth_process = None
@@ -4055,17 +4076,22 @@ def _browser_code_provider(provider):
     return provider in ("anthropic", "gemini")
 
 
-def _browser_login_code(value):
+def _browser_login_code(value, provider):
     raw = str(value or "").strip()
     if not raw or len(raw) > 4096:
         return None
 
     if raw.startswith(("http://", "https://")):
         parsed = urlparse(raw)
-        code = parse_qs(parsed.query).get("code", [None])[0]
+        query = parse_qs(parsed.query)
+        code = query.get("code", [None])[0]
         if not code:
             return None
         raw = code.strip()
+        # Claude Code wants the code as its page shows it: code#state.
+        state = query.get("state", [None])[0]
+        if provider == "anthropic" and state and "#" not in raw:
+            raw = f"{raw}#{state.strip()}"
 
     if not raw or len(raw) > 4096 or any(character.isspace() for character in raw):
         return None

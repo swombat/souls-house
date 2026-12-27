@@ -6,6 +6,17 @@ import {
   cancelAccountAgentProviderSubscriptionPath,
 } from '@/routes';
 
+const LIVE_STATUSES = ['starting', 'awaiting_code', 'pending', 'finalizing'];
+const SIGN_IN_ENDED = 'This sign-in is no longer open. Get a new link and use the code it gives you.';
+const CODE_REJECTED =
+  "That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in link. " +
+  'Get a new link and use the code it gives you.';
+
+// No answer, or a server-side failure, says nothing about the sign-in itself.
+// Phones cause this routinely: they cut requests off while the person is in
+// their browser fetching the code.
+const interruption = (error) => !(error.status >= 400 && error.status < 500);
+
 export function createProviderSubscription(context) {
   let agent = $state({ ...context().subscriptionAgent });
   let accountId = $state(context().account.id);
@@ -38,6 +49,9 @@ export function createProviderSubscription(context) {
   let subscriptionSupported = $state(true);
   let browserCode = $state('');
   let submittingCode = $state(false);
+  let codeError = $state(null);
+  let codeSubmitted = false;
+  let interrupted = $state(false);
   let usage = $state(null);
   let usageLoading = $state(false);
   let usageError = $state(null);
@@ -83,6 +97,8 @@ export function createProviderSubscription(context) {
         browserCode = '';
         secondsRemaining = 0;
         startingConnection = submittingCode = mutating = checking = false;
+        codeSubmitted = interrupted = false;
+        codeError = null;
         actionError = null;
         currentIdentity = nextIdentity;
       } else if (busy) {
@@ -156,9 +172,12 @@ export function createProviderSubscription(context) {
         ...(options.headers || {}),
       },
     });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || 'Provider connection request failed');
-    return body;
+    if (response.ok) return response.json();
+
+    const body = await response.json().catch(() => ({}));
+    const error = new Error(body.error || 'Provider connection request failed');
+    error.status = response.status;
+    throw error;
   }
 
   async function setAuthMode(authMode) {
@@ -232,14 +251,14 @@ export function createProviderSubscription(context) {
     browserCode = '';
     secondsRemaining = 0;
     actionError = null;
+    codeError = null;
+    codeSubmitted = false;
+    interrupted = false;
     connectOpen = true;
     startingConnection = true;
     stopPolling();
     try {
-      const result = await jsonRequest(subscriptionPath(), {
-        method: 'POST',
-        body: JSON.stringify({ provider: agent.provider }),
-      });
+      const result = await startOrResume(version);
       if (version !== generation) return;
       ceremony = result;
       startPolling();
@@ -248,6 +267,30 @@ export function createProviderSubscription(context) {
     } finally {
       if (version === generation) startingConnection = false;
     }
+  }
+
+  // A sign-in outlives the page that began it: a phone may discard the page
+  // while the person is in the browser. Pick that sign-in up, so the code they
+  // come back with still fits. A device code is shown only once, so a sign-in
+  // waiting on one has to start over.
+  async function startOrResume(version) {
+    const post = (path) => jsonRequest(path, { method: 'POST', body: JSON.stringify({ provider: agent.provider }) });
+    try {
+      return await post(subscriptionPath());
+    } catch (error) {
+      if (error.status !== 409 || version !== generation) throw error;
+    }
+    const current = await jsonRequest(statusPath());
+    if (version !== generation) return;
+    if (current.provider === agent.provider && LIVE_STATUSES.includes(current.status) && current.status !== 'pending')
+      return current;
+    await post(subscriptionPath(true));
+    if (version !== generation) return;
+    return post(subscriptionPath());
+  }
+
+  function statusPath() {
+    return `${subscriptionPath()}?provider=${encodeURIComponent(agent.provider)}`;
   }
 
   function startPolling() {
@@ -265,8 +308,9 @@ export function createProviderSubscription(context) {
     checking = true;
     const version = generation;
     try {
-      const status = await jsonRequest(`${subscriptionPath()}?provider=${encodeURIComponent(agent.provider)}`);
+      const status = await jsonRequest(statusPath());
       if (version !== generation) return;
+      interrupted = false;
       if (status.status === 'connected') {
         stopPolling();
         ceremony = status;
@@ -282,11 +326,18 @@ export function createProviderSubscription(context) {
       } else if (status.status === 'failed' || status.status === 'expired') {
         stopPolling();
         ceremony = status;
+      } else if (LIVE_STATUSES.includes(status.status)) {
+        // The one-time device code comes only with the start response.
+        ceremony = { ...ceremony, ...status };
       } else {
-        ceremony = status;
+        stopPolling();
+        ceremony = { status: 'failed', message: codeSubmitted ? CODE_REJECTED : SIGN_IN_ENDED };
       }
     } catch (error) {
-      if (version === generation) {
+      if (version !== generation) return;
+      if (interruption(error)) {
+        interrupted = true;
+      } else {
         stopPolling();
         actionError = error.message;
       }
@@ -302,7 +353,7 @@ export function createProviderSubscription(context) {
     connectOpen = false;
     mutating = true;
     const version = generation;
-    if (startingConnection || ['starting', 'awaiting_code', 'pending', 'finalizing'].includes(ceremony?.status)) {
+    if (startingConnection || LIVE_STATUSES.includes(ceremony?.status)) {
       try {
         await jsonRequest(subscriptionPath(true), {
           method: 'POST',
@@ -350,6 +401,7 @@ export function createProviderSubscription(context) {
     stopPolling();
     const submittedCode = browserCode;
     actionError = null;
+    codeError = null;
     submittingCode = true;
     try {
       const result = await jsonRequest(`${subscriptionPath()}/code`, {
@@ -357,11 +409,17 @@ export function createProviderSubscription(context) {
         body: JSON.stringify({ provider: agent.provider, code: submittedCode }),
       });
       if (version !== generation) return;
-      ceremony = result;
+      codeSubmitted = true;
+      ceremony = { ...ceremony, ...result };
       if (browserCode === submittedCode) browserCode = '';
       startPolling();
     } catch (error) {
-      if (version === generation) actionError = error.message;
+      if (version !== generation) return;
+      // Keep the form and the code. The next status check says whether the
+      // sign-in is still open, including when the code did arrive (409).
+      if (interruption(error)) codeError = "The code didn't go through. Try submitting it again.";
+      else if (error.status !== 409) codeError = error.message;
+      startPolling();
     } finally {
       if (version === generation) submittingCode = false;
     }
@@ -403,6 +461,15 @@ export function createProviderSubscription(context) {
     },
     get submittingCode() {
       return submittingCode;
+    },
+    get codeError() {
+      return codeError;
+    },
+    get interrupted() {
+      return interrupted;
+    },
+    get live() {
+      return startingConnection || LIVE_STATUSES.includes(ceremony?.status);
     },
     get usage() {
       return usage;
