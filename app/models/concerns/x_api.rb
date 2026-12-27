@@ -23,6 +23,8 @@ module XApi
   # posts, so only these two are trusted.
   LONG_POST_TIERS = %w[Premium PremiumPlus].freeze
 
+  NETWORK_ERRORS = [ Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, SocketError, SystemCallError, OpenSSL::SSL::SSLError, IOError ].freeze
+
   class Error < StandardError; end
   # The account's X app changed (or was removed, or the handle was
   # disconnected) while this exchange or refresh was in flight. Tokens are
@@ -104,7 +106,7 @@ module XApi
     request["Authorization"] = "Bearer #{access_token}"
     response = begin
       Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, open_timeout: 10, read_timeout: 20) { |http| http.request(request) }
-    rescue Net::OpenTimeout, Net::ReadTimeout, SocketError, SystemCallError, OpenSSL::SSL::SSLError, IOError, EOFError => e
+    rescue *NETWORK_ERRORS => e
       raise Error, "X could not be asked for the account's subscription (#{e.class.name.demodulize})"
     end
     raise Error, "X answered #{response.code} when asked for the account's subscription" unless response.is_a?(Net::HTTPSuccess)
@@ -125,7 +127,9 @@ module XApi
   def save_tokens!(response, app_generation:, new_grant: false)
     raise Error, "Token exchange failed: #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
-    data = JSON.parse(response.body)
+    data = JSON.parse(response.body) rescue nil
+    raise Error, "X's answer could not be read" unless data.is_a?(Hash)
+
     # A new grant may be for another X account: it must bring its own access
     # and refresh tokens, or nothing of it is kept and the previous
     # connection stays exactly as it was.
@@ -153,6 +157,8 @@ module XApi
 
   def current_app?(app_generation) = self.app_generation == app_generation && app_available?
 
+  # The handle's name is for show. The tokens are already saved when it is
+  # asked for, so X not answering leaves the connection standing without it.
   def fetch_username!(app_generation:)
     uri = URI("#{X_API_BASE}/users/me")
     request = Net::HTTP::Get.new(uri)
@@ -163,6 +169,8 @@ module XApi
 
     data = JSON.parse(response.body)
     with_lock { update!(x_username: data.dig("data", "username")) if current_app?(app_generation) && connected? }
+  rescue *NETWORK_ERRORS, JSON::ParserError => e
+    Rails.logger.warn "[XApi] connected, but X did not give the handle's name: #{e.class}"
   end
 
   def post_token(**params)
@@ -173,6 +181,8 @@ module XApi
     request["Content-Type"] = "application/x-www-form-urlencoded"
 
     Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, open_timeout: 10, read_timeout: 30) { |http| http.request(request) }
+  rescue *NETWORK_ERRORS => e
+    raise Error, "X could not be reached (#{e.class.name.demodulize})"
   end
 
 end

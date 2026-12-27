@@ -35,20 +35,13 @@ class LivePartialEvaluationTest < ActionDispatch::IntegrationTest
 
   test "settings marker skips operational scans and status presenters" do
     controller = Admin::SettingsController.new
+    never = { controller => %i[follow_through_residents site_announcement_residents backup_never_removed_residents stalled_sweep_accounts billing_status],
+              Agents::VmBirthPolicy => %i[current], SpareServers => %i[new], FieldOcr => %i[status_json], FieldTweets => %i[status_json] }
     Admin::SettingsController.stub :new, controller do
-      controller.stub :follow_through_residents, -> { flunk "resident scan" } do
-        controller.stub :stalled_sweep_accounts, -> { flunk "account scan" } do
-          Agents::VmBirthPolicy.stub :current, -> { flunk "VM status" } do
-            FieldOcr.stub :status_json, -> { flunk "OCR status" } do
-              FieldTweets.stub :status_json, -> { flunk "tweet status" } do
-                get admin_settings_path, headers: partial("admin/settings", "setting")
-                assert_response :success
-                assert response.parsed_body.fetch("props").key?("setting")
-                assert_not response.parsed_body.fetch("props").key?("field_tweets")
-              end
-            end
-          end
-        end
+      without_calling(never) do
+        get admin_settings_path, headers: partial("admin/settings", "setting")
+        assert_response :success
+        assert_equal %w[errors setting], response.parsed_body.fetch("props").keys.sort - %w[flash]
       end
     end
   end
@@ -75,21 +68,25 @@ class LivePartialEvaluationTest < ActionDispatch::IntegrationTest
     assert_kind_of Array, response.parsed_body.dig("props", "accounts")
   end
 
-  test "rhythm-only partial skips resident choices and timezones" do
+  test "rhythm-only partial skips resident choices, rooms and timezones" do
     controller = RhythmsController.new
     RhythmsController.stub :new, controller do
-      controller.stub :resident_options, -> { flunk "unrequested resident choices" } do
-        ActiveSupport::TimeZone.stub :all, -> { flunk "unrequested timezone choices" } do
-          get account_rhythms_path(@account), headers: partial("rhythms/index", "rhythms")
-          assert_response :success
-          assert_not response.parsed_body.fetch("props").key?("residents")
-          assert_not response.parsed_body.fetch("props").key?("timezones")
-        end
+      without_calling(controller => %i[resident_options room_options], ActiveSupport::TimeZone => %i[all]) do
+        get account_rhythms_path(@account), headers: partial("rhythms/index", "rhythms")
+        assert_response :success
+        assert_empty response.parsed_body.fetch("props").keys & %w[residents room_options timezones]
       end
     end
   end
 
   private
+
+  # Every method listed fails the test if the block reaches it.
+  def without_calling(methods, &block)
+    methods.flat_map { |object, names| names.map { |name| [ object, name ] } }.reduce(block) do |inner, (object, name)|
+      -> { object.stub(name, ->(*) { flunk "unrequested #{name}" }) { inner.call } }
+    end.call
+  end
 
   def partial(component, props)
     {

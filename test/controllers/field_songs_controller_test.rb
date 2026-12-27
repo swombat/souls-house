@@ -50,6 +50,28 @@ class FieldSongsControllerTest < ActionDispatch::IntegrationTest
     post account_field_songs_path(@account), params: { field_song: { title: "Hallelujah", lyrics: "words" } }
     assert_redirected_to account_field_path(@account, tab: "songs")
     assert_equal 0, @account.field_songs.count
+    follow_redirect!
+    assert_match(/link|audio/i, inertia_props["errors"]["song"])
+
+    post account_field_songs_path(@account), params: { field_song: { title: "Hallelujah", links: [ "https://youtu.be/y8AWFf7EAc4" ], year: "soon" } }
+    follow_redirect!
+    assert_equal "year must be a year, like 1997", inertia_props["errors"]["song"]
+  end
+
+  test "an edit can swap in an audio file and returns to the tab it came from; a refused one says why and changes nothing" do
+    song = @account.field_songs.create!(title: "Hallelujah", links: [ "https://youtu.be/y8AWFf7EAc4" ], added_by: @user)
+
+    patch account_field_song_path(@account, song), params: { tab: "waiting",
+      field_song: { links: [], audio: fixture_file_upload("field_song.mp3", "audio/mpeg") } }
+    assert_redirected_to account_field_path(@account, tab: "waiting", item: "song-#{song.to_param}")
+    assert song.reload.audio.attached?
+
+    { { title: "" } => /title/i, { title: "Other", year: "soon" } => /year must be a year/ }.each do |edit, reason|
+      patch account_field_song_path(@account, song), params: { field_song: edit }
+      follow_redirect!
+      assert_match reason, inertia_props["errors"]["song"]
+      assert_equal "Hallelujah", song.reload.title
+    end
   end
 
   test "a conversation card resolves the current song only inside its account" do
@@ -110,6 +132,14 @@ class FieldSongsControllerTest < ActionDispatch::IntegrationTest
     stub_request(:get, %r{\Ahttps://lrclib\.net/api/search}).to_timeout
     get lookup_account_field_songs_path(@account), params: { title: "Hallelujah" }
     assert_response :bad_gateway
+
+    stub_request(:get, %r{\Ahttps://lrclib\.net/api/search})
+      .to_return(status: 200, body: [ { id: 1, trackName: "Hallelujah", artistName: "Jeff Buckley", plainLyrics: "secret chord" } ].to_json)
+    get lookup_account_field_songs_path(@account), params: { title: "Hallelujah" }
+    assert_equal [ "secret chord" ], response.parsed_body["candidates"].pluck("lyrics")
+
+    get lookup_account_field_songs_path(@account), params: { url: "not an address" }
+    assert_response :unprocessable_entity
   end
 
   test "deleting discards" do

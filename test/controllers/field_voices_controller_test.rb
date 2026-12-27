@@ -87,7 +87,7 @@ class FieldVoicesControllerTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
 
     get account_field_voices_path(@account)
-    assert_equal true, props["auto_name_voices"]
+    assert_equal [ true, false ], props.values_at("auto_name_voices", "house_recognition")
   end
 
   test "the Voices page lists names and what is remembered" do
@@ -135,15 +135,49 @@ class FieldVoicesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "renaming a voice renames it for its speakers; a name already taken is refused with the reason" do
+    @account.field_voices.create!(name: "Priya")
+    patch account_field_voice_path(@account, @voice), params: { field_voice: { name: "Tomás Ruiz" } }
+    assert_equal "Tomás Ruiz", @speaker.reload.display_name
+
+    patch account_field_voice_path(@account, @voice), params: { field_voice: { name: "Priya" } }
+    follow_redirect!
+    assert props["errors"]["name"].present?
+    assert_equal "Tomás Ruiz", @voice.reload.name
+  end
+
+  test "the roster counts samples as learned, included, confirmed, waiting for review and without audio" do
+    confirmed_recording_sample!(@voice, recording: @recording, vector: voice_vector(1))
+    waiting = confirmed_recording_sample!(@voice, recording: @recording, vector: voice_vector(2))
+    waiting.field_recording_speaker.update!(sample_confirmed_digest: nil, sample_confirmed_by: nil, sample_confirmed_at: nil)
+    rejected = confirmed_recording_sample!(@voice, recording: @recording, vector: voice_vector(3))
+    rejected.field_recording_speaker.update!(sample_excluded: true, sample_confirmed_digest: nil, sample_confirmed_by: nil, sample_confirmed_at: nil)
+    legacy = confirmed_recording_sample!(@voice, recording: @recording, vector: voice_vector(4))
+    legacy.update_columns(source_digest: nil, source_segments: nil)
+    confirmed_recording_sample!(@voice, recording: @recording, vector: voice_vector(5)).update_columns(removed_at: Time.current)
+
+    get account_field_voices_path(@account)
+
+    row = props["voices"].find { |voice| voice["id"] == @voice.to_param }
+    assert_equal({ "samples" => 4, "included_samples" => 3, "confirmed_samples" => 1, "unconfirmed_samples" => 1, "unprepared_samples" => 1 },
+      row.slice("samples", "included_samples", "confirmed_samples", "unconfirmed_samples", "unprepared_samples"))
+  end
+
   test "deleting a voice from the page forgets it and un-names its speakers" do
     store_print!(@voice)
     delete account_field_voice_path(@account, @voice)
     assert @voice.reload.discarded?
     assert_nil FieldVoiceprint.find_by(field_voice_id: @voice.id)
     assert_equal "Speaker 1", @speaker.reload.display_name
+
+    post remember_account_field_voice_path(@account, @voice)
+    assert_response :not_found
+    other = @account.field_voices.create!(name: "Priya")
+    post merge_account_field_voice_path(@account, other), params: { into: @voice.to_param }
+    assert other.reload.kept?, "nothing merges into a deleted voice"
   end
 
-  test "the actual roster usage follows naming un-naming and relinking" do
+  test "the actual roster usage follows naming, un-naming, relinking and retiring" do
     get account_field_voices_path(@account)
     assert_equal 1, props["voices"].find { |voice| voice["id"] == @voice.to_param }["used_in"]
 
@@ -156,6 +190,10 @@ class FieldVoicesControllerTest < ActionDispatch::IntegrationTest
     get account_field_voices_path(@account)
     assert_equal 0, props["voices"].find { |voice| voice["id"] == @voice.to_param }["used_in"]
     assert_equal 1, props["voices"].find { |voice| voice["id"] == other.to_param }["used_in"]
+
+    @speaker.update_columns(retired_at: Time.current)
+    get account_field_voices_path(@account)
+    assert_equal 0, props["voices"].find { |voice| voice["id"] == other.to_param }["used_in"]
   end
 
   test "recording member options and my voice follow explicit member linking" do
@@ -198,11 +236,14 @@ class FieldVoicesControllerTest < ActionDispatch::IntegrationTest
   test "a refused merge comes back as an error, and another account's voice is not found" do
     other = @account.field_voices.create!(name: "Priya")
     post merge_account_field_voice_path(@account, @voice), params: { into: other.to_param, name: "Someone else" }
-    assert_response :redirect
+    follow_redirect!
+    assert props["errors"]["merge"].present?
     assert @voice.reload.kept?
 
     theirs = accounts(:another_team).field_voices.create!(name: "Them")
     post merge_account_field_voice_path(@account, @voice), params: { into: theirs.to_param }
+    follow_redirect!
+    assert_equal "Choose another speaker to merge with.", props["errors"]["merge"]
     assert @voice.reload.kept?
     assert theirs.reload.kept?
     post merge_account_field_voice_path(@account, theirs), params: { into: @voice.to_param }
