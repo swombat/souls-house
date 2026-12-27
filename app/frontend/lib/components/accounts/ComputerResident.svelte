@@ -100,7 +100,15 @@
         {#if resident.browser}
           <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground">
             <WarningCircle size={14} class="mt-px shrink-0" />
-            Also needs Chrome access switched on in the companion on that computer, and its extension added to Chrome.
+            <span>
+              Also needs Chrome access switched on in the companion on that computer, and
+              <a
+                href="https://chromewebstore.google.com/detail/kbefeccjdoigfffocalbjhfeenpgdonf"
+                class="underline underline-offset-4"
+                target="_blank"
+                rel="noopener noreferrer">its extension added to Chrome</a
+              >.
+            </span>
           </p>
         {/if}
       </div>
