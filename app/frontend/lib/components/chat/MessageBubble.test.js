@@ -247,7 +247,7 @@ test('Commitment due and RepositoryWatch system notices render bold, line breaks
       ...base,
       id: 'watch',
       content:
-        'swombat/souls-house · No completion was seen for `4e91e6c` in 24 h; [Out](https://evil.example/) <img src=x onerror=alert(1)>',
+        'swombat/souls-house · No completion was seen for `4e91e6c` in 24 h; [](/) [  ](/) [Out](https://evil.example/) <img src=x onerror=alert(1)>',
     },
   });
   const watchNotice = watch.getByTestId('system-notice');
