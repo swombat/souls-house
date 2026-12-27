@@ -698,3 +698,15 @@ test('a sign-in that finished as Connect was pressed is used, not cancelled', as
   expect(view.getByText(/Connected successfully/)).toBeInTheDocument();
   expect(requests).toEqual(['start', 'status', 'status']);
 });
+
+test("a status check that finds another provider's sign-in never shows its link here", async () => {
+  const other = { ...awaiting, provider: 'gemini', verification_url: 'https://example.test/gemini' };
+  const requests = stubSignIn({ status: [other] });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/sign-in open for another provider/)).toBeInTheDocument();
+  expect(view.queryByRole('link')).not.toBeInTheDocument();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(requests).toEqual(['start', 'status']);
+});

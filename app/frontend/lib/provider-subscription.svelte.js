@@ -284,15 +284,20 @@ export function createProviderSubscription(context) {
     }
     const current = await jsonRequest(statusPath());
     if (version !== generation) return;
-    const waiting = LIVE_STATUSES.includes(current.status);
-    if (waiting && current.provider !== agent.provider) throw new Error(OTHER_SIGN_IN);
+    if (belongsElsewhere(current)) throw new Error(OTHER_SIGN_IN);
     if (current.status === 'pending') {
       await post(subscriptionPath(true));
       if (version !== generation) return;
-    } else if (waiting || current.status === 'connected') {
+    } else if (current.status === 'connected' || LIVE_STATUSES.includes(current.status)) {
       return current;
     }
     return post(subscriptionPath());
+  }
+
+  // One login process serves every provider, so a status can describe a
+  // sign-in this dialog did not start.
+  function belongsElsewhere(status) {
+    return LIVE_STATUSES.includes(status.status) && status.provider && status.provider !== agent.provider;
   }
 
   function statusPath() {
@@ -332,6 +337,9 @@ export function createProviderSubscription(context) {
       } else if (status.status === 'failed' || status.status === 'expired') {
         stopPolling();
         ceremony = status;
+      } else if (belongsElsewhere(status)) {
+        stopPolling();
+        ceremony = { status: 'failed', message: OTHER_SIGN_IN };
       } else if (LIVE_STATUSES.includes(status.status)) {
         // The one-time device code comes only with the start response.
         ceremony = { ...ceremony, ...status };

@@ -3651,7 +3651,8 @@ def auth_code():
 
     with _auth_lock:
         process = _auth_process
-        if process is None or process.poll() is not None or _auth_state.get("status") != "awaiting_code":
+        if (process is None or process.poll() is not None
+                or _auth_state.get("status") != "awaiting_code" or _auth_state.get("provider") != provider):
             return jsonify({"error": f"No {provider} sign-in is awaiting a code"}), 409
         try:
             # Antigravity runs in a raw PTY and treats Enter as carriage return;

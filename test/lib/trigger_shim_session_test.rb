@@ -870,6 +870,26 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_equal 1, stopped
   end
 
+  test "a code never reaches another provider's sign-in" do
+    out = run_shim_python(<<~PY)
+      import io, types
+      process = types.SimpleNamespace(stdin=io.StringIO(), poll=lambda: None)
+      mod._auth_process = process
+      mod._auth_state = {"status": "awaiting_code", "provider": "gemini"}
+      mod.jsonify = lambda value: value
+      mod.request = types.SimpleNamespace(
+          headers={"Authorization": "Bearer tr_test"},
+          get_json=lambda silent=True: {"provider": "anthropic", "code": "a#b"},
+      )
+      print(json.dumps([mod.auth_code(), process.stdin.getvalue(), mod._auth_state["status"]]))
+    PY
+
+    (_, status), stdin, state = JSON.parse(out)
+    assert_equal 409, status
+    assert_equal "", stdin
+    assert_equal "awaiting_code", state
+  end
+
   test "a rejected sign-in code is reported, not the account already on disk" do
     out = run_shim_python(<<~PY)
       import types
