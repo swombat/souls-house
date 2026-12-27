@@ -1,5 +1,6 @@
 <script>
   import AssistantMessageSection from './assistant-message-section.svelte';
+  import SystemNotice from './SystemNotice.svelte';
 
   import * as Card from '$lib/components/shadcn/card/index.js';
   import { PencilSimple, Trash } from 'phosphor-svelte';
@@ -19,7 +20,6 @@
   import ConversationRef from '$lib/components/chat/ConversationRef.svelte';
   import { messageRefExtensions } from '$lib/message-refs.js';
   import { formatTime, formatDateTime } from '$lib/utils';
-  import { siteName } from '$lib/branding';
   import { ADMIN_ONLY_TEXT } from '$lib/admin-only.js';
 
   import { elapsedBetween } from '$lib/progress-messages';
@@ -133,21 +133,7 @@
       </div>
     </div>
   {:else if message.role === 'system'}
-    <!-- A platform notice (for example a model change): not a resident's or a person's message. -->
-    <div class="flex justify-center px-2" data-testid="system-notice">
-      <p
-        class="max-w-[90%] md:max-w-[70%] text-center text-xs text-muted-foreground leading-relaxed [overflow-wrap:anywhere]">
-        <span class="whitespace-nowrap mr-1.5"
-          ><span class="font-medium text-foreground/70">{message.author_name || $siteName}</span>
-          <time class="text-muted-foreground/70" datetime={message.created_at}>· {formatTime(message.created_at)}</time
-          ></span>
-        <span>{message.content}</span>
-        {#if /^\/(?![\/\\])/.test(message.notice_link?.path ?? '')}
-          <a class="ml-1 underline hover:text-foreground" href={message.notice_link.path}
-            >{message.notice_link.label}</a>
-        {/if}
-      </p>
-    </div>
+    <SystemNotice {message} />
   {:else}
     <div class="flex justify-start group">
       <div class="min-w-0 max-w-[85%] md:max-w-[70%]">
