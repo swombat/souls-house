@@ -17,6 +17,9 @@ class HookProblemLineTest < ActiveSupport::TestCase
     finish([])
     assert_includes line, "no wake (session_start) hook is configured."
     assert_includes line, "switch the event off"
+    assert_includes line, "checking that every hook you still want for that event is healthy"
+    assert_includes line, "set the event to `expected` again"
+    assert_not_includes line, "stop this line"
   end
 
   test "one clean run of its own ends it" do

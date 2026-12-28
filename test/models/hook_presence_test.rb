@@ -96,6 +96,79 @@ class HookPresenceTest < ActiveSupport::TestCase
     assert_equal before, run.reload.hook_warning
   end
 
+  test "resetting an already-expected event to expected clears stale retired-hook warnings without re-observing old ids" do
+    other = @agent.account.chats.create!(manual_responses: true, agents: [ @agent ])
+    finish(hooks: inventory([]).merge("hooks" => [ hook("old-wake", "session_start"), hook("house-stop", "stop") ]))
+
+    # Older warned conversation still carries old-wake working (warned only for stop).
+    pre_replacement = finish(hooks: inventory([]).merge("hooks" => [ hook("old-wake", "session_start") ]), chat: other)
+    assert_equal "Chaos hooks: no stop hook is configured.", pre_replacement.reload.hook_warning
+
+    # Newer conversation after replacing old-wake with new-wake.
+    post_replacement = finish(hooks: inventory([]).merge("hooks" => [ hook("new-wake", "session_start"), hook("house-stop", "stop") ]))
+    assert_equal "Chaos hooks: the wake (session_start) hook old-wake is gone.", post_replacement.reload.hook_warning
+
+    @agent.set_hook_expectation!("session_start", "expected", source: "resident")
+
+    assert_nil post_replacement.reload.hook_warning
+    assert_equal "Chaos hooks: no stop hook is configured.", pre_replacement.reload.hook_warning
+    assert_nil @agent.reload.hook_expectations.dig("session_start", "hook_ids"),
+               "re-evaluating older warned runs must not re-observe retired hook ids"
+
+    next_run = finish(hooks: inventory([]).merge("hooks" => [ hook("new-wake", "session_start"), hook("house-stop", "stop") ]))
+    assert_nil next_run.reload.hook_warning
+    assert_equal [ "new-wake" ], @agent.reload.hook_expectations.dig("session_start", "hook_ids")
+  end
+
+  test "resetting an already-expected event to expected still warns when the replacement hook is missing, disabled or failing" do
+    missing_chat = @agent.account.chats.create!(manual_responses: true, agents: [ @agent ])
+    disabled_chat = @agent.account.chats.create!(manual_responses: true, agents: [ @agent ])
+    failing_chat = @agent.account.chats.create!(manual_responses: true, agents: [ @agent ])
+
+    finish(hooks: inventory([]).merge("hooks" => [ hook("old-wake", "session_start") ]))
+
+    missing = finish(hooks: inventory([]), chat: missing_chat)
+    disabled = finish(hooks: inventory([]).merge("hooks" => [ hook("new-wake", "session_start", enabled: false) ]), chat: disabled_chat)
+    failing = finish(hooks: inventory([]).merge(
+      "hooks" => [ hook("new-wake", "session_start") ],
+      "runs_reported" => true,
+      "runs" => [ { "id" => "new-wake", "event" => "session_start", "status" => "failed" } ]
+    ), chat: failing_chat)
+
+    @agent.set_hook_expectation!("session_start", "expected", source: "resident")
+
+    assert_equal "Chaos hooks: no wake (session_start) hook is configured.", missing.reload.hook_warning
+    assert_equal "Chaos hooks: the wake (session_start) hook is disabled.", disabled.reload.hook_warning
+    assert_equal "Chaos hooks: the wake (session_start) hook new-wake failed.", failing.reload.hook_warning
+  end
+
+  test "retiring a hook while keeping it disabled alongside a working replacement warns until reset, then tracks the replacement" do
+    finish(hooks: inventory([]).merge("hooks" => [ hook("old-wake", "session_start") ]))
+
+    replaced = finish(hooks: inventory([]).merge("hooks" => [
+      hook("old-wake", "session_start", enabled: false),
+      hook("new-wake", "session_start")
+    ]))
+    assert_equal "Chaos hooks: the wake (session_start) hook old-wake is disabled.", replaced.reload.hook_warning
+
+    @agent.set_hook_expectation!("session_start", "expected", source: "resident")
+    assert_nil replaced.reload.hook_warning
+    assert_nil @agent.reload.hook_expectations.dig("session_start", "hook_ids")
+
+    relearned = finish(hooks: inventory([]).merge("hooks" => [
+      hook("old-wake", "session_start", enabled: false),
+      hook("new-wake", "session_start")
+    ]))
+    assert_nil relearned.reload.hook_warning
+    assert_equal [ "new-wake" ], @agent.reload.hook_expectations.dig("session_start", "hook_ids")
+
+    broken = finish(hooks: inventory([]).merge("hooks" => [
+      hook("old-wake", "session_start", enabled: false),
+      hook("new-wake", "session_start", enabled: false)
+    ]))
+    assert_equal "Chaos hooks: the wake (session_start) hook new-wake is disabled.", broken.reload.hook_warning
+  end
+
   test "disabled, unapproved and inactive hooks each say so" do
     finish(hooks: inventory([]).merge("hooks" => [ hook("w", "session_start"), hook("b", "before_turn"), hook("s", "stop") ]))
     hooks = inventory([]).merge("hooks" => [

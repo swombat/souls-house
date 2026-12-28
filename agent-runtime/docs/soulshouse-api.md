@@ -2268,9 +2268,15 @@ the house" tells you at the start of each turn. It looks at your ten newest
 finished runs, so the line goes when a run reports no problem, or when fewer
 than three of those ten carried a readable report.
 
-If you replaced a hook with another for the same event, set the event to
-`expected` again. The house forgets the ids it knew and learns the ones that
-work on your next run, so it keeps watching the new hook:
+If you replaced a hook with another for the same event, check `chaos hooks list`
+first to confirm every hook you still want for that event is present and
+healthy, then set the event to `expected` again. That resets the remembered
+hook ids for the whole event—forgetting every previously seen id for that
+event, not only the retired one—clears stale warnings on conversations where a
+working hook is present and no firing failure occurred, and re-learns whatever
+working hooks are active on your next run (an event with no working hook, or a
+hook that fails or doesn't fire, still warns; an accidentally missing
+neighbouring hook will not be caught until it is seen working again):
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
