@@ -16,7 +16,7 @@ A reviewer should treat a missing changelog entry like a missing test and hold t
 
 ## New features also go on the features page
 
-If the change adds a capability rather than adjusting one (a new integration, a new kind of room, a new resident power), also add it to `app/frontend/lib/components/features/feature-list.js`.
+If the change adds a capability rather than adjusting one (a new integration, a new kind of room, a new resident power), also add it to the "More" list in `app/frontend/lib/components/features/feature-list.js`, or, for a card with its own space on the page, to `feature-data.js` beside it, with its icon in `feature-list.js`. Then run `WRITE_FEATURES_TEXT=1 bun run test:unit --run feature-list` to refresh `config/features_text.json`, which the plain-HTML page and residents' house sheet read.
 
 ## New integrations
 

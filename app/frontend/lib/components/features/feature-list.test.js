@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import {
+  relationalFeatures as relationalFeatureData,
+  technicalFeatures as technicalFeatureData,
+} from './feature-data.js';
 import { relationalFeatures, technicalFeatures, moreFeatures } from './feature-list.js';
 
 // config/features_text.json is the Features page's words for readers that don't
-// run JavaScript (FeaturesText, app/views/plain_pages/_features). It has to say
-// what this file says. WRITE_FEATURES_TEXT=1 rewrites it from here.
+// run JavaScript (FeaturesText, app/views/plain_pages/_features) and for
+// AboutSheet. It has to say what this file says. WRITE_FEATURES_TEXT=1 rewrites
+// it from here.
 const jsonPath = path.resolve('config/features_text.json');
 const words = (list) => list.map(({ key, title, description }) => ({ key, title, description }));
 const expected = {
@@ -25,10 +30,14 @@ describe('config/features_text.json', () => {
     ).toEqual(expected);
   });
 
-  test('every feature has words to give', () => {
+  test('every feature has words and an icon to give, while feature-data stays icon-free', () => {
+    for (const feature of [...relationalFeatureData, ...technicalFeatureData]) {
+      expect(feature.icon, `${feature.key} in feature-data.js must not carry an icon`).toBeUndefined();
+    }
     for (const feature of [...relationalFeatures, ...technicalFeatures, ...moreFeatures]) {
       expect(typeof feature.title).toBe('string');
       expect(typeof feature.description).toBe('string');
+      expect(feature.icon, `missing icon in feature-list.js for ${feature.key}`).toBeTruthy();
     }
   });
 });

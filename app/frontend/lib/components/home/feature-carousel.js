@@ -1,4 +1,4 @@
-import { relationalFeatures, technicalFeatures } from '$lib/components/features/feature-list.js';
+import { relationalFeatures, technicalFeatures } from '$lib/components/features/feature-data.js';
 
 // The home carousel takes the features that have a clip and alternates the two sides of the
 // Features page: a relational one, then a technical one, until both run out.

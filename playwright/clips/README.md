@@ -14,7 +14,7 @@ recording, so a clip comes out the same on every run, and re-rendering after a U
   `playwright-ct.config.js`, with the Inertia stub). For every frame it sets `t`, waits two animation frames, and
   screenshots the 1280×720 `.clip-stage`. ffmpeg then encodes `public/feature-clips/<name>.mp4` (H.264, 30 fps,
   `+faststart`) and takes `<name>.jpg` from one second before the end as the poster.
-- `feature-list.js` points a card at a clip with `media: { kind: 'video', src, poster, alt }`. `FeatureShowcase`
+- `feature-data.js` points a card at a clip with `media: { kind: 'video', src, poster, alt }`. `FeatureShowcase`
   plays it muted, looped and inline, and shows the poster with controls instead when the visitor prefers reduced
   motion.
 
@@ -60,4 +60,4 @@ visitors never see). They use the same machinery but render to `tmp/announcement
    loop seam is a soft fade.
 2. Add it to a `*.clip.js` list with its name and duration.
 3. Render stills, look, adjust, then render it fully.
-4. Add `media` to the entry in `feature-list.js`, and the name to the clip list in `test/e2e/features_page.spec.js`.
+4. Add `media` to the entry in `feature-data.js`, and the name to the clip list in `test/e2e/features_page.spec.js`.
