@@ -3,7 +3,7 @@
 Set RESTIC_TEST_BINARY to a checksum-verified restic, with PostgreSQL's client
 programs on PATH and a local server that lets you create databases.
 """
-import base64, email.message, email.policy, gzip, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest, uuid
+import base64, email.message, email.policy, gzip, io, json, os, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, unittest, uuid, warnings, zipfile
 
 os.environ["RESTIC_BINARY"] = os.environ.get("RESTIC_TEST_BINARY", "restic")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ops", "backup"))
@@ -55,6 +55,16 @@ class ErasePassageTest(unittest.TestCase):
     def backup(self, day):
         ep.restic("backup", "--host", "h", "--tag", "agent-1", "--time", f"2026-12-{day:02} 04:00:00", self.data)
 
+    def erase(self, **reviewed):
+        """Both steps: add the replacements, then remove the originals."""
+        record = os.path.join(self.top, "record.json")
+        report = ep.erase_passage(self.data, MAIL.encode(), reviewed, record)
+        ep.finish(record)
+        return report
+
+    def look(self, data):
+        return ep.Look(MAIL.encode())(data)
+
     def build(self):
         # Day 1: before the mail was read.
         self.write("identity/journal.md", KEEP + "\n")
@@ -93,13 +103,13 @@ class ErasePassageTest(unittest.TestCase):
         self.assertEqual({before[1], before[2]}, set(report["found_in"]))
         day_two, day_three = (report["found_in"][s] for s in before[1:])
         self.assertEqual([os.path.join(self.data, f) for f in ("chaos-db/chaos-journal.dump", "chaos/state.db", "identity/.git",
-                          "identity/journal.md", "state/claude/projects/s.jsonl")], day_two)
+                          "identity/journal.md", "state/claude/projects/s.jsonl")], list(day_two))
         self.assertIn(self.data + "/identity/.git", day_three)
         self.assertEqual({}, report["unchecked"])
 
     def test_erased_everywhere_and_the_rest_is_there(self):
         self.build(); before = ep.snapshots()
-        report = ep.erase_passage(self.data, MAIL.encode(), apply=True)
+        report = self.erase()
         after = ep.snapshots()
         self.assertEqual(3, len(after)); self.assertEqual(before[0]["id"], after[0]["id"])
         self.assertEqual([s["time"][:19] for s in before], [s["time"][:19] for s in after])
@@ -151,10 +161,11 @@ class ErasePassageTest(unittest.TestCase):
         with gzip.open(self.path("work/export.gz"), "wb") as f: f.write(MAIL.encode())
         self.backup(1); shutil.rmtree(self.data); os.mkdir(self.data)
         old = ep.snapshots()[0]["id"]
-        with self.assertRaisesRegex(ep.Refused, "work/export.gz in a form"): ep.erase_passage(self.data, MAIL.encode(), apply=True)
+        with self.assertRaisesRegex(ep.Refused, "work/export.gz in a form"): self.erase()
         self.assertEqual([old], [s["id"] for s in ep.snapshots()])
-        shutil.rmtree(self.data); os.mkdir(self.data)
-        ep.erase_passage(self.data, MAIL.encode(), drop=[self.data + "/work/export.gz"], apply=True)
+        path = self.data + "/work/export.gz"
+        with self.assertRaisesRegex(ep.Refused, "in a form"): self.erase(drop={path: ["another version"]})
+        self.erase(drop={path: [ep.erase_passage(self.data, MAIL.encode())["found_in"][old][path]]})
         self.open(ep.snapshots()[0]["id"])
         self.assertEqual(["notes.txt"], os.listdir(self.path("work/x")[:-2]))
 
@@ -172,9 +183,9 @@ class ErasePassageTest(unittest.TestCase):
         look, erase = ep.Look(MAIL.encode()), ep.Eraser(MAIL.encode())
         present, unchecked = ep.scan(self.data, look)
         self.assertEqual({"identity/.git", "identity/.git/COMMIT_EDITMSG", "identity/both"}, {rel for _, rel in present})
-        self.assertEqual([], unchecked)
-        ep.clean(self.data, present, erase, [])
-        self.assertEqual(([], []), ep.scan(self.data, look))
+        self.assertEqual({}, unchecked)
+        ep.clean(self.data, present, erase, {})
+        self.assertEqual(([], {}), ep.scan(self.data, look))
         show = lambda *a: subprocess.run(["git", "-C", self.path("identity/x")[:-2], *a], check=True, capture_output=True, text=True).stdout
         self.assertEqual("staged\n", show("show", ":note")); self.assertEqual("not staged\n", open(self.path("identity/note")).read())
         self.assertIn(KEEP, show("show", ":both")); self.assertNotIn("Zephyr", show("show", ":both"))
@@ -196,7 +207,7 @@ class ErasePassageTest(unittest.TestCase):
                 look, erase = ep.Look(MAIL.encode()), ep.Eraser(MAIL.encode())
                 present = ep.scan(self.data, look)[0]
                 self.assertEqual({"work/mail.eml", "state/t.jsonl"}, {rel for _, rel in present}, (coding, lead))
-                ep.clean(self.data, present, erase, [])
+                ep.clean(self.data, present, erase, {})
                 saved = open(self.path("work/mail.eml"), "rb").read()
                 sent = base64.urlsafe_b64decode(json.loads(json.loads(open(self.path("state/t.jsonl")).read())["tool"])["raw"])
                 for body in (saved, sent):
@@ -216,14 +227,13 @@ class ErasePassageTest(unittest.TestCase):
         self.write("work/notes.txt", MAIL); self.write("work/scan.pdf", b"%PDF-1.7\n\x00\xff", "wb")
         self.write("work/page.html", "<p>" + MAIL.replace("&", "&amp;").replace("\n", "<br>\n").replace('"', "&quot;") + "</p>")
         self.backup(1); self.empty(); old = ep.snapshots()[0]["id"]
-        with self.assertRaisesRegex(ep.Refused, "work/scan.pdf"): ep.erase_passage(self.data, MAIL.encode(), apply=True)
-        self.empty()
+        with self.assertRaisesRegex(ep.Refused, "work/scan.pdf"): self.erase()
+        report = ep.erase_passage(self.data, MAIL.encode())
         # Seen in the page by the second look, in a form the eraser doesn't know.
-        with self.assertRaisesRegex(ep.Refused, "work/page.html in a form"):
-            ep.erase_passage(self.data, MAIL.encode(), accept=[self.data + "/work/*.pdf"], apply=True)
+        with self.assertRaisesRegex(ep.Refused, "work/page.html in a form"): self.erase(unchecked=report["unchecked"])
         self.assertEqual([old], [s["id"] for s in ep.snapshots()])
-        self.empty()
-        ep.erase_passage(self.data, MAIL.encode(), accept=[self.data + "/work/*.pdf"], drop=[self.data + "/work/page.html"], apply=True)
+        page = self.data + "/work/page.html"
+        self.erase(unchecked=report["unchecked"], drop={page: [report["found_in"][old][page]]})
         self.open(ep.snapshots()[0]["id"])
         self.assertEqual(["notes.txt", "scan.pdf"], sorted(os.listdir(self.path("work/x")[:-2])))
 
@@ -234,8 +244,8 @@ class ErasePassageTest(unittest.TestCase):
         ep.restic("backup", "--host", "h", self.data, other)
         self.empty(); shutil.rmtree(other)
         report = ep.erase_passage(self.data, MAIL.encode())
-        self.assertEqual([[os.path.join(other, "mail.txt")]], list(report["found_in"].values()))
-        with self.assertRaisesRegex(ep.Refused, "holds more than"): ep.erase_passage(self.data, MAIL.encode(), apply=True)
+        self.assertEqual([[os.path.join(other, "mail.txt")]], [list(f) for f in report["found_in"].values()])
+        with self.assertRaisesRegex(ep.Refused, "holds more than"): self.erase()
         self.assertFalse(os.path.exists(other)); self.assertEqual([], os.listdir(self.data))
         self.assertEqual([], [n for n in os.listdir(self.top) if n.startswith(".erase-")])
 
@@ -248,9 +258,128 @@ class ErasePassageTest(unittest.TestCase):
         if os.path.exists(proof): os.remove(proof)
         before = open(self.path("identity/.git/config")).read()
         look, erase = ep.Look(MAIL.encode()), ep.Eraser(MAIL.encode())
-        ep.clean(self.data, ep.scan(self.data, look)[0], erase, [])
+        ep.clean(self.data, ep.scan(self.data, look)[0], erase, {})
         self.assertEqual([], ep.scan(self.data, look)[0]); self.assertFalse(os.path.exists(proof))
         self.assertEqual(before, open(self.path("identity/.git/config")).read())
+
+    # Mira's second review: a clean verdict with readable copies still there.
+
+    def test_spelled_another_way_it_is_still_found(self):
+        seat = MAIL.replace("seat", "%s")
+        html = MAIL.replace("&", "&amp;").replace('"', "&quot;")
+        def zipped(entries, extra=b""):
+            out = io.BytesIO()
+            with warnings.catch_warnings(), zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                warnings.simplefilter("ignore")
+                for name, text in entries: z.writestr(name, text)
+            return extra + out.getvalue()
+        header = email.message.EmailMessage(policy=email.policy.SMTP); header["Subject"] = MAIL.replace("\n", " "); header.set_content(KEEP)
+        ways = {
+            "quoted-printable": (seat % "se=61t").encode(),
+            "quoted-printable, lower case, line cut": (seat % "s=65a=\r\nt").encode(),
+            "json escape": (json.dumps(seat % "s@t").replace("@", "\\u0065a")).encode(),
+            "json in json": json.dumps(json.dumps(seat % "s@t").replace("@", "\\u0065a")).encode(),
+            "attribute": f'<img alt="{html}">'.encode(),
+            "attribute with numbers": f'<img alt="{html.replace("seat", "s&#101;at")}">'.encode(),
+            "cut by tags": html.replace("seat", "se<b>at</b>").encode(),
+            "link": ep.urllib.parse.quote(seat % "seat").replace("seat", "s%65at").encode(),
+            "two entries with one name": zipped([("letter", MAIL), ("letter", KEEP)]),
+            "zip in base64 in json": json.dumps({"data": base64.b64encode(zipped([("a", MAIL)])).decode()}).encode(),
+            "escaped slashes": json.dumps({"data": base64.b64encode(("???" * 9 + MAIL).encode()).decode()}).replace("/", "\\/").encode(),
+            "hex": b"\\\\x" + MAIL.encode().hex().encode(), "accents apart": unicodedata.normalize("NFD", MAIL).encode(),
+            "utf-16": MAIL.encode("utf-16"), "latin-1 in base64": base64.b64encode(MAIL.translate({0x201c: '"', 0x201d: '"'}).encode("latin-1")),
+            "mail subject": header.as_bytes(),
+        }
+        for name, data in ways.items():
+            self.assertTrue(self.look(data)[0], name)
+        self.assertFalse(self.look(KEEP.encode())[0])
+        # The control: what the tool can blank, it does, and mail still opens.
+        self.write("work/mail.eml", b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+                   + (seat % "se=61t").replace("“", "=E2=80=9C").replace("”", "=E2=80=9D").replace("é", "=C3=A9").encode() + KEEP.encode(), "wb")
+        look = ep.Look(MAIL.encode()); present = ep.scan(self.data, look)[0]
+        self.assertEqual([("file", "work/mail.eml")], present)
+        ep.clean(self.data, present, ep.Eraser(MAIL.encode()), {}); self.assertEqual(([], {}), ep.scan(self.data, look))
+        with open(self.path("work/mail.eml"), "rb") as f: body = email.message_from_binary_file(f).get_payload(decode=True)
+        self.assertNotIn(b"Zephyr", body); self.assertIn(KEEP.encode(), body)
+
+    def test_sealed_or_unreadable_parts_are_reported(self):
+        noise = os.urandom(300)
+        for name, data in {"sealed": b'{"reasoning":{"encrypted_content":"synthetic"}}', "sealed, nested": json.dumps(json.dumps({"signature": "abc"})).encode(),
+                           "long base64": b'{"x":"' + base64.b64encode(noise) + b'"}', "long hex": noise.hex().encode(),
+                           "zip with a part nobody lists": b"PK\x03\x04" + b"PK\x05\x06" + b"\0" * 18}.items():
+            self.assertEqual((False, 1), (lambda p, u: (p, len(u)))(*self.look(data)), name)
+        for data in (KEEP.encode(), b"x" * 900, base64.b64encode(KEEP.encode() * 9), b"id " + noise[:32].hex().encode()):
+            self.assertEqual((False, {}), self.look(data))
+
+    def test_names_and_leftovers_are_searched(self):
+        name = "".join(c for c in MAIL if c.isalnum() or c == " ")
+        self.write("work/" + name, KEEP); os.symlink("/nowhere/" + name, self.path("work/link"))
+        self.write("identity/x", KEEP); self.git("init", "-q"); self.git("add", "."); self.git("commit", "-qm", "one")
+        self.write("identity/.git/objects/pack/tmp_pack_1", MAIL)
+        look = ep.Look(MAIL.encode()); present = ep.scan(self.data, look)[0]
+        self.assertEqual({"work/" + name, "work/link", "identity/.git/objects/pack/tmp_pack_1"}, {rel for _, rel in present})
+        ep.clean(self.data, present, ep.Eraser(MAIL.encode()), {})
+        self.assertEqual({"work/" + name, "work/link"}, {rel for _, rel in ep.scan(self.data, look)[0]})
+
+    def test_a_database_with_its_wal_file_is_read_without_changing_it(self):
+        db = sqlite3.connect(self.path("live.db")); db.execute("PRAGMA journal_mode=WAL"); db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("create table m(body text)"); db.execute("insert into m values (?)", (MAIL,)); db.commit()
+        db.execute("update m set body=?", (KEEP,)); db.commit()
+        for tail in ("", "-wal", "-shm"): shutil.copy(self.path("live.db") + tail, self.path("home/x.db") + tail)
+        db.close(); home = self.path("home/x")[:-2]
+        look = ep.Look(MAIL.encode()); before = ep.digests(home)
+        present, unchecked = ep.scan(home, look)
+        self.assertEqual(([("file", "x.db-wal")], {}), (present, unchecked)); self.assertEqual(before, ep.digests(home))
+        ep.clean(home, ep.of_database(present), ep.Eraser(MAIL.encode()), {}); self.assertEqual(([], {}), ep.scan(home, look))
+        db = sqlite3.connect(self.path("home/x.db")); self.assertEqual([(KEEP,)], db.execute("select * from m").fetchall()); db.close()
+
+    def test_a_review_covers_only_what_was_reviewed(self):
+        self.write("work/notes.txt", MAIL); self.write("work/scan.pdf", b"%PDF-1.7\n\x00\xff", "wb"); self.backup(1)
+        reviewed = {"unchecked": self.unchecked()}
+        self.write("work/scan.pdf", b"%PDF-1.7\n\x00\xff another", "wb"); self.backup(2); self.empty(); old = ep.snapshots()
+        with self.assertRaisesRegex(ep.Refused, "nobody has reviewed"): self.erase(**reviewed)
+        self.assertEqual(old, ep.snapshots())
+        self.erase(unchecked=self.unchecked()); self.assertEqual(2, len(ep.snapshots()))
+
+    def unchecked(self):
+        self.empty(); return ep.erase_passage(self.data, MAIL.encode())["unchecked"]
+
+    def test_a_file_that_is_edited_is_reviewed_again(self):
+        self.write("work/mixed.bin", b"\0\xff" + MAIL.encode(), "wb"); self.backup(1); old = ep.snapshots()
+        reviewed = self.unchecked()
+        with self.assertRaisesRegex(ep.Refused, "after the edit") as refusal: self.erase(unchecked=reviewed)
+        self.assertEqual(old, ep.snapshots())
+        path = self.data + "/work/mixed.bin"
+        reviewed[path] |= json.loads(str(refusal.exception).split("removed: ")[1])[path]
+        self.erase(unchecked=reviewed); self.assertNotEqual(old, ep.snapshots())
+
+    def test_originals_stay_until_told_and_a_stop_halfway_can_be_resumed(self):
+        self.build(); old = [s["id"] for s in ep.snapshots()]; record = os.path.join(self.top, "record.json")
+        real, stop = ep.restic, []
+        def failing(*args):
+            if args[0] in stop: raise ep.Refused(f"{args[0]} stopped")
+            return real(*args)
+        ep.restic = failing; self.addCleanup(setattr, ep, "restic", real)
+        # Stops while checking the second replacement.
+        restores = []
+        def second(*args):
+            if args[0] == "restore": restores.append(args[1])
+            if len(restores) == 7: restores.append(None); raise ep.Refused("cable pulled")
+            return real(*args)
+        ep.restic = second
+        with self.assertRaisesRegex(ep.Refused, "cable"): ep.erase_passage(self.data, MAIL.encode(), None, record)
+        with self.assertRaisesRegex(ep.Refused, "never checked"): ep.finish(record)
+        ep.restic = failing
+        replaced = ep.erase_passage(self.data, MAIL.encode(), None, record)["replaced"]
+        self.assertEqual(set(old[1:]), set(replaced)); self.assertEqual(5, len(ep.snapshots()))
+        self.assertTrue(set(old) <= {s["id"] for s in ep.snapshots()})
+        with self.assertRaisesRegex(ep.Refused, "another erasure"): ep.erase_passage(self.data, KEEP.encode(), None, record)
+        for step in ("forget", "prune", "check"):
+            stop[:] = [step]
+            with self.assertRaisesRegex(ep.Refused, step): ep.finish(record)
+            self.assertEqual(replaced, {o: e["new"] for o, e in json.loads(ep.read(record))["replaced"].items()})
+        stop.clear(); ep.finish(record)
+        self.assertEqual({old[0], *replaced.values()}, {s["id"] for s in ep.snapshots()}); self.blobs_are_clean()
 
 
 if __name__ == "__main__":

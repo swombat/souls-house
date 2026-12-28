@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Erase one exact passage from every backup in a restic repository.
 
-Dry run by default: says which backups hold it. With --apply it rewrites those
-backups with the passage blanked out, proves the rewritten ones, and only then
-removes the originals. It stops before removing anything if a file could not
-be read all the way through, unless that file is named with --accept-unchecked.
+    erase_passage.py --data /data --passage passage.txt
+        Changes nothing. Says which backups hold it, and what it couldn't read.
+    ... --reviewed reviewed.json --record record.json
+        Adds a replacement beside each of those backups, checks it, and writes
+        the old and new ids to the record. Removes nothing. Can be run again.
+    erase_passage.py --finish record.json
+        Removes the originals. Only after whatever restores backups has been
+        switched to the new ids. Can be run again if it stops halfway.
 
-    RESTIC_REPOSITORY=... RESTIC_PASSWORD=... \
-      erase_passage.py --data /data --passage passage.txt [--apply]
+RESTIC_REPOSITORY and RESTIC_PASSWORD come from the environment. --data must be
+an empty directory at the path the backups were taken from; backups are only
+ever restored into a private folder beside it.
 
---data must be an empty directory at the path the backups were taken from.
-Backups are only ever restored into a private folder beside it.
+reviewed.json is what a person has looked at, by content as well as by path:
+{"unchecked": {path: {hash: note}}, "drop": {path: [hash]}}. Both come from the
+first run's report, and a different version of the same file is not covered.
 """
-import argparse, base64, contextlib, fnmatch, gzip, hashlib, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, zipfile
+import argparse, base64, collections, contextlib, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, urllib.parse, zipfile
 
 RESTIC = os.environ.get("RESTIC_BINARY", "restic")
 DEPTH = 5  # a mail inside a mail inside a JSON transcript
@@ -25,6 +31,10 @@ class Refused(Exception):
 def read(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def run(*args, stdin=None):
@@ -142,60 +152,141 @@ class Eraser:
 # --- The second look --------------------------------------------------------
 
 class Look:
-    """Decides whether the passage is still there. It knows nothing of the
-    eraser's list of forms: it decodes, throws away markup, escapes and
-    everything but plain letters and digits, and compares what is left."""
+    """Decides whether the passage is still there. It shares no code with the
+    eraser. It looks at the bytes as they are, and again after undoing each kind
+    of encoding it knows, in every order; keeps only plain letters and digits;
+    and compares. Any one of those looks is enough to say it is there.
 
-    NOISE = re.compile(rb"\\+u[0-9a-fA-F]{4}|\\+x[0-9a-fA-F]{2}|\\+[nrtbf]|=[0-9A-F]{2}|&#?[A-Za-z0-9]+;|<[^<>]{0,2000}>")
+    What it can't read it reports, by the hash of the unreadable part."""
+
+    ENCODED = 256  # shorter unreadable runs are ids and checksums
+    LIMIT = 16
+    TAG = re.compile(rb"<[^<>]{0,2000}>")
+    ESCAPE = re.compile(rb"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[0-7]{3}|.)", re.S)
+    QUOTED = re.compile(rb"=\r?\n|=([0-9a-fA-F]{2})")
+    HEADER = re.compile(rb"=\?[^?\s]+\?([bBqQ])\?([^?\s]*)\?=(?:\s+(?==\?))?")
+    RUN = re.compile(rb"[A-Za-z0-9+/_\r\n-]{40,}")
+    HEX = re.compile(rb"[0-9a-fA-F]{64,}")
+    SEALED = re.compile(rb'"(?:encrypted_content|signature|thought_?signature|redacted_thinking)"\s*:\s*"([^"]+)"', re.I)
+    PACKED = (b"\x1f\x8b", b"PK\x03\x04", b"\x89PNG", b"\xff\xd8\xff", b"%PDF", b"GIF8")
 
     def __init__(self, passage):
-        self.words = self.letters(passage)
+        self.words = self.letters(self.composed(passage))
+        self.literal = self.letters(passage)
         if len(self.words) < 32:
             raise Refused("the passage is too short to be sure of")
 
-    def letters(self, data):
-        return re.sub(rb"[^a-z0-9]", b"", self.NOISE.sub(b"", data).lower())
+    @staticmethod
+    def letters(data):
+        return re.sub(rb"[^a-z0-9]", b"", data.lower())
 
-    def layers(self, data, depth=DEPTH):
-        """(bytes, could it be read). Archives are opened, encodings undone."""
-        if data.startswith(b"\x1f\x8b"):
-            try:
-                yield from self.layers(gzip.decompress(data), depth - 1) if depth else [(data, False)]
-            except (OSError, EOFError):
-                yield data, False
-            return
-        if data.startswith(b"PK\x03\x04"):
-            try:
-                with zipfile.ZipFile(io.BytesIO(data)) as z:
-                    for name in z.namelist():
-                        yield from self.layers(z.read(name), depth - 1) if depth else [(data, False)]
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
-                yield data, False
-            return
-        yield data, readable(data)
-        for _, decoded in base64_runs(data):
-            packed = decoded.startswith((b"\x1f\x8b", b"PK\x03\x04", b"\x89PNG", b"\xff\xd8\xff", b"%PDF", b"GIF8"))
-            if readable(decoded) or packed:
-                if depth:
-                    yield from self.layers(decoded, depth - 1)
-                else:
-                    yield decoded, False
-            elif self.words in self.letters(decoded):
-                yield decoded, True
+    # Each undoes one layer of one encoding.
 
-    def __call__(self, data, pages=False):
-        """(present, everything could be read)"""
-        clear = True
-        for layer, ok in self.layers(data):
-            clear = clear and ok
-            letters = self.letters(layer)
-            if self.words in letters:
-                return True, clear
+    @staticmethod
+    def composed(data):
+        return unicodedata.normalize("NFC", data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+
+    @staticmethod
+    def entities(data):
+        return html.unescape(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape") if b"&" in data else data
+
+    @staticmethod
+    def percent(data):
+        return urllib.parse.unquote_to_bytes(data) if b"%" in data else data
+
+    def escapes(self, data):
+        def one(m):
+            c = m[1]
+            if len(c) == 1:
+                return b" " if c in b"nrtbfv" else c
+            if c[:1] == b"u":
+                return chr(int(c[1:], 16)).encode("utf-8", "surrogatepass")
+            return bytes([int(c[1:], 16) if c[:1] == b"x" else int(c, 8) & 255])
+        return self.ESCAPE.sub(one, data)
+
+    def quoted(self, data):
+        return self.QUOTED.sub(lambda m: bytes([int(m[1], 16)]) if m[1] else b"", data)
+
+    def headers(self, data):
+        def one(m):
+            if m[1] in b"qQ":
+                return self.quoted(m[2])
+            try:
+                return base64.b64decode(m[2] + b"==")
+            except ValueError:
+                return m[0]
+        return self.HEADER.sub(one, data)
+
+    def shows(self, data, pages):
+        for letters in {self.letters(data), self.letters(self.TAG.sub(b"", data))}:
+            if self.words in letters or self.literal in letters:
+                return True
             # SQLite splits a long value across pages, deleted ones included.
             # One split spoils one piece, so of two or more one still matches.
             if pages and any(self.words[i:i + 16] in letters for i in range(0, len(self.words) - 15, 16)):
-                return True, clear
-        return False, clear
+                return True
+        return False
+
+    def unpacked(self, data):
+        """What is inside an archive, or None if not all of it opens."""
+        try:
+            if data.startswith(b"\x1f\x8b"):
+                return [gzip.decompress(data)]
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                entries = z.infolist()  # by entry: two can share a name
+                if data.count(b"PK\x03\x04") > len(entries):
+                    return None  # something in there that isn't listed
+                return [z.read(entry) for entry in entries]
+        except Exception:  # damaged, locked with a password, or a kind Python can't open
+            return None
+
+    def encoded(self, data):
+        """(the encoded run, every way of decoding it) for base64 and hex."""
+        for m in self.RUN.finditer(data):
+            run_ = re.sub(rb"[\r\n]", b"", m[0]).replace(b"-", b"+").replace(b"_", b"/")
+            if not re.fullmatch(rb"x?[0-9a-fA-F]+", run_):
+                parts = [run_[start:] for start in range(4)]
+                parts = [part[:-1] if len(part) % 4 == 1 else part for part in parts]
+                yield run_, self.ENCODED, [base64.b64decode(part + b"=" * (-len(part) % 4)) for part in parts]
+        for m in self.HEX.finditer(data):
+            yield m[0], self.ENCODED * 2, [bytes.fromhex(m[0][s:len(m[0]) - (len(m[0]) - s) % 2].decode()) for s in (0, 1)]
+
+    def __call__(self, data, pages=False):
+        """(present, {hash of a part it could not read: why})"""
+        present, unread, seen = False, {}, set()
+        todo = collections.deque([(data, 0, True)])
+        while todo:
+            data, depth, whole = todo.popleft()
+            if sha(data) in seen:
+                continue
+            seen.add(sha(data))
+            present = present or self.shows(data, pages)
+            for m in self.SEALED.finditer(data):
+                unread[sha(m[1].rstrip(b"="))] = "sealed by the model's maker"
+            if depth == self.LIMIT:
+                unread[sha(data)] = "encoded too many times over"
+                continue
+            if whole and data.startswith(self.PACKED[:2]):
+                inside = self.unpacked(data)
+                if inside is None:
+                    unread[sha(data)] = "an archive that doesn't open completely"
+                else:
+                    todo.extend((d, depth + 1, True) for d in inside)
+                continue
+            if whole and not readable(data):
+                unread[sha(data)] = "not text"
+            for undo in (self.escapes, self.quoted, self.headers, self.entities, self.percent, self.composed):
+                view = undo(data)
+                if view != data:
+                    todo.append((view, depth + 1, False))
+            for run_, long, ways in self.encoded(data):
+                good = [d for d in ways if readable(d) or d.startswith(self.PACKED)]
+                todo.extend((d, depth + 1, True) for d in good)
+                present = present or any(self.shows(d, pages) for d in ways)
+                # Fewer than eight different characters is a blank or a rule.
+                if not good and len(run_) >= long and len(set(run_)) >= 8:
+                    unread[sha(run_)] = "encoded data that isn't text"
+        return present, unread
 
 
 # --- Files, databases and git repositories ----------------------------------
@@ -231,14 +322,13 @@ def git_beyond_us(path):
 
 
 def git_objects(path):
-    """Every blob, commit and tag; trees hold only names and ids."""
+    """(kind, contents) of every object, reachable or not."""
     out = io.BytesIO(git(path, "cat-file", "--batch-all-objects", "--batch"))
     while header := out.readline():
         _, kind, size = header.split()
         body = out.read(int(size))
         out.read(1)
-        if kind != b"tree":
-            yield body
+        yield kind, body
 
 
 def git_index(path):
@@ -252,18 +342,31 @@ def git_index(path):
     return found
 
 
+GIT_OWN = re.compile(r"[0-9a-f]{2}/[0-9a-f]{38}|pack/pack-[0-9a-f]{40}\.\w+|pack/multi-pack-index|info/(packs|commit-graph)")
+
+
 def walk(root):
     """Files, and git object stores as one item. The rest of .git is files."""
     for folder, dirs, files in os.walk(root):
+        for name in dirs + files:
+            yield "name", os.path.join(folder, name)
         dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
         if "HEAD" in files and "objects" in dirs:
             dirs.remove("objects")
             yield "git", folder
             files = [f for f in files if f != "index"]  # names and ids; its contents are objects
+            store = os.path.join(folder, "objects")
+            for sub, _, found in os.walk(store):  # leftovers git doesn't count as objects
+                strays = [os.path.join(sub, f) for f in found]
+                yield from (("file", f) for f in strays if not GIT_OWN.fullmatch(os.path.relpath(f, store)))
         for f in files:
             path = os.path.join(folder, f)
             if os.path.isfile(path) and not os.path.islink(path):
                 yield "file", path
+
+
+def folder_hash(path):
+    return sha(repr(sorted((rel, d[-1]) for rel, d in digests(path).items())).encode())
 
 
 def sqlite(path):
@@ -283,50 +386,100 @@ def sqlite_rows(db, change=lambda v: v):
     return found
 
 
-def inspect(kind, path, look):
-    """(present, everything could be read)"""
-    if kind == "git":
-        odd = git_beyond_us(path)
+def as_bytes(value):
+    return value.encode("utf-8", "surrogateescape") if isinstance(value, str) else value
+
+
+def inspect_sqlite(path, look):
+    # A copy, because opening a database folds its -wal file in and removes it.
+    present, unread = look(read(path), pages=True)[0], {}
+    with tempfile.TemporaryDirectory(prefix=".erase-", dir=os.path.dirname(path)) as aside:
+        copy = os.path.join(aside, "db")
+        shutil.copyfile(path, copy)
+        if os.path.isfile(path + "-wal"):
+            shutil.copyfile(path + "-wal", copy + "-wal")
+        db = sqlite(copy)
         try:
-            with without_its_settings(path):
-                results = [look(body) for body in git_objects(path)]
-        except Refused:
-            return False, False
-        return any(p for p, _ in results), all(c for _, c in results) and not odd
-    data = read(path)
-    if data.startswith(b"SQLite format 3\0"):
-        db = sqlite(path)
-        try:
-            present, clear = look(data, pages=True)[0], True
-            for table in sqlite_rows(db):
+            rows = sqlite_rows(db)
+            for table in rows:
                 for row in db.execute(f'SELECT * FROM "{table}"'):
                     for value in row:
                         if isinstance(value, (str, bytes)):
-                            p, c = look(value.encode("utf-8", "surrogateescape") if isinstance(value, str) else value)
-                            present, clear = present or p, clear and c
+                            p, u = look(as_bytes(value))
+                            present, unread = present or p, unread | u
             # A search index keeps the words apart, where nothing here finds them.
-            virtual = db.execute("SELECT count(*) FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL%'").fetchone()[0]
-            return present, clear and not virtual
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL%'").fetchall():
+                unread[sha(repr([(t, r) for t, r in sorted(rows.items()) if t.startswith(name + "_")]).encode())] = f"search index {name}"
         except (sqlite3.Error, UnicodeError):
-            return look(data, pages=True)[0], False
+            unread[sha(read(path))] = "a database that doesn't open"
         finally:
             db.close()
+    return present, unread
+
+
+def inspect(kind, path, look):
+    """(present, {hash of a part it could not read: why})"""
+    if kind == "name":
+        target = b"\n" + os.readlink(os.fsencode(path)) if os.path.islink(path) else b""
+        return look(os.fsencode(os.path.basename(path)) + target)[0], {}
+    if kind == "git":
+        odd = git_beyond_us(path)
+        present, unread = False, {folder_hash(path): f"a repository with {', '.join(odd)}"} if odd else {}
+        index = os.path.join(path, "index")
+        if os.path.isfile(index):
+            present = look(read(index))[0]
+        try:
+            with without_its_settings(path):
+                for kind_, body in git_objects(path):
+                    p, u = look(body)
+                    present = present or p
+                    if kind_ != b"tree":  # names, and ids that aren't text
+                        unread |= u
+        except Refused:
+            unread[folder_hash(path)] = "a repository git can't read"
+        return present, unread
+    data = read(path)
+    if data.startswith(b"SQLite format 3\0"):
+        return inspect_sqlite(path, look)
+    main = re.sub("-(wal|shm)$", "", path)
+    if main != path and os.path.isfile(main) and read(main).startswith(b"SQLite format 3\0"):
+        return look(data, pages=True)[0], {}  # its rows are read with the database
     if data.startswith(b"PGDMP"):
-        present, clear = look(run("pg_restore", "-f", "-", path))
-        return present or look(data)[0], clear
+        present, unread = look(run("pg_restore", "-f", "-", path))
+        return present or look(data)[0], unread
     return look(data)
 
 
+@contextlib.contextmanager
+def times_kept(*paths):
+    before = [(p, os.stat(p)) for p in paths]
+    yield
+    for p, info in before:
+        os.utime(p, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
 def scan(root, look):
-    present, unchecked = [], []
+    """([(kind, path)] that hold it, {path: {hash of an unread part: why}})"""
+    present, unchecked = [], {}
     for kind, path in walk(root):
         rel = os.path.relpath(path, root)
-        found, clear = inspect(kind, path, look)
+        with times_kept(*({os.path.dirname(path), path} if kind != "name" else ())):
+            found, unread = inspect(kind, path, look)
         if found:
             present.append((kind, rel))
-        if not clear:
-            unchecked.append(rel)
+        if unread:
+            unchecked.setdefault(rel, {}).update(unread)
     return present, unchecked
+
+
+def not_reviewed(unchecked, reviewed):
+    left = {"/" + rel: {h: why for h, why in parts.items() if h not in reviewed.get("/" + rel, {})} for rel, parts in unchecked.items()}
+    return {path: parts for path, parts in left.items() if parts}
+
+
+def of_database(present):
+    """A database's -wal file is cleaned by cleaning the database."""
+    return sorted({(kind, re.sub("-(wal|shm)$", "", rel) if kind == "file" else rel) for kind, rel in present})
 
 
 def clean_git(path, erase):
@@ -399,24 +552,26 @@ def clean_sqlite(path, erase):
 
 
 def clean(root, present, erase, drop):
+    """drop: {path: hashes of the versions someone has agreed to lose}"""
     for kind, rel in present:
         path = os.path.join(root, rel)
-        if rel in drop:
+        if not os.path.lexists(path) or os.path.isdir(path) and kind != "git":
+            continue  # already dropped, or a folder's name: the look afterwards decides
+        if os.path.isfile(path) and not os.path.islink(path) and sha(read(path)) in drop.get("/" + rel, ()):
             os.remove(path)
             continue
-        folder = os.path.dirname(path)
-        before = [(p, os.stat(p)) for p in (path, folder)]
-        if kind == "git":
-            with without_its_settings(path):
-                clean_git(path, erase)
-        elif read(path).startswith(b"SQLite format 3\0"):
-            clean_sqlite(path, erase)
-        else:
-            data = erase(read(path))
-            with open(path, "r+b") as f:
-                f.write(data)
-        for p, info in before:
-            os.utime(p, ns=(info.st_atime_ns, info.st_mtime_ns))
+        if kind == "name":
+            continue
+        with times_kept(path, os.path.dirname(path)):
+            if kind == "git":
+                with without_its_settings(path):
+                    clean_git(path, erase)
+            elif read(path).startswith(b"SQLite format 3\0"):
+                clean_sqlite(path, erase)
+            else:
+                data = erase(read(path))
+                with open(path, "r+b") as f:
+                    f.write(data)
 
 
 def digests(root, skip=()):
@@ -430,7 +585,7 @@ def digests(root, skip=()):
                 continue
             info = os.lstat(path)
             body = os.readlink(path).encode() if os.path.islink(path) else read(path)
-            found[rel] = (info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns, hashlib.sha256(body).hexdigest())
+            found[rel] = (info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns, sha(body))
     return found
 
 
@@ -450,74 +605,145 @@ def snapshots():
     return sorted(json.loads(restic("snapshots", "--json") or b"[]"), key=lambda s: s["time"])
 
 
-def erase_passage(root, passage, drop=(), accept=(), apply=False):
-    root = os.path.abspath(root)
-    if os.listdir(root):
-        raise Refused(f"{root} is not empty")
-    look, erase = Look(passage), Eraser(passage)
-    report = {"backups": 0, "found_in": {}, "unchecked": {}, "replaced": {}}
-    work = []
+def save(record, path):
+    """Whole or not at all, and on the disk before anything relies on it."""
+    with open(path + ".new", "w") as f:
+        json.dump(record, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".new", path)
+    folder = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def repository():
+    return json.loads(restic("cat", "config"))["id"]
+
+
+def search(root, look, reviewed):
+    report, work = {"backups": 0, "found_in": {}, "unchecked": {}}, []
     for snap in snapshots():
         report["backups"] += 1
         with restored(snap["id"], root) as scratch:
             present, unchecked = scan(scratch, look)
-        if present:
-            report["found_in"][snap["id"]] = sorted("/" + rel for _, rel in present)
-            work.append((snap, present))
-        for rel in unchecked:
-            if not any(fnmatch.fnmatch("/" + rel, pattern) for pattern in accept):
-                report["unchecked"].setdefault("/" + rel, []).append(snap["id"][:8])
-    if not apply:
+            if present:
+                files = {rel: os.path.join(scratch, rel) for _, rel in present}
+                report["found_in"][snap["id"]] = {"/" + rel: sha(read(f)) if os.path.isfile(f) else "a folder" for rel, f in sorted(files.items())}
+                work.append((snap, present))
+        for path, parts in not_reviewed(unchecked, reviewed).items():
+            known = report["unchecked"].setdefault(path, {})
+            for part, why in parts.items():
+                known.setdefault(part, f"{why}, first in {snap['id'][:8]}")
+    return report, work
+
+
+def fingerprint(root):
+    return sha(repr(sorted(digests(root).items())).encode())
+
+
+def replacement(root, snap, targets, look, erase, seen_by_hand, drop):
+    """Adds a cleaned copy of one backup. Returns its line in the record."""
+    with restored(snap["id"], root) as scratch:
+        # An SQLite database's side files count as part of it.
+        touched = [rel for _, rel in targets] + [rel + tail for _, rel in targets for tail in ("-wal", "-shm")]
+        untouched = digests(scratch, touched)
+        clean(scratch, targets, erase, drop)
+        left, unchecked = scan(scratch, look)
+        if left:
+            raise Refused(f"it is in /{left[0][1]} in a form this cannot blank out; a reviewed drop removes a file whole. No original has been removed")
+        unchecked = not_reviewed(unchecked, seen_by_hand)
+        if unchecked:
+            raise Refused("after the edit these hold something nobody has reviewed; no original has been removed: " + json.dumps(unchecked))
+        if digests(scratch, touched) != untouched:
+            raise Refused(f"cleaning {snap['id'][:8]} changed something else; no original has been removed")
+        expected = fingerprint(scratch)
+        # Backed up from the path it came from, so the record matches.
+        inside = os.path.join(scratch, root.lstrip("/"))
+        os.rename(inside, root)
+        args = ["backup", "--json", "--force", "--host", snap["hostname"], "--time", snap["time"][:19].replace("T", " ")]
+        for tag in snap.get("tags") or []:
+            args += ["--tag", tag]
+        try:
+            new = json.loads(restic(*args, root).splitlines()[-1])["snapshot_id"]
+        finally:
+            os.rename(root, inside)
+            os.mkdir(root)
+    return {"new": new, "fingerprint": expected, "verified": False}
+
+
+def erase_passage(root, passage, reviewed=None, record_path=None):
+    """Reports. With a record path, also adds the replacements."""
+    root, reviewed = os.path.abspath(root), reviewed or {}
+    seen_by_hand, drop = reviewed.get("unchecked", {}), reviewed.get("drop", {})
+    if os.listdir(root):
+        raise Refused(f"{root} is not empty")
+    look, erase = Look(passage), Eraser(passage)
+    report, work = search(root, look, seen_by_hand)
+    if not record_path:
         return report
     if report["unchecked"]:
-        raise Refused("these could not be read all the way through, so nothing was changed; look at each, "
-                      "then name it with --accept-unchecked: " + ", ".join(sorted(report["unchecked"])))
+        raise Refused("these could not be read all the way through and nobody has reviewed them, so nothing was changed: "
+                      + json.dumps(report["unchecked"]))
     for snap, _ in work:
         if snap["paths"] != [root]:
             raise Refused(f"{snap['id'][:8]} holds more than {root}: {', '.join(snap['paths'])}")
-    planned = []
+    record = {"repository": repository(), "passage": sha(passage), "replaced": {}}
+    if os.path.exists(record_path):
+        saved = json.loads(read(record_path))
+        if (saved["repository"], saved["passage"]) != (record["repository"], record["passage"]):
+            raise Refused(f"{record_path} belongs to another erasure")
+        record = saved
     for snap, present in work:
-        with restored(snap["id"], root) as scratch:
-            # An SQLite database's side files count as part of it.
-            touched = [rel for _, rel in present] + [rel + tail for _, rel in present for tail in ("-wal", "-shm")]
-            untouched = digests(scratch, touched)
-            clean(scratch, present, erase, [d.lstrip("/") for d in drop])
-            left = scan(scratch, look)[0]
-            if left:
-                raise Refused(f"it is in /{left[0][1]} in a form this cannot blank out; --drop removes a file whole. No original has been removed")
-            cleaned = digests(scratch)
-            # Backed up from the path it came from, so the record matches.
-            inside = os.path.join(scratch, root.lstrip("/"))
-            os.rename(inside, root)
-            args = ["backup", "--json", "--force", "--host", snap["hostname"], "--time", snap["time"][:19].replace("T", " ")]
-            for tag in snap.get("tags") or []:
-                args += ["--tag", tag]
-            try:
-                new = json.loads(restic(*args, root).splitlines()[-1])["snapshot_id"]
-            finally:
-                os.rename(root, inside)
-                os.mkdir(root)
-        with restored(new, root) as scratch:
-            if digests(scratch) != cleaned or digests(scratch, touched) != untouched:
+        entry = record["replaced"].get(snap["id"])
+        if not entry:
+            entry = record["replaced"][snap["id"]] = replacement(root, snap, of_database(present), look, erase, seen_by_hand, drop)
+            save(record, record_path)
+        if entry["verified"]:
+            continue
+        with restored(entry["new"], root) as scratch:
+            if fingerprint(scratch) != entry["fingerprint"]:
                 raise Refused(f"the replacement for {snap['id'][:8]} is not right; no original has been removed")
-        planned.append((snap["id"], new))
-    if planned:
-        restic("forget", *[old for old, _ in planned])
-        restic("prune", "--max-unused", "0")
-        restic("check", "--read-data")
-        report["replaced"] = dict(planned)
-    return report
+        entry["verified"] = True
+        save(record, record_path)
+    return report | {"replaced": {old: e["new"] for old, e in record["replaced"].items()}}
+
+
+def finish(record_path):
+    record = json.loads(read(record_path))
+    if record["repository"] != repository():
+        raise Refused(f"{record_path} belongs to another repository")
+    here = {s["id"] for s in snapshots()}
+    for old, entry in record["replaced"].items():
+        if not entry["verified"] or entry["new"] not in here:
+            raise Refused(f"the replacement for {old[:8]} is missing or was never checked; nothing was removed")
+    old = [o for o in record["replaced"] if o in here]
+    if old:
+        restic("forget", *old)
+    restic("prune", "--max-unused", "0")
+    restic("check", "--read-data")
+    save(record | {"finished": True}, record_path)
+    return {"removed": old}
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--data", required=True)
-    p.add_argument("--passage", required=True, help="file with the exact words")
-    p.add_argument("--drop", action="append", default=[], help="remove this file whole where it holds the passage")
-    p.add_argument("--accept-unchecked", action="append", default=[], help="a file (or pattern) someone has looked at by hand")
-    p.add_argument("--apply", action="store_true")
+    p.add_argument("--data")
+    p.add_argument("--passage", help="file with the exact words")
+    p.add_argument("--reviewed", help="JSON file: what a person has looked at")
+    p.add_argument("--record", help="add the replacements, and write their ids here")
+    p.add_argument("--finish", metavar="RECORD", help="remove the originals this record replaces")
     a = p.parse_args()
+    if a.finish and (a.data or a.passage or a.reviewed or a.record) or not a.finish and not (a.data and a.passage):
+        p.error("give --data and --passage, or only --finish")
     try:
-        print(json.dumps(erase_passage(a.data, read(a.passage).rstrip(b"\n"), a.drop, a.accept_unchecked, a.apply), indent=2))
+        if a.finish:
+            done = finish(a.finish)
+        else:
+            reviewed = json.loads(read(a.reviewed)) if a.reviewed else None
+            done = erase_passage(a.data, read(a.passage).rstrip(b"\n"), reviewed, a.record)
+        print(json.dumps(done, indent=2))
     except Refused as error:
         sys.exit(f"refused: {error}")
