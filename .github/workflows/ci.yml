@@ -262,11 +262,18 @@ jobs:
       - run: bun run check:svelte-size
 
   runtime:
-    name: Python runtime tests
+    name: Python ${{ matrix.part }} tests
     needs: [plan]
     if: needs.plan.outputs.run_runtime == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job ran these in series and was the longest in CI (7.5-8 min).
+        # With 15 application jobs, frontend and the receipt, three parts
+        # reach the 20 jobs the account may run at once.
+        part: [contracts, runtime, telegram]
     services:
       postgres:
         # Same image as the Rails jobs; its contrib modules include dblink,
@@ -289,30 +296,34 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
-      - name: Runtime and build contracts
+          python-version: ${{ matrix.part == 'telegram' && '3.13' || '3.12' }}
+      - name: Python packages
+        if: ${{ matrix.part != 'telegram' }}
         # Exercise the real synthetic HTTP protocol rather than skip it on CI.
+        run: python3 -m pip install 'Flask==3.1.2' 'PyYAML==6.0.2' 'numpy==2.5.4'
+      - name: Runtime and build contracts
+        if: ${{ !cancelled() && matrix.part == 'contracts' }}
         run: |
-          python3 -m pip install 'Flask==3.1.2' 'PyYAML==6.0.2' 'numpy==2.5.4'
           python3 -m unittest discover -s test -p '*_test.py'
           python3 -m unittest discover -s scripts/voice-calibration -p 'test_*.py'
       - name: CI contracts
+        if: ${{ !cancelled() && matrix.part == 'contracts' }}
         run: python3 -m unittest discover -s test/ci -p '*_test.py'
       - name: CLI contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'contracts' }}
         run: python3 -m unittest discover -s test/cli -p '*_test.py'
       - name: Resident runtime contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         run: python3 -m unittest discover -s test/runtime -p '*_test.py'
       - name: Resident witness bridge, calendar, and OTS fixtures
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         run: |
           python3 -m pip install --require-hashes -r requirements-resident-witness.txt
           for test_file in bridge calendar ots export; do
             python3 -m unittest discover -s agent-runtime -p "test_resident_witness_${test_file}.py"
           done
       - name: Operator Chaos-home merge against PostgreSQL
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         # A missing server is a failure here, not a skip.
         env:
           PGHOST: localhost
@@ -323,10 +334,10 @@ jobs:
           command -v psql || { sudo apt-get update -q && sudo apt-get install -yq postgresql-client; }
           python3 -m unittest discover -s test/ops -p '*_test.py'
       - name: Resident capability discovery contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         run: python3 -m unittest discover -s agent-runtime/runtime_capability -p 'test_*.py'
       - name: Host runner contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         # The VM runner uses Debian's python3-cryptography for Ed25519; CI pins
         # a version from PyPI. The shared vector pins the wire format.
         run: |
@@ -336,7 +347,7 @@ jobs:
           # (#716). Same interpreter, run as root; it skips in the line above.
           sudo -E env "PATH=$PATH" SEED_OWNERSHIP_REQUIRE_ROOT=1 python3 -m unittest discover -s test/host_runner -p 'seed_ownership_root_test.py' -v
       - name: Rollback restore verification against the pinned restic
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'runtime' }}
         # The binary comes out of the exact image (by digest) the rollback
         # executor runs; the invocation comes from the fixture that
         # rollback_restic_contract_test.rb binds to the Ruby code. A missing
@@ -354,12 +365,8 @@ jobs:
           RESTIC_TEST_BINARY="$RUNNER_TEMP/restic" python3 -m unittest discover -s test/host_runner -p 'rollback_verify_test.py' -v 2>&1 | tee "$RUNNER_TEMP/rollback-verify.log"
           test "${PIPESTATUS[0]}" -eq 0
           ! grep -q "skipped" "$RUNNER_TEMP/rollback-verify.log"
-      - uses: actions/setup-python@v6
-        if: ${{ !cancelled() }}
-        with:
-          python-version: '3.13'
       - name: Telegram connector (unit, replay, two-process lease)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'telegram' }}
         working-directory: services/telegram-connector
         # requirements.txt pins the whole tree; --no-deps as in the Docker build.
         # Postgres is the job's service: a missing server fails, never skips.

@@ -1,4 +1,5 @@
 """Structural and executable contracts for the full-suite result."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,9 @@ class CiWorkflowTest(unittest.TestCase):
 
     def test_job_budget_and_partitions(self):
         matrix = self.jobs["application"]["strategy"]["matrix"]["include"]
-        self.assertEqual(len(matrix) + len(self.jobs) - 1, 20)
+        parts = self.jobs["runtime"]["strategy"]["matrix"]["part"]
+        # Jobs that run side by side: plan goes first and result last.
+        self.assertEqual(len(matrix) + len(parts) + len({"frontend", "receipt"}), 20)
         plan = self.jobs["plan"]
         for key in ("run_application", "run_frontend", "run_runtime"):
             self.assertIn(key, plan["outputs"])
@@ -39,6 +42,35 @@ class CiWorkflowTest(unittest.TestCase):
             "contents": "read", "actions": "read", "pull-requests": "read",
         })
         self.assertTrue(all("permissions" not in job for key, job in self.jobs.items() if key != "plan"))
+
+    def test_every_python_suite_runs_in_exactly_one_part(self):
+        runtime = self.jobs["runtime"]
+        parts = runtime["strategy"]["matrix"]["part"]
+        self.assertFalse(runtime["strategy"]["fail-fast"])
+        found = Counter()
+        for step in runtime["steps"]:
+            commands = re.findall(r"-m unittest discover -s (\S+)(?: -t \S+)? -p (\S+)", step.get("run", ""))
+            if not commands:
+                continue
+            match = re.fullmatch(r"\$\{\{ !cancelled\(\) && matrix\.part == '(\w+)' \}\}", step["if"])
+            self.assertIsNotNone(match, step["name"])
+            found.update((match[1], directory, pattern.strip("\"'")) for directory, pattern in commands)
+        # Moving, dropping or repeating a suite has to change this list too.
+        self.assertEqual(found, Counter({
+            ("contracts", "test", "*_test.py"): 1,
+            ("contracts", "scripts/voice-calibration", "test_*.py"): 1,
+            ("contracts", "test/ci", "*_test.py"): 1,
+            ("contracts", "test/cli", "*_test.py"): 1,
+            ("runtime", "test/runtime", "*_test.py"): 1,
+            ("runtime", "agent-runtime", "test_resident_witness_${test_file}.py"): 1,
+            ("runtime", "test/ops", "*_test.py"): 1,
+            ("runtime", "agent-runtime/runtime_capability", "test_*.py"): 1,
+            ("runtime", "test/host_runner", "*_test.py"): 1,
+            ("runtime", "test/host_runner", "seed_ownership_root_test.py"): 1,
+            ("runtime", "test/host_runner", "rollback_verify_test.py"): 1,
+            ("telegram", "tests", "*test*.py"): 2,  # SQLite, then Postgres
+        }))
+        self.assertEqual({part for part, _, _ in found}, set(parts))
 
     def test_receipt_is_pr_only_and_all_checkouts_pin_the_event_sha(self):
         for key in ("plan", "application", "frontend", "runtime"):
