@@ -1,0 +1,47 @@
+# Complexity measures for the code-health ratchet (docs/code-health.md).
+# Not part of `bin/rubocop`: scripts/code-health runs this file on its own,
+# counts the offenders per cop and compares them with config/code_health.yml.
+# Changing a limit here changes what the numbers mean; see the record first.
+AllCops:
+  DisabledByDefault: true
+  SuggestExtensions: false
+  NewCops: disable
+  Include:
+    - "app/**/*.rb"
+    - "lib/**/*.rb"
+    - "lib/**/*.rake"
+
+Metrics/AbcSize:
+  Enabled: true
+  Max: 30
+
+Metrics/CyclomaticComplexity:
+  Enabled: true
+  Max: 10
+
+Metrics/PerceivedComplexity:
+  Enabled: true
+  Max: 10
+
+Metrics/MethodLength:
+  Enabled: true
+  Max: 25
+  CountAsOne: [ array, hash, heredoc ]
+
+Metrics/ClassLength:
+  Enabled: true
+  Max: 250
+  CountAsOne: [ array, hash, heredoc ]
+
+Metrics/ModuleLength:
+  Enabled: true
+  Max: 250
+  CountAsOne: [ array, hash, heredoc ]
+
+Metrics/ParameterLists:
+  Enabled: true
+  Max: 5
+
+Metrics/BlockNesting:
+  Enabled: true
+  Max: 3

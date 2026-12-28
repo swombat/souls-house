@@ -83,6 +83,13 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertIn("$files", browser)
         self.assertNotIn("--shard=", browser)
         self.assertEqual(steps["Browser component tests"]["run"], "bun run test:ct")
+        ratchet = steps["Code health ratchet"]
+        self.assertIn("scripts/code-health check --base HEAD^1", ratchet["run"])
+        self.assertIn("bundle exec ruby test/ci/code_health_test.rb", ratchet["run"])
+        self.assertIn("matrix.suite == 'rails' && matrix.shard == 1", ratchet["if"])
+        checkout, = (step for step in self.jobs["application"]["steps"] if
+                     step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["fetch-depth"], 2)
         self.assertIn("matrix.shard", steps["Preserve browser failure reports"]["with"]["name"])
         self.assertNotIn("matrix.suite != 'rails'", steps["Prepare test database"]["if"])
         dockerfile = (ROOT / ".github/ci/Dockerfile").read_text()
