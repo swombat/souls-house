@@ -35,7 +35,10 @@ function resolveLocalImport(spec, fromFile) {
   throw new Error(`Unresolved local import ${spec} from ${path.relative(frontendRoot, fromFile)}`);
 }
 
-function collectHomeGraph(entryFile = path.join(frontendRoot, 'pages/home.svelte')) {
+function collectHomeGraph(
+  entryFile = path.join(frontendRoot, 'pages/home.svelte'),
+  readFile = (file) => fs.readFileSync(file, 'utf8')
+) {
   const chains = new Map();
   const iconImports = [];
 
@@ -45,32 +48,33 @@ function collectHomeGraph(entryFile = path.join(frontendRoot, 'pages/home.svelte
     const nextChain = [...chain, rel];
     chains.set(rel, nextChain);
 
-    const raw = fs.readFileSync(file, 'utf8');
+    const raw = readFile(file);
     const source = stripComments(raw);
-    const specs = [];
+    const imports = [];
 
     for (const match of source.matchAll(/\b(?:import|export)\s+(?:([^'"]*?)\s+from\s+)?['"]([^'"]+)['"]/g)) {
-      const clause = match[1] || '';
-      const spec = match[2];
-      specs.push(spec);
-      if (iconPackage.test(spec)) {
-        const bindings = (clause.match(/\{([\s\S]*?)\}/)?.[1] || '')
-          .split(',')
-          .map((part) => {
-            const pieces = part.trim().split(/\s+as\s+/);
-            return (pieces[1] || pieces[0] || '').trim();
-          })
-          .filter(Boolean);
-        const defaultBinding = clause.match(/^\s*([\w$]+)/)?.[1];
-        if (defaultBinding) bindings.push(defaultBinding);
-        iconImports.push({ file: rel, pkg: spec, bindings, source });
-      }
+      imports.push({ clause: match[1] || '', spec: match[2], dynamic: false });
     }
-    for (const match of source.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-      specs.push(match[1]);
+    for (const match of source.matchAll(/(?<!\.)\bimport\s*\(\s*(['"`])([^'"`$]+)\1(?:\s*,|\s*\))/g)) {
+      imports.push({ clause: '', spec: match[2], dynamic: true });
     }
 
-    for (const spec of specs) {
+    for (const { clause, spec, dynamic } of imports) {
+      if (iconPackage.test(spec)) {
+        const bindings = dynamic
+          ? []
+          : (clause.match(/\{([\s\S]*?)\}/)?.[1] || '')
+              .split(',')
+              .map((part) => {
+                const pieces = part.trim().split(/\s+as\s+/);
+                return (pieces[1] || pieces[0] || '').trim();
+              })
+              .filter(Boolean);
+        const defaultBinding = dynamic ? null : clause.match(/^\s*([\w$]+)/)?.[1];
+        if (defaultBinding) bindings.push(defaultBinding);
+        iconImports.push({ file: rel, pkg: spec, bindings, dynamic, source });
+        continue;
+      }
       const target = resolveLocalImport(spec, file);
       if (target) visit(target, nextChain);
     }
@@ -78,6 +82,30 @@ function collectHomeGraph(entryFile = path.join(frontendRoot, 'pages/home.svelte
 
   visit(entryFile, []);
   return { chains, iconImports };
+}
+
+function assertCleanHomeGraph({ chains, iconImports } = collectHomeGraph()) {
+  const featureListChain = chains.get('lib/components/features/feature-list.js');
+  expect(
+    featureListChain,
+    `home.svelte pulls in feature-list.js via ${featureListChain?.join(' -> ')}`
+  ).toBeUndefined();
+
+  for (const { file, pkg, bindings, dynamic, source } of iconImports) {
+    expect(
+      file.endsWith('.svelte'),
+      `${file} is reachable from home.svelte and imports ${pkg}; keep icon imports out of shared data modules`
+    ).toBe(true);
+    expect(dynamic, `${file} dynamically imports ${pkg}; import only the named icons rendered on home.svelte`).toBe(
+      false
+    );
+    expect(bindings.length, `${file} imports ${pkg} without naming the icons`).toBeGreaterThan(0);
+    for (const localName of bindings) {
+      expect(source, `${file} imports ${localName} from ${pkg} without rendering <${localName}`).toMatch(
+        new RegExp(`<${localName}\\b`)
+      );
+    }
+  }
 }
 
 describe('alternatingClipFeatures', () => {
@@ -98,24 +126,58 @@ describe('alternatingClipFeatures', () => {
   });
 
   test('home.svelte does not pull in /features icons (#1505)', () => {
-    const { chains, iconImports } = collectHomeGraph();
-    const featureListChain = chains.get('lib/components/features/feature-list.js');
-    expect(
-      featureListChain,
-      `home.svelte pulls in feature-list.js via ${featureListChain?.join(' -> ')}`
-    ).toBeUndefined();
+    assertCleanHomeGraph();
+  });
 
-    for (const { file, pkg, bindings, source } of iconImports) {
-      expect(
-        file.endsWith('.svelte'),
-        `${file} is reachable from home.svelte and imports ${pkg}; keep icon imports out of shared data modules`
-      ).toBe(true);
-      expect(bindings.length, `${file} imports ${pkg} without naming the icons`).toBeGreaterThan(0);
-      for (const localName of bindings) {
-        expect(source, `${file} imports ${localName} from ${pkg} without rendering <${localName}`).toMatch(
-          new RegExp(`<${localName}\\b`)
-        );
-      }
-    }
+  test.each([
+    [
+      'dynamic icon package in shared module',
+      'lib/components/features/feature-data.js',
+      "() => import('phosphor-svelte');",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'dynamic deep icon in shared module',
+      'lib/components/features/feature-data.js',
+      "() => import('@lucide/svelte/icons/check');",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'dynamic icon package on home.svelte',
+      'pages/home.svelte',
+      "<script>import('phosphor-svelte');</script>",
+      'dynamically imports phosphor-svelte',
+    ],
+    [
+      'static deep icon in shared module',
+      'lib/components/features/feature-data.js',
+      "import Plant from 'phosphor-svelte/lib/Plant';",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'dynamic feature-list import',
+      'lib/components/home/feature-carousel.js',
+      "export const loadAll = () => import('../features/feature-list.js');",
+      'home.svelte pulls in feature-list.js',
+    ],
+    [
+      'bare feature-list import just before another import',
+      'lib/components/home/feature-carousel.js',
+      "import '../features/feature-list.js';\nimport { relationalFeatures as again } from '../features/feature-data.js';",
+      'home.svelte pulls in feature-list.js',
+    ],
+    [
+      'unrendered icon on home.svelte',
+      'pages/home.svelte',
+      "<script>import { Plant } from 'phosphor-svelte';</script>",
+      'imports Plant from phosphor-svelte without rendering <Plant',
+    ],
+  ])('home icon guard rejects %s', (_case, targetRel, snippet, expectedMessage) => {
+    const targetFile = path.join(frontendRoot, targetRel);
+    const graph = collectHomeGraph(undefined, (file) => {
+      const text = fs.readFileSync(file, 'utf8');
+      return file === targetFile ? `${text}\n${snippet}\n` : text;
+    });
+    expect(() => assertCleanHomeGraph(graph)).toThrow(expectedMessage);
   });
 });
