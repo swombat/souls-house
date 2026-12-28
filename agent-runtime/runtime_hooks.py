@@ -17,6 +17,8 @@ import time
 MANIFEST = 'house-hooks-v1.json'
 TRUST_COLUMNS = ['project_path', 'trust_level', 'created_at', 'updated_at']
 HOUSE_PREFIXES = ('house-global-v1-', 'house-project-v1-')
+EVENTS = {'SessionStart': 'session_start', 'BeforeTurn': 'before_turn', 'Stop': 'stop'}
+HANDLER_KEYS = {'type', 'command', 'timeout', 'timeoutSec', 'async', 'statusMessage'}
 
 
 def command(home, project, *args):
@@ -47,6 +49,46 @@ def save(path, data):
             os.unlink(name)
 
 
+def definitions(data, scoped):
+    """The database hooks a hooks.json file describes, in the order they run.
+
+    Chaos had its own importer for this file until 47.19.3 removed it, so the
+    house reads the file and registers each hook with `chaos hooks add`. As
+    the importer did, refuse anything not understood: a hook that is silently
+    dropped or half read is worse than a boot that stops.
+    """
+    def check(ok, problem):
+        if not ok:
+            raise ValueError('hooks.json: ' + problem)
+
+    # Bookkeeping keys (`_helixkit_managed`, a resident's `_note`) are not hooks
+    # (#641); the source file keeps them.
+    check(not {key for key in data if not key.startswith('_')} - {'hooks'}, 'unsupported top-level key')
+    events = data.get('hooks', {})
+    check(not set(events) - set(EVENTS), 'unsupported event')
+    result = []
+    for name, event in EVENTS.items():
+        for group in events.get(name, []):
+            check(not set(group) - {'matcher', 'hooks'}, 'unsupported hook group field')
+            for handler in group.get('hooks', []):
+                check(handler.get('type') == 'command' and not set(handler) - HANDLER_KEYS and
+                      not handler.get('async'), 'only synchronous command hooks are supported')
+                timeout = handler.get('timeout', handler.get('timeoutSec'))
+                result.append({'event': event, 'command': handler['command'],
+                               'project': '.' if scoped else None, 'matcher': group.get('matcher'),
+                               'timeout_sec': 600 if timeout is None else timeout, 'order': len(result),
+                               'status_message': handler.get('statusMessage')})
+    return result
+
+
+def register(home, project, run, ident, definition):
+    """Add one hook, disabled. `add` takes only the event and the command, so
+    the matcher, timeout and order follow in an update before anything is enabled."""
+    args = ['--yes', 'add', ident, '--event', definition['event'], f"--command={definition['command']}"]
+    run(home, project, *args, *(['--project'] if definition['project'] else []))
+    run(home, project, '--yes', 'update', ident, json.dumps(definition))
+
+
 def prepare(home, project, run=command, global_source=None):
     home, project = Path(home).resolve(), Path(project).resolve()
     marker = home / MANIFEST
@@ -71,21 +113,10 @@ def prepare(home, project, run=command, global_source=None):
     ]:
         if path.exists():
             content = path.read_bytes()
-            data = json.loads(content)
-            # Bookkeeping keys (`_helixkit_managed`, a resident's `_note`) are
-            # not part of Chaos's strict legacy schema, which rejects the whole
-            # file for one of them (#641). Strip top-level `_` keys from the
-            # import copy only; the source and every hook definition stay as
-            # they are.
-            for key in [key for key in data if key.startswith('_')]:
-                del data[key]
-            if data == {'hooks': {}} or (set(data) == {'hooks'} and
-                    all(groups == [] for groups in data['hooks'].values())):
-                continue
-            imported = home / (prefix + '-import.json')
-            save(imported, data)
-            sources.append({'path': str(path), 'prefix': prefix, 'project': scoped,
-                            'sha256': hashlib.sha256(content).hexdigest(), 'import_path': str(imported)})
+            found = definitions(json.loads(content), scoped)
+            if found:
+                sources.append({'path': str(path), 'prefix': prefix, 'project': scoped,
+                                'sha256': hashlib.sha256(content).hexdigest(), 'definitions': found})
     existing = json.loads(run(home, project, 'list'))
     if any(row['id'].startswith(HOUSE_PREFIXES) for row in existing):
         raise RuntimeError('Hook migration ID collision; no existing hooks changed')
@@ -95,17 +126,13 @@ def prepare(home, project, run=command, global_source=None):
         path = Path(source['path'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != source['sha256']:
             raise RuntimeError('Hook source changed during provisioning')
-        args = ['--yes', 'import', source['import_path'], '--prefix', source['prefix']]
-        if source['project']:
-            args.append('--project')
-        run(home, project, *args)
-        rows = json.loads(run(home, project, 'list'))
-        for row in rows:
-            ident = row['id']
-            if ident.startswith(source['prefix'] + '-'):
-                run(home, project, '--yes', 'enable', ident)
-                record['enabled'].append(ident)
-                save(marker, record)
+        idents = [f"{source['prefix']}-{number}" for number in range(1, len(source['definitions']) + 1)]
+        for ident, definition in zip(idents, source['definitions']):
+            register(home, project, run, ident, definition)
+        for ident in idents:
+            run(home, project, '--yes', 'enable', ident)
+            record['enabled'].append(ident)
+            save(marker, record)
     record['status'] = 'complete'
     save(marker, record)
 

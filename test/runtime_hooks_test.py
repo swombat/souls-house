@@ -25,8 +25,8 @@ class RuntimeHooksTest(unittest.TestCase):
         self.calls.append(args)
         if args == ('list',):
             return json.dumps(self.rows)
-        if args[1] == 'import':
-            self.rows.append({'id': args[4] + '-1'})
+        if args[1] == 'add':
+            self.rows.append({'id': args[2]})
         return ''
 
     def prepare(self):
@@ -69,7 +69,7 @@ class RuntimeHooksTest(unittest.TestCase):
         # #641: the first import was rejected before any row existed. The
         # pending manifest held nothing, so every later boot crash-looped.
         def reject(home, project, *args):
-            if args[1:2] == ('import',):
+            if args[1:2] == ('add',):
                 self.calls.append(args)
                 raise RuntimeError('Chaos hook provisioning failed')
             return self.run_cli(home, project, *args)
@@ -81,15 +81,41 @@ class RuntimeHooksTest(unittest.TestCase):
         self.assertEqual(json.loads((self.home / s.MANIFEST).read_text())['status'], 'complete')
         self.assertEqual(len([c for c in self.calls if c[1:2] == ('enable',)]), 2)
 
-    def test_underscore_keys_are_stripped_from_the_import_copy_only(self):
-        source = self.home / 'hooks.json'
-        original = json.dumps({'_note': 'kept by the resident', '_helixkit_managed': 'x',
-                               'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'true'}]}]}})
+    def test_every_field_of_a_hook_reaches_the_database_before_it_is_enabled(self):
+        (self.home / 'hooks.json').unlink()
+        source = self.project / '.chaos/hooks.json'
+        original = json.dumps({'_note': 'kept by the resident', 'hooks': {
+            'Stop': [{'hooks': [{'type': 'command', 'command': 'journal'}]}],
+            'SessionStart': [{'matcher': 'startup', 'hooks': [
+                {'type': 'command', 'command': 'wake', 'timeoutSec': 45, 'statusMessage': 'Waking'}]}]}})
         source.write_text(original)
         self.prepare()
-        copy = json.loads((self.home / 'house-global-v1-import.json').read_text())
-        self.assertEqual(set(copy), {'hooks'})
         self.assertEqual(source.read_text(), original)
+        writes = [c[1:] for c in self.calls if c != ('list',)]
+        self.assertEqual([c[:2] for c in writes], [
+            ('add', 'house-project-v1-1'), ('update', 'house-project-v1-1'),
+            ('add', 'house-project-v1-2'), ('update', 'house-project-v1-2'),
+            ('enable', 'house-project-v1-1'), ('enable', 'house-project-v1-2')])
+        self.assertEqual(writes[0][2:], ('--event', 'session_start', '--command=wake', '--project'))
+        self.assertEqual([json.loads(c[2]) for c in writes if c[0] == 'update'], [
+            {'event': 'session_start', 'command': 'wake', 'project': '.', 'matcher': 'startup',
+             'timeout_sec': 45, 'order': 0, 'status_message': 'Waking'},
+            {'event': 'stop', 'command': 'journal', 'project': '.', 'matcher': None,
+             'timeout_sec': 600, 'order': 1, 'status_message': None}])
+
+    def test_a_hook_the_house_cannot_read_stops_before_mutation(self):
+        command = {'type': 'command', 'command': 'true'}
+        for data in [{'hooks': {}, 'other': 1}, {'hooks': {'PreToolUse': []}},
+                     {'hooks': {'Stop': [{'hooks': [command], 'extra': 1}]}},
+                     {'hooks': {'Stop': [{'hooks': [{'type': 'prompt'}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'async': True}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'extra': 1}]}]}}]:
+            with self.subTest(data=data):
+                (self.project / '.chaos/hooks.json').write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, 'unsupported|only synchronous'):
+                    self.prepare()
+                self.assertEqual(self.calls, [])
+                self.assertFalse((self.home / s.MANIFEST).exists())
 
     def test_invalid_source_fails_before_mutation(self):
         path = self.project / '.chaos/hooks.json'
@@ -193,6 +219,30 @@ class RealRuntimeHooksTest(unittest.TestCase):
             s.command(home, project, '--yes', 'remove', ident)
             s.prepare(home, project)
             self.assertEqual(json.loads(s.command(home, project, 'list')), [])
+
+    def test_actual_hook_keeps_its_matcher_timeout_order_and_message(self):
+        import os
+        from unittest.mock import patch
+        config_spec = importlib.util.spec_from_file_location('runtime_settings', Path(s.__file__).with_name('runtime_settings.py'))
+        config = importlib.util.module_from_spec(config_spec)
+        config_spec.loader.exec_module(config)
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {'CHAOS_BIN': os.environ['CHAOS_TEST_BIN']}):
+            home, project = Path(td) / 'home', Path(td) / 'repo'
+            (project / '.chaos').mkdir(parents=True)
+            (project / '.chaos/hooks.json').write_text(json.dumps({'hooks': {
+                'SessionStart': [{'matcher': 'startup', 'hooks': [
+                    {'type': 'command', 'command': '--odd "$HOME" command', 'timeout': 45, 'statusMessage': 'Waking'}]}],
+                'Stop': [{'hooks': [{'type': 'command', 'command': 'true'}]}]}}))
+            config.prepare(home)
+            s.prepare(home, project)
+            rows = sorted(json.loads(s.command(home, project, 'list')), key=lambda row: row['id'])
+            root = str(project.resolve())
+            self.assertEqual([row['definition'] for row in rows], [
+                {'event': 'session_start', 'command': '--odd "$HOME" command', 'project': root, 'matcher': 'startup',
+                 'timeout_sec': 45, 'order': 0, 'status_message': 'Waking'},
+                {'event': 'stop', 'command': 'true', 'project': root, 'matcher': None,
+                 'timeout_sec': 600, 'order': 1, 'status_message': None}])
+            self.assertEqual([(row['enabled'], row['approved']) for row in rows], [(True, True)] * 2)
 
     def test_actual_project_hook_runs_only_once_workspace_is_trusted(self):
         import os
