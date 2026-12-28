@@ -3642,7 +3642,7 @@ def auth_code():
         return jsonify({
             "error": "Paste the browser-returned authorization code or callback URL"
         }), 422
-    # Claude Code (2.1.337) answers a code without both halves by asking again
+    # Claude Code (still in 2.1.352) answers a code without both halves by asking again
     # and waiting, which would leave this sign-in "finalizing" until it expires.
     if provider == "anthropic" and not all(code.partition("#")):
         return jsonify({

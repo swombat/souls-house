@@ -131,12 +131,12 @@ RUN groupmod --new-name agent node \
 # after a crash with feature flags unloaded (2.1.336), and less memory in long
 # `-p` runs. 2.1.333-336 refused launches whose --tools/--allowedTools held an
 # old tool name or a bare `*`; 2.1.337 fixes that, so skip straight to it.
-# Held at 2.1.337 (14 Dec 2026): from 2.1.341 a `--resume` of a session that
-# another account or API key started can stop, and the only switches are
-# `--allow-account-switch` or CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also
-# silences the interactive cross-organization warning. Bump once clamp can
-# pass the exception to its own child only.
-ARG CLAUDE_CODE_VERSION=2.1.337
+# 2.1.352 (28 Dec 2026): headless sessions no longer lose their earlier
+# conversation on resume. Chaos from 47.19.2 needs 2.1.341 or newer: it passes
+# --allow-account-switch when it resumes, without which 2.1.341+ can stop on a
+# session another account started. An older Chaos doesn't pass it, so this pin
+# and that Chaos belong in the same image.
+ARG CLAUDE_CODE_VERSION=2.1.352
 RUN bun install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
