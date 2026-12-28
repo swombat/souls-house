@@ -70,17 +70,32 @@ class Changelog
     row
   end
 
-  def self.recent(today: Date.current, dir: DIR)
-    cutoff = today - RECENT_DAYS
-    result = []
-    entry_files(dir:).each do |path|
-      match = FILENAME.match(File.basename(path))
-      break if match && Date.iso8601(match[:date]) <= cutoff
+  def self.date_for(path)
+    match = FILENAME.match(File.basename(path))
+    Date.iso8601(match[:date]) if match
+  end
 
-      entry = parse_entry(path)
-      result << entry if Date.iso8601(entry[:date]) > cutoff
+  def self.each_recent_file(window, dir: DIR)
+    return enum_for(:each_recent_file, window, dir:) unless block_given?
+
+    entry_files(dir:).each do |path|
+      file_date = date_for(path)
+      next if file_date && file_date > window.end
+      break if file_date && file_date < window.begin
+
+      yield path
     end
-    result
+  end
+
+  def self.recent(today: Date.current, limit: nil, dir: DIR)
+    return [] if limit&.<= 0
+
+    window = (today - RECENT_DAYS + 1)..today
+    entries = each_recent_file(window, dir:).lazy.filter_map do |path|
+      entry = parse_entry(path)
+      entry if window.cover?(Date.iso8601(entry[:date]))
+    end
+    limit ? entries.first(limit) : entries.to_a
   end
 
   # The newest entries that carry a clip, for the home page: those are the changes worth showing.

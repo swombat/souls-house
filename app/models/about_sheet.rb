@@ -46,7 +46,7 @@ class AboutSheet
     @free_trial = free_trial
     @today = today
     @version = version
-    @changelog = changelog || Changelog.entries
+    @changelog = changelog || Changelog.recent(today:, limit: CHANGELOG_LIMIT)
     @tiers = tiers
     @billing_open = billing_open
     @features = features || self.class.features
