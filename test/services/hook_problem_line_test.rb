@@ -33,6 +33,19 @@ class HookProblemLineTest < ActiveSupport::TestCase
     assert_nil line
   end
 
+  # #1506: Alanis replaced her wake hook and the line kept naming the old one.
+  test "expecting the event again forgets a replaced hook and keeps watching the new one" do
+    3.times { finish(%w[session_start], prefix: "new") }
+    assert_includes line, "house-session_start"
+    assert_includes line, "set the event to `expected` again"
+    @agent.set_hook_expectation!("session_start", "expected", source: "resident")
+    assert_nil line
+    finish(%w[session_start], prefix: "new")
+    3.times { finish(%w[session_start], prefix: "other") }
+    assert_includes line, "new-session_start"
+    assert_not_includes line, "house-session_start"
+  end
+
   test "switching off one of two broken events leaves the other" do
     finish(%w[session_start stop])
     3.times { finish([]) }
@@ -86,11 +99,11 @@ class HookProblemLineTest < ActiveSupport::TestCase
     Notices::Renderer.section_for(@agent.reload).to_s.lines.find { |text| text.include?("[your Chaos hooks") }
   end
 
-  def finish(events, status: "ok", agent: @agent)
+  def finish(events, status: "ok", agent: @agent, prefix: "house")
     @clock += 10.minutes
     travel_to(@clock) do
       hooks = events && { "status" => status, "reason" => ("timed out" unless status == "ok"), "runs_reported" => false, "runs" => [],
-        "hooks" => events.map { |event| { "id" => "house-#{event}", "event" => event, "enabled" => true, "approved" => true, "inactive_reason" => nil } } }
+        "hooks" => events.map { |event| { "id" => "#{prefix}-#{event}", "event" => event, "enabled" => true, "approved" => true, "inactive_reason" => nil } } }
       run = AgentRuntimeInteraction.create!(agent: agent, trigger_kind: "manual", session_id: SecureRandom.hex(4),
         endpoint_url: "https://runtime.example.test", started_at: Time.current)
       run.record_result!(status: 200, body: { "status" => "ok", "returncode" => 0, "telemetry" => { "hooks" => hooks }.compact })
