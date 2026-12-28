@@ -300,6 +300,26 @@ test('says when the Mac has not allowed commands, only for a resident with Run c
   }
 });
 
+test('says when the Mac allows commands but still refuses this resident', () => {
+  const macDevice = {
+    ...device,
+    commands_off_locally: false,
+    residents: [
+      {
+        ...device.residents[0],
+        execute: true,
+        commands_off_locally: true,
+        volumes: [{ volume: 'darwin-volume:main', access: 'read' }],
+      },
+    ],
+  };
+  render(Computers, { ...props, devices: [macDevice] });
+  const note = screen.getByTestId('commands-off-locally');
+  expect(note).toHaveTextContent('it still refuses Mira');
+  expect(note).toHaveTextContent('off and on again');
+  expect(note).not.toHaveTextContent("hasn't allowed commands yet");
+});
+
 test('does not say "this Mac" on Linux and shows per-resident commands-off warning on mixed Linux ceilings', () => {
   const linuxAllOff = {
     ...device,

@@ -49,7 +49,13 @@
         <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground" data-testid="commands-off-locally">
           <WarningCircle size={14} class="mt-px shrink-0" />
           {#if platform === 'mac'}
-            This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
+            {#if device.commands_off_locally === false && resident.commands_off_locally}
+              Commands are on for this Mac, but it still refuses {resident.name}. In the companion's menu on the Mac,
+              turn “Let residents run commands on this Mac” off and on again. That allows every resident on this Mac's
+              list.
+            {:else}
+              This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
+            {/if}
           {:else if platform === 'linux'}
             {#if device.commands_off_locally === false && resident.commands_off_locally}
               Commands are on for other residents here, but not for {resident.name}. Update that resident with
