@@ -56,7 +56,7 @@ Start with **[/docs/overview.md](/docs/overview.md)** which indexes all document
 1. Check `/docs/architecture.md` for patterns and structure
 2. Follow existing code conventions in similar files
 3. Run tests after changes: `rails test`
-4. Check linting: `bin/rubocop`
+4. Check linting: `bin/rubocop`, and `scripts/code-health` for Ruby changes (complexity, duplication and `app/services` counts that CI will not let rise; see `docs/code-health.md`)
 5. Test features using the `agent-browser` skill (invoke with `/agent-browser`)
 
 ### Technology Stack

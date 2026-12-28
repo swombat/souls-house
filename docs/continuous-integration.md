@@ -58,6 +58,10 @@ ownership lock is respected. CI puts those suites on separate fresh machines.
 
 The workflow is a test gate, not a formatter or security audit. The repository's
 separate `bin/rubocop` and `bun run format:check` commands remain available.
+The one exception is the code-health ratchet: the first Rails shard runs
+`scripts/code-health check --base HEAD^1`, which fails a change that adds an
+over-complex method, duplicated lines or a file under `app/services`, or that
+raises its own baseline. See [code health](code-health.md).
 
 ### Component-test boundaries
 

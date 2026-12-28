@@ -43,6 +43,20 @@ class CiPlanClassificationTest(unittest.TestCase):
         self.assertFalse(plan.run_frontend)
         self.assertFalse(plan.run_runtime)
 
+    def test_every_code_health_input_runs_the_suite_that_holds_the_ratchet(self):
+        # Each alone: an edit to the baseline, the limits or the script itself
+        # must not be able to skip the check it changes.
+        for path in (
+            "config/code_health.yml",
+            ".rubocop-metrics.yml",
+            ".rubocop.yml",
+            "scripts/code-health",
+            "scripts/lib/code_health.rb",
+            "test/ci/code_health_test.rb",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(ci_plan.classify_paths([path]).run_application)
+
     def test_frontend_runs_application_and_frontend_without_runtime(self):
         plan = ci_plan.classify_paths([
             "app/frontend/components/user-menu.svelte",

@@ -137,6 +137,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
+          # Two commits, so the code-health ratchet can read the base's baseline.
+          fetch-depth: 2
           persist-credentials: false
       - name: Check actual tool versions
         run: |
@@ -181,6 +183,14 @@ jobs:
       - name: Rails tests
         if: matrix.suite == 'rails'
         run: ruby scripts/run-rails-shard.rb ${{ matrix.shard }} ${{ matrix.total }}
+      - name: Code health ratchet
+        if: ${{ !cancelled() && matrix.suite == 'rails' && matrix.shard == 1 && steps.dependencies.outcome == 'success' }}
+        # docs/code-health.md. HEAD^1 is the commit this change lands on (the
+        # base of a pull request's merge commit, the previous commit on
+        # master), so a change cannot raise the ceiling it is measured against.
+        run: |
+          bundle exec ruby test/ci/code_health_test.rb
+          scripts/code-health check --base HEAD^1
       - name: Rails system tests
         if: ${{ !cancelled() && matrix.suite == 'rails' && matrix.shard == 1 && steps.dependencies.outcome == 'success' && steps.assets.outcome == 'success' }}
         run: bin/rails test:system

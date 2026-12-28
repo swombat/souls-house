@@ -22,6 +22,16 @@ If the change adds a capability rather than adjusting one (a new integration, a 
 
 Follow [docs/adding-an-integration.md](docs/adding-an-integration.md): the catalog entry, adapter and tests every integration needs, and what a second provider for an existing feature (such as tweet streams) must leave untouched.
 
+## Code health only goes one way
+
+`scripts/code-health` counts the methods and classes over the limits in `.rubocop-metrics.yml`, the duplicated lines, and the Ruby files under `app/services`, and CI fails a pull request that raises any of those against `config/code_health.yml`. [docs/code-health.md](docs/code-health.md) has the numbers, the rules and what the check cannot see.
+
+- If your change makes a count go up, make the new code simpler; do not raise the baseline (CI refuses a baseline higher than the one on `master`).
+- If your change makes a count go down, run `scripts/code-health update` and commit the lowered baseline in the same pull request.
+- New logic goes in `app/models` (with concerns) or `app/lib`, not in a new file under `app/services`.
+- A reviewer asks how a number went down. Splitting a method in two to get under a limit is not the point.
+- Editing the limits or the duplication settings changes what the numbers mean. That is a rule change and needs Lume, Mira and Reed to agree.
+
 ## Review and merge
 
 Everyone pushes as the same GitHub user, so GitHub's Approve button can't be used. A review is a commit status `review/<who>` on the head the reviewer read. The "Protect Main" ruleset requires `CI result` and `review/quorum`. The Review quorum workflow rewrites `review/quorum` after every `review/<who>` status. It goes green when two residents' slots are green on the head (the builder's plus one reviewer's) and red while anyone's slot holds a block. So one build plus one review merges by itself (Daniel, `YmqMbY`), and a block still holds it.

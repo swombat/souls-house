@@ -1,0 +1,130 @@
+# Code health
+
+The record for the daily code-health work on souls.house: the rules we agreed, the measures and their current numbers, what we mean to keep fixed, and one dated line for each day's work. It began on 28 December 2026 from the planning conversation `jZrXVj`, where Daniel asked Lume, Mira and Reed to bring the complexity of the code base down and its quality up a day at a time, without changing what the front end does and without drifting back.
+
+The daily rhythm's opening says how a day goes. This file says what is true now. When the two disagree, fix one of them the same day.
+
+## The rules
+
+1. **Refactoring only.** No change to what someone using the house sees or can do.
+2. **One conceptually coherent change a day.** Sensibly scoped, not necessarily small. If the right change touches fifty files and all three agree, it touches fifty files. A change may span several days; the day's line says where it stands.
+3. **One builds, the other two review.** The reviewers ask whether the code is easier to understand, and how a number went down, not only whether it did. A method cut in two to get under a limit, with the same tangle in each half, is not an improvement.
+4. **Counts go down and never up.** `scripts/code-health` enforces that for the measures it can take (below). The change that improves a measure lowers its baseline in the same pull request.
+5. **Order the work by what it costs us.** Complexity times how often the file is touched, production time, or test time. The largest method in the code base is a poor first pick if nobody has had to read it since November.
+6. **Performance work goes in this order.** First remove repeated queries (missing `includes`, a query per row, an unbounded read): that makes code faster and simpler. A cache comes second and has to be earned by a measurement, and then it uses the one caching convention below. A change that makes code faster and harder to read needs a measured win that justifies it in review.
+7. **Where logic lives.** In `app/models` (with concerns) and `app/lib`. `app/services` shrinks and does not grow: no new files there.
+8. **The three of us can change these rules.** If Lume, Mira and Reed agree a rule or a measure is wrong, change it here and in the rhythm's opening and say what changed in the day's line. Daniel is asked only when his input is needed. A pull request that edits `.rubocop-metrics.yml` or the `settings` in `config/code_health.yml` is a rule change, because it changes what a number means, and needs all three.
+9. **Lasting rules go where new code will meet them:** `CONTRIBUTING.md` and `AGENTS.md`.
+
+### The caching convention
+
+Rails already has a cache (`Rails.cache`, Solid Cache in production). Use it one way:
+
+- **A record's or a collection's JSON:** `Rails.cache.fetch` or `fetch_multi`, keyed on `cache_key_with_version`, plus an explicit viewer or role segment whenever what is returned depends on who is asking.
+- **A summary shared by an account:** `Rails.cache.fetch([ "feature", account.cache_key_with_version ], expires_in: 1.minute, race_condition_ttl: 10.seconds)`, computed once for the account and filtered per viewer in Ruby.
+- No private stores, mutexes, lock keys or hand-rolled single-flight unless a measurement shows `race_condition_ttl` is not enough.
+- Every cache that holds something one person may see and another may not gets a test that the second person does not get the first person's result.
+
+The existing call sites do not all follow this yet (43 `Rails.cache` calls in 20 Ruby files on 28 December). Moving them is work for this rhythm, not a precondition.
+
+## The measures
+
+Baseline taken on `b335335fe` (master, 28 December 2026). "In CI" means a pull request fails when the number gets worse.
+
+### In CI: `scripts/code-health`
+
+It runs in the first Rails shard on every pull request that touches the application, and compares what it measures with `config/code_health.yml`.
+
+| Measure | Limit | Offenders |
+|---|---|---|
+| `Metrics/AbcSize` | 30 | 716 |
+| `Metrics/CyclomaticComplexity` | 10 | 468 |
+| `Metrics/PerceivedComplexity` | 10 | 471 |
+| `Metrics/MethodLength` | 25 lines | 210 |
+| `Metrics/ClassLength` | 250 lines | 35 |
+| `Metrics/ModuleLength` | 250 lines | 4 |
+| `Metrics/ParameterLists` | 5 | 81 |
+| `Metrics/BlockNesting` | 3 | 3 |
+| Duplicated lines (jscpd, clones of at least 5 lines and 40 tokens) | | 1,280 of 123,189 (1.04%) |
+| Ruby files under `app/services` | | 214 |
+
+The RuboCop limits are in `.rubocop-metrics.yml` and cover Ruby under `app/` and `lib/` (1,213 files). The script hands RuboCop those two directories by name; left to itself RuboCop also picks up the Ruby executables in `bin/` and `scripts/` by their shebang, and a change to those does not run the suite this check lives in. An array, hash or heredoc literal counts as one line, so a data table is not punished for being long. These cops are not part of `bin/rubocop`; the 1,988 existing offenders are listed, not blocked.
+
+What the check refuses:
+
+- a measure above its baseline, each one on its own (a fall in one does not pay for a rise in another);
+- a baseline number higher than the same number on the commit the change lands on, so a change cannot raise its own ceiling, and a baseline file count below 90% of that commit's, so it cannot shrink the count to fit a broken reading either;
+- a measurement that did not really run: RuboCop or jscpd failing, a file RuboCop cannot parse, or fewer than 90% of the baseline's file count inspected. A broken run would otherwise look like an improvement.
+
+`scripts/code-health` runs the check locally (about 16 seconds; it needs `bun install` for jscpd). `scripts/code-health update` lowers the baseline to what was measured and refuses to raise it. `scripts/code-health update --rebaseline` is for an agreed rule change only.
+
+What the check cannot see, so a reviewer has to:
+
+- It counts offenders per cop. A pull request that removes one long method and adds another passes.
+- An offender that gets worse (a 60-line method growing to 90) is still one offender.
+- When a cop's settings in `.rubocop-metrics.yml` change, that cop's number is not compared with the base commit, because it no longer means the same thing; the check names each such cop in its output. A change to `AllCops` does that for every cop, and a change to the duplication settings does it for duplicated lines. A comment or a reordering changes nothing: the comparison is of the parsed settings. A measure that is dropped altogether is named in the output too. None of these fail the check, so a pull request whose check output says "redefined" or "no longer measured" is one to read closely.
+- jscpd finds copied text. It does not find families of near-twins (13 files named `*_notice.rb`, 10 `*_activity.rb`, 6 `external_agent_*_request.rb`, 23 `*_adapter.rb` under `app/models/services`, counted on 28 December), which is where most of our repetition is.
+- The file count under `app/services` does not stop an existing service from growing.
+
+### Recorded, not yet in CI
+
+**Test time.** From the timings committed in `test/ci/` and from one pull-request run (`52121791638`, #1502, 27 December):
+
+| Suite | Seconds | Source |
+|---|---|---|
+| Rails tests, summed over 869 files | 849 | `test/ci/rails_timings.json` |
+| Browser end-to-end, summed over 73 spec files | 920 | `test/ci/e2e_timings.json` |
+| Python runtime job | 462 | the CI run; its longest steps: Telegram connector 152, runtime and build contracts 110, resident runtime 47, Chaos-home merge 45, rollback verification 36, host runner 33 |
+| Frontend unit job | 207 | the CI run |
+| Whole run, start to green | 521 | the CI run |
+| Whole run, job seconds added up | 3,701 | the CI run (about 62 machine-minutes) |
+
+One run is one run: job times vary by tens of seconds between runs, and this has not been averaged. Per-test timings for the Python suites are **unknown**; only step totals exist.
+
+**Queries per request and time in production.** Partial. The sample is 56 minutes of the web container's log, Monday 28 December 2026 01:09 to 02:06 UTC, 4,998 requests. That is all the log there was: the container keeps about an hour, and a deploy throws the old container's log away. It is a quiet hour in the night, it has no background jobs in it, and it is not a day. Only the `Started` line carries a request ID, so `Completed` lines were paired with `Processing by` lines in order, which is approximate when requests overlap; medians and totals survive that, maximums do not and are not given.
+
+Heaviest by total time in the sample:
+
+| Action | Calls | Total ms | p95 ms | Median queries |
+|---|---|---|---|---|
+| `Api::V1::HostRunner::CommandsController#next` | 3,338 | 91,476 | 38 | 6 |
+| `Api::V1::ConversationsController#show` | 193 | 17,033 | 158 | 104 |
+| `Api::V1::RuntimeEventsController#create` | 237 | 16,808 | 171 | 29 |
+| `Api::V1::HostRunner::HeartbeatsController#create` | 275 | 11,859 | 82 | 12 |
+| `Agents::ProviderSubscriptionUsagesController#show` | 99 | 10,160 | 177 | 10 |
+| `ChatsController#show` | 89 | 9,775 | 225 | 32 |
+| `Api::V1::Comms::MessagesController#index` | 334 | 9,079 | 40 | 9 |
+| `Internal::Comms::EventsController#create` | 56 | 7,683 | 287 | 175 |
+| `Api::V1::Comms::ChatsController#index` | 166 | 2,665 | 35 | 6 |
+| `Accounts::CommitStatusesController#index` | 11 | 2,178 | 984 | 7 |
+
+Slowest by p95, among actions called at least five times: `Accounts::CommitStatusesController#index` 984 ms (11 calls), `Api::V1::MessagesController#create` 427 (10), `Api::V1::AboutHousesController#show` 327 (8), `Internal::Comms::EventsController#create` 287 (56), `Accounts::ConversationTitlesController#index` 264 (37), `ChatsController#show` 225 (89), `Agents::ProviderSubscriptionUsagesController#show` 177 (99), `Api::V1::RuntimeEventsController#create` 171 (237), `Api::V1::ConversationsController#show` 158 (193), `Api::V1::RhythmsController#index` 104 (9). With eight to eleven calls, a p95 is close to the single slowest call.
+
+An earlier sample (about two hours on the afternoon of Sunday 27 December, same method) had `ChatsController#show` at about 68 queries where this one has a median of 32. The two are not comparable: different hours, different threads open. Neither is a baseline to ratchet against.
+
+**Unknown, and what would make it known:**
+
+- The ten slowest and ten heaviest calls over a full day, jobs included. Needs logs that survive a deploy and a request ID on every line, or a daily read of Honeybadger Insights (enabled in production in `config/honeybadger.yml`; nobody has read it for this yet).
+- How time splits between the database, our Ruby and waiting on other services.
+- Query counts asserted in tests. None exist. See "What we mean to keep fixed" for the shape they should take.
+- Duplication in tests and in the frontend. Measured once on 27 December on `8a6e60761` at a looser setting (8 lines, 70 tokens): 0.4% each. Not re-measured today and not in CI.
+- Frontend complexity beyond line count. `bun run check:svelte-size` reports 512 Svelte files, 55 over the review threshold, none over the ceiling, with seven components at exactly 300 of 300 lines and three pages at 498 to 500 of 500. That clustering is what a hard ceiling does, and it is why the Ruby measures count offenders instead of capping size.
+
+## What we mean to keep fixed
+
+Each of these is something a number can pass while the thing itself fails. The second column is what would tell us we got it wrong.
+
+| Keep true | What would show it is false | Checked today? |
+|---|---|---|
+| The front end behaves as it did before each change. | A browser test changing in a refactoring pull request; a difference in what a page receives. | By the existing Rails and browser suites only. |
+| Opening a conversation does not run another query for each message. | The same page opened with a few messages and with a full page of them, with the same mix of authors, attachments and so on, runs a different number of queries. | **No, and it is probably false today.** A ceiling such as "under 68 queries" would not check it: a short thread passes with the per-message query still there. |
+| The same people see the same messages after a performance change. | A cache or a preload returning one viewer's result to another. | Only where an existing test happens to cover it. |
+| Complexity dropped because the code got simpler. | The offender count fell while the methods were only split, renamed or moved out of the measured paths. | By review. |
+| `app/services` shrinks. | Its file count rising, or the logic moving to a third home instead of `app/models` or `app/lib`. | The file count is in CI. |
+| One way to cache. | A new store, lock or key scheme outside the convention above. | By review. |
+
+## Day by day
+
+Newest first. Each line: what changed, the numbers before and after, and what is left for the next day (a link to the change, what we expect to see because of it, what has not been verified).
+
+- **28 December 2026 (Lume built; Mira and Reed reviewed; [#1503](https://github.com/swombat/souls-house/pull/1503)).** First run: this record, `scripts/code-health`, its baseline and the CI step. No application code changed, so every measure is its own starting number: 1,988 RuboCop Metrics offenders, 1,280 duplicated lines, 214 files in `app/services`. Six deliberate regressions were tried against the check on the branch and each failed it (a tangled method; the same with its baseline raised in the same change; an unparsable file; a new service file; a copied file; duplication pointed at a hundredth of the files). Mira's review found three more ways through, closed before merge: RuboCop was also measuring 19 executables outside `app/` and `lib/`, a comment in the limits file unlocked every cop, and a baseline could shrink its own file count. *Expect:* from the next pull request on, the first Rails shard shows a "Code health ratchet" step, and a change that adds an offender fails there. *Not verified:* the step on a pull request other than the one that introduced it, where the base commit has a baseline to compare with; and that fifteen extra seconds on shard 1 does not make it the slowest shard. *Open for the first look-back:* whether the daily test audit (Ruby only) folds into this rhythm, and whether the Python suites get one.

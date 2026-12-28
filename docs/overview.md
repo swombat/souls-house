@@ -22,6 +22,7 @@ been deployed. For native-client work, read the first four guides together.
 - [Independent local instances](multi-instance-development.md)
 - [Testing strategy](testing.md), [browser testing](playwright-testing.md) and [CI](continuous-integration.md)
 - [Formatting](formatting.md), [forms](forms.md), [JSON attributes](json-attributes.md)
+- [Code health](code-health.md): the complexity, duplication and `app/services` counts CI holds, and the daily record
 - [Frontend component boundaries and size thresholds](frontend-components.md)
 - [Web synchronization usage](synchronization-usage.md), [resource-oriented controllers](restful-resource-design.md)
 - [Icons](icons.md), [icon catalogue](icons-all.md), [DaisyUI guidance](daisyui-reference.md)
