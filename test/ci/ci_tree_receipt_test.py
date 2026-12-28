@@ -112,7 +112,10 @@ class CiTreeReceiptTest(unittest.TestCase):
         expected = {
             "application": {f"{r['suite']} ({r['shard']}/{r['total']})" for r in rows},
             "frontend": {jobs["frontend"]["name"]},
-            "runtime": {f"Python {part} tests" for part in jobs["runtime"]["strategy"]["matrix"]["part"]},
+            "runtime": {
+                jobs["runtime"]["name"].replace("${{ matrix.part }}", part)
+                for part in jobs["runtime"]["strategy"]["matrix"]["part"]
+            },
         }
         self.assertEqual(receipt_module.SUITE_JOBS, expected)
 

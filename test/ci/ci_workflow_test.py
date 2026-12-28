@@ -1,4 +1,5 @@
 """Structural and executable contracts for the full-suite result."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -46,14 +47,30 @@ class CiWorkflowTest(unittest.TestCase):
         runtime = self.jobs["runtime"]
         parts = runtime["strategy"]["matrix"]["part"]
         self.assertFalse(runtime["strategy"]["fail-fast"])
-        chosen = []
+        found = Counter()
         for step in runtime["steps"]:
-            if "unittest" not in step.get("run", ""):
+            commands = re.findall(r"-m unittest discover -s (\S+)(?: -t \S+)? -p (\S+)", step.get("run", ""))
+            if not commands:
                 continue
             match = re.fullmatch(r"\$\{\{ !cancelled\(\) && matrix\.part == '(\w+)' \}\}", step["if"])
             self.assertIsNotNone(match, step["name"])
-            chosen.append(match[1])
-        self.assertEqual(set(chosen), set(parts))
+            found.update((match[1], directory, pattern.strip("\"'")) for directory, pattern in commands)
+        # Moving, dropping or repeating a suite has to change this list too.
+        self.assertEqual(found, Counter({
+            ("contracts", "test", "*_test.py"): 1,
+            ("contracts", "scripts/voice-calibration", "test_*.py"): 1,
+            ("contracts", "test/ci", "*_test.py"): 1,
+            ("contracts", "test/cli", "*_test.py"): 1,
+            ("runtime", "test/runtime", "*_test.py"): 1,
+            ("runtime", "agent-runtime", "test_resident_witness_${test_file}.py"): 1,
+            ("runtime", "test/ops", "*_test.py"): 1,
+            ("runtime", "agent-runtime/runtime_capability", "test_*.py"): 1,
+            ("runtime", "test/host_runner", "*_test.py"): 1,
+            ("runtime", "test/host_runner", "seed_ownership_root_test.py"): 1,
+            ("runtime", "test/host_runner", "rollback_verify_test.py"): 1,
+            ("telegram", "tests", "*test*.py"): 2,  # SQLite, then Postgres
+        }))
+        self.assertEqual({part for part, _, _ in found}, set(parts))
 
     def test_receipt_is_pr_only_and_all_checkouts_pin_the_event_sha(self):
         for key in ("plan", "application", "frontend", "runtime"):
