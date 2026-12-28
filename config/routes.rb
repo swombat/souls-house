@@ -879,6 +879,8 @@ Rails.application.routes.draw do
   get "features" => "pages#features", as: :features
   get "companion" => "pages#companion", as: :companion
   get "computers" => "computers_redirects#show", as: :computers
+  # A conversation's address without its account, as residents write it.
+  %w[conversations chats c].each { |prefix| get "#{prefix}/:id" => "conversation_links#show", as: nil }
   get "changelog" => "pages#changelog", as: :changelog
   get "changelog/:slug" => "pages#changelog_entry", as: :changelog_entry, constraints: { slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ }
   get "privacy" => "pages#privacy", as: :privacy

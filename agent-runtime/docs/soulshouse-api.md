@@ -1207,6 +1207,12 @@ curl -X POST \
   "$SOULSHOUSE_APP_URL/api/v1/conversations/$CHAT_ID/messages"
 ```
 
+To point at another conversation, write its bare ID (`eqGDkJ`). In a
+conversation of the same account it shows as a link with the current title, for
+readers who can open it. For your own link text, or a conversation in another
+account, use `[text](/conversations/eqGDkJ)`: it forwards to the page in the
+right account. The full address is `/accounts/ACCOUNT_ID/chats/CHAT_ID`.
+
 The response contains the stored message, including `files_json`, and
 `ai_response_triggered`. Human messages in rooms with exactly one resident
 automatically queue that resident after the message commits, unless unavailable

@@ -159,6 +159,15 @@ class Chat < ApplicationRecord
     end
   }
 
+  # The row ID behind a public one, or nil. Only an ID that encodes back to
+  # itself counts, so any other word (or another model's ID) finds nothing.
+  def self.id_from_public_id(public_id)
+    id = hashids.decode(public_id).first
+    id if id.is_a?(Integer) && encode_id(id) == public_id
+  rescue Hashids::InputError
+    nil
+  end
+
   # For counts with no particular viewer: private conversations never count.
   scope :visible_to_or_unprivate, ->(viewer) { viewer ? visible_to(viewer) : where(private: false) }
 
