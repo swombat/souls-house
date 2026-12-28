@@ -189,11 +189,15 @@ RUN case "${TARGETARCH}" in \
 # parent pipes held open after a cancellation or stream error, and headless
 # runs no longer open /dev/tty or spawn tmux for terminal probes at startup.
 # 1.6.0's shared `agy server` defaults to off, so bare `-p` stays standalone.
+# 1.6.4 (28 Dec 2026): print mode no longer hangs when a run ends in an error
+# with a tool step still marked running, and a session no longer freezes when an
+# MCP tool is called while its server is loading or reconnecting (both 1.6.2).
+# 1.6.2 also runs up to 16 parallel-safe tool calls from one turn at once.
 # Build ids come from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/releases
-ARG ANTIGRAVITY_VERSION=1.6.1
-ARG ANTIGRAVITY_BUILD=5833254750781440
-ARG ANTIGRAVITY_AMD64_SHA512=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
-ARG ANTIGRAVITY_ARM64_SHA512=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474
+ARG ANTIGRAVITY_VERSION=1.6.4
+ARG ANTIGRAVITY_BUILD=4620199824064512
+ARG ANTIGRAVITY_AMD64_SHA512=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG ANTIGRAVITY_ARM64_SHA512=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN case "${TARGETARCH}" in \
       amd64) artifact=cli_linux_x64.tar.gz; platform=linux-x64; checksum="${ANTIGRAVITY_AMD64_SHA512}" ;; \
       arm64) artifact=cli_linux_arm64.tar.gz; platform=linux-arm; checksum="${ANTIGRAVITY_ARM64_SHA512}" ;; \
