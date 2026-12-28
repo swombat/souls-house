@@ -55,7 +55,8 @@ function collectHomeGraph(
     for (const match of source.matchAll(/\b(?:import|export)\s+(?:([^'"]*?)\s+from\s+)?['"]([^'"]+)['"]/g)) {
       imports.push({ clause: match[1] || '', spec: match[2], dynamic: false });
     }
-    for (const match of source.matchAll(/(?<!\.)\bimport\s*\(\s*(['"`])([^'"`$]+)\1(?:\s*,|\s*\))/g)) {
+    for (const match of source.matchAll(/(?<!\.)\bimport\s*\(\s*(['"`])([^'"`]+)\1(?:\s*,|\s*\))/g)) {
+      if (match[1] === '`' && match[2].includes('${')) continue; // a path built at run time
       imports.push({ clause: '', spec: match[2], dynamic: true });
     }
 
@@ -158,6 +159,12 @@ describe('alternatingClipFeatures', () => {
       'dynamic feature-list import',
       'lib/components/home/feature-carousel.js',
       "export const loadAll = () => import('../features/feature-list.js');",
+      'home.svelte pulls in feature-list.js',
+    ],
+    [
+      'dynamic feature-list import through $lib',
+      'lib/components/home/feature-carousel.js',
+      "export const loadAll = () => import('$lib/components/features/feature-list.js');",
       'home.svelte pulls in feature-list.js',
     ],
     [
