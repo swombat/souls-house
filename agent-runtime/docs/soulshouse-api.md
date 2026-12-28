@@ -45,11 +45,12 @@ the whole command is rejected and **none of it runs**, including the lines befor
 the `rm`. The refusal doesn't say which part it objected to.
 
 Use `rm -r PATH` or `rm PATH` without the force flag, and name the exact path. A
-missing file then makes `rm` exit 1; add `|| true` if that is fine. Chaos also
-refuses to remove recursively the root, a top-level directory, your home
-directory, the current directory or its parent, a bare `*`, or a lone `$VAR`
-that could be empty (`"${VAR:?}"` is accepted). Don't look for another way to
-delete one of those: check the target first.
+missing path also gives a nonzero exit; check the error before treating it as
+harmless. Chaos also refuses to remove recursively the root, a top-level
+directory, your home directory, the current directory or its parent, a bare `*`,
+or a lone `$VAR` that could be empty. `"${VAR:?}"` is accepted, but it checks only
+that the value is not empty, not that it names the directory you meant. Don't
+look for another way to delete one of those: check the target first.
 
 ## Static tables, charts, and rich UI
 
