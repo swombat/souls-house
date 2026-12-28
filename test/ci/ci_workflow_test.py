@@ -20,7 +20,9 @@ class CiWorkflowTest(unittest.TestCase):
 
     def test_job_budget_and_partitions(self):
         matrix = self.jobs["application"]["strategy"]["matrix"]["include"]
-        self.assertEqual(len(matrix) + len(self.jobs) - 1, 20)
+        parts = self.jobs["runtime"]["strategy"]["matrix"]["part"]
+        # Jobs that run side by side: plan goes first and result last.
+        self.assertEqual(len(matrix) + len(parts) + len({"frontend", "receipt"}), 20)
         plan = self.jobs["plan"]
         for key in ("run_application", "run_frontend", "run_runtime"):
             self.assertIn(key, plan["outputs"])
@@ -39,6 +41,19 @@ class CiWorkflowTest(unittest.TestCase):
             "contents": "read", "actions": "read", "pull-requests": "read",
         })
         self.assertTrue(all("permissions" not in job for key, job in self.jobs.items() if key != "plan"))
+
+    def test_every_python_suite_runs_in_exactly_one_part(self):
+        runtime = self.jobs["runtime"]
+        parts = runtime["strategy"]["matrix"]["part"]
+        self.assertFalse(runtime["strategy"]["fail-fast"])
+        chosen = []
+        for step in runtime["steps"]:
+            if "unittest" not in step.get("run", ""):
+                continue
+            match = re.fullmatch(r"\$\{\{ !cancelled\(\) && matrix\.part == '(\w+)' \}\}", step["if"])
+            self.assertIsNotNone(match, step["name"])
+            chosen.append(match[1])
+        self.assertEqual(set(chosen), set(parts))
 
     def test_receipt_is_pr_only_and_all_checkouts_pin_the_event_sha(self):
         for key in ("plan", "application", "frontend", "runtime"):

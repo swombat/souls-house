@@ -18,7 +18,7 @@ SUITE_JOBS = {
         for shard in range(1, total + 1)
     },
     "frontend": {"Frontend unit tests"},
-    "runtime": {"Python runtime tests"},
+    "runtime": {f"Python {part} tests" for part in ("contracts", "runtime", "telegram")},
 }
 
 
