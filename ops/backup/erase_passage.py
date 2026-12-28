@@ -18,7 +18,7 @@ reviewed.json is what a person has looked at, by content as well as by path:
 {"unchecked": {path: {hash: note}}, "drop": {path: [hash]}}. Both come from the
 first run's report, and a different version of the same file is not covered.
 """
-import argparse, base64, collections, contextlib, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, urllib.parse, zipfile
+import argparse, base64, collections, contextlib, email, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, urllib.parse, zipfile
 
 RESTIC = os.environ.get("RESTIC_BINARY", "restic")
 DEPTH = 5  # a mail inside a mail inside a JSON transcript
@@ -198,7 +198,7 @@ class Look:
         def one(m):
             c = m[1]
             if len(c) == 1:
-                return b" " if c in b"nrtbfv" else c
+                return {b"n": b"\n", b"r": b"\r"}.get(c, b" " if c in b"tbfv" else c)
             if c[:1] == b"u":
                 return chr(int(c[1:], 16)).encode("utf-8", "surrogatepass")
             return bytes([int(c[1:], 16) if c[:1] == b"x" else int(c, 8) & 255])
@@ -240,10 +240,34 @@ class Look:
         except Exception:  # damaged, locked with a password, or a kind Python can't open
             return None
 
+    def mail_parts(self, data):
+        """(contents, the same as text if its headers say how to read it) for
+        everything mail headers introduce, however short."""
+        data, done = data.replace(b"\r\n", b"\n"), set()
+        for m in re.finditer(rb"^content-(?:type|transfer-encoding):", data, re.I | re.M):
+            blank = data.find(b"\n\n", m.start())
+            if blank < 0 or blank in done:
+                continue
+            done.add(blank)
+            top = max(data.rfind(b"\n\n", 0, m.start()) + 1, data.rfind(b"\n", 0, data.rfind(b"\n--", 0, m.start()) + 1) + 1, 0)
+            top += data.startswith(b"\n", top)
+            if data.startswith(b"--", top):
+                top = data.index(b"\n", top) + 1
+            end = re.compile(rb"\n--(?=\S)").search(data, blank)
+            part = email.message_from_bytes(data[top:end.start() + 1 if end else len(data)])
+            if part.is_multipart():
+                continue
+            try:
+                body = part.get_payload(decode=True) or b""
+                text = body.decode(part.get_content_charset("utf-8")) if part.get_content_maintype() == "text" else None
+            except (LookupError, ValueError):
+                text = None
+            yield body, None if text is None or "\0" in text else text.encode("utf-8", "surrogateescape")
+
     def encoded(self, data):
         """(the encoded run, every way of decoding it) for base64 and hex."""
-        for m in self.RUN.finditer(data):
-            run_ = re.sub(rb"[\r\n]", b"", m[0]).replace(b"-", b"+").replace(b"_", b"/")
+        for run_ in (r for m in self.RUN.finditer(data) for r in re.split(rb"\r?\n\r?\n", m[0]) if len(r) >= 40):
+            run_ = re.sub(rb"[\r\n]", b"", run_).replace(b"-", b"+").replace(b"_", b"/")
             if not re.fullmatch(rb"x?[0-9a-fA-F]+", run_):
                 parts = [run_[start:] for start in range(4)]
                 parts = [part[:-1] if len(part) % 4 == 1 else part for part in parts]
@@ -254,9 +278,12 @@ class Look:
     def __call__(self, data, pages=False):
         """(present, {hash of a part it could not read: why})"""
         present, unread, seen = False, {}, set()
-        todo = collections.deque([(data, 0, True)])
+        # whole: a complete piece, so it should be text. sound: undoing nothing but
+        # JSON's escapes got here. The other undoings also mangle what was never
+        # encoded that way: enough for finding, not for calling a part unreadable.
+        todo = collections.deque([(data, 0, True, True)])
         while todo:
-            data, depth, whole = todo.popleft()
+            data, depth, whole, sound = todo.popleft()
             if sha(data) in seen:
                 continue
             seen.add(sha(data))
@@ -271,20 +298,26 @@ class Look:
                 if inside is None:
                     unread[sha(data)] = "an archive that doesn't open completely"
                 else:
-                    todo.extend((d, depth + 1, True) for d in inside)
+                    todo.extend((d, depth + 1, True, True) for d in inside)
                 continue
             if whole and not readable(data):
                 unread[sha(data)] = "not text"
             for undo in (self.escapes, self.quoted, self.headers, self.entities, self.percent, self.composed):
                 view = undo(data)
                 if view != data:
-                    todo.append((view, depth + 1, False))
+                    todo.append((view, depth + 1, False, sound and undo == self.escapes))
+            understood = set()
+            for body, text in self.mail_parts(data):
+                todo.append((body, depth + 1, sound and (text is None or body.startswith(self.PACKED)), sound))
+                if text is not None:
+                    understood.add(body)
+                    todo.append((text, depth + 1, False, sound))
             for run_, long, ways in self.encoded(data):
                 good = [d for d in ways if readable(d) or d.startswith(self.PACKED)]
-                todo.extend((d, depth + 1, True) for d in good)
+                todo.extend((d, depth + 1, True, True) for d in good)
                 present = present or any(self.shows(d, pages) for d in ways)
                 # Fewer than eight different characters is a blank or a rule.
-                if not good and len(run_) >= long and len(set(run_)) >= 8:
+                if sound and not good and not understood.intersection(ways) and len(run_) >= long and len(set(run_)) >= 8:
                     unread[sha(run_)] = "encoded data that isn't text"
         return present, unread
 
@@ -350,6 +383,7 @@ def walk(root):
     for folder, dirs, files in os.walk(root):
         for name in dirs + files:
             yield "name", os.path.join(folder, name)
+            yield "attributes", os.path.join(folder, name)
         dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
         if "HEAD" in files and "objects" in dirs:
             dirs.remove("objects")
@@ -363,6 +397,11 @@ def walk(root):
             path = os.path.join(folder, f)
             if os.path.isfile(path) and not os.path.islink(path):
                 yield "file", path
+
+
+def attributes(path):
+    """Extended attributes: a file's comment, where it was downloaded from."""
+    return {name: os.getxattr(path, name, follow_symlinks=False) for name in sorted(os.listxattr(path, follow_symlinks=False))}
 
 
 def folder_hash(path):
@@ -422,6 +461,14 @@ def inspect(kind, path, look):
     if kind == "name":
         target = b"\n" + os.readlink(os.fsencode(path)) if os.path.islink(path) else b""
         return look(os.fsencode(os.path.basename(path)) + target)[0], {}
+    if kind == "attributes":
+        present, unread = False, {}
+        for name, value in attributes(path).items():
+            p, u = look(value)
+            present = present or p or look(os.fsencode(name))[0]
+            if name.startswith("user."):  # the rest are the system's own, in its own format
+                unread |= u
+        return present, unread
     if kind == "git":
         odd = git_beyond_us(path)
         present, unread = False, {folder_hash(path): f"a repository with {', '.join(odd)}"} if odd else {}
@@ -463,7 +510,7 @@ def scan(root, look):
     present, unchecked = [], {}
     for kind, path in walk(root):
         rel = os.path.relpath(path, root)
-        with times_kept(*({os.path.dirname(path), path} if kind != "name" else ())):
+        with times_kept(*({os.path.dirname(path), path} if kind in ("git", "file") else ())):
             found, unread = inspect(kind, path, look)
         if found:
             present.append((kind, rel))
@@ -555,12 +602,17 @@ def clean(root, present, erase, drop):
     """drop: {path: hashes of the versions someone has agreed to lose}"""
     for kind, rel in present:
         path = os.path.join(root, rel)
-        if not os.path.lexists(path) or os.path.isdir(path) and kind != "git":
+        if not os.path.lexists(path) or os.path.isdir(path) and kind not in ("git", "attributes"):
             continue  # already dropped, or a folder's name: the look afterwards decides
         if os.path.isfile(path) and not os.path.islink(path) and sha(read(path)) in drop.get("/" + rel, ()):
             os.remove(path)
             continue
         if kind == "name":
+            continue
+        if kind == "attributes":
+            for name, value in attributes(path).items():
+                if erase(value) != value:
+                    os.setxattr(path, name, erase(value), follow_symlinks=False)
             continue
         with times_kept(path, os.path.dirname(path)):
             if kind == "git":
@@ -574,19 +626,40 @@ def clean(root, present, erase, drop):
                     f.write(data)
 
 
-def digests(root, skip=()):
-    """Everything the erasure must leave exactly as it was."""
+def digests(root):
+    """Everything the erasure must leave exactly as it was. Extended attributes
+    have a line of their own, so either half can be changed alone."""
     found = {}
     for folder, dirs, files in os.walk(root):
-        for name in files + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+        for name in files + dirs:
             path = os.path.join(folder, name)
-            rel = os.path.relpath(path, root)
-            if any(rel == s or rel.startswith(s + "/") for s in skip) or not (os.path.isfile(path) or os.path.islink(path)):
-                continue
-            info = os.lstat(path)
-            body = os.readlink(path).encode() if os.path.islink(path) else read(path)
-            found[rel] = (info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns, sha(body))
+            rel, info = os.path.relpath(path, root), os.lstat(path)
+            found[rel + ATTRIBUTES] = (sorted(attributes(path).items()),)
+            owner = (info.st_mode, info.st_uid, info.st_gid)
+            if os.path.islink(path):
+                found[rel] = owner + (info.st_mtime_ns, sha(os.fsencode(os.readlink(path))))
+            elif os.path.isfile(path):
+                found[rel] = owner + (info.st_mtime_ns, sha(read(path)))
+            else:
+                found[rel] = owner + ("",)
     return found
+
+
+ATTRIBUTES = "\0attributes"
+
+
+def changed_elsewhere(before, after, targets):
+    """What differs, outside the places that were to be cleaned."""
+    meant = set()
+    for kind, rel in targets:
+        if kind == "attributes":
+            meant.add(rel + ATTRIBUTES)
+        elif kind == "file":  # an SQLite database's side files count as part of it
+            meant |= {rel, rel + "-wal", rel + "-shm"}
+            meant |= {name + ATTRIBUTES for name in tuple(meant) if name not in after}
+    inside = tuple(rel + "/" for kind, rel in targets if kind == "git")
+    return [name for name in before.keys() | after.keys()
+            if before.get(name) != after.get(name) and name not in meant and not name.startswith(inside)]
 
 
 @contextlib.contextmanager
@@ -595,6 +668,10 @@ def restored(snapshot, beside):
     Never at the paths it names, which could be anywhere on this machine."""
     scratch = tempfile.mkdtemp(prefix=".erase-", dir=os.path.dirname(beside))
     try:
+        try:  # without these restic would leave comments out, and say nothing
+            os.setxattr(scratch, "user.erase", b"1")
+        except OSError as error:
+            raise Refused(f"{scratch} can't hold extended attributes: {error}")
         restic("restore", snapshot, "--target", scratch)
         yield scratch
     finally:
@@ -641,15 +718,13 @@ def search(root, look, reviewed):
 
 
 def fingerprint(root):
-    return sha(repr(sorted(digests(root).items())).encode())
+    return sha(repr([sorted(attributes(root).items()), sorted(digests(root).items())]).encode())
 
 
 def replacement(root, snap, targets, look, erase, seen_by_hand, drop):
     """Adds a cleaned copy of one backup. Returns its line in the record."""
     with restored(snap["id"], root) as scratch:
-        # An SQLite database's side files count as part of it.
-        touched = [rel for _, rel in targets] + [rel + tail for _, rel in targets for tail in ("-wal", "-shm")]
-        untouched = digests(scratch, touched)
+        before = digests(scratch)
         clean(scratch, targets, erase, drop)
         left, unchecked = scan(scratch, look)
         if left:
@@ -657,11 +732,12 @@ def replacement(root, snap, targets, look, erase, seen_by_hand, drop):
         unchecked = not_reviewed(unchecked, seen_by_hand)
         if unchecked:
             raise Refused("after the edit these hold something nobody has reviewed; no original has been removed: " + json.dumps(unchecked))
-        if digests(scratch, touched) != untouched:
-            raise Refused(f"cleaning {snap['id'][:8]} changed something else; no original has been removed")
-        expected = fingerprint(scratch)
+        changed = changed_elsewhere(before, digests(scratch), targets)
+        if changed:
+            raise Refused(f"cleaning {snap['id'][:8]} changed something else ({changed[0]!r}); no original has been removed")
         # Backed up from the path it came from, so the record matches.
         inside = os.path.join(scratch, root.lstrip("/"))
+        expected = fingerprint(inside)
         os.rename(inside, root)
         args = ["backup", "--json", "--force", "--host", snap["hostname"], "--time", snap["time"][:19].replace("T", " ")]
         for tag in snap.get("tags") or []:
@@ -690,12 +766,17 @@ def erase_passage(root, passage, reviewed=None, record_path=None):
     for snap, _ in work:
         if snap["paths"] != [root]:
             raise Refused(f"{snap['id'][:8]} holds more than {root}: {', '.join(snap['paths'])}")
-    record = {"repository": repository(), "passage": sha(passage), "replaced": {}}
+    record = {"repository": repository(), "passage": sha(passage), "affected": [], "prepared": False, "replaced": {}}
     if os.path.exists(record_path):
         saved = json.loads(read(record_path))
         if (saved["repository"], saved["passage"]) != (record["repository"], record["passage"]):
             raise Refused(f"{record_path} belongs to another erasure")
         record = saved
+    # All of them, before the first is replaced: if this stops halfway, the
+    # record must not look complete.
+    record["affected"] = sorted({*record["affected"], *(snap["id"] for snap, _ in work)})
+    record["prepared"] = False
+    save(record, record_path)
     for snap, present in work:
         entry = record["replaced"].get(snap["id"])
         if not entry:
@@ -704,10 +785,14 @@ def erase_passage(root, passage, reviewed=None, record_path=None):
         if entry["verified"]:
             continue
         with restored(entry["new"], root) as scratch:
-            if fingerprint(scratch) != entry["fingerprint"]:
+            if fingerprint(os.path.join(scratch, root.lstrip("/"))) != entry["fingerprint"]:
                 raise Refused(f"the replacement for {snap['id'][:8]} is not right; no original has been removed")
         entry["verified"] = True
         save(record, record_path)
+    if any(not record["replaced"].get(old, {}).get("verified") for old in record["affected"]):
+        raise Refused("some affected backups have no checked replacement; no original has been removed")
+    record["prepared"] = True
+    save(record, record_path)
     return report | {"replaced": {old: e["new"] for old, e in record["replaced"].items()}}
 
 
@@ -715,11 +800,14 @@ def finish(record_path):
     record = json.loads(read(record_path))
     if record["repository"] != repository():
         raise Refused(f"{record_path} belongs to another repository")
+    if not record["prepared"]:
+        raise Refused("the replacements are not all there yet: run the step that makes them again; nothing was removed")
     here = {s["id"] for s in snapshots()}
-    for old, entry in record["replaced"].items():
-        if not entry["verified"] or entry["new"] not in here:
+    for old in record["affected"]:
+        entry = record["replaced"].get(old, {})
+        if not entry.get("verified") or entry["new"] not in here:
             raise Refused(f"the replacement for {old[:8]} is missing or was never checked; nothing was removed")
-    old = [o for o in record["replaced"] if o in here]
+    old = [o for o in record["affected"] if o in here]
     if old:
         restic("forget", *old)
     restic("prune", "--max-unused", "0")

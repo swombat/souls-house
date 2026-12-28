@@ -12,6 +12,8 @@ import erase_passage as ep
 MAIL = 'Your booking “Zephyr-7731” is confirmed:\nseat 14C, "business", café voucher included.'
 KEEP = "We talked about the lighthouse at Finisterre before the mail was opened."
 
+PLAIN = MAIL.replace("“", '"').replace("”", '"')
+
 
 @unittest.skipUnless(os.environ.get("RESTIC_TEST_BINARY"), "published restic executable not supplied")
 class ErasePassageTest(unittest.TestCase):
@@ -262,6 +264,10 @@ class ErasePassageTest(unittest.TestCase):
         self.assertEqual([], ep.scan(self.data, look)[0]); self.assertFalse(os.path.exists(proof))
         self.assertEqual(before, open(self.path("identity/.git/config")).read())
 
+    def mail_part(self, charset):
+        return (f"Subject: x\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset={charset}\r\n"
+                "Content-Transfer-Encoding: base64\r\n\r\n" + base64.b64encode(PLAIN.encode(charset)).decode() + "\r\n--b--\r\n").encode()
+
     # Mira's second review: a clean verdict with readable copies still there.
 
     def test_spelled_another_way_it_is_still_found(self):
@@ -289,6 +295,9 @@ class ErasePassageTest(unittest.TestCase):
             "hex": b"\\\\x" + MAIL.encode().hex().encode(), "accents apart": unicodedata.normalize("NFD", MAIL).encode(),
             "utf-16": MAIL.encode("utf-16"), "latin-1 in base64": base64.b64encode(MAIL.translate({0x201c: '"', 0x201d: '"'}).encode("latin-1")),
             "mail subject": header.as_bytes(),
+            "mail in json": json.dumps({"raw": "Content-Transfer-Encoding: base64\r\n\r\n" + base64.encodebytes(MAIL.encode()).decode()}).encode(),
+            "short part in an old charset": self.mail_part("cp037"), "the same, inside json": json.dumps(self.mail_part("cp037").decode()).encode(),
+            "the same, not base64": b"Content-Type: text/plain; charset=cp037\n\n" + PLAIN.encode("cp037"),
         }
         for name, data in ways.items():
             self.assertTrue(self.look(data)[0], name)
@@ -306,9 +315,12 @@ class ErasePassageTest(unittest.TestCase):
         noise = os.urandom(300)
         for name, data in {"sealed": b'{"reasoning":{"encrypted_content":"synthetic"}}', "sealed, nested": json.dumps(json.dumps({"signature": "abc"})).encode(),
                            "long base64": b'{"x":"' + base64.b64encode(noise) + b'"}', "long hex": noise.hex().encode(),
+                           "short mail part": b"Subject: x\n\n--b\nContent-Type: application/x\nContent-Transfer-Encoding: base64\n\n" + base64.b64encode(noise[:40]) + b"\n--b--\n",
                            "zip with a part nobody lists": b"PK\x03\x04" + b"PK\x05\x06" + b"\0" * 18}.items():
             self.assertEqual((False, 1), (lambda p, u: (p, len(u)))(*self.look(data)), name)
-        for data in (KEEP.encode(), b"x" * 900, base64.b64encode(KEEP.encode() * 9), b"id " + noise[:32].hex().encode()):
+        for data in (KEEP.encode(), b"x" * 900, base64.b64encode(KEEP.encode() * 9), b"id " + noise[:32].hex().encode(),
+                     b"Content-Transfer-Encoding: base64\n\n" + base64.encodebytes(("é" + KEEP).encode() * 9),
+                     b"Content-Type: text/plain; charset=latin-1\nContent-Transfer-Encoding: base64\n\n" + base64.encodebytes(("é" + KEEP).encode("latin-1") * 9)):
             self.assertEqual((False, {}), self.look(data))
 
     def test_names_and_leftovers_are_searched(self):
@@ -368,7 +380,7 @@ class ErasePassageTest(unittest.TestCase):
             return real(*args)
         ep.restic = second
         with self.assertRaisesRegex(ep.Refused, "cable"): ep.erase_passage(self.data, MAIL.encode(), None, record)
-        with self.assertRaisesRegex(ep.Refused, "never checked"): ep.finish(record)
+        with self.assertRaisesRegex(ep.Refused, "not all there yet"): ep.finish(record)
         ep.restic = failing
         replaced = ep.erase_passage(self.data, MAIL.encode(), None, record)["replaced"]
         self.assertEqual(set(old[1:]), set(replaced)); self.assertEqual(5, len(ep.snapshots()))
@@ -380,6 +392,40 @@ class ErasePassageTest(unittest.TestCase):
             self.assertEqual(replaced, {o: e["new"] for o, e in json.loads(ep.read(record))["replaced"].items()})
         stop.clear(); ep.finish(record)
         self.assertEqual({old[0], *replaced.values()}, {s["id"] for s in ep.snapshots()}); self.blobs_are_clean()
+
+    # And her third.
+
+    def test_stopping_between_two_replacements_is_not_complete(self):
+        self.build(); old = {s["id"] for s in ep.snapshots()}; record = os.path.join(self.top, "record.json")
+        real, made = ep.replacement, []
+        def second_stops(*args):
+            if made: raise KeyboardInterrupt
+            made.append(1); return real(*args)
+        ep.replacement = second_stops; self.addCleanup(setattr, ep, "replacement", real)
+        with self.assertRaises(KeyboardInterrupt): ep.erase_passage(self.data, MAIL.encode(), None, record)
+        saved = json.loads(ep.read(record))
+        self.assertEqual((2, [True]), (len(saved["affected"]), [e["verified"] for e in saved["replaced"].values()]))
+        with self.assertRaisesRegex(ep.Refused, "not all there yet"): ep.finish(record)
+        # Even if the marker is wrong, the list decides.
+        ep.save(saved | {"prepared": True}, record)
+        with self.assertRaisesRegex(ep.Refused, "missing or was never checked"): ep.finish(record)
+        self.assertTrue(old <= {s["id"] for s in ep.snapshots()})
+        ep.replacement = real; ep.erase_passage(self.data, MAIL.encode(), None, record); ep.finish(record)
+        self.assertEqual(3, len(ep.snapshots())); self.blobs_are_clean()
+
+    def test_comments_on_files_and_folders(self):
+        self.write("work/a.txt", KEEP); self.write("work/b.txt", KEEP)
+        for rel, text in (("work/a.txt", MAIL), ("work/b.txt", KEEP), ("work/x", KEEP + MAIL)):
+            os.setxattr(self.path(rel).removesuffix("/x"), "user.comment", text.encode())
+        plain = ep.fingerprint(self.data); os.removexattr(self.path("work/b.txt"), "user.comment")
+        self.assertNotEqual(plain, ep.fingerprint(self.data)); os.setxattr(self.path("work/b.txt"), "user.comment", KEEP.encode())
+        self.backup(1); self.empty()
+        self.assertEqual([[self.data + "/work", self.data + "/work/a.txt"]], [list(f) for f in ep.erase_passage(self.data, MAIL.encode())["found_in"].values()])
+        self.erase(); self.assertEqual({}, ep.erase_passage(self.data, MAIL.encode())["found_in"])
+        self.open(ep.snapshots()[0]["id"])
+        self.assertEqual(KEEP.encode(), os.getxattr(self.path("work/b.txt"), "user.comment"))
+        folder = os.getxattr(self.path("work/x")[:-2], "user.comment"); self.assertTrue(folder.startswith(KEEP.encode())); self.assertNotIn(b"Zephyr", folder)
+        self.assertNotIn(b"Zephyr", os.getxattr(self.path("work/a.txt"), "user.comment")); self.assertEqual(KEEP, open(self.path("work/a.txt")).read())
 
 
 if __name__ == "__main__":

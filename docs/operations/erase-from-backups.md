@@ -8,7 +8,7 @@ It works in three steps, and only the last removes anything:
 
 1. **Report.** Which backups hold the passage, in which files, and what it could not read. Changes nothing.
 2. **Replace** (`--reviewed`, `--record`). For each affected backup it blanks the words out, backs the result up with the original date, host and tags, restores that, and compares every file. Each new id goes into the record file as soon as it exists.
-3. **Finish** (`--finish`). Removes the originals, prunes, and checks the whole repository. It refuses if any replacement is missing or was never checked.
+3. **Finish** (`--finish`). Removes the originals, prunes, and checks the whole repository. It refuses unless every affected backup has a checked replacement. The full list of affected backups is in the record before the first one is made.
 
 Between 2 and 3, whatever restores backups must be switched to the new ids. If a
 step stops halfway, run it again: the record says what was done. Backups are
@@ -44,7 +44,8 @@ It does not find a resident's own summary of the mail, a translation, or a few
 words of it, and it does not join a passage that was stored in pieces, such as a
 reply logged word by word. Someone has to point at those. Encoded data shorter
 than 256 characters that isn't text passes without a mention, because ids and
-checksums look the same. Extended file attributes are not searched.
+checksums look the same. Mail parts are the exception: their headers say what
+they are, so they are read or reported at any length.
 
 ## Before it touches a real resident
 
