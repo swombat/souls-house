@@ -167,6 +167,8 @@ class Look:
     HEADER = re.compile(rb"=\?[^?\s]+\?([bBqQ])\?([^?\s]*)\?=(?:\s+(?==\?))?")
     RUN = re.compile(rb"[A-Za-z0-9+/_\r\n-]{40,}")
     HEX = re.compile(rb"[0-9a-fA-F]{64,}")
+    STRING = re.compile(rb'"((?:[^"\\]|\\.)*)"', re.S)
+    MIME = re.compile(rb"content-(?:type|transfer-encoding):", re.I)
     SEALED = re.compile(rb'"(?:encrypted_content|signature|thought_?signature|redacted_thinking)"\s*:\s*"([^"]+)"', re.I)
     PACKED = (b"\x1f\x8b", b"PK\x03\x04", b"\x89PNG", b"\xff\xd8\xff", b"%PDF", b"GIF8")
 
@@ -306,6 +308,10 @@ class Look:
                 view = undo(data)
                 if view != data:
                     todo.append((view, depth + 1, False, sound and undo == self.escapes))
+            # A mail kept as a JSON value starts and ends at the quotes, not at a line.
+            for m in self.STRING.finditer(data):
+                if self.MIME.search(m[1]):
+                    todo.append((self.escapes(m[1]), depth + 1, False, sound))
             understood = set()
             for body, text in self.mail_parts(data):
                 todo.append((body, depth + 1, sound and (text is None or body.startswith(self.PACKED)), sound))
@@ -402,6 +408,11 @@ def walk(root):
 def attributes(path):
     """Extended attributes: a file's comment, where it was downloaded from."""
     return {name: os.getxattr(path, name, follow_symlinks=False) for name in sorted(os.listxattr(path, follow_symlinks=False))}
+
+
+def version(path):
+    """One exact version of a file, its comments included."""
+    return sha(repr([sorted(attributes(path).items()), sha(read(path))]).encode())
 
 
 def folder_hash(path):
@@ -604,7 +615,7 @@ def clean(root, present, erase, drop):
         path = os.path.join(root, rel)
         if not os.path.lexists(path) or os.path.isdir(path) and kind not in ("git", "attributes"):
             continue  # already dropped, or a folder's name: the look afterwards decides
-        if os.path.isfile(path) and not os.path.islink(path) and sha(read(path)) in drop.get("/" + rel, ()):
+        if os.path.isfile(path) and not os.path.islink(path) and version(path) in drop.get("/" + rel, ()):
             os.remove(path)
             continue
         if kind == "name":
@@ -708,7 +719,7 @@ def search(root, look, reviewed):
             present, unchecked = scan(scratch, look)
             if present:
                 files = {rel: os.path.join(scratch, rel) for _, rel in present}
-                report["found_in"][snap["id"]] = {"/" + rel: sha(read(f)) if os.path.isfile(f) else "a folder" for rel, f in sorted(files.items())}
+                report["found_in"][snap["id"]] = {"/" + rel: version(f) if os.path.isfile(f) else "a folder" for rel, f in sorted(files.items())}
                 work.append((snap, present))
         for path, parts in not_reviewed(unchecked, reviewed).items():
             known = report["unchecked"].setdefault(path, {})

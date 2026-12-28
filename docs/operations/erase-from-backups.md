@@ -29,7 +29,7 @@ threw away, the other never got to see (Mira's reviews, #1513).
 ## What stops it
 
 - **A part it can't read**, such as a picture, a PDF, a search index, or reasoning the model's maker has sealed. Someone looks at it, then copies its entry from the report into the reviewed file. The entry covers that content at that path; another version has to be reviewed again. The same check runs after the edit.
-- **The passage in a form it can't blank out**, such as HTML, a zip file or a file's name. A reviewed `drop` entry removes that version of a file whole.
+- **The passage in a form it can't blank out**, such as HTML, a zip file or a file's name. A reviewed `drop` entry removes that version of a file whole, and a version is its contents and its comments.
 - **A git repository with submodules, worktrees or special settings.**
 - **A backup that holds more than the one home.**
 

@@ -297,6 +297,8 @@ class ErasePassageTest(unittest.TestCase):
             "mail subject": header.as_bytes(),
             "mail in json": json.dumps({"raw": "Content-Transfer-Encoding: base64\r\n\r\n" + base64.encodebytes(MAIL.encode()).decode()}).encode(),
             "short part in an old charset": self.mail_part("cp037"), "the same, inside json": json.dumps(self.mail_part("cp037").decode()).encode(),
+            "the same, starting at the quote": json.dumps({"body": self.mail_part("cp037").split(b"--b\r\n")[1].decode()}).encode(),
+            "the same, in json twice": json.dumps(json.dumps({"id": 7, "body": self.mail_part("cp037").split(b"--b\r\n")[1].decode(), "z": "abc"})).encode(),
             "the same, not base64": b"Content-Type: text/plain; charset=cp037\n\n" + PLAIN.encode("cp037"),
         }
         for name, data in ways.items():
@@ -426,6 +428,14 @@ class ErasePassageTest(unittest.TestCase):
         self.assertEqual(KEEP.encode(), os.getxattr(self.path("work/b.txt"), "user.comment"))
         folder = os.getxattr(self.path("work/x")[:-2], "user.comment"); self.assertTrue(folder.startswith(KEEP.encode())); self.assertNotIn(b"Zephyr", folder)
         self.assertNotIn(b"Zephyr", os.getxattr(self.path("work/a.txt"), "user.comment")); self.assertEqual(KEEP, open(self.path("work/a.txt")).read())
+
+    def test_a_drop_covers_only_the_version_reviewed_comments_included(self):
+        look, erase = ep.Look(MAIL.encode()), ep.Eraser(MAIL.encode()); note = self.path("note")
+        self.write("note", MAIL); os.setxattr(note, "user.keep", b"one"); drop = {"/note": [ep.version(note)]}
+        os.setxattr(note, "user.keep", b"two")
+        ep.clean(self.data, ep.scan(self.data, look)[0], erase, drop); self.assertEqual(b"two", os.getxattr(note, "user.keep"))
+        self.write("note", MAIL); os.setxattr(note, "user.keep", b"one")
+        ep.clean(self.data, ep.scan(self.data, look)[0], erase, drop); self.assertFalse(os.path.exists(note))
 
 
 if __name__ == "__main__":
