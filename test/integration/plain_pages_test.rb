@@ -123,13 +123,18 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "pricing lists each plan and size with its price" do
+  test "pricing lists each plan and size with its price, and no price for a size that can't be bought yet" do
     get pricing_path
     text = plain_page.text.squish
     Billing::AccountPlan.all.each do |plan|
       assert_includes text, "#{plan.name}: #{Billing.usd_label(plan.from_usd)} a month"
     end
-    Billing::Tier.all.each { |tier| assert_includes text, tier.name }
+    Billing::Tier.all.each { |tier| assert_includes text, "#{tier.name}: #{Billing.usd_label(tier.monthly_usd)} a month" }
+
+    Billing.stub(:configured?, true) { get pricing_path }
+    text = plain_page.text.squish
+    assert Billing::Tier.all.none?(&:purchasable?), "the test house has no Stripe prices"
+    Billing::Tier.all.each { |tier| assert_includes text, "#{tier.name}: opens soon" }
   end
 
   test "a changelog entry has its whole text and its neighbours" do
@@ -352,21 +357,32 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_not_includes text, "Linux, early build"
     assert_not_includes text, "Windows, early build (unsigned)"
 
-    svelte = Rails.root.join("app/frontend/pages/companion.svelte").read
-    [
-      "Work in the folders you choose",
-      "Residents read and write files only inside the folders an owner or admin grants to each of them, one resident at a time, each folder read only or read and write.",
-      "Use the apps you allow",
-      "A switch in the menu bar",
-      "Folder by folder",
-      "Your computer’s limits win",
-      "Running commands is off",
-      "Apps are as wide as the app"
-    ].each do |phrase|
-      assert_includes text, phrase
-      assert_includes svelte, phrase, "companion plain copy drifted from companion.svelte: #{phrase}"
-    end
     assert_includes text, "Get a code on the computer: in the companion's menu, choose “Pair this Mac…”"
+  end
+
+  # Most of the companion's words depend on which builds are offered, so they
+  # sit in data-plain-data or in the Svelte page's script, where the check above
+  # doesn't look. Here every sentence, for each set of builds, has to be there.
+  test "the companion's plain copy says what its Svelte page says, whichever builds are offered" do
+    builds = %w[linux_amd64 linux_installer windows_amd64 windows_arm64]
+    copies = [ [], %w[linux_amd64], %w[linux_installer], %w[windows_amd64], %w[windows_arm64], %w[linux_installer windows_amd64], builds ].map do |offered|
+      Setting.instance.update!(builds.flat_map do |build|
+        on = offered.include?(build)
+        [ [ "companion_#{build}_download_url", ("https://downloads.example.test/#{build}" if on) ],
+          [ "companion_#{build}_download_sha256", ("a" * 64 if on) ] ]
+      end.to_h)
+      get companion_path
+      assert_response :success
+      assert_companion_sentences_match_svelte(offered)
+      plain_page.text.squish
+    end
+
+    # And the other way for the two lists in the page's script, so words added
+    # there are added to the plain copy.
+    script = Rails.root.join(SVELTE.fetch("/companion").first).read[%r{<script>(.*?)</script>}m, 1].gsub(%r{^\s*//.*$}, "")
+    words = script.scan(/'([^']*)'/).flatten.map(&:squish).select { |text| text.match?(/\A[A-Z].* /) }
+    assert_operator words.size, :>, 20
+    assert_empty words.reject { |text| copies.any? { |copy| copy.include?(text) } }, "in companion.svelte, not in the plain copy"
   end
 
   test "companion plain copy shows signed Mac, Linux installer + manual tarballs, and Windows x64/ARM64 downloads when configured" do
@@ -606,11 +622,14 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   end
 
   # Crawlers that don't render read the description from the server's HTML.
+  # The changelog's hundreds of entries share one action and one shape
+  # (changelog_test reads every file), so three stand for them.
   test "every public page in the sitemap has a description and a plain copy in the server's HTML" do
     get sitemap_path
     paths = Nokogiri::XML(response.body).remove_namespaces!.css("loc").map { |loc| URI(loc.text).path }
     assert_includes paths, "/"
-    paths.each do |path|
+    entries, others = paths.partition { |path| path.start_with?("/changelog/") }
+    (others + entries.values_at(0, entries.size / 2, -1)).each do |path|
       get path
       assert_response :success, path
       doc = Nokogiri::HTML5(response.body)
@@ -649,6 +668,29 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       text = node.text.squish.gsub(/ ([.,;:])/, '\1')
       assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
     end
+  end
+
+  def assert_companion_sentences_match_svelte(offered)
+    linux, windows = %w[linux windows].map { |os| offered.any? { |build| build.start_with?(os) } }
+    arm64 = offered.include?("windows_arm64")
+    platforms = [ "Mac", ("Linux" if linux), ("Windows" if windows) ].compact
+    platforms = platforms.size == 3 ? "Mac, Linux, or Windows computer" : "#{platforms.join(' or ')}#{' computer' if platforms.many?}"
+    arch = arm64 ? (offered.include?("windows_amd64") ? "x64 or ARM64" : "ARM64") : "x64"
+    sources = SVELTE.fetch("/companion").map { |file| Rails.root.join(file).read }
+    sources[0] = sources.first.gsub(%r{\{#if windowsOffered\}((?:(?!\{/if\}).)*?)\{:else\}(.*?)\{/if\}}m) { Regexp.last_match(windows ? 1 : 2) }
+    source = sources.map do |text|
+      text = text.gsub("{introPlatforms}", platforms).gsub("{windowsArchLabel}", arch)
+        .gsub(/\{\w*arm64\w*\s*\?\s*'([^']*)'\s*:\s*''\s*\}/i) { arm64 ? Regexp.last_match(1) : "" }
+      svelte_text(text.gsub(%r{</?script\b[^>]*>}, " "))
+    end.join(" ")
+
+    blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main dt, main dd, main summary")
+      .reject { |node| node.at_css("p, li") }
+    sentences = blocks.flat_map { |node| node.text.squish.gsub(/ ([.,;:])/, '\1').split(/(?<=[.!?])\s+(?=[A-Z])/) }
+      .reject { |sentence| sentence.include?("a" * 64) }
+    assert_operator sentences.size, :>, 40
+    assert_empty sentences.reject { |sentence| source.include?(sentence) },
+      "offered #{offered}: in the plain copy, not in the Svelte page"
   end
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.

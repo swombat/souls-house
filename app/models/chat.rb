@@ -495,7 +495,8 @@ class Chat < ApplicationRecord
   # Worst-case input-token pressure across recent assistant turns. Cached on the row so the chats
   # sidebar can include it without N+1 queries; refreshed by Message after_save_commit.
   def recalculate_context_tokens!
-    value = messages.kept.where(role: "assistant").reorder(created_at: :desc).limit(10).maximum(:input_tokens) || 0
+    # pluck, not maximum: Rails applies a limit to the one row MAX returns, not to the rows it reads.
+    value = messages.kept.where(role: "assistant").reorder(created_at: :desc).limit(10).pluck(:input_tokens).compact.max || 0
     return if value == context_tokens
     update_columns(context_tokens: value, updated_at: Time.current)
   end

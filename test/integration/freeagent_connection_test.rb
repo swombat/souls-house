@@ -114,7 +114,33 @@ class FreeagentConnectionTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, %r{api\.freeagent\.com}
   end
 
+  # FreeAgent has no edit flow: a dead grant is mended by connecting again.
+  test "connecting again after a dead grant revives the same connection with its residents" do
+    connection = connected_company
+    @agent.agent_service_accesses.create!(service_connection: connection, enabled: true)
+    connection.update!(external_subject_id: [ "456", "https://api.freeagent.com/v2/users/123" ].to_json,
+      status: "reauthorizing", credential_payload: nil)
+
+    assert_no_difference("ServiceConnection.count") { authorize_in_browser }
+    assert_equal "connected", connection.reload.status
+    key = ApiKey.generate_for(@user, name: "Revived connection", agent: @agent)
+    get api_v1_service_connection_access_token_url(connection.public_id),
+      headers: { "Authorization" => "Bearer #{key.raw_token}" }
+    assert_response :ok
+    assert_equal "current-access", response.parsed_body.fetch("access_token")
+  end
+
   private
+
+  def authorize_in_browser
+    stub_exchange
+    Rails.application.stub(:credentials, @credentials) do
+      post account_service_authorizations_path(@account), params: { provider: "freeagent", management_scope: "personal" }
+      assert_response :redirect
+      state = Rack::Utils.parse_query(URI(response.location).query).fetch("state")
+      get service_authorization_callback_path, params: { state: state, code: "approved-code" }
+    end
+  end
 
   def connected_company
     @account.service_connections.create!(

@@ -48,6 +48,25 @@ class VisitorsTwoHalvesTest < ActionDispatch::IntegrationTest
     [ visit, visitor ]
   end
 
+  # A visitor mentioned with a file, whose home has read the conversation.
+  def delivered_turn!(ask = "have a look")
+    visit, = @started ||= start_visit!
+    perform_enqueued_jobs(except: ResidentTurnDispatchJob) do
+      Messages::PostFromHuman.new(chat: @visited_chat, user: @visited_owner, content: "@Guest RA, #{ask}",
+        files: [ Rack::Test::UploadedFile.new(StringIO.new("the plan"), "text/plain", original_filename: "plan.txt") ]).call
+    end
+    poll!(visit)
+    wake = visit.visit_wakes.order(:id).last
+    @transcript = @client.conversation(visit, conversation_id: wake.remote_conversation_id, wake_id: wake.remote_wake_id).json
+    [ visit, wake ]
+  end
+
+  def end_home_turn!(wake, status)
+    perform_enqueued_jobs(only: Visits::CompleteWakeJob) do
+      wake.reload.agent_runtime_interaction.update!(runtime_status: status, finished_at: Time.current)
+    end
+  end
+
   def poll!(visit)
     Agents::Endpoint.stub(:url_for, "http://runtime.test") do
       ChaosTriggerClient.stub(:new, @fake_trigger) do
@@ -87,6 +106,39 @@ class VisitorsTwoHalvesTest < ActionDispatch::IntegrationTest
     VisitorWake.update_all(lease_expires_at: 1.minute.ago)
     again = poll!(visit)
     assert_equal 1, @turns.size, "redelivered wake, still one home turn: #{again.inspect}"
+  end
+
+  test "a file and a quiet reason cross, and the turn ending at home ends it there: no more deliveries" do
+    visit, wake = delivered_turn!
+    file = @visited_chat.messages.order(:id).last.attachments_attachments.sole
+    listed = @transcript["messages"].last["attachments"].sole
+    assert_equal [ file.id.to_s, "plan.txt" ], listed.values_at("id", "filename")
+    download = @client.attachment(visit, conversation_id: wake.remote_conversation_id, attachment_id: listed["id"])
+    assert_equal [ 200, "the plan" ], [ download.status, download.body ]
+
+    reason = @client.quiet_reason(visit, conversation_id: wake.remote_conversation_id, wake_id: wake.remote_wake_id,
+      reason: "Nothing to add.")
+    assert_equal 201, reason.status, reason.body
+
+    end_home_turn!(wake, "ok")
+    assert wake.reload.completed?
+    there = VisitorWake.sole
+    assert_equal [ "completed", "completed" ], [ there.state, there.interaction.execution_state ]
+    assert_equal "Nothing to add.", there.interaction.visible_quiet_reason[:text]
+    assert_empty @client.claim_wakes(visit).json["wakes"]
+  end
+
+  test "a turn that broke at home reads as broken in the visited room, not as finished" do
+    { "error" => "failed", "timeout" => "timed_out" }.each do |home_status, state|
+      _visit, wake = delivered_turn!("a turn that ends in #{home_status}")
+      end_home_turn!(wake, home_status)
+      there = VisitorWake.order(:id).last
+      assert_equal [ "completed", state ], [ there.state, there.interaction.execution_state ]
+    end
+  end
+
+  test "the largest file the visited house serves is one the home will take" do
+    assert_operator Visits::Client::MAX_ATTACHMENT_BYTES, :>=, Api::V1::Visiting::AttachmentsController::MAX_BYTES
   end
 
   test "removed before collection: the home can neither collect nor post, and its visit ends" do

@@ -5,6 +5,7 @@ class Visits::PollerTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
   class FakeClient
+
     attr_reader :completed_wakes
 
     def initialize(responses)
@@ -17,9 +18,10 @@ class Visits::PollerTest < ActiveSupport::TestCase
     end
 
     def complete_wake(_visit, wake_id:, status: nil)
-      @completed_wakes << wake_id
+      @completed_wakes << [ wake_id, status ]
       Visits::Client::Response.new(status: 200, body: "{}", json: {}, content_type: "application/json", content_disposition: nil)
     end
+
   end
 
   setup do
@@ -61,6 +63,26 @@ class Visits::PollerTest < ActiveSupport::TestCase
       assert_equal 1, result[:deduplicated]
     end
     assert_equal 1, @visit.visit_wakes.count
+  end
+
+  test "a finished wake that comes back is ended again with how its turn went, and never run twice" do
+    wakes_payload = [ { "id" => "wake_1", "conversation_id" => "conv_1", "message_id" => "msg_1", "reason" => "mention" } ]
+    again = Visits::Client::Response.new(status: 200, body: wakes_payload.to_json, json: wakes_payload, content_type: "application/json", content_disposition: nil)
+    client = FakeClient.new([ again, again ])
+    turn = AgentRuntimeInteraction.create!(agent: @agent, trigger_kind: "conversation", started_at: 2.minutes.ago)
+    wake = @visit.visit_wakes.create!(remote_wake_id: "wake_1", remote_conversation_id: "conv_1",
+      agent_runtime_interaction: turn, dispatched_at: 2.minutes.ago)
+
+    assert_no_enqueued_jobs(only: Visits::TriggerWakeJob) do
+      Visits::Poller.new(@visit, client: client).call
+      assert_empty client.completed_wakes, "the turn is still going"
+
+      turn.update_columns(runtime_status: "error", finished_at: Time.current)
+      Visits::Poller.new(@visit, client: client).call
+    end
+
+    assert_equal [ [ "wake_1", "error" ] ], client.completed_wakes
+    assert wake.reload.completed?
   end
 
   test "re-enqueues an existing wake that failed before dispatch" do

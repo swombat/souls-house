@@ -324,7 +324,6 @@
   "test/integration/app_version_test.rb": 0.01,
   "test/integration/chat_file_upload_test.rb": 1.52,
   "test/integration/chat_flow_test.rb": 1.31,
-  "test/integration/chat_token_display_test.rb": 0.48,
   "test/integration/comms_telegram_connector_e2e_test.rb": 0.0,
   "test/integration/comms_whatsapp_connector_e2e_test.rb": 0.01,
   "test/integration/dropbox_service_integration_test.rb": 0.01,

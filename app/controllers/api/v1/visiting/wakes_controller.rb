@@ -16,7 +16,7 @@ module Api
 
         def complete
           wake = current_admission.visitor_wakes.find(VisitorWake.decode_id(params[:id]))
-          wake.complete!
+          wake.complete!(params[:status])
           render json: wake.reload.as_json
         end
 
