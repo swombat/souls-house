@@ -5,11 +5,12 @@ require "open3"
 require "tmpdir"
 require "yaml"
 
-# The code-health ratchet (docs/code-health.md). It takes two measures of the
+# The code-health ratchet (docs/code-health.md). It takes three measures of the
 # Ruby under app/ and lib/ and compares them with config/code_health.yml:
 #
 #   * offenders per RuboCop Metrics cop, with the limits in .rubocop-metrics.yml
 #   * duplicated lines found by jscpd
+#   * the number of Ruby files under app/services, which shrinks and never grows
 #
 # Three things fail it: a measure above its baseline, a baseline above the one
 # on the base commit (so a change cannot raise its own ceiling), and a
@@ -36,8 +37,13 @@ module CodeHealth
   def measure(root, baseline)
     {
       "rubocop_metrics" => measure_rubocop(root),
-      "duplication" => measure_duplication(root, baseline.fetch("duplication").fetch("settings"))
+      "duplication" => measure_duplication(root, baseline.fetch("duplication").fetch("settings")),
+      "structure" => { "services_files" => services_files(root) }
     }
+  end
+
+  def services_files(root)
+    Dir.glob("app/services/**/*.rb", base: root).size
   end
 
   def measure_rubocop(root)
@@ -110,6 +116,9 @@ module CodeHealth
     duplication = data.fetch("duplication")
     offenders << Reading.new(
       name: "duplicated_lines", value: duplication.fetch("duplicated_lines"), definition: duplication.fetch("settings")
+    )
+    offenders << Reading.new(
+      name: "app/services files", value: data.fetch("structure").fetch("services_files"), definition: "app/services/**/*.rb"
     )
   end
 

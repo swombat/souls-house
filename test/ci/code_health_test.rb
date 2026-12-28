@@ -11,10 +11,12 @@ require_relative "../../scripts/lib/code_health"
 # The ratchet's own rules (docs/code-health.md). The measuring is stubbed so
 # these say what the check does with a number, whatever today's numbers are.
 class CodeHealthTest < Minitest::Test
+
   SETTINGS = { "paths" => %w[app lib], "format" => "ruby", "min_tokens" => 40, "min_lines" => 5 }.freeze
 
-  def data(abc: 10, length: 4, duplicated: 100, files: 1000, settings: SETTINGS)
+  def data(abc: 10, length: 4, duplicated: 100, files: 1000, settings: SETTINGS, services: 20)
     {
+      "structure" => { "services_files" => services },
       "rubocop_metrics" => { "files" => files, "offenders" => { "Metrics/AbcSize" => abc, "Metrics/MethodLength" => length } },
       "duplication" => { "settings" => settings, "files" => files, "lines" => 50_000, "duplicated_lines" => duplicated }
     }
@@ -73,6 +75,19 @@ class CodeHealthTest < Minitest::Test
     code, out = run_check(data(duplicated: 106), "check")
     assert_equal 1, code
     assert_includes out, "duplicated_lines: 106, baseline 100 (+6)"
+  end
+
+  def test_fails_on_a_new_file_under_app_services
+    code, out = run_check(data(services: 21), "check")
+    assert_equal 1, code
+    assert_includes out, "app/services files: 21, baseline 20 (+1)"
+  end
+
+  def test_counts_the_ruby_files_under_app_services
+    write("app/services/a.rb", "")
+    write("app/services/deep/b.rb", "")
+    write("app/services/notes.md", "")
+    assert_equal 2, CodeHealth.services_files(@root)
   end
 
   def test_one_measure_falling_does_not_pay_for_another_rising
@@ -195,4 +210,5 @@ class CodeHealthTest < Minitest::Test
     root = File.expand_path("../..", __dir__)
     assert_equal CodeHealth.enabled_cops(root), CodeHealth.load_baseline(root).dig("rubocop_metrics", "offenders").keys.sort
   end
+
 end

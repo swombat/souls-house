@@ -25,3 +25,5 @@ duplication:
   files: 1196
   lines: 123189
   duplicated_lines: 1280
+structure:
+  services_files: 214
