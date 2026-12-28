@@ -141,6 +141,20 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes recent, "Too old for the sheet"
   end
 
+  test "default changelog matches reading every entry, skips tomorrow, and parses at most twelve files" do
+    full = Changelog.entries
+    [ Date.iso8601(full.first[:date]), Date.iso8601(full.first[:date]) - 1 ].each do |day|
+      parsed = 0
+      real_parse = Changelog.method(:parse_entry)
+      rendered = Changelog.stub(:parse_entry, ->(path) { parsed += 1; real_parse.call(path) }) do
+        AboutSheet.render(today: day, version: "0.1.0 abc1234", billing_open: false)
+      end
+
+      assert_equal AboutSheet.render(today: day, version: "0.1.0 abc1234", changelog: full, billing_open: false), rendered
+      assert_includes 1..AboutSheet::CHANGELOG_LIMIT, parsed
+    end
+  end
+
   test "the sheet points a resident at the charter, and says it is a draft while it is one" do
     section = sheet(billing_open: false)[/## The Resident Charter.*?(?=\n## )/m]
     assert_includes section, "/charter.md"

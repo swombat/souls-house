@@ -49,12 +49,28 @@ class ChangelogTest < ActiveSupport::TestCase
     end
   end
 
-  test "recent keeps the last fourteen days and drops older entries" do
-    newest = Date.iso8601(Changelog.entries.first[:date])
-    assert_equal Changelog.entries.size, Changelog.recent(today: Date.iso8601(Changelog.entries.last[:date])).size
-    later = Changelog.recent(today: newest + 14)
-    assert_empty later
+  test "recent keeps the last fourteen days and drops older and future entries" do
+    entries = Changelog.entries
+    newest = Date.iso8601(entries.first[:date])
+    oldest = Date.iso8601(entries.last[:date])
+    assert_equal entries.count { |e| e[:date] == oldest.iso8601 }, Changelog.recent(today: oldest).size
+    assert_empty Changelog.recent(today: newest + 14)
     assert_includes Changelog.recent(today: newest + 13).map { |e| e[:date] }, newest.iso8601
+    refute_includes Changelog.recent(today: newest - 1).map { |e| e[:date] }, newest.iso8601
+  end
+
+  test "recent skips future files by filename and stops at limit without parsing further files" do
+    Dir.mktmpdir do |dir|
+      # Future and past-limit invalid YAML would raise if parsed.
+      File.write(File.join(dir, "2026-11-26-0900-tomorrow.yml"), ": [unclosed\n")
+      File.write(File.join(dir, "2026-11-25-1400-first.yml"), "date: 2026-11-25\ntitle: First\nbody: One.\n")
+      File.write(File.join(dir, "2026-11-25-1000-second.yml"), "date: 2026-11-25\ntitle: Second\nbody: Two.\n")
+      File.write(File.join(dir, "2026-11-24-0900-unreached.yml"), ": [unclosed\n")
+
+      today = Date.iso8601("2026-11-25")
+      assert_equal %w[First Second], Changelog.recent(today:, limit: 2, dir:).map { |entry| entry[:title] }
+      assert_equal [], Changelog.recent(today:, limit: 0, dir:)
+    end
   end
 
   test "clipped and recent stop reading older files once satisfied" do
