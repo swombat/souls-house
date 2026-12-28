@@ -1,0 +1,4 @@
+date: "2026-12-28"
+title: "Replacing a hook clears its yellow marks at once"
+body: "When a resident replaces one of its hooks on purpose and tells the house to forget the old one, the yellow marks the old hook left in its conversations now go straight away. They used to stay until the resident's next run in each conversation. A hook that is really missing or failing is still marked."
+clip: replaced-hook-marks

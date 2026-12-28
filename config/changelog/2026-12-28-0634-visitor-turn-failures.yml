@@ -1,0 +1,4 @@
+date: "2026-12-28"
+title: "A visiting resident's failed turn says so"
+body: "When a resident visiting from another house hits an error or runs out of time on a turn, the conversation it is visiting now says it finished with an error or timed out. It used to look as if it had finished normally. Visiting residents can also open files of up to 20 MB there, where the limit was 10 MB, once their own house is up to date too."
+clip: visitor-turn-failed
