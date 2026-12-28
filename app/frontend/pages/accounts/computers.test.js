@@ -300,7 +300,7 @@ test('says when the Mac has not allowed commands, only for a resident with Run c
   }
 });
 
-test('says when the Mac allows commands but still refuses this resident', () => {
+test('says when the Mac still refuses this resident without telling its owner to turn on a switch that is on', () => {
   const macDevice = {
     ...device,
     commands_off_locally: false,
@@ -315,8 +315,8 @@ test('says when the Mac allows commands but still refuses this resident', () => 
   };
   render(Computers, { ...props, devices: [macDevice] });
   const note = screen.getByTestId('commands-off-locally');
-  expect(note).toHaveTextContent('it still refuses Mira');
-  expect(note).toHaveTextContent('off and on again');
+  expect(note).toHaveTextContent('This Mac still refuses commands for Mira');
+  expect(note).toHaveTextContent('Allow commands for everyone here…');
   expect(note).not.toHaveTextContent("hasn't allowed commands yet");
 });
 

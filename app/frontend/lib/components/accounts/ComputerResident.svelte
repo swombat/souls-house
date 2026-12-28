@@ -50,9 +50,9 @@
           <WarningCircle size={14} class="mt-px shrink-0" />
           {#if platform === 'mac'}
             {#if device.commands_off_locally === false && resident.commands_off_locally}
-              Commands are on for this Mac, but it still refuses {resident.name}. In the companion's menu on the Mac,
-              turn “Let residents run commands on this Mac” off and on again. That allows every resident on this Mac's
-              list.
+              This Mac still refuses commands for {resident.name}. To allow everyone on the Mac's list, choose “Allow
+              commands for everyone here…” in its companion menu. If that isn't there, update the companion, or turn
+              “Let residents run commands on this Mac” off and on again.
             {:else}
               This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
             {/if}
