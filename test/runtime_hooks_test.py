@@ -27,6 +27,8 @@ class RuntimeHooksTest(unittest.TestCase):
             return json.dumps(self.rows)
         if args[1] == 'add':
             self.rows.append({'id': args[2]})
+        if args[1] == 'remove':
+            self.rows.remove({'id': args[2]})
         return ''
 
     def prepare(self):
@@ -109,10 +111,20 @@ class RuntimeHooksTest(unittest.TestCase):
                      {'hooks': {'Stop': [{'hooks': [command], 'extra': 1}]}},
                      {'hooks': {'Stop': [{'hooks': [{'type': 'prompt'}]}]}},
                      {'hooks': {'Stop': [{'hooks': [{**command, 'async': True}]}]}},
-                     {'hooks': {'Stop': [{'hooks': [{**command, 'extra': 1}]}]}}]:
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'extra': 1}]}]}},
+                     [], {'hooks': []}, {'hooks': {'Stop': {}}}, {'hooks': {'Stop': [{'hooks': {}}]}},
+                     {'hooks': {'Stop': [{'hooks': [command] * 129}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'async': 0}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'timeout': None, 'timeoutSec': 30}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{'type': 'command'}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'command': 'é' * 8193}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'timeout': 601}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'timeout': True}]}]}},
+                     {'hooks': {'Stop': [{'hooks': [{**command, 'statusMessage': 1}]}]}},
+                     {'hooks': {'Stop': [{'matcher': 'x', 'hooks': [command]}]}}]:
             with self.subTest(data=data):
                 (self.project / '.chaos/hooks.json').write_text(json.dumps(data))
-                with self.assertRaisesRegex(ValueError, 'unsupported|only synchronous'):
+                with self.assertRaisesRegex(ValueError, 'hooks.json: '):
                     self.prepare()
                 self.assertEqual(self.calls, [])
                 self.assertFalse((self.home / s.MANIFEST).exists())
@@ -243,6 +255,29 @@ class RealRuntimeHooksTest(unittest.TestCase):
                 {'event': 'stop', 'command': 'true', 'project': root, 'matcher': None,
                  'timeout_sec': 600, 'order': 1, 'status_message': None}])
             self.assertEqual([(row['enabled'], row['approved']) for row in rows], [(True, True)] * 2)
+
+    def test_actual_hook_chaos_refuses_is_taken_back_and_a_corrected_file_boots(self):
+        import os
+        from unittest.mock import patch
+        config_spec = importlib.util.spec_from_file_location('runtime_settings', Path(s.__file__).with_name('runtime_settings.py'))
+        config = importlib.util.module_from_spec(config_spec)
+        config_spec.loader.exec_module(config)
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {'CHAOS_BIN': os.environ['CHAOS_TEST_BIN']}):
+            home, project = Path(td) / 'home', Path(td) / 'repo'
+            (project / '.chaos').mkdir(parents=True)
+            config.prepare(home)
+            command = {'type': 'command', 'command': 'true'}
+            (home / 'hooks.json').write_text(json.dumps({'hooks': {'Stop': [{'hooks': [command]}]}}))
+            source = project / '.chaos/hooks.json'
+            source.write_text(json.dumps({'hooks': {'SessionStart': [{'matcher': '(', 'hooks': [command]}]}}))
+            with self.assertRaisesRegex(RuntimeError, 'provisioning failed'):
+                s.prepare(home, project)
+            self.assertEqual(json.loads(s.command(home, project, 'list')), [])
+            source.write_text(json.dumps({'hooks': {'SessionStart': [{'matcher': 'startup', 'hooks': [command]}]}}))
+            s.prepare(home, project)
+            rows = json.loads(s.command(home, project, 'list'))
+            self.assertEqual({row['id']: row['enabled'] for row in rows},
+                             {'house-global-v1-1': True, 'house-project-v1-1': True})
 
     def test_actual_project_hook_runs_only_once_workspace_is_trusted(self):
         import os

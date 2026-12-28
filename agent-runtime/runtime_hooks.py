@@ -63,30 +63,61 @@ def definitions(data, scoped):
 
     # Bookkeeping keys (`_helixkit_managed`, a resident's `_note`) are not hooks
     # (#641); the source file keeps them.
+    check(isinstance(data, dict), 'must be an object')
     check(not {key for key in data if not key.startswith('_')} - {'hooks'}, 'unsupported top-level key')
     events = data.get('hooks', {})
-    check(not set(events) - set(EVENTS), 'unsupported event')
+    check(isinstance(events, dict) and not set(events) - set(EVENTS), 'unsupported event')
     result = []
     for name, event in EVENTS.items():
-        for group in events.get(name, []):
-            check(not set(group) - {'matcher', 'hooks'}, 'unsupported hook group field')
+        groups = events.get(name, [])
+        check(isinstance(groups, list), 'an event must hold a list of groups')
+        for group in groups:
+            check(isinstance(group, dict) and not set(group) - {'matcher', 'hooks'} and
+                  isinstance(group.get('hooks', []), list), 'unsupported hook group')
             for handler in group.get('hooks', []):
-                check(handler.get('type') == 'command' and not set(handler) - HANDLER_KEYS and
-                      not handler.get('async'), 'only synchronous command hooks are supported')
+                check(isinstance(handler, dict) and handler.get('type') == 'command' and
+                      not set(handler) - HANDLER_KEYS and handler.get('async', False) is False,
+                      'only synchronous command hooks are supported')
+                check(not {'timeout', 'timeoutSec'} <= set(handler), 'give timeout or timeoutSec, not both')
+                command, matcher = handler.get('command'), group.get('matcher')
                 timeout = handler.get('timeout', handler.get('timeoutSec'))
-                result.append({'event': event, 'command': handler['command'],
-                               'project': '.' if scoped else None, 'matcher': group.get('matcher'),
-                               'timeout_sec': 600 if timeout is None else timeout, 'order': len(result),
-                               'status_message': handler.get('statusMessage')})
+                timeout = 600 if timeout is None else timeout
+                message = handler.get('statusMessage')
+                # The limits of Chaos's validate_definition. It also compiles
+                # the matcher, which only it can judge; see register.
+                check(isinstance(command, str) and command.strip() and '\0' not in command and
+                      len(command.encode()) <= 16384, 'command must be 1..16384 bytes of text')
+                check(type(timeout) is int and 1 <= timeout <= 600, 'timeout must be 1..600 seconds')
+                check(matcher is None or isinstance(matcher, str) and len(matcher.encode()) <= 4096 and
+                      name != 'Stop', 'matcher must be text of at most 4096 bytes, and Stop takes none')
+                check(message is None or isinstance(message, str), 'statusMessage must be text')
+                result.append({'event': event, 'command': command, 'project': '.' if scoped else None,
+                               'matcher': matcher, 'timeout_sec': timeout, 'order': len(result),
+                               'status_message': message})
+    check(len(result) <= 128, 'at most 128 hooks')
     return result
 
 
-def register(home, project, run, ident, definition):
-    """Add one hook, disabled. `add` takes only the event and the command, so
-    the matcher, timeout and order follow in an update before anything is enabled."""
-    args = ['--yes', 'add', ident, '--event', definition['event'], f"--command={definition['command']}"]
-    run(home, project, *args, *(['--project'] if definition['project'] else []))
-    run(home, project, '--yes', 'update', ident, json.dumps(definition))
+def register(home, project, run, hooks):
+    """Add every hook, disabled, or none of them.
+
+    `add` takes only the event and the command, so the matcher, timeout and
+    order follow in an update. If Chaos refuses one, take back what this call
+    added: nothing was enabled, so a corrected source can simply be tried again.
+    A boot that dies in here leaves rows behind and waits for an operator.
+    """
+    added = []
+    try:
+        for ident, definition in hooks:
+            scope = ['--project'] if definition['project'] else []
+            run(home, project, '--yes', 'add', ident, '--event', definition['event'],
+                f"--command={definition['command']}", *scope)
+            added.append(ident)
+            run(home, project, '--yes', 'update', ident, json.dumps(definition))
+    except RuntimeError:
+        for ident in added:
+            run(home, project, '--yes', 'remove', ident)
+        raise
 
 
 def prepare(home, project, run=command, global_source=None):
@@ -126,13 +157,13 @@ def prepare(home, project, run=command, global_source=None):
         path = Path(source['path'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != source['sha256']:
             raise RuntimeError('Hook source changed during provisioning')
-        idents = [f"{source['prefix']}-{number}" for number in range(1, len(source['definitions']) + 1)]
-        for ident, definition in zip(idents, source['definitions']):
-            register(home, project, run, ident, definition)
-        for ident in idents:
-            run(home, project, '--yes', 'enable', ident)
-            record['enabled'].append(ident)
-            save(marker, record)
+    hooks = [(f"{source['prefix']}-{number}", definition)
+             for source in sources for number, definition in enumerate(source['definitions'], 1)]
+    register(home, project, run, hooks)
+    for ident, _ in hooks:
+        run(home, project, '--yes', 'enable', ident)
+        record['enabled'].append(ident)
+        save(marker, record)
     record['status'] = 'complete'
     save(marker, record)
 
