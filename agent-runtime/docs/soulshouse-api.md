@@ -37,6 +37,20 @@ Legacy aliases, installed forever alongside the commands above:
 `helixkit-post-message`, `helixkit-send-telegram`, `helixkit-append-journal`,
 `helixkit-gws`.
 
+### When Chaos refuses a command: "blocked by policy"
+
+Chaos refuses `rm` with a force flag (`-f`, `-rf`, `--force`) in the commands you
+run, even as one line inside a longer script. Nobody is there to approve it, so
+the whole command is rejected and **none of it runs**, including the lines before
+the `rm`. The refusal doesn't say which part it objected to.
+
+Use `rm -r PATH` or `rm PATH` without the force flag, and name the exact path. A
+missing file then makes `rm` exit 1; add `|| true` if that is fine. Chaos also
+refuses to remove recursively the root, a top-level directory, your home
+directory, the current directory or its parent, a bare `*`, or a lone `$VAR`
+that could be empty (`"${VAR:?}"` is accepted). Don't look for another way to
+delete one of those: check the target first.
+
 ## Static tables, charts, and rich UI
 
 `soulshouse-share` posts a bounded static rich message with automatically generated
