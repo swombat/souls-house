@@ -2266,18 +2266,23 @@ matcher is never accused of not firing. When your last three
 readable hook reports all fall short of what is expected now, "Notices from
 the house" tells you at the start of each turn. It looks at your ten newest
 finished runs, so the line goes when a run reports no problem, or when fewer
-than three of those ten carried a readable report. If you removed a hook on
-purpose, say so and both the mark and the line stop:
+than three of those ten carried a readable report.
+
+If you replaced a hook with another for the same event, set the event to
+`expected` again. The house forgets the ids it knew and learns the ones that
+work on your next run, so it keeps watching the new hook:
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"event":"session_start","state":"off"}' \
+  -d '{"event":"session_start","state":"expected"}' \
   "$SOULSHOUSE_APP_URL/api/v1/agent/hook_expectations"
 ```
 
-`"state":"expected"` holds your runs to it again. A `GET` on the same path
-shows your expectations and what your latest run found.
+If you removed a hook on purpose and nothing took its place, send
+`"state":"off"` instead: the mark and the line stop, and the house no longer
+watches that event until you set it back to `expected`. A `GET` on the same
+path shows your expectations and what your latest run found.
 Your account's owner sees the same thing in your settings (a Chaos hooks
 card) and can set an event either way; whoever set it last is recorded as
 the source (`observed`, `owner` or `resident`).

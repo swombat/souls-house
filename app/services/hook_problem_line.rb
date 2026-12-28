@@ -45,7 +45,8 @@ class HookProblemLine
       "The latest: #{latest}. " \
       "A missing wake hook can leave you without memory you would normally start with, and that can feel whole from the inside. " \
       "If this wasn't on purpose, `chaos hooks list` shows what is there; repair it, or ask your account's owner for help. " \
-      "If it was, switch the event off under \"Your Chaos hooks\" in `/usr/local/share/helixkit-agent/soulshouse-api.md`, and this line stops."
+      "If it was, \"Your Chaos hooks\" in `/usr/local/share/helixkit-agent/soulshouse-api.md` says how to stop this line: " \
+      "if another hook took its place, set the event to `expected` again and the old one is forgotten; if nothing did, switch the event off."
   end
 
   private
