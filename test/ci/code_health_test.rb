@@ -14,6 +14,11 @@ class CodeHealthTest < Minitest::Test
 
   SETTINGS = { "paths" => %w[app lib], "format" => "ruby", "min_tokens" => 40, "min_lines" => 5 }.freeze
 
+  CONFIG = <<~YAML
+    Metrics/AbcSize: { Enabled: true, Max: 30 }
+    Metrics/MethodLength: { Enabled: true, Max: 25 }
+  YAML
+
   def data(abc: 10, length: 4, duplicated: 100, files: 1000, settings: SETTINGS, services: 20)
     {
       "structure" => { "services_files" => services },
@@ -24,7 +29,7 @@ class CodeHealthTest < Minitest::Test
 
   def setup
     @root = Dir.mktmpdir("code-health")
-    write(CodeHealth::RUBOCOP_CONFIG, "Metrics/AbcSize: { Enabled: true, Max: 30 }\n")
+    write(CodeHealth::RUBOCOP_CONFIG, CONFIG)
     write_baseline(data)
   end
 
@@ -146,14 +151,63 @@ class CodeHealthTest < Minitest::Test
     assert_equal 0, code, out
   end
 
-  def test_changed_limits_are_a_new_measure_and_are_said_out_loud
+  def test_a_changed_limit_redefines_that_cop_only_and_is_said_out_loud
     commit_base
-    write(CodeHealth::RUBOCOP_CONFIG, "Metrics/AbcSize: { Enabled: true, Max: 20 }\n")
+    write(CodeHealth::RUBOCOP_CONFIG, CONFIG.sub("Max: 30", "Max: 20"))
     write_baseline(data(abc: 40))
     code, out = run_check(data(abc: 40), "check", "--base", "HEAD")
     assert_equal 0, code, out
     assert_includes out, "Metrics/AbcSize: new or redefined, so not compared with the base commit"
+    refute_includes out, "Metrics/MethodLength: new or redefined"
     refute_includes out, "duplicated_lines: new or redefined"
+
+    write_baseline(data(abc: 40, length: 5))
+    code, out = run_check(data(abc: 40, length: 5), "check", "--base", "HEAD")
+    assert_equal 1, code
+    assert_includes out, "Metrics/MethodLength: baseline raised from 4 to 5"
+  end
+
+  def test_a_dropped_measure_is_named
+    commit_base
+    write(CodeHealth::RUBOCOP_CONFIG, CONFIG.lines.first)
+    kept = data
+    kept["rubocop_metrics"]["offenders"].delete("Metrics/MethodLength")
+    write_baseline(kept)
+    code, out = run_check(kept, "check", "--base", "HEAD")
+    assert_equal 0, code, out
+    assert_includes out, "Metrics/MethodLength: measured on the base commit and no longer measured here"
+  end
+
+  def test_a_comment_or_reordering_in_the_limits_file_unlocks_nothing
+    commit_base
+    write(CodeHealth::RUBOCOP_CONFIG, "# a comment\n" + CONFIG.lines.reverse.join)
+    write_baseline(data(abc: 11))
+    code, out = run_check(data(abc: 11), "check", "--base", "HEAD")
+    assert_equal 1, code
+    assert_includes out, "Metrics/AbcSize: baseline raised from 10 to 11"
+    refute_includes out, "new or redefined"
+  end
+
+  def test_a_changed_all_cops_section_redefines_every_cop
+    commit_base
+    write(CodeHealth::RUBOCOP_CONFIG, CONFIG + "AllCops: { Exclude: [ 'app/models/**/*' ] }\n")
+    code, out = run_check(data, "check", "--base", "HEAD")
+    assert_equal 0, code, out
+    assert_includes out, "Metrics/AbcSize: new or redefined"
+    assert_includes out, "Metrics/MethodLength: new or redefined"
+  end
+
+  def test_a_baseline_cannot_shrink_its_file_count_to_fit_a_broken_reading
+    commit_base
+    broken = data(abc: 0, length: 0, duplicated: 0, files: 12)
+    write_baseline(broken)
+    code, out = run_check(broken, "check")
+    assert_equal 0, code, "without the base commit the shrunk baseline fits its own reading"
+
+    code, out = run_check(broken, "check", "--base", "HEAD")
+    assert_equal 1, code
+    assert_includes out, "rubocop_metrics: the baseline's file count fell from 1000 to 12"
+    assert_includes out, "duplication: the baseline's file count fell from 1000 to 12"
   end
 
   def test_changed_duplication_settings_do_not_unlock_the_rubocop_numbers
@@ -204,6 +258,20 @@ class CodeHealthTest < Minitest::Test
     }
     error = assert_raises(CodeHealth::MeasurementError) { CodeHealth.rubocop_result(report, [ "Metrics/AbcSize" ]) }
     assert_includes error.message, "app/models/x.rb: Lint/Syntax"
+  end
+
+  # The real RuboCop, in a scratch tree: an executable outside app/ and lib/
+  # is Ruby by its shebang, and must not be measured.
+  def test_rubocop_measures_app_and_lib_and_not_executables_elsewhere
+    offender = "def tangle(a, b, c, d, e, f, g)\n  a\nend\n"
+    write(CodeHealth::RUBOCOP_CONFIG, "AllCops: { DisabledByDefault: true }\nMetrics/ParameterLists: { Enabled: true, Max: 5 }\n")
+    write("app/models/thing.rb", offender)
+    write("lib/tasks/thing.rake", offender)
+    write("scripts/tool", "#!/usr/bin/env ruby\n#{offender}")
+    gemfile, ENV["BUNDLE_GEMFILE"] = ENV["BUNDLE_GEMFILE"], File.expand_path("../../Gemfile", __dir__)
+    assert_equal({ "files" => 2, "offenders" => { "Metrics/ParameterLists" => 2 } }, CodeHealth.measure_rubocop(@root))
+  ensure
+    ENV["BUNDLE_GEMFILE"] = gemfile
   end
 
   def test_every_enabled_metrics_cop_in_the_real_config_has_a_number_in_the_real_baseline

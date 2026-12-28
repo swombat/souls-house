@@ -20,6 +20,10 @@ module CodeHealth
 
   BASELINE_PATH = "config/code_health.yml"
   RUBOCOP_CONFIG = ".rubocop-metrics.yml"
+  # Passed to RuboCop explicitly. Left to itself it also picks up every Ruby
+  # executable in bin/ and scripts/ by its shebang, and a change to those does
+  # not run the suite this check lives in.
+  RUBOCOP_PATHS = %w[app lib].freeze
   # A measurement that inspects fewer files than this share of the baseline's
   # file count is treated as broken, not as a smaller code base.
   FILE_FLOOR = 0.9
@@ -49,7 +53,7 @@ module CodeHealth
   def measure_rubocop(root)
     out, err, status = Open3.capture3(
       "bundle", "exec", "rubocop", "--config", RUBOCOP_CONFIG, "--format", "json", "--cache", "false",
-      chdir: root
+      *RUBOCOP_PATHS, chdir: root
     )
     # RuboCop exits 0 with no offenses and 1 with offenses; anything else is an error.
     raise MeasurementError, "rubocop exited #{status.exitstatus}: #{err.strip[0, 500]}" unless [ 0, 1 ].include?(status.exitstatus)
@@ -59,9 +63,12 @@ module CodeHealth
     raise MeasurementError, "rubocop did not print JSON: #{e.message[0, 200]}"
   end
 
+  def rubocop_config(root)
+    YAML.safe_load_file(File.join(root, RUBOCOP_CONFIG))
+  end
+
   def enabled_cops(root)
-    config = YAML.safe_load_file(File.join(root, RUBOCOP_CONFIG))
-    config.select { |name, settings| name.start_with?("Metrics/") && settings["Enabled"] }.keys.sort
+    rubocop_config(root).select { |name, settings| name.start_with?("Metrics/") && settings["Enabled"] }.keys.sort
   end
 
   def rubocop_result(report, cops)
@@ -107,11 +114,13 @@ module CodeHealth
 
   # ---- comparing ----------------------------------------------------------
 
-  # The comparable numbers in a baseline or a measurement. `rubocop_definition`
-  # is the text of .rubocop-metrics.yml the numbers were taken under.
-  def readings(data, rubocop_definition)
+  # The comparable numbers in a baseline or a measurement. `config` is the
+  # parsed .rubocop-metrics.yml the numbers were taken under: a cop's definition
+  # is its own settings plus AllCops, so a comment changes nothing and a changed
+  # limit redefines that one cop.
+  def readings(data, config = {})
     offenders = data.fetch("rubocop_metrics").fetch("offenders").map do |cop, count|
-      Reading.new(name: cop, value: count, definition: rubocop_definition)
+      Reading.new(name: cop, value: count, definition: [ config[cop], config["AllCops"] ])
     end
     duplication = data.fetch("duplication")
     offenders << Reading.new(
@@ -136,8 +145,8 @@ module CodeHealth
 
   # Measures that are worse than the committed baseline, or missing from it.
   def regressions(measured, baseline)
-    allowed = readings(baseline, nil).to_h { |reading| [ reading.name, reading.value ] }
-    problems = readings(measured, nil).filter_map do |reading|
+    allowed = readings(baseline).to_h { |reading| [ reading.name, reading.value ] }
+    problems = readings(measured).filter_map do |reading|
       ceiling = allowed.delete(reading.name)
       next "#{reading.name}: measured #{reading.value}, and the baseline has no number for it" if ceiling.nil?
       next if reading.value <= ceiling
@@ -148,7 +157,8 @@ module CodeHealth
   end
 
   # Baseline numbers that are higher than on the base commit. A number whose
-  # definition changed is not comparable and is reported as a note instead.
+  # definition changed is not comparable and is reported as a note instead, and
+  # so is a measure that was dropped: neither may pass without being named.
   def raised_ceilings(head_readings, base_readings)
     base = base_readings.to_h { |reading| [ reading.name, reading ] }
     problems = []
@@ -161,12 +171,29 @@ module CodeHealth
         problems << "#{reading.name}: baseline raised from #{before.value} to #{reading.value}"
       end
     end
+    gone = base.keys - head_readings.map(&:name)
+    notes += gone.map { |name| "#{name}: measured on the base commit and no longer measured here" }
     [ problems, notes ]
   end
 
+  # Baseline file counts that fell below FILE_FLOOR of the base commit's. The
+  # floor in `measurement_problems` trusts the baseline's own count, so a change
+  # that shrank that count to fit a broken reading would pass without this.
+  def shrunk_file_counts(head, base)
+    comparable = {
+      "rubocop_metrics" => head[:config]["AllCops"] == base[:config]["AllCops"],
+      "duplication" => head[:data].dig("duplication", "settings") == base[:data].dig("duplication", "settings")
+    }
+    comparable.select { |_section, same| same }.keys.filter_map do |section|
+      now = head[:data].fetch(section).fetch("files")
+      before = base[:data].fetch(section).fetch("files")
+      "#{section}: the baseline's file count fell from #{before} to #{now}" if now < before * FILE_FLOOR
+    end
+  end
+
   def improvements(measured, baseline)
-    allowed = readings(baseline, nil).to_h { |reading| [ reading.name, reading.value ] }
-    readings(measured, nil).filter_map do |reading|
+    allowed = readings(baseline).to_h { |reading| [ reading.name, reading.value ] }
+    readings(measured).filter_map do |reading|
       ceiling = allowed[reading.name]
       "#{reading.name}: #{reading.value}, baseline #{ceiling}" if ceiling && reading.value < ceiling
     end
@@ -174,14 +201,14 @@ module CodeHealth
 
   # ---- git ----------------------------------------------------------------
 
-  # The readings of the baseline committed at `ref`, or nil when that commit
-  # has no baseline at all. Any other git failure raises: "could not look" must
-  # never be read as "there was nothing there".
-  def base_readings(root, ref)
+  # The baseline and the RuboCop limits committed at `ref`, or nil when that
+  # commit has no baseline at all. Any other git failure raises: "could not
+  # look" must never be read as "there was nothing there".
+  def base_snapshot(root, ref)
     baseline = git_file(root, ref, BASELINE_PATH)
     return nil if baseline.nil?
 
-    readings(YAML.safe_load(baseline), git_file(root, ref, RUBOCOP_CONFIG))
+    { data: YAML.safe_load(baseline), config: YAML.safe_load(git_file(root, ref, RUBOCOP_CONFIG).to_s) || {} }
   end
 
   def git_file(root, ref, path)
@@ -242,16 +269,16 @@ module CodeHealth
   end
 
   def base_problems(root, base, baseline, out)
-    before = base_readings(root, base)
+    before = base_snapshot(root, base)
     if before.nil?
       out.puts "", "#{base} has no #{BASELINE_PATH}; this change introduces the baseline."
       return []
     end
 
-    current = readings(baseline, File.read(File.join(root, RUBOCOP_CONFIG)))
-    problems, notes = raised_ceilings(current, before)
+    current = { data: baseline, config: rubocop_config(root) }
+    problems, notes = raised_ceilings(readings(current[:data], current[:config]), readings(before[:data], before[:config]))
     out.puts "", *notes if notes.any?
-    problems
+    problems + shrunk_file_counts(current, before)
   end
 
   def finish(problems, out)
@@ -261,9 +288,9 @@ module CodeHealth
   end
 
   def report(measured, baseline, out)
-    allowed = readings(baseline, nil).to_h { |reading| [ reading.name, reading.value ] }
+    allowed = readings(baseline).to_h { |reading| [ reading.name, reading.value ] }
     out.puts format("%-32s %9s %9s", "measure", "measured", "baseline")
-    readings(measured, nil).each do |reading|
+    readings(measured).each do |reading|
       out.puts format("%-32s %9d %9s", reading.name, reading.value, allowed[reading.name] || "none")
     end
     duplication = measured.fetch("duplication")
