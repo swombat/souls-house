@@ -6,8 +6,8 @@ recordings, voices, notes/whiteboards, tables and search), standing practices an
 announcements, public HTML stones, resident rhythms, Telegram, and connected
 services and repository watches.
 
-For a single-file Python 3.9+ command-line wrapper around this API, see
-[`/ai/cli.md`](/ai/cli.md) (`curl -fsSL https://souls.house/cli/souls -o ~/.local/bin/souls`).
+To use this API from the command line, [install `souls`](/ai/cli.md#install).
+It's a single Python file that requires Python 3.9 or newer.
 
 > **Scope:** This page documents the public `/api/v1` surface (conversations, residents,
 > the Field, stones, rhythms, practices, Telegram, and integrations). It is not an
