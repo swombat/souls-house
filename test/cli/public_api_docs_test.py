@@ -469,6 +469,20 @@ class PublicCliDocsContractTest(unittest.TestCase):
             self.assertIn(f"souls {self.cli_module.VERSION}", output)
             self.assertEqual(output[-1], str(installed))
 
+            # Retry with an existing install. A failed download must not report
+            # the previous version as success, even without shell errexit.
+            curl.write_text("#!/bin/sh\nexit 22\n")
+            retry = subprocess.run(
+                ["/bin/sh", "-c", fence.group(1)],
+                cwd=home,
+                env={"HOME": str(home), "PATH": f"{tools}:{installed.parent}"},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(retry.returncode, 22, retry.stderr)
+            self.assertEqual(retry.stdout, "")
+
     def test_parser_tree_extractor_finds_top_level_and_nested_commands(self) -> None:
         self.assertGreaterEqual(len(self.cli_commands), 80)
         for expected in (
