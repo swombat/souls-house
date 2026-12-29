@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import { parse } from 'svelte/compiler';
 import { alternatingClipFeatures } from './feature-carousel.js';
 
 const clip = (title) => ({ title, media: { kind: 'video', src: `/${title}.mp4` } });
@@ -10,10 +11,64 @@ const frontendRoot = path.resolve('app/frontend');
 // The package itself, or one icon by its own path ('@lucide/svelte/icons/check').
 const iconPackage = /^(?:phosphor-svelte|@phosphor-icons\/core|@lucide\/svelte)(?:\/|$)/;
 
-const stripComments = (source) =>
-  source.replace(/(['"`])(?:\\[\s\S]|(?!\1)[\s\S])*\1|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (match, quote) =>
-    quote ? match : ' '
-  );
+function parseModuleAst(file, raw) {
+  if (file.endsWith('.svelte')) return parse(raw, { modern: true });
+  // Svelte's parser reads plain modules too, once they are wrapped in a script tag.
+  const lang = file.endsWith('.ts') ? ' lang="ts"' : '';
+  return parse(`<script module${lang}>\n${raw.replaceAll('</script', '<\\/script')}\n</script>`, { modern: true })
+    .module;
+}
+
+function walkAst(node, visitNode) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) walkAst(child, visitNode);
+    return;
+  }
+  if (typeof node.type === 'string') visitNode(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'loc' || key === 'start' || key === 'end') continue;
+    walkAst(value, visitNode);
+  }
+}
+
+function readModuleGraph(file, raw) {
+  const ast = parseModuleAst(file, raw);
+  const imports = [];
+  const rendered = new Set();
+
+  walkAst(ast, (node) => {
+    if (node.type === 'ImportDeclaration') {
+      if (node.importKind === 'type') return;
+      const specs = node.specifiers || [];
+      const valueSpecs = specs.filter((s) => s.importKind !== 'type');
+      if (specs.length > 0 && valueSpecs.length === 0) return;
+      const bindings = valueSpecs
+        .filter((s) => s.type === 'ImportSpecifier' || s.type === 'ImportDefaultSpecifier')
+        .map((s) => s.local.name);
+      imports.push({ spec: node.source.value, bindings, dynamic: false });
+    } else if (node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') {
+      if (node.exportKind === 'type' || !node.source?.value) return;
+      const specs = node.specifiers || [];
+      if (specs.length > 0 && specs.every((s) => s.exportKind === 'type')) return;
+      imports.push({ spec: node.source.value, bindings: [], dynamic: false });
+    } else if (node.type === 'ImportExpression') {
+      const src = node.source;
+      if (src?.type === 'Literal' && typeof src.value === 'string') {
+        imports.push({ spec: src.value, bindings: [], dynamic: true });
+      } else if (src?.type === 'TemplateLiteral') {
+        const head = src.quasis[0]?.value?.cooked ?? '';
+        if (src.expressions.length === 0 || iconPackage.test(head)) {
+          imports.push({ spec: head, bindings: [], dynamic: true });
+        }
+      }
+    } else if (node.type === 'Component') {
+      rendered.add(node.name);
+    }
+  });
+
+  return { imports, rendered };
+}
 
 function resolveLocalImport(spec, fromFile) {
   let base;
@@ -48,32 +103,11 @@ function collectHomeGraph(
     const nextChain = [...chain, rel];
     chains.set(rel, nextChain);
 
-    const raw = readFile(file);
-    const source = stripComments(raw);
-    const imports = [];
+    const { imports, rendered } = readModuleGraph(file, readFile(file));
 
-    for (const match of source.matchAll(/\b(?:import|export)\s+(?:([^'"]*?)\s+from\s+)?['"]([^'"]+)['"]/g)) {
-      imports.push({ clause: match[1] || '', spec: match[2], dynamic: false });
-    }
-    for (const match of source.matchAll(/(?<!\.)\bimport\s*\(\s*(['"`])([^'"`]+)\1(?:\s*,|\s*\))/g)) {
-      if (match[1] === '`' && match[2].includes('${')) continue; // a path built at run time
-      imports.push({ clause: '', spec: match[2], dynamic: true });
-    }
-
-    for (const { clause, spec, dynamic } of imports) {
+    for (const { spec, bindings, dynamic } of imports) {
       if (iconPackage.test(spec)) {
-        const bindings = dynamic
-          ? []
-          : (clause.match(/\{([\s\S]*?)\}/)?.[1] || '')
-              .split(',')
-              .map((part) => {
-                const pieces = part.trim().split(/\s+as\s+/);
-                return (pieces[1] || pieces[0] || '').trim();
-              })
-              .filter(Boolean);
-        const defaultBinding = dynamic ? null : clause.match(/^\s*([\w$]+)/)?.[1];
-        if (defaultBinding) bindings.push(defaultBinding);
-        iconImports.push({ file: rel, pkg: spec, bindings, dynamic, source });
+        iconImports.push({ file: rel, pkg: spec, bindings, dynamic, rendered });
         continue;
       }
       const target = resolveLocalImport(spec, file);
@@ -92,7 +126,7 @@ function assertCleanHomeGraph({ chains, iconImports } = collectHomeGraph()) {
     `home.svelte pulls in feature-list.js via ${featureListChain?.join(' -> ')}`
   ).toBeUndefined();
 
-  for (const { file, pkg, bindings, dynamic, source } of iconImports) {
+  for (const { file, pkg, bindings, dynamic, rendered } of iconImports) {
     expect(
       file.endsWith('.svelte'),
       `${file} is reachable from home.svelte and imports ${pkg}; keep icon imports out of shared data modules`
@@ -102,8 +136,8 @@ function assertCleanHomeGraph({ chains, iconImports } = collectHomeGraph()) {
     );
     expect(bindings.length, `${file} imports ${pkg} without naming the icons`).toBeGreaterThan(0);
     for (const localName of bindings) {
-      expect(source, `${file} imports ${localName} from ${pkg} without rendering <${localName}`).toMatch(
-        new RegExp(`<${localName}\\b`)
+      expect(rendered.has(localName), `${file} imports ${localName} from ${pkg} without rendering <${localName}`).toBe(
+        true
       );
     }
   }
@@ -146,13 +180,37 @@ describe('alternatingClipFeatures', () => {
     [
       'dynamic icon package on home.svelte',
       'pages/home.svelte',
-      "<script>import('phosphor-svelte');</script>",
+      "import('phosphor-svelte');",
       'dynamically imports phosphor-svelte',
     ],
     [
       'static deep icon in shared module',
       'lib/components/features/feature-data.js',
       "import Plant from 'phosphor-svelte/lib/Plant';",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'no-space icon import in shared module',
+      'lib/components/features/feature-data.js',
+      "import{Plant}from'phosphor-svelte';",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'icon re-export in shared module',
+      'lib/components/features/feature-data.js',
+      "export { Plant } from 'phosphor-svelte';",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'icon package re-export in shared module',
+      'lib/components/features/feature-data.js',
+      "export * from 'phosphor-svelte';",
+      'keep icon imports out of shared data modules',
+    ],
+    [
+      'icon path built at run time in shared module',
+      'lib/components/features/feature-data.js',
+      'export const loadIcon = (name) => import(`phosphor-svelte/lib/${name}`);',
       'keep icon imports out of shared data modules',
     ],
     [
@@ -176,15 +234,64 @@ describe('alternatingClipFeatures', () => {
     [
       'unrendered icon on home.svelte',
       'pages/home.svelte',
-      "<script>import { Plant } from 'phosphor-svelte';</script>",
+      "import { Plant } from 'phosphor-svelte';",
+      'imports Plant from phosphor-svelte without rendering <Plant',
+    ],
+    [
+      'no-space unrendered icon on home.svelte',
+      'pages/home.svelte',
+      "import{Plant}from'phosphor-svelte';",
+      'imports Plant from phosphor-svelte without rendering <Plant',
+    ],
+    [
+      'renamed unrendered icon on home.svelte',
+      'pages/home.svelte',
+      "import { Plant as Leaf } from 'phosphor-svelte';",
+      'imports Leaf from phosphor-svelte without rendering <Leaf',
+    ],
+    [
+      'unrendered icon with <Icon string decoy on home.svelte',
+      'pages/home.svelte',
+      "import { Plant } from 'phosphor-svelte'; const decoy = '<Plant />';",
+      'imports Plant from phosphor-svelte without rendering <Plant',
+    ],
+    [
+      'namespace icon import on home.svelte',
+      'pages/home.svelte',
+      "import * as Icons from 'phosphor-svelte';",
+      'imports phosphor-svelte without naming the icons',
+    ],
+    [
+      'icon import in <script module> on home.svelte',
+      'pages/home.svelte',
+      "<script module>import { Plant } from 'phosphor-svelte';</script>",
       'imports Plant from phosphor-svelte without rendering <Plant',
     ],
   ])('home icon guard rejects %s', (_case, targetRel, snippet, expectedMessage) => {
     const targetFile = path.join(frontendRoot, targetRel);
     const graph = collectHomeGraph(undefined, (file) => {
       const text = fs.readFileSync(file, 'utf8');
-      return file === targetFile ? `${text}\n${snippet}\n` : text;
+      if (file !== targetFile) return text;
+      return file.endsWith('.svelte') && !snippet.startsWith('<')
+        ? text.replace('<script>', `<script>\n${snippet}`)
+        : `${text}\n${snippet}\n`;
     });
     expect(() => assertCleanHomeGraph(graph)).toThrow(expectedMessage);
+  });
+
+  test('home icon guard parses .ts modules and ignores comments and type-only imports', () => {
+    const tsEntry = path.join(frontendRoot, 'lib/sample.ts');
+    const cleanGraph = collectHomeGraph(
+      tsEntry,
+      () =>
+        "// import 'phosphor-svelte';\nimport type { Icon } from 'phosphor-svelte';\nimport { type IconProps } from '@lucide/svelte';\nexport const count: number = 1;\n"
+    );
+    expect(() => assertCleanHomeGraph(cleanGraph)).not.toThrow();
+
+    const leakyGraph = collectHomeGraph(
+      tsEntry,
+      () => "import { type IconProps, Plant } from 'phosphor-svelte';\nexport const count: number = 1;\n"
+    );
+    expect(() => assertCleanHomeGraph(leakyGraph)).toThrow('keep icon imports out of shared data modules');
   });
 });
