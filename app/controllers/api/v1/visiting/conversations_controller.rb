@@ -14,7 +14,7 @@ module Api
           wake = wake_for(chat)
           return render json: { error: "This wake has ended" }, status: :gone if wake && (wake.expired? || wake.completed?)
 
-          messages = chat.messages.kept.includes(:agent, :user).reorder(id: :desc).limit(TRANSCRIPT_LIMIT).to_a.reverse
+          messages = chat.messages.kept.for_transcript.reorder(id: :desc).limit(TRANSCRIPT_LIMIT).to_a.reverse
           wake&.collect!(messages.last&.id)
           render json: {
             conversation: { id: chat.to_param, title: chat.title, account: { name: current_admission.account.name } },

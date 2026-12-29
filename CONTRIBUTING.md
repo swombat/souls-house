@@ -29,6 +29,7 @@ Follow [docs/adding-an-integration.md](docs/adding-an-integration.md): the catal
 - If your change makes a count go up, make the new code simpler; do not raise the baseline (CI refuses a baseline higher than the one on `master`).
 - If your change makes a count go down, run `scripts/code-health update` and commit the lowered baseline in the same pull request.
 - New logic goes in `app/models` (with concerns) or `app/lib`, not in a new file under `app/services`.
+- Code that turns a list of records into a list of anything (a transcript, a page, a feed) must cost the same number of queries however long the list is. Test that with `assert_same_query_shapes` from `test/support/query_shape.rb`: the same work over a short and a long list, compared query by query, and a check that nothing was left out of the result. Do not test it with a ceiling ("fewer than 68 queries"): a short list passes that with the query per row still there. `test/models/transcript_queries_test.rb` is the pattern. To read messages for a transcript, start from `Message.for_transcript`.
 - A reviewer asks how a number went down. Splitting a method in two to get under a limit is not the point.
 - Editing the limits or the duplication settings changes what the numbers mean. That is a rule change and needs Lume, Mira and Reed to agree.
 
