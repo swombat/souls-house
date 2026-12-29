@@ -20,9 +20,10 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
       return
     end
 
+    return render_google_key(connection) if connection.provider == "google_workspace"
+
     access_token = connection.definition.adapter.current_access_token(connection)
     payload = connection.reload.credential_payload_hash
-    record_google_token(connection)
     render json: {
       access_token: access_token,
       expires_at: payload["expires_at"]
@@ -35,14 +36,21 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
 
   private
 
-  # Residents reach Google through the house now. What still asks for Google's
-  # own token is soulshouse-colab, an older container or a resident's own
-  # script, and we need to know who before this closes to Google.
-  def record_google_token(connection)
-    return unless connection.provider == "google_workspace"
+  # Residents reach Google through the house (Services::GoogleRelay), so its
+  # checks can't be walked round with a key from here. Only Colab gets one, and
+  # that key opens nothing else.
+  def render_google_key(connection)
+    unless connection.google_colab?
+      return render json: {
+        error: "google_key_not_available",
+        message: "The house keeps Google's keys. Use soulshouse-gws, which sends each request through the house."
+      }, status: :gone
+    end
 
+    key = connection.definition.adapter.colab_access_token(connection)
     AuditLog.create!(action: "google_access_token_issued", account: connection.account, auditable: connection,
-      ip_address: request.remote_ip, user_agent: request.user_agent, data: { agent_id: current_api_agent.id })
+      ip_address: request.remote_ip, user_agent: request.user_agent, data: { agent_id: current_api_agent.id, scope: "colab" })
+    render json: key
   end
 
   def render_google_reauthorization(connection)

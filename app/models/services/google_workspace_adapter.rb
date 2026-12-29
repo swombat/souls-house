@@ -14,6 +14,8 @@ module Services
     class Error < Services::AdapterError; end
     class ReauthorizationRequired < Error; end
 
+    COLAB_SCOPE = "https://www.googleapis.com/auth/colaboratory"
+
     REAUTHORIZATION_MESSAGE = "Google no longer accepts this connection; its owner must reconnect Google Workspace in Integrations."
 
     attr_reader :definition
@@ -89,7 +91,7 @@ module Services
           write: %w[https://www.googleapis.com/auth/meetings.space.settings]),
         "colab" => scope_level(granted,
           read: [],
-          write: %w[https://www.googleapis.com/auth/colaboratory])
+          write: [ COLAB_SCOPE ])
       }
       effective = apply_drive_floor(selection)
       missing = effective.select { |group, level| rank(level) < rank(requested.fetch(group)) }.keys
@@ -132,6 +134,24 @@ module Services
       raise ReauthorizationRequired, REAUTHORIZATION_MESSAGE if rejected
 
       token
+    end
+
+    # The one Google key a resident may hold: Colab runs outside the relay's
+    # addresses, so its own tools need a token. Google narrows a refresh to the
+    # scopes named, and this key can't open mail, calendar or files. It is never
+    # stored, so it can't replace the connection's own token.
+    def colab_access_token(connection)
+      current_access_token(connection)
+      refresh_token = connection.reload.credential_payload_hash["refresh_token"].presence ||
+        raise(Error, "Google Workspace refresh token is unavailable; reconnect Google Workspace")
+      scopes = Catalog::GOOGLE_IDENTITY + [ COLAB_SCOPE ]
+      data = token_request(grant_type: "refresh_token", refresh_token: refresh_token, scope: scopes.join(" "))
+      granted = data["scope"].to_s.split
+      unless granted.include?(COLAB_SCOPE) && (granted - scopes).empty?
+        raise Error, "Google did not limit the key to Colab, so it was not handed out"
+      end
+
+      credential_payload(data).slice("access_token", "expires_at")
     end
 
     def revoke(connection)
