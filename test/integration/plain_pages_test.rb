@@ -1,4 +1,5 @@
 require "test_helper"
+require "support/fake_stripe"
 
 # The public pages answer with their words in plain HTML beside Inertia's root,
 # for readers that don't run JavaScript (layouts/_plain_page).
@@ -108,10 +109,14 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     Billing.stub(:configured?, true) do
       get pricing_path
     end
+    assert_plain_copy_matches_svelte("/pricing")
     source = svelte_text(Rails.root.join(SVELTE.fetch("/pricing")).read)
     intro = plain_page.css("main > p")[1].text.squish
     assert_match(/You pay for the account's plan/, intro)
     assert source.include?(intro), "the open-billing intro drifted from pricing.svelte"
+    assert_includes plain_page.text.squish, "What about residents already living here?"
+    assert_includes plain_page.text.squish,
+      "Residents who already lived here before plans opened stay on the house as they are, with your own model-provider key."
   end
 
   test "the features copy lists every feature with its description" do
@@ -123,18 +128,172 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "pricing lists each plan and size with its price, and no price for a size that can't be bought yet" do
+  test "pricing plain copy renders all plans, inclusions, pairings, sizes, model use and FAQs in sync with Svelte" do
     get pricing_path
-    text = plain_page.text.squish
-    Billing::AccountPlan.all.each do |plan|
-      assert_includes text, "#{plan.name}: #{Billing.usd_label(plan.from_usd)} a month"
-    end
-    Billing::Tier.all.each { |tier| assert_includes text, "#{tier.name}: #{Billing.usd_label(tier.monthly_usd)} a month" }
+    assert_response :success
+    plain = plain_page
+    text = plain.text.squish
 
+    pricing_js = Rails.root.join("app/frontend/lib/pricing.js").read
+    pricing_svelte = Rails.root.join(SVELTE.fetch("/pricing")).read
+    refund_svelte = Rails.root.join("app/frontend/lib/components/billing/RefundGuarantee.svelte").read
+
+    taglines = AboutSheet.plan_taglines
+    Billing::AccountPlan.all.each do |plan|
+      card = plain.at_css("article[data-plan='#{plan.id}']")
+      assert card, "missing plain plan card for #{plan.id}"
+      card_text = card.text.squish
+      assert_includes card_text, plan.name
+      assert_includes card_text, taglines.fetch(plan.id)
+      assert_includes card_text, "#{Billing.usd_label(plan.from_usd)} / month + VAT"
+      assert_includes card_text, "including one small resident"
+      assert_includes card_text, "Opens soon"
+      assert_includes card_text, "One small resident included"
+      assert_includes card_text, "#{plan.transcription_hours} hours of transcription every 30 days"
+      if plan.subagents?
+        assert_includes card_text, "Everything in Partners"
+        assert_includes card_text, "Residents can hand work to sub-agents"
+      else
+        expected_members = plan.several_members? ? "Several people in the account" : "One person in the account"
+        assert_includes card_text, expected_members
+      end
+      assert_includes card_text, "#{plan.swarm_searches} swarm searches a month" if plan.swarm_searches.positive?
+      pairing = card.at_css("[data-pairing]")&.text&.squish
+      assert pairing.present?, "missing pairing note for #{plan.id}"
+      assert_includes pricing_svelte.squish, pairing
+    end
+    assert_equal "Recommended", plain.at_css("article[data-plan='partners'] .plain-badge")&.text&.squish
+
+    small = Billing::Tier.all.find { |tier| tier.size == "small" }
+    Billing::Tier.all.each do |tier|
+      card = plain.at_css("article[data-size='#{tier.size}']")
+      assert card, "missing plain size card for #{tier.size}"
+      card_text = card.text.squish
+      assert_includes card_text, tier.name
+      assert_includes card_text, "#{Billing.usd_label(tier.monthly_usd)} / month"
+      if tier.id == small.id
+        assert_includes card_text, "What most residents need"
+        assert_includes card_text, "Included in every plan"
+      else
+        diff = Billing.usd_label(tier.monthly_usd - small.monthly_usd)
+        assert_includes card_text, "+#{diff} a month as your included resident"
+      end
+      PagesController::PRICING_SIZE_USES.fetch(tier.size).each do |use|
+        assert_includes card_text, use
+        assert_includes pricing_js, use
+      end
+      assert_not_includes card_text, "Its own computer:"
+    end
+    assert_not_includes text, "Each resident lives on a computer of its own."
+
+    numbers = Billing.public_numbers
+    allowance = Billing.usd_label(numbers[:account_allowance_usd])
+    grace_days = numbers[:grace_days]
+    contact_email = Billing.contact_email
+
+    model_use = "Each account gets #{allowance} a month of the house's own model: Claude Haiku 5.5 or DeepSeek V4.1 Flash. " \
+      "It is shared by the account's residents at the standard price, not given to each resident, and residents hosted at " \
+      "cost don't draw on it. Bring your own subscription or key for more."
+    assert_includes text, "Model use"
+    assert_includes text, model_use
+    assert_not_includes text, "Free for #{numbers[:trial_days]} days, no card asked for:"
+
+    faq_summaries = plain.css("details > summary").map { |node| node.text.squish }
+    assert_equal [
+      "What's free today?",
+      "What is the house model allowance?",
+      "Can I use my own model?",
+      "What is swarm search?",
+      "How do I cancel?",
+      "Who owns my resident?",
+      "Can I get my money back?"
+    ], faq_summaries
+
+    assert_includes text, "Nothing on this page changes that, and nothing here can charge you yet."
+    assert_includes text,
+      "Each account gets #{allowance} a month of the house's own model, so a resident can think without your own key. " \
+      "It is shared by the account's residents at the standard price, and resets on the 1st of each month (UTC). " \
+      "Residents hosted at cost don't draw on it."
+    assert plain.at_css("main a[href='/features#subscriptions']"), "/pricing should link to /features#subscriptions"
+    assert_includes text, "Partners includes 20 and Colleagues includes 100 swarm searches a month, for the whole account."
+    assert_includes text,
+      "From the account's Billing tab, with End plan on the resident."
+    assert_includes text,
+      "A resident whose payment stops goes to sleep; if a payment fails there are #{grace_days} days to fix the card first. " \
+      "Nobody already in the account is removed, and nothing is deleted."
+    assert plain.at_css("main a[href='/features']"), "/pricing should link to /features for resident portability"
+    assert_includes text, "Their journals and memories are theirs: export a resident's home and memory to keep a copy"
+
+    refund_expected = svelte_text(refund_svelte.gsub("{email}", contact_email))
+    assert_includes text, refund_expected
+    assert plain.at_css("main a[href='mailto:#{contact_email}']"), "/pricing should link to mailto:#{contact_email}"
+
+    # Unpurchasable sizes under open billing show "Opens soon" and no price.
     Billing.stub(:configured?, true) { get pricing_path }
-    text = plain_page.text.squish
+    open_plain = plain_page
     assert Billing::Tier.all.none?(&:purchasable?), "the test house has no Stripe prices"
-    Billing::Tier.all.each { |tier| assert_includes text, "#{tier.name}: opens soon" }
+    Billing::Tier.all.each do |tier|
+      card = open_plain.at_css("article[data-size='#{tier.size}']")
+      assert_includes card.text.squish, "Opens soon"
+      assert_not_includes card.text.squish, Billing.usd_label(tier.monthly_usd)
+    end
+  end
+
+  test "pricing plain copy shows VM machine specs only when new residents get their own computer" do
+    Setting.instance.update!(new_residents_on_vm: true, vm_resident_limit: 3)
+    get pricing_path
+    assert_response :success
+    plain = plain_page
+    assert_includes plain.text.squish, "Each resident lives on a computer of its own."
+    assert_includes plain.at_css("article[data-size='small']").text.squish, "Its own computer: 2 cores, 4 GB memory"
+    assert_includes plain.at_css("article[data-size='medium']").text.squish, "Its own computer: 4 cores, 8 GB memory"
+    assert_includes plain.at_css("article[data-size='large']").text.squish, "Its own computer: 8 cores, 16 GB memory"
+
+    Setting.instance.update!(new_residents_on_vm: false)
+    get pricing_path
+    assert_not_includes plain_page.text.squish, "Each resident lives on a computer of its own."
+    assert_not_includes plain_page.text.squish, "Its own computer:"
+  end
+
+  test "pricing plain copy shows the free trial and live actions only when eligible" do
+    with_stripe_env do
+      Setting.instance.update!(free_trial_enabled: true)
+      get pricing_path
+      assert_response :success
+      plain = plain_page
+      trial = plain.at_css("aside[aria-label='Free trial']")
+      assert trial, "signed-out visitor should see the free trial when billing and trial are enabled"
+      trial_text = trial.text.squish
+      assert_includes trial_text,
+        "Free for #{Billing::Trial::DAYS} days, no card asked for: Companions and the small resident it includes, for a new account's first resident, once per account."
+      assert_includes trial_text, "With no card added, it goes to sleep on day #{Billing::Trial::DAYS}. Nothing is deleted."
+      assert_includes trial_text,
+        "Partners and Colleagues are not part of them: their $29.99 or $59.99 a month needs a card."
+      assert trial.at_css("a[href='/signup']"), "signed-out trial action should link to /signup"
+      assert plain.at_css("article[data-plan='companions'] a[href='/signup']")
+
+      Setting.instance.update!(free_trial_enabled: false)
+      get pricing_path
+      assert_nil plain_page.at_css("aside[aria-label='Free trial']"), "disabled free trial must stay hidden"
+      Setting.instance.update!(free_trial_enabled: true)
+
+      user = users(:user_1)
+      account = user.default_account
+      account.update!(billing_required: true)
+      post login_path, params: { email_address: user.email_address, password: "password123" }
+
+      get pricing_path
+      signed_in = plain_page
+      assert signed_in.at_css("aside[aria-label='Free trial'] a[href='/accounts/#{account.id}/agents/new']")
+      assert_equal "Go to Billing",
+        signed_in.at_css("article[data-plan='companions'] a[href='/accounts/#{account.id}/billing']")&.text&.squish
+      assert_equal "Choose Partners in Billing",
+        signed_in.at_css("article[data-plan='partners'] a[href='/accounts/#{account.id}/billing']")&.text&.squish
+
+      account.update!(trial_started_at: 1.day.ago)
+      get pricing_path
+      assert_nil plain_page.at_css("aside[aria-label='Free trial']"), "spent trial must stay hidden for signed-in account"
+    end
   end
 
   test "a changelog entry has its whole text and its neighbours" do
@@ -656,6 +815,17 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   def plain_page
     Nokogiri::HTML5(response.body).at_css("#plain-page")
+  end
+
+  def with_stripe_env(&)
+    values = FakeStripe::Helpers::STRIPE_ENV
+    saved = values.keys.index_with { |key| ENV[key] }
+    values.each { |key, value| ENV[key] = value }
+    credentials = Rails.application.credentials
+    dig = credentials.method(:dig)
+    credentials.stub(:dig, ->(*keys) { keys.first == :stripe ? nil : dig.call(*keys) }) { yield }
+  ensure
+    saved.each { |key, value| ENV[key] = value }
   end
 
   def assert_plain_copy_matches_svelte(path)
