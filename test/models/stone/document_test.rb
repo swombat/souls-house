@@ -259,4 +259,10 @@ class StoneDocumentTest < Minitest::Test
     2.times { assert_same html, validator.validate! }
   end
 
+  # Within every limit of ours, yet it took gigabytes before Nokogiri 1.19.8 (GHSA-gqcm-cgjr-rj43).
+  def test_rejects_unclosed_formatting_tags_that_multiply
+    unclosed = (1..40).map { |i| "<b #{(1..60).map { |a| "a#{a}='#{i}'" }.join(" ")}>" }.join
+    assert_invalid(document("<p>#{unclosed}#{"<p>x" * 200}"), /formatting elements limit/)
+  end
+
 end
