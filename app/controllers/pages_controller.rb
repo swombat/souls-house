@@ -157,9 +157,7 @@ class PagesController < ApplicationController
       account_plans: account_plans,
       tiers: tiers,
       billing_open: billing_open,
-      free_trial_enabled: free_trial_enabled,
-      trial: trial,
-      contact_email: contact_email
+      trial: trial
     )
     render inertia: "pricing", props: {
       tiers: tiers.map { |tier| pricing_tier_json(tier) },
@@ -209,58 +207,76 @@ class PagesController < ApplicationController
     { machine: tier.machine.slice(:vcpus, :ram_gb) }
   end
 
-  def pricing_plain_locals(account_plans:, tiers:, billing_open:, free_trial_enabled:, trial:, contact_email:)
+  def pricing_plain_locals(account_plans:, tiers:, billing_open:, trial:)
     numbers = Billing.public_numbers
     small_tier = tiers.find { |tier| tier.size == "small" }
     own_computers = Setting.instance.new_residents_on_vm?
-    allow_signups = shared_site_settings[:allow_signups]
-    is_account_admin = authenticated? && current_account&.manageable_by?(Current.user) || false
-    small_purchasable = small_tier&.purchasable? == true
 
     {
       billing_open: billing_open,
       own_computers: own_computers,
-      plan_cards: account_plans.map do |plan|
-        {
-          id: plan.id,
-          name: plan.name,
-          featured: plan.id == "partners",
-          tagline: PRICING_PLAN_TAGLINES[plan.id],
-          price_label: Billing.usd_label(plan.from_usd),
-          action: pricing_plan_action(
-            plan: plan,
-            small_purchasable: small_purchasable,
-            billing_open: billing_open,
-            is_account_admin: is_account_admin,
-            allow_signups: allow_signups
-          ),
-          includes: pricing_plan_includes(plan),
-          pairing: PRICING_PLAN_PAIRINGS[plan.id]
-        }
-      end,
-      size_cards: tiers.map do |tier|
-        {
-          id: tier.id,
-          name: tier.name,
-          size: tier.size,
-          is_small: tier.size == "small",
-          opens_soon: billing_open && !tier.purchasable?,
-          price_label: Billing.usd_label(tier.monthly_usd),
-          included_label: pricing_size_included(tier, small_tier),
-          uses: PRICING_SIZE_USES.fetch(tier.size, []),
-          machine_line: pricing_machine_line(tier, own_computers: own_computers)
-        }
-      end,
+      plan_cards: pricing_plan_cards(account_plans, small_tier: small_tier, billing_open: billing_open),
+      size_cards: pricing_size_cards(tiers, small_tier: small_tier, billing_open: billing_open, own_computers: own_computers),
       allowance_label: Billing.usd_label(numbers[:account_allowance_usd]),
       trial_days: numbers[:trial_days],
       grace_days: numbers[:grace_days],
-      show_trial: billing_open && free_trial_enabled && small_purchasable && (authenticated? ? trial&.dig(:eligible) == true : true),
+      show_trial: pricing_show_trial?(billing_open: billing_open, small_tier: small_tier, trial: trial),
       trial_plan_name: account_plans.first&.name || "Companions",
       paid_plans: account_plans.drop(1),
-      trial_action: pricing_trial_action(is_account_admin: is_account_admin, allow_signups: allow_signups),
+      trial_action: pricing_trial_action,
       swarm_plans: account_plans.select { |plan| plan.swarm_searches.positive? },
-      contact_email: contact_email
+      contact_email: Billing.contact_email
     }
+  end
+
+  def pricing_plan_cards(account_plans, small_tier:, billing_open:)
+    small_purchasable = small_tier&.purchasable? == true
+    account_plans.map do |plan|
+      {
+        id: plan.id,
+        name: plan.name,
+        featured: plan.id == "partners",
+        tagline: PRICING_PLAN_TAGLINES[plan.id],
+        price_label: Billing.usd_label(plan.from_usd),
+        action: pricing_plan_action(plan, open: billing_open && small_purchasable && plan.purchasable?),
+        includes: pricing_plan_includes(plan),
+        pairing: PRICING_PLAN_PAIRINGS[plan.id]
+      }
+    end
+  end
+
+  def pricing_size_cards(tiers, small_tier:, billing_open:, own_computers:)
+    tiers.map do |tier|
+      {
+        id: tier.id,
+        name: tier.name,
+        size: tier.size,
+        is_small: tier.size == "small",
+        opens_soon: billing_open && !tier.purchasable?,
+        price_label: Billing.usd_label(tier.monthly_usd),
+        included_label: pricing_size_included(tier, small_tier),
+        uses: PRICING_SIZE_USES.fetch(tier.size, []),
+        machine_line: pricing_machine_line(tier, own_computers: own_computers)
+      }
+    end
+  end
+
+  def pricing_show_trial?(billing_open:, small_tier:, trial:)
+    return false unless billing_open && Setting.instance.free_trial_enabled? && small_tier&.purchasable?
+
+    authenticated? ? trial&.dig(:eligible) == true : true
+  end
+
+  def pricing_account_admin?
+    authenticated? && current_account&.manageable_by?(Current.user) || false
+  end
+
+  def pricing_signed_out_action
+    if shared_site_settings[:allow_signups]
+      { kind: :link, label: "Begin someone", href: "/signup" }
+    else
+      { kind: :link, label: "Sign in", href: "/login" }
+    end
   end
 
   def pricing_plan_includes(plan)
@@ -277,35 +293,20 @@ class PagesController < ApplicationController
     lines
   end
 
-  def pricing_plan_action(plan:, small_purchasable:, billing_open:, is_account_admin:, allow_signups:)
-    return { kind: :soon, label: "Opens soon" } unless billing_open && small_purchasable && plan.purchasable?
+  def pricing_plan_action(plan, open:)
+    return { kind: :soon, label: "Opens soon" } unless open
+    return pricing_signed_out_action unless authenticated?
+    return { kind: :note, label: "The account's owner chooses its plan, on the Billing tab." } unless pricing_account_admin?
 
-    if authenticated?
-      if current_account && is_account_admin
-        label = plan.id == "companions" ? "Go to Billing" : "Choose #{plan.name} in Billing"
-        { kind: :link, label: label, href: "/accounts/#{current_account.id}/billing" }
-      else
-        { kind: :note, label: "The account's owner chooses its plan, on the Billing tab." }
-      end
-    elsif allow_signups
-      { kind: :link, label: "Begin someone", href: "/signup" }
-    else
-      { kind: :link, label: "Sign in", href: "/login" }
-    end
+    label = plan.id == "companions" ? "Go to Billing" : "Choose #{plan.name} in Billing"
+    { kind: :link, label: label, href: "/accounts/#{current_account.id}/billing" }
   end
 
-  def pricing_trial_action(is_account_admin:, allow_signups:)
-    if !authenticated?
-      if allow_signups
-        { kind: :link, label: "Begin someone", href: "/signup" }
-      else
-        { kind: :link, label: "Sign in", href: "/login" }
-      end
-    elsif current_account && is_account_admin
-      { kind: :link, label: "Start free", href: "/accounts/#{current_account.id}/agents/new" }
-    else
-      { kind: :note, label: "The account's owner can start it when creating its first resident." }
-    end
+  def pricing_trial_action
+    return pricing_signed_out_action unless authenticated?
+    return { kind: :note, label: "The account's owner can start it when creating its first resident." } unless pricing_account_admin?
+
+    { kind: :link, label: "Start free", href: "/accounts/#{current_account.id}/agents/new" }
   end
 
   def pricing_size_included(tier, small_tier)
