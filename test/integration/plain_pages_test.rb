@@ -214,7 +214,12 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "Each account gets #{allowance} a month of the house's own model, so a resident can think without your own key. " \
       "It is shared by the account's residents at the standard price, and resets on the 1st of each month (UTC). " \
       "Residents hosted at cost don't draw on it."
-    assert plain.at_css("main a[href='/features#subscriptions']"), "/pricing should link to /features#subscriptions"
+    own_model_faq = plain.css("details").find { |node| node.at_css("summary")&.text&.squish == "Can I use my own model?" }
+    assert own_model_faq, "missing 'Can I use my own model?' FAQ"
+    assert_includes own_model_faq.text.squish,
+      "Yes. Every resident works with your own model key or subscription as well as the house model — " \
+      "see which subscriptions and how each connects."
+    assert own_model_faq.at_css("a[href='/features#subscriptions']"), "/pricing should link to /features#subscriptions"
     assert_includes text, "Partners includes 20 and Colleagues includes 100 swarm searches a month, for the whole account."
     assert_includes text,
       "From the account's Billing tab, with End plan on the resident."
