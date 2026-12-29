@@ -117,4 +117,14 @@ class AttachmentHtmlPreviewSanitizerTest < ActiveSupport::TestCase
     end
   end
 
+  # Nokogiri before 1.19.8 copied every unclosed <b> into every later paragraph:
+  # a 31 KB file took 5 GB (GHSA-gqcm-cgjr-rj43).
+  test "refuses small html whose unclosed formatting tags multiply" do
+    unclosed = (1..40).map { |i| "<b #{(1..60).map { |a| "a#{a}=#{i}" }.join(" ")}>" }.join
+    html = "<!doctype html><body><p>#{unclosed}#{"<p>x" * 200}</body>"
+
+    error = assert_raises(AttachmentHtmlPreviewSanitizer::Invalid) { AttachmentHtmlPreviewSanitizer.sanitize(html) }
+    assert_match(/formatting elements limit/, error.message)
+  end
+
 end
