@@ -139,7 +139,7 @@ gem "discard", "~> 2.0"
 
 # Version history for edited-in-place items (Field notes first)
 gem "paper_trail", "~> 17.0"
-gem "doorkeeper", "5.9.10"
+gem "doorkeeper", "6.0.0"
 
 gem "stripe", "~> 22.0"
 
