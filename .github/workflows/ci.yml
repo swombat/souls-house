@@ -13,6 +13,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
+env:
+  # git waits forever on a download that stalls, so one bad connection held a
+  # job until its 15-minute timeout. After 30 seconds below 1 KB/s it now gives
+  # up, and actions/checkout tries again (three attempts).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 jobs:
   plan:
     name: Plan CI suites
