@@ -1,0 +1,4 @@
+date: "2026-12-29"
+title: "The Computers page says why a Mac still refuses a resident"
+body: "A Mac's own switch for running commands can be on while the Mac still refuses a particular resident. The Computers page used to tell you to turn on the switch that was already on. It now says the Mac still refuses that resident and how to allow everyone on the Mac's list: turning \"Let residents run commands on this Mac\" off and on again in the companion's menu does it. A later companion version will offer \"Allow commands for everyone here…\" in the same menu."
+clip: mac-says-why-refused

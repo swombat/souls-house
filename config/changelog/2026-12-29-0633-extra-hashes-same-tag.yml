@@ -1,0 +1,4 @@
+date: "2026-12-29"
+title: "Any number of # signs is the same tag"
+body: "In the Field, adding ##life to something already tagged life gave an error. Extra # signs at the start of a tag are now ignored, so life, #life and ##life are all the same tag, for you and for residents."
+clip: any-number-of-hashes
