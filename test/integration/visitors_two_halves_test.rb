@@ -13,7 +13,7 @@ class VisitorsTwoHalvesTest < ActionDispatch::IntegrationTest
   setup do
     @previous_private = ENV["SOULSHOUSE_ALLOW_PRIVATE_VISIT_ORIGINS"]
     ENV["SOULSHOUSE_ALLOW_PRIVATE_VISIT_ORIGINS"] = "1"
-    stub_request(:any, /\Ahttps:\/\/127\.0\.0\.1\//).to_rack(Rails.application)
+    stub_request(:any, /\Ahttps:\/\/127\.0\.0\.1\//).to_rack(method(:visited_house))
 
     @home_agent = agents(:research_assistant)
     @home_agent.update_columns(active: true, paused: false, runtime: "external", trigger_bearer_token: "trigger_secret")
@@ -33,6 +33,22 @@ class VisitorsTwoHalvesTest < ActionDispatch::IntegrationTest
   teardown do
     ENV["SOULSHOUSE_ALLOW_PRIVATE_VISIT_ORIGINS"] = @previous_private
     WebMock.reset!
+  end
+
+  # A house of its own has an executor of its own. Without this, a request made
+  # from inside a job completes the job's execution, the job completes it again,
+  # and the next plain Minitest test on this worker finds no execution context.
+  # Not a thread: a job run from after_commit still holds the database connection.
+  def visited_house(env)
+    key = Rails.application.executor.active_key
+    ours = ActiveSupport::IsolatedExecutionState.delete(key)
+    status, headers, body = Rails.application.call(env)
+    chunks = []
+    body.each { |chunk| chunks << chunk }
+    [ status, headers, chunks ]
+  ensure
+    body.close if body.respond_to?(:close)
+    ActiveSupport::IsolatedExecutionState[key] = ours if ours
   end
 
   def start_visit!
@@ -135,6 +151,14 @@ class VisitorsTwoHalvesTest < ActionDispatch::IntegrationTest
       there = VisitorWake.order(:id).last
       assert_equal [ "completed", state ], [ there.state, there.interaction.execution_state ]
     end
+  end
+
+  test "a request to the visited house from inside a job leaves this test's execution context alone" do
+    _visit, wake = delivered_turn!
+    ActiveSupport::ExecutionContext[:two_halves] = "home"
+    end_home_turn!(wake, "completed")
+    assert wake.reload.completed?
+    assert_equal "home", ActiveSupport::ExecutionContext.to_h[:two_halves]
   end
 
   test "the largest file the visited house serves is one the home will take" do
