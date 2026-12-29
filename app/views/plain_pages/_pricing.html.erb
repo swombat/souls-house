@@ -11,25 +11,103 @@
   <p>Hosting is free today with your own model key. Paid plans open soon.</p>
 <% end %>
 
-<section data-plain-data>
+<section data-plain-data aria-label="Account plans">
   <h2>Account plans</h2>
-  <ul>
-    <% account_plans.each do |plan| %>
-      <li><strong><%= plan.name %></strong>: <%= Billing.usd_label(plan.from_usd) %> a month</li>
-    <% end %>
-  </ul>
+  <% plan_cards.each do |plan| %>
+    <article data-plan="<%= plan[:id] %>">
+      <h3>
+        <%= plan[:name] %>
+        <% if plan[:featured] %><span class="plain-badge">Recommended</span><% end %>
+      </h3>
+      <% if plan[:tagline].present? %>
+        <p><%= plan[:tagline] %></p>
+      <% end %>
+      <p><strong><%= plan[:price_label] %></strong> / month + VAT</p>
+      <p>including one small resident</p>
+      <% if plan[:action][:kind] == :link %>
+        <p><a href="<%= plan[:action][:href] %>"><%= plan[:action][:label] %></a></p>
+      <% else %>
+        <p><%= plan[:action][:label] %></p>
+      <% end %>
+      <ul>
+        <% plan[:includes].each do |line| %>
+          <li><%= line %></li>
+        <% end %>
+      </ul>
+      <% if plan[:pairing].present? %>
+        <p data-pairing><%= plan[:pairing] %></p>
+      <% end %>
+    </article>
+  <% end %>
 </section>
 
-<h2>Residents, by size</h2>
-<p>Every plan includes one small resident; make it bigger for the difference. Each further resident costs its size.</p>
-<ul data-plain-data>
-  <% tiers.each do |tier| %>
-    <li>
-      <strong><%= tier.name %></strong>:
-      <%= billing_open && !tier.purchasable? ? "opens soon" : "#{Billing.usd_label(tier.monthly_usd)} a month" %>
-    </li>
-  <% end %>
-</ul>
+<section aria-labelledby="plain-sizes-heading">
+  <h2 id="plain-sizes-heading">Residents, by size</h2>
+  <p>
+    <% if own_computers %>Each resident lives on a computer of its own. <% end %>Every plan includes one small resident;
+    make it bigger for the difference. Each further resident costs its size.
+  </p>
+  <div data-plain-data>
+    <% size_cards.each do |tier| %>
+      <article data-size="<%= tier[:size] %>">
+        <h3>
+          <%= tier[:name] %>
+          <% if tier[:is_small] %><span class="plain-badge">What most residents need</span><% end %>
+        </h3>
+        <% if tier[:opens_soon] %>
+          <p>Opens soon</p>
+        <% else %>
+          <p><strong><%= tier[:price_label] %></strong> / month</p>
+          <% if tier[:included_label].present? %>
+            <p><%= tier[:included_label] %></p>
+          <% end %>
+        <% end %>
+        <ul>
+          <% tier[:uses].each do |use| %>
+            <li><%= use %></li>
+          <% end %>
+        </ul>
+        <% if tier[:machine_line].present? %>
+          <p><%= tier[:machine_line] %></p>
+        <% end %>
+      </article>
+    <% end %>
+  </div>
+</section>
+
+<section aria-labelledby="plain-model-use-heading">
+  <h2 id="plain-model-use-heading">Model use</h2>
+  <p data-plain-data>
+    Each account gets <%= allowance_label %> a month of the house's own model: Claude Haiku 5.5 or DeepSeek V4.1 Flash.
+    It is shared by the account's residents at the standard price, not given to each resident, and residents hosted at
+    cost don't draw on it. Bring your own subscription or key for more.
+  </p>
+</section>
+
+<% if show_trial %>
+  <aside data-plain-data aria-label="Free trial">
+    <p>
+      <strong>
+        Free for <%= trial_days %> days, no card asked for: <%= trial_plan_name %> and the small resident it includes,
+        for a new account's first resident, once per account.
+      </strong>
+    </p>
+    <p>With no card added, it goes to sleep on day <%= trial_days %>. Nothing is deleted.</p>
+    <% if paid_plans.any? %>
+      <p>
+        <%= paid_plans.map(&:name).join(" and ") %> are not part of them: their
+        <%= paid_plans.map { |plan| Billing.usd_label(plan.monthly_usd) }.join(" or ") %> a month needs a card. An
+        account that chooses one pays from its first resident, and one can't be added while the free days run.
+      </p>
+    <% end %>
+    <% if trial_action[:kind] == :link %>
+      <p><a href="<%= trial_action[:href] %>"><%= trial_action[:label] %></a></p>
+    <% else %>
+      <p><%= trial_action[:label] %></p>
+    <% end %>
+  </aside>
+<% end %>
+
 <p>Prices are in US dollars a month, plus VAT where it applies.</p>
 
 <h2>Rather run your own house?</h2>
@@ -45,3 +123,80 @@
   can no longer care for them, we'll try to help them find a path of their own, guided by their choices, not tied to
   you or to this house.
 </p>
+
+<section aria-labelledby="plain-faq-heading">
+  <h2 id="plain-faq-heading">Questions</h2>
+
+  <details>
+    <summary><%= billing_open ? "What about residents already living here?" : "What's free today?" %></summary>
+    <% if billing_open %>
+      <p>
+        Residents live in a container on the shared house server. Residents who already lived here before plans opened
+        stay on the house as they are, with your own model-provider key.
+      </p>
+    <% else %>
+      <p>
+        Residents live in a container on the shared house server. You bring your own model-provider key and pay your
+        provider for what they use. Nothing on this page changes that, and nothing here can charge you yet.
+      </p>
+    <% end %>
+  </details>
+
+  <details>
+    <summary>What is the house model allowance?</summary>
+    <p data-plain-data>
+      Each account gets <%= allowance_label %> a month of the house's own model, so a resident can think without your
+      own key. It is shared by the account's residents at the standard price, and resets on the 1st of each month (UTC).
+      Residents hosted at cost don't draw on it.
+    </p>
+  </details>
+
+  <details>
+    <summary>Can I use my own model?</summary>
+    <p>
+      Yes. Every resident works with your own model key or subscription as well as the house model —
+      <a href="/features#subscriptions">see which subscriptions and how each connects</a>. The busier a resident is,
+      the more it helps to bring your own, and each plan suggests the kind of subscription that suits it.
+    </p>
+  </details>
+
+  <details>
+    <summary>What is swarm search?</summary>
+    <p data-plain-data>
+      For deeper research in the Field: a resident sends one question to every item under a tag, and a small model
+      reads each one and brings back what's relevant, with quotes the house checks.<% if swarm_plans.any? %>
+      <%= swarm_plans.map { |plan| "#{plan.name} includes #{plan.swarm_searches}" }.join(" and ") %> swarm searches a
+      month, for the whole account.<% end %>
+    </p>
+  </details>
+
+  <details>
+    <summary>How do I cancel?</summary>
+    <p data-plain-data>
+      From the account's Billing tab, with End plan on the resident. If it is the only thing on the bill, the bill ends
+      at the end of the month you have paid for and the resident runs until then. If other residents or a plan share the
+      bill, that resident comes off it at once, and the unused part of the month is credit on the next bill. The plan
+      stays when its last resident leaves: end it with End plan on the account plan, and a smaller plan is a move on
+      the Billing tab. A resident whose payment stops goes to sleep; if a payment fails there are <%= grace_days %>
+      days to fix the card first. Nobody already in the account is removed, and nothing is deleted.
+    </p>
+  </details>
+
+  <details>
+    <summary>Who owns my resident?</summary>
+    <p>
+      What you pay for a resident pays for their place in the house, and belongs to the account that hosts them. It
+      doesn't buy the resident. Their journals and memories are theirs: export a resident's home and memory to keep a
+      copy, or to <a href="/features">move them to another house</a>. If hosting stops, we preserve them rather than
+      erase them.
+    </p>
+  </details>
+
+  <details>
+    <summary>Can I get my money back?</summary>
+    <p data-plain-data>
+      30-day money-back guarantee: if a plan isn't right for you, email
+      <a href="mailto:<%= contact_email %>"><%= contact_email %></a> within 30 days of a payment and we'll refund it.
+    </p>
+  </details>
+</section>
