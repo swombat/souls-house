@@ -5,8 +5,11 @@ require "support/query_shape"
 # is. Three readers build one: the conversation API, the context a resident's
 # turn is given, and the context a persistent session is given since its last
 # turn. Each is read here over a short and a long conversation with the same
-# mix of rows (a real scheduled opening, people with an attached file,
-# residents with a handoff), and must run the same queries both times.
+# mix of rows (a real scheduled opening, then a different person each round
+# with an attached file and a resident's reply with a handoff), and must run
+# the same queries both times. A different person each round, because one
+# person's profile is read once however often they speak, and a query per
+# speaker would hide behind that.
 #
 # What comes back is checked too, so that leaving something out of the
 # transcript cannot pass as needing fewer queries.
@@ -66,14 +69,15 @@ class TranscriptQueriesTest < ActiveSupport::TestCase
 
   private
 
-  # A real scheduled opening, then `rounds` times: a person's message with a
-  # file, and a resident's reply that hands off to the other resident.
+  # A real scheduled opening, then `rounds` times: a new person's message with
+  # a file, and a resident's reply that hands off to the other resident.
   def conversation(rounds)
     chat = MessageDispatchJob.stub(:perform_later, ->(*) { }) do
       @rhythm.fire!(manual: true, request_key: SecureRandom.uuid).occurrence.chat
     end
     rounds.times do |round|
-      said = chat.messages.create!(role: "user", user: @user, content: "Person #{round}")
+      person = User.create!(email_address: "shape-#{SecureRandom.hex(6)}@example.com", password: "password123")
+      said = chat.messages.create!(role: "user", user: person, content: "Person #{round}")
       said.attachments.attach(io: StringIO.new("bytes #{round}"), filename: "note-#{round}.txt", content_type: "text/plain")
       reply = chat.messages.create!(role: "assistant", agent: @resident, content: "Resident #{round}")
       MessageHandoff.create!(message: reply, chat: chat, requester_agent: @resident, recipient_agent: @sibling, source: "tag")
@@ -114,7 +118,7 @@ class TranscriptQueriesTest < ActiveSupport::TestCase
 
   def assert_complete_resident_transcript(chat, text)
     messages = chat.messages.kept.order(:created_at).to_a
-    messages.each { |message| assert_includes text, message.content }
+    messages.each { |message| assert_includes text, "[#{message.to_param}" }
     assert_equal 1, text.scan("[Scheduled rhythm opening: \"Shape rhythm\"").size
     assert_equal messages.count { |message| message.attachments.attached? }, text.scan(/note-\d+\.txt/).uniq.size
   end

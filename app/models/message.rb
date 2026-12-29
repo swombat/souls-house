@@ -79,13 +79,14 @@ class Message < ApplicationRecord
   end
 
   scope :sorted, -> { order(created_at: :asc) }
-  # What a written transcript reads from every message: who wrote it, whether
-  # the house has labelled it, whether a rhythm opened with it, and its files.
+  # What a written transcript reads from every message: who wrote it (a
+  # person's name is on their profile), whether the house has labelled it,
+  # whether a rhythm opened with it, and its files.
   # Preloaded together so that a transcript costs the same number of queries
   # however long the conversation is (test/models/transcript_queries_test.rb).
   # A reader that prints something more per message adds it at the call.
   scope :for_transcript, -> {
-    includes(:user, :agent, :companion_device, :safeguard_detection, { rhythm_occurrence: :rhythm },
+    includes(:agent, :companion_device, :safeguard_detection, { user: :profile, rhythm_occurrence: :rhythm },
       attachments_attachments: :blob, audio_recording_attachment: :blob)
   }
   # What a resident sent itself, with its own key or from a run. The house also

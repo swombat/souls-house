@@ -5,6 +5,12 @@
 #
 # Shapes: bound values and literal numbers are dropped, and an IN list of any
 # length is one shape, because a preload for forty rows is still one query.
+# For that to work, whatever should not cost a query per row has to grow
+# between the two runs, and the small run needs at least two of it: Rails
+# preloads one row with `id = ?` and several with `id IN (...)`, and those are
+# different shapes. More messages from one person does not grow the set of
+# people; a query per speaker only shows when the speakers differ.
+#
 # The block runs with Rails' query cache off, so every query is counted and a
 # second measurement cannot be answered from what the first one loaded.
 module QueryShape
