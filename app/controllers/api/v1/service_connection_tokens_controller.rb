@@ -13,13 +13,7 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
       render json: { error: "This connection does not use the refresh broker" }, status: :unprocessable_entity
       return
     end
-    unless connection.status == "connected"
-      return render_google_reauthorization(connection) if connection.provider == "google_workspace" && connection.status == "reauthorizing"
-
-      render json: { error: "This service connection is not currently connected" }, status: :conflict
-      return
-    end
-
+    return render_not_connected(connection) unless connection.status == "connected"
     return render_google_key(connection) if connection.provider == "google_workspace"
 
     access_token = connection.definition.adapter.current_access_token(connection)
@@ -35,6 +29,12 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
   end
 
   private
+
+  def render_not_connected(connection)
+    return render_google_reauthorization(connection) if connection.provider == "google_workspace" && connection.status == "reauthorizing"
+
+    render json: { error: "This service connection is not currently connected" }, status: :conflict
+  end
 
   # Residents reach Google through the house (Services::GoogleRelay), so its
   # checks can't be walked round with a key from here. Only Colab gets one, and

@@ -276,7 +276,7 @@ class ServiceConnection < ApplicationRecord
     case credential_strategy
     when "refresh_broker"
       {
-        "access_token_endpoint" => (access_token_endpoint(base) if provider != "google_workspace" || google_colab?),
+        "access_token_endpoint" => access_token_endpoint(base),
         "request_endpoint" => (google_request_endpoint(base) if provider == "google_workspace")
       }.compact
     when "connector"
@@ -764,7 +764,10 @@ class ServiceConnection < ApplicationRecord
 
   private
 
+  # Google's own key is handed out only for Colab.
   def access_token_endpoint(base)
+    return if provider == "google_workspace" && !google_colab?
+
     "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_access_token_path(public_id)}"
   end
 
