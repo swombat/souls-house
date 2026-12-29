@@ -482,9 +482,9 @@ Rails.application.routes.draw do
     patch "billing_code_redemptions/:id/withdraw", to: "billing_codes#withdraw", as: :withdraw_billing_code_redemption
   end
 
-  # Native-app sign-in (issue #94). No application-management UI.
+  # Native-app sign-in (issue #94). No application-management UI or public metadata discovery.
   use_doorkeeper do
-    skip_controllers :applications, :authorized_applications
+    skip_controllers :applications, :authorized_applications, :metadata
     controllers authorizations: "oauth/authorizations", tokens: "oauth/tokens"
   end
 
