@@ -177,7 +177,7 @@ class RailsTestShardTest < Minitest::Test
     assert_equal plan.files, shards.flatten.sort
     assert_equal plan.files.size, shards.flatten.uniq.size
     [
-      %w[test/models/message_dispatch_test.rb test/models/mira_dispatch_recovery_review_test.rb test/models/mira_dispatch_horizon_review_test.rb],
+      %w[test/models/message_dispatch_test.rb test/models/mira_dispatch_recovery_review_test.rb],
       %w[test/controllers/api/v1/attachments_controller_test.rb test/controllers/api/v1/mira_discard_attachment_review_test.rb],
       %w[test/controllers/api/app/v1/write_api_test.rb test/controllers/api/app/v1/mira_dispatch_errors_review_test.rb],
       %w[test/controllers/api/app/v1/send_concurrency_test.rb test/controllers/api/app/v1/mira_after_commit_acceptance_review_test.rb]

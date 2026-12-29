@@ -1,33 +1,17 @@
 require "test_helper"
-require "support/comms_send_helpers"
+require "support/overlapping_transactions"
 
 # #529: a request's successful precheck is not authority to write later.
 # Use committed, synthetic rows and separate database connections; the change
-# holds the connection lock until the stale request reaches lock acquisition.
+# stays uncommitted until the stale request is waiting on its row lock.
 # No sleeps, provider adapters, resident credentials, or live services.
 class ServiceReadGrantConcurrencyTest < ActiveSupport::TestCase
 
-  include CommsSendHelpers
+  include OverlappingTransactions
 
   self.use_transactional_tests = false
 
-  WAIT = 5
-
-  # Only the request thread installs this hook. Observe the existing lock
-  # boundary without replacing the database's real lock implementation.
-  module ObserveConnectionLock
-
-    def lock!(*args, **options)
-      Thread.current[:service_read_grant_before_connection_lock]&.call(self)
-      super
-    end
-
-  end
-  ServiceConnection.prepend(ObserveConnectionLock)
-
   setup do
-    @threads = []
-    @releases = []
     @account = accounts(:team)
     @owner = users(:member)
     @account_admin = users(:owner)
@@ -49,15 +33,6 @@ class ServiceReadGrantConcurrencyTest < ActiveSupport::TestCase
   end
 
   teardown do
-    # Also release/join workers if an assertion failed before the normal
-    # release, so cleanup never races an outstanding database write.
-    @releases.each(&:count_down)
-    @threads.each do |thread|
-      unless thread.join(WAIT * 2)
-        thread.kill
-        thread.join
-      end
-    end
     AgentServiceAccess.where(service_connection_id: @connection.id).delete_all if @connection
     ServiceConnection.where(id: @connection.id).delete_all if @connection
     @agent&.destroy!
@@ -93,11 +68,9 @@ class ServiceReadGrantConcurrencyTest < ActiveSupport::TestCase
     test "owner can enable #{initial_access} access when authority remains current" do
       prepare_access(initial_access)
 
-      access = assert_thread_ok(start_thread do
-        Agent.find(@agent.id).set_service_access!(
-          ServiceConnection.find(@connection.id), enabled: true, actor: @owner, resident_actor: @agent
-        )
-      end)
+      access = Agent.find(@agent.id).set_service_access!(
+        ServiceConnection.find(@connection.id), enabled: true, actor: @owner, resident_actor: @agent
+      )
 
       assert access.reload.enabled?
       assert_not access.can_send?
@@ -132,13 +105,11 @@ class ServiceReadGrantConcurrencyTest < ActiveSupport::TestCase
     assert stale_connection.resident_access_changeable_by?(@account_admin, enabled: false)
     assert_equal "connected", stale_connection.status
 
-    changer, request = race_after_precheck(stale_connection,
-                                         change: ->(connection) { connection.disconnect!(revoke_provider: false) }) do
+    access = request_during(->(connection) { connection.disconnect!(revoke_provider: false) }) do
       Agent.find(@agent.id).set_service_access!(stale_connection, enabled: false, actor: @account_admin)
     end
 
-    assert_equal :changed, assert_thread_ok(changer)
-    access = assert_thread_ok(request)
+    assert_kind_of AgentServiceAccess, access
     assert_not access.reload.enabled?
     assert_not access.can_send?
     assert_not access.follows_default?
@@ -175,53 +146,31 @@ class ServiceReadGrantConcurrencyTest < ActiveSupport::TestCase
     assert stale_connection.resident_managed_by?(resident_actor) if resident_actor
     before = access_snapshot
 
-    changer, request = race_after_precheck(stale_connection, change: change) do
+    refusal = request_during(change) do
       Agent.find(@agent.id).set_service_access!(
         stale_connection, enabled: enabled, actor: @owner, resident_actor: resident_actor
       )
     end
 
-    assert_equal :changed, assert_thread_ok(changer)
-    refusal = assert_thread_raised(request, error_class)
+    assert_kind_of error_class, refusal
     assert_equal status, refusal.status if status
     assert_equal before, access_snapshot, "refusal must neither create nor mutate the access row"
   end
 
-  def race_after_precheck(stale_connection, change:)
-    changed = Concurrent::CountDownLatch.new(1)
-    attempted = Concurrent::CountDownLatch.new(1)
-    release = Concurrent::CountDownLatch.new(1)
-    @releases << release
-
-    changer = start_thread do
-      connection = ServiceConnection.find(@connection.id)
-      connection.with_lock do
-        change.call(connection)
-        changed.count_down
-        raise "timed out waiting to release authority change" unless release.wait(WAIT)
-
-        :changed
-      end
-    end
-    assert changed.wait(WAIT), "authority change did not acquire its lock"
-
-    request = start_thread do
-      Thread.current[:service_read_grant_before_connection_lock] = lambda do |connection|
-        attempted.count_down if connection.id == stale_connection.id
-      end
-      begin
-        yield
-      ensure
-        Thread.current[:service_read_grant_before_connection_lock] = nil
-      end
-    end
-    assert attempted.wait(WAIT), "stale request did not reach connection lock acquisition"
-    release.count_down
-    [ changer, request ]
+  # Runs the request against the change's open transaction, and returns the
+  # access it wrote or the refusal it raised.
+  def request_during(change, &request)
+    _, outcome = overlapping(
+      -> { ServiceConnection.find(@connection.id).tap(&:lock!).then(&change) },
+      -> { refusal_or_value(&request) }
+    )
+    outcome
   end
 
-  def start_thread(&block)
-    in_thread(&block).tap { |thread| @threads << thread }
+  def refusal_or_value
+    yield
+  rescue AgentServiceAccess::ReadGrantRefused, ActiveRecord::RecordNotFound => refusal
+    refusal
   end
 
 end

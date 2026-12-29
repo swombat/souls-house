@@ -41,9 +41,11 @@ class FieldTag < ApplicationRecord
 
   scope :by_name, -> { order(:name) }
 
-  # "  #Life  Story " -> "life story". Control characters become spaces.
+  # "  #Life  Story " -> "life story". Control characters become spaces, and
+  # every leading hash goes: a name is folded more than once on its way to the
+  # row, so folding a folded name must change nothing.
   def self.normalize(name)
-    name.to_s.unicode_normalize(:nfc).gsub(/[[:cntrl:]]/, " ").squish.delete_prefix("#").strip.downcase
+    name.to_s.unicode_normalize(:nfc).gsub(/[[:cntrl:]]/, " ").squish.sub(/\A[#\s]+/, "").downcase
   end
 
   # Normalised, de-duplicated names from what a caller sent, or Invalid.
