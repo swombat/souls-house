@@ -282,6 +282,19 @@ class Agents::StorageUsageTest < ActiveSupport::TestCase
       unrelated = File.join(dir, "work", "not-cargo")
       FileUtils.mkdir_p(unrelated)
       File.write(File.join(unrelated, ".rustc_info.json"), "{}\n")
+
+      crate_root = File.join(dir, "work", "crate-target-dot")
+      FileUtils.mkdir_p(File.join(crate_root, "debug", ".fingerprint"))
+      File.write(File.join(crate_root, "Cargo.toml"), "[package]\nname = \"x\"\n")
+      File.write(File.join(crate_root, ".rustc_info.json"), "{}\n")
+
+      git_root = File.join(dir, "work", "git-target-dot")
+      FileUtils.mkdir_p(File.join(git_root, ".git"))
+      FileUtils.mkdir_p(File.join(git_root, "release", ".fingerprint"))
+      File.write(File.join(git_root, ".rustc_info.json"), "{}\n")
+
+      File.write(File.join(dir, "work", ".rustc_info.json"), "{}\n")
+      FileUtils.mkdir_p(File.join(dir, "work", "debug", ".fingerprint"))
       run = ->(*roots) { Open3.capture3("sh", "-c", Agents::StorageUsage::CACHE_SCRIPT, "cache-dirs", *roots) }
 
       out, err, status = run.call(File.join(dir, "work"))

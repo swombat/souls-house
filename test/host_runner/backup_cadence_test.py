@@ -30,6 +30,8 @@ class MountDocker(FakeDocker):
 
     def __call__(self, argv, timeout=120):
         if argv[1:3] == ["volume", "inspect"] and "--format" in argv:
+            if argv[-1] not in self.mountpoints and not argv[-1].endswith("-state"):
+                return super().__call__(argv, timeout)
             self.calls.append((list(argv), timeout))
             path = self.mountpoints.get(argv[-1])
             if path == "daemon-error":

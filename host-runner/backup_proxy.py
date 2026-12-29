@@ -58,6 +58,8 @@ OUTPUT_BYTES = 128 * 1024
 HEX_RE = re.compile(r"[0-9a-f]{64}\Z")
 UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 ROLES = ("identity", "chaos", "repo", "work")
+CARGO_EXCLUDE_ROLES = ("repo", "work")
+CARGO_EXCLUDE_DST = "/exclude/cargo.excludes"
 # Claude Code transcripts are the only part of the private state volume that is
 # backed up (Daniel, 13 Nov: close to living things). Provider credentials,
 # tailscale state and the rest of the volume stay out.
@@ -647,7 +649,8 @@ def cache_volume(name):
     return volume_name(name, "restic-cache")
 
 
-def restic_argv(spec, repository, env_file, checkpoint_dir, tool_name, command, transcripts=False):
+def restic_argv(spec, repository, env_file, checkpoint_dir, tool_name, command,
+                transcripts=False, exclude_file=None):
     argv = [
         "docker", "run", "--rm", "--pull", "never", "--name", tool_name,
         "--network", "host", "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_READ_SEARCH",
@@ -662,10 +665,106 @@ def restic_argv(spec, repository, env_file, checkpoint_dir, tool_name, command, 
         # escape, so a resident-made symlink cannot widen what is read.
         argv += ["--mount", f"type=volume,src={volume_name(spec['container_name'], 'state')},"
                             f"dst={TRANSCRIPTS_DST},readonly,volume-subpath={TRANSCRIPTS_SUBPATH}"]
+    if exclude_file is not None:
+        argv += ["--mount", f"type=bind,src={exclude_file},dst={CARGO_EXCLUDE_DST},readonly"]
     argv += ["--mount", f"type=bind,src={checkpoint_dir},dst=/data/memory-graph,readonly",
              "--mount", f"type=volume,src={cache_volume(spec['container_name'])},dst={CACHE_DST}",
              RESTIC_IMAGE, "--cache-dir", CACHE_DST, "-o", "rest.connections=1", *command]
     return argv
+
+
+def escape_restic_pattern(path):
+    """Escape filepath.Match wildcards, readPatternsFromFiles $-expansion and
+    trailing TrimSpace so an exclude-file line matches only that exact path."""
+    out = []
+    for ch in path:
+        if ch in "\\*?[]":
+            out.append("\\" + ch)
+        elif ch == "$":
+            out.append("$$")
+        else:
+            out.append(ch)
+    if out[-1].isspace() or out[-1] == "\x85":
+        out[-1] = f"[{out[-1]}]"
+    return "".join(out)
+
+
+def _has_real_subdir(parent, name):
+    try:
+        st = os.lstat(os.path.join(parent, name))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISDIR(st.st_mode)
+
+
+def find_untagged_cargo_dirs(mountpoint, container_root, check_deadline=None):
+    """Walk a paused resident volume without following symlinks and return
+    escaped Restic patterns for untagged Cargo target directories (#1189)."""
+    if not mountpoint.startswith("/") or os.path.islink(mountpoint) or not os.path.isdir(mountpoint):
+        raise CommandFailed("resident volume has no local mountpoint")
+    patterns = []
+    stack = [(mountpoint, "")]
+    steps = 0
+    try:
+        while stack:
+            steps += 1
+            if check_deadline is not None and steps % 256 == 0:
+                check_deadline()
+            host_dir, rel = stack.pop()
+            fd = os.open(host_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            marker_files = set()
+            blockers = False
+            subdirs = []
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    ename = entry.name
+                    if ename in ("Cargo.toml", ".git"):
+                        blockers = True
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(ename)
+                    elif ename in ("CACHEDIR.TAG", ".rustc_info.json", ".cargo-lock") and entry.is_file(follow_symlinks=False):
+                        marker_files.add(ename)
+            if rel:
+                if "CACHEDIR.TAG" in marker_files:
+                    continue
+                subdir_set = set(subdirs)
+                is_cargo = (not blockers) and (
+                    (".rustc_info.json" in marker_files and
+                     ("debug" in subdir_set or "release" in subdir_set or ".cargo-lock" in marker_files)) or
+                    (".rustc_info.json" not in marker_files and (
+                        ("debug" in subdir_set and _has_real_subdir(os.path.join(host_dir, "debug"), ".fingerprint")) or
+                        ("release" in subdir_set and _has_real_subdir(os.path.join(host_dir, "release"), ".fingerprint"))
+                    ))
+                )
+                if is_cargo:
+                    full_path = f"{container_root}/{rel}"
+                    if "\n" not in full_path and "\r" not in full_path:
+                        try:
+                            full_path.encode("utf-8")
+                            patterns.append(escape_restic_pattern(full_path))
+                        except UnicodeEncodeError:
+                            pass
+                    continue
+            for sub in sorted(subdirs, reverse=True):
+                stack.append((os.path.join(host_dir, sub), f"{rel}/{sub}" if rel else sub))
+    except CommandFailed:
+        raise
+    except OSError:
+        raise CommandFailed("cannot inspect resident volume for untagged Cargo caches") from None
+    return sorted(set(patterns))
+
+
+def cargo_exclude_patterns(docker, name, remaining):
+    patterns = []
+    for role in CARGO_EXCLUDE_ROLES:
+        ok, output = docker(["docker", "volume", "inspect", "--format", "{{.Mountpoint}}",
+                             volume_name(name, role)], timeout=min(10, remaining()))
+        if not ok:
+            raise CommandFailed(f"cannot inspect resident volume {role}")
+        patterns.extend(find_untagged_cargo_dirs(output.strip(), f"/data/{role}", check_deadline=remaining))
+    return patterns
 
 
 def transcripts_present(docker, name, timeout):
@@ -983,6 +1082,7 @@ def run_backup(payload, host, *, signed_request, docker=None,
         # Only now, with the resident paused or stopped, can the path not
         # change between this check and the mount.
         result["transcripts"] = transcripts_present(docker, name, min(10, remaining()))
+        cargo_excludes = cargo_exclude_patterns(docker, name, remaining)
         with tempfile.TemporaryDirectory(prefix="souls-house-backup-") as temp:
             os.chmod(temp, 0o700)
             checkpoint_dir = os.path.join(temp, "checkpoint")
@@ -991,6 +1091,12 @@ def run_backup(payload, host, *, signed_request, docker=None,
             with open(path, "xb") as handle:
                 os.chmod(path, 0o600)
                 handle.write(checkpoint)
+            exclude_file = None
+            if cargo_excludes:
+                exclude_file = os.path.join(temp, "cargo.excludes")
+                with open(exclude_file, "x", encoding="utf-8") as handle:
+                    os.chmod(exclude_file, 0o600)
+                    handle.write("".join(line + "\n" for line in cargo_excludes))
             env_file = os.path.join(temp, "restic.env")
             with open(env_file, "x", encoding="utf-8") as handle:
                 os.chmod(env_file, 0o600)
@@ -998,11 +1104,11 @@ def run_backup(payload, host, *, signed_request, docker=None,
             with proxy_factory(signed_request, work_ends) as proxy:
                 with open(env_file, "a", encoding="utf-8") as handle:
                     handle.write(f"RESTIC_REPOSITORY={proxy.repository}\n")
-                def restic(command):
+                def restic(command, *, excludes=None):
                     tool = "souls-house-backup-" + secrets.token_hex(12)
                     tools.append(tool)  # remember before launch, including timeouts
                     return run(restic_argv(spec, proxy.repository, env_file, checkpoint_dir, tool, command,
-                                           transcripts=result["transcripts"]))
+                                           transcripts=result["transcripts"], exclude_file=excludes))
 
                 ok, output = restic(["init"])
                 # Pinned restic 0.18.1 reports an existing config after HEAD 200.
@@ -1010,8 +1116,9 @@ def run_backup(payload, host, *, signed_request, docker=None,
                 if not ok and not (restic_config_exists(output) or re.search(r"\balready initialized\b", output)):
                     raise CommandFailed("restic init failed")
                 remaining()
+                exclude_args = ["--exclude-file", CARGO_EXCLUDE_DST] if exclude_file else []
                 ok, output = restic([
-                    "backup", "/data", "--exclude-caches",
+                    "backup", "/data", "--exclude-caches", *exclude_args,
                     # Every file in the volume set gets a new ctime at the same
                     # instant when the runtime starts (observed on Alanis, most
                     # likely a recursive chown), while inode, mtime and size
@@ -1024,7 +1131,7 @@ def run_backup(payload, host, *, signed_request, docker=None,
                     "--tag", f"agent_id={spec['agent_uuid']}",
                     "--tag", f"agent_slug={spec['agent_slug']}",
                     "--tag", "helixkit_volume_set=v1", "--json",
-                ])
+                ], excludes=exclude_file)
                 if not ok:
                     raise CommandFailed(restic_failure_reason(output))
                 summaries = []

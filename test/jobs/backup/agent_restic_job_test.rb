@@ -121,10 +121,12 @@ class Backup::AgentResticJobTest < ActiveSupport::TestCase
     Backup::AgentRestic.stub(:docker_environment, []) do
       Backup::AgentRestic.stub(:with_quiesced, ->(_agent, &block) { block.call }) do
         Backup::AgentRestic.stub(:transcript_mounts, []) do
-          Backup::ChaosJournalDump.stub(:with_volume, ->(_agent, &block) { block.call([], nil) }) do
-            Backup::Fit.stub(:new, fit) do
+          CargoBackupExcludes.stub(:with_volume, ->(_agent, &block) { block.call([], []) }) do
+            Backup::ChaosJournalDump.stub(:with_volume, ->(_agent, &block) { block.call([], nil) }) do
+              Backup::Fit.stub(:new, fit) do
               Open3.stub(:capture3, docker) do
                 assert Backup::AgentResticJob.perform_now(@agent.id, force: true).ok
+              end
               end
             end
           end
@@ -189,6 +191,64 @@ class Backup::AgentResticJobTest < ActiveSupport::TestCase
     assert_not snapshot.ok
     assert_equal "abc123", snapshot.restic_snapshot_id
     assert_match "overlapped graph/identity backup", snapshot.stderr_tail
+  end
+
+  test "untagged Cargo exclude carrier runs inside the pause and reaches only the backup command" do
+    order = []
+    commands = []
+    quiesced = ->(_agent, &block) { order << :pause; block.call.tap { order << :resume } }
+    excludes = lambda do |_agent, &block|
+      order << :excludes
+      block.call([ "--volumes-from", "synthetic-excludes:ro" ], [ "--exclude-file", CargoBackupExcludes::EXCLUDE_PATH ])
+    end
+    summary = { message_type: "summary", snapshot_id: "abc123", total_bytes_processed: 7 }.to_json
+    restic = ->(*command) { commands << command; [ command.include?("backup") ? summary : "", "", @ok ] }
+
+    Backup::AgentRestic.stub(:docker_environment, []) do
+      Backup::AgentRestic.stub(:backup_mounts, []) do
+        Backup::AgentRestic.stub(:with_quiesced, quiesced) do
+          Backup::AgentRestic.stub(:transcript_mounts, []) do
+            CargoBackupExcludes.stub(:with_volume, excludes) do
+              Backup::ChaosJournalDump.stub(:with_volume, ->(_agent, &block) { block.call([], nil) }) do
+                Backup::Fit.stub(:new, ->(*, **) { Struct.new(:call).new(nil) }) do
+                  Open3.stub(:capture3, restic) do
+                    assert Backup::AgentResticJob.perform_now(@agent.id, force: true).ok
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal %i[pause excludes resume], order
+    backup = commands.find { |command| command.include?("backup") }
+    assert_includes backup, "synthetic-excludes:ro"
+    assert_includes backup, "--exclude-file"
+    assert_includes backup, CargoBackupExcludes::EXCLUDE_PATH
+    assert commands.reject { |command| command.include?("backup") }.none? { |command| command.include?("--exclude-file") }
+  end
+
+  test "a failed Cargo exclude walk is recorded with its value-free reason" do
+    failed = ->(_agent, &_block) { raise CargoBackupExcludes::Error, "Cannot inspect resident volumes for untagged Cargo caches" }
+    Backup::AgentRestic.stub(:docker_environment, []) do
+      Backup::AgentRestic.stub(:backup_mounts, []) do
+        Backup::AgentRestic.stub(:with_quiesced, ->(_agent, &block) { block.call }) do
+          Backup::AgentRestic.stub(:transcript_mounts, []) do
+            CargoBackupExcludes.stub(:with_volume, failed) do
+              Open3.stub(:capture3, [ "", "", @ok ]) do
+                assert_raises(CargoBackupExcludes::Error) { Backup::AgentResticJob.perform_now(@agent.id, force: true) }
+              end
+            end
+          end
+        end
+      end
+    end
+
+    snapshot = @agent.agent_backup_snapshots.order(:id).last
+    assert_not snapshot.ok
+    assert_equal "Backup failed: Cannot inspect resident volumes for untagged Cargo caches", snapshot.stderr_tail
   end
 
 end

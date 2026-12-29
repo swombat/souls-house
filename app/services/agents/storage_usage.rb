@@ -58,51 +58,7 @@ module Agents
     CACHE_LIMIT = 20
     # The resident-health check (RJpgYx) warns from here up. A warning, not a cap.
     CACHE_WARNING_BYTES = 20.gigabytes
-    CACHE_SCRIPT = <<~'SH'.freeze
-      status=0
-      for root in "$@"; do
-        [ -d "$root" ] || { echo "cache-dirs: missing root" >&2; exit 3; }
-        find "$root" -xdev \( \
-          \( -type f \( -name CACHEDIR.TAG -o -name .rustc_info.json \) \) \
-          -o \( -type d -name .fingerprint \) \
-        \) -exec sh -c '
-          nl="
-      "
-          for p; do
-            case "$p" in *"$nl"*) echo "cache-du: newline in path" >&2; exit 4 ;; esac
-            case "$p" in
-              */CACHEDIR.TAG)
-                marker=cachedir_tag
-                dir=${p%/CACHEDIR.TAG}
-                ;;
-              */.rustc_info.json)
-                dir=${p%/.rustc_info.json}
-                [ -f "$dir/CACHEDIR.TAG" ] && continue
-                [ -d "$dir/debug" ] || [ -d "$dir/release" ] || [ -f "$dir/.cargo-lock" ] || continue
-                marker=cargo
-                ;;
-              */debug/.fingerprint|*/release/.fingerprint)
-                parent=${p%/.fingerprint}
-                dir=${parent%/*}
-                if [ -f "$dir/CACHEDIR.TAG" ] || [ -f "$dir/.rustc_info.json" ]; then continue; fi
-                if [ -f "$dir/../CACHEDIR.TAG" ]; then continue; fi
-                if [ -f "$dir/../.rustc_info.json" ] && { [ -d "$dir/../debug" ] || [ -d "$dir/../release" ] || [ -f "$dir/../.cargo-lock" ]; }; then continue; fi
-                case "$parent" in
-                  */release) [ -d "$dir/debug/.fingerprint" ] && continue ;;
-                esac
-                marker=cargo
-                ;;
-              *)
-                continue
-                ;;
-            esac
-            out=$(du -sk "$dir") || { echo "cache-du: du failed" >&2; exit 5; }
-            printf "%s\t%s\n" "$marker" "$out"
-          done
-        ' cache-du {} + || { echo "cache-dirs: find failed" >&2; status=1; }
-      done
-      exit "$status"
-    SH
+    CACHE_SCRIPT = CargoBackupExcludes.walk_script(measure_sizes: true).freeze
 
     def initialize(agent)
       @agent = agent

@@ -1,3 +1,5 @@
+import atexit
+import shutil
 import base64
 import hashlib
 import http.client
@@ -82,6 +84,14 @@ class FakeDocker:
         self.missing_role = None
         self.paused_for_restic = []
         self.advance = None
+        base = tempfile.mkdtemp()
+        atexit.register(shutil.rmtree, base, True)
+        self.role_dirs = {}
+        for role in backup.ROLES:
+            rdir = os.path.join(base, role)
+            os.makedirs(rdir, exist_ok=True)
+            self.role_dirs[role] = rdir
+        self.exclude_text = None
 
     def __call__(self, argv, timeout=120):
         self.calls.append((list(argv), timeout))
@@ -96,6 +106,11 @@ class FakeDocker:
             return True, json.dumps({"Running": self.running, "Paused": self.paused, "Status": self.status})
         if verb == "volume inspect" and "--format" in argv and argv[-1].endswith("-state"):
             return False, "Error response from daemon: get " + argv[-1] + ": no such volume"
+        if verb == "volume inspect" and "--format" in argv:
+            for role, rdir in self.role_dirs.items():
+                if argv[-1].endswith("-" + role):
+                    return (False, "") if self.missing_role == role else (True, rdir)
+            return True, ""
         if verb == "volume inspect":
             return (False, "") if self.missing_role and argv[-1].endswith("-" + self.missing_role) else (True, "")
         if verb == "image inspect":
@@ -128,6 +143,13 @@ class FakeDocker:
             self.temp_paths.append(checkpoint)
             with open(checkpoint, "rb") as handle:
                 self.checkpoint_bytes = handle.read()
+            exclude_mounts = [value for value in argv if f"dst={backup.CARGO_EXCLUDE_DST}," in value]
+            if exclude_mounts:
+                ex_src = exclude_mounts[0].split(",src=")[1].split(",dst=")[0]
+                assert stat.S_IMODE(os.stat(ex_src).st_mode) == 0o600
+                self.temp_paths.append(ex_src)
+                with open(ex_src, encoding="utf-8") as handle:
+                    self.exclude_text = handle.read()
             if self.advance is not None:
                 self.advance()
             if "init" in argv:
@@ -424,6 +446,58 @@ class RunBackupTest(unittest.TestCase):
         result = self.run_backup(p)
         self.assertEqual(self.docker.checkpoint_bytes, b"null")
         self.assertIsNone(result["checkpoint_digest"])
+
+    def test_untagged_cargo_targets_build_escaped_exclude_file_inside_pause(self):
+        work = self.docker.role_dirs["work"]
+        repo = self.docker.role_dirs["repo"]
+
+        # Tagged target: already covered by --exclude-caches, omitted from exclude-file.
+        os.makedirs(os.path.join(work, "tagged", "target", "debug", ".fingerprint"))
+        with open(os.path.join(work, "tagged", "target", "CACHEDIR.TAG"), "w") as f:
+            f.write("Signature: 8a477f597d28d172789f06886806bc55\n")
+        with open(os.path.join(work, "tagged", "target", ".rustc_info.json"), "w") as f:
+            f.write("{}\n")
+
+        # Untagged targets (including glob, $-var and trailing-space names).
+        for base, rel in ((work, "chaos-target"), (work, "$RESTIC_PASSWORD/target "), (repo, "brack[1]/fp-only")):
+            os.makedirs(os.path.join(base, rel, "debug", ".fingerprint"))
+            if "fp-only" not in rel:
+                with open(os.path.join(base, rel, ".rustc_info.json"), "w") as f:
+                    f.write("{}\n")
+
+        # Decoys that must NOT be excluded: bare .rustc_info.json, crate root (--target-dir .),
+        # git root, volume root (CARGO_TARGET_DIR=~/work), and symlinked debug dir.
+        os.makedirs(os.path.join(work, "not-cargo"))
+        with open(os.path.join(work, "not-cargo", ".rustc_info.json"), "w") as f:
+            f.write("{}\n")
+        os.makedirs(os.path.join(repo, "my-crate", "debug", ".fingerprint"))
+        with open(os.path.join(repo, "my-crate", "Cargo.toml"), "w") as f:
+            f.write("[package]\nname = 'x'\n")
+        with open(os.path.join(repo, "my-crate", ".rustc_info.json"), "w") as f:
+            f.write("{}\n")
+        os.makedirs(os.path.join(work, "debug", ".fingerprint"))
+        with open(os.path.join(work, ".rustc_info.json"), "w") as f:
+            f.write("{}\n")
+        os.makedirs(os.path.join(work, "symlink-target"))
+        with open(os.path.join(work, "symlink-target", ".rustc_info.json"), "w") as f:
+            f.write("{}\n")
+        os.symlink("/etc", os.path.join(work, "symlink-target", "debug"))
+
+        self.run_backup()
+        init_cmd = next(argv for argv, _ in self.docker.calls if argv[1] == "run" and "init" in argv)
+        backup_cmd = next(argv for argv, _ in self.docker.calls if argv[1] == "run" and "backup" in argv)
+        self.assertNotIn("--exclude-file", init_cmd)
+        self.assertFalse(any(backup.CARGO_EXCLUDE_DST in arg for arg in init_cmd))
+        self.assertIn("--exclude-file", backup_cmd)
+        self.assertEqual(backup_cmd[backup_cmd.index("--exclude-file") + 1], backup.CARGO_EXCLUDE_DST)
+        self.assertEqual(
+            self.docker.exclude_text.splitlines(),
+            [
+                r"/data/repo/brack\[1\]/fp-only",
+                "/data/work/$$RESTIC_PASSWORD/target[ ]",
+                "/data/work/chaos-target",
+            ],
+        )
 
 
 class GrammarTest(unittest.TestCase):

@@ -106,3 +106,70 @@ class ResticRoundtripTest(unittest.TestCase):
             restored = restic("dump", summary["snapshot_id"], source)
             self.assertEqual(b"synthetic-private-bytes\n" * 1000, restored)
             self.assertTrue(ranges, "real restic must exercise ranged parent/pack reads")
+
+    def test_cargo_exclude_file_skips_only_detected_untagged_targets_in_real_restic(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo_dir = os.path.join(root, "restic-repo")
+            work = os.path.join(root, "data", "work")
+            os.makedirs(work)
+
+            def write(rel, body="payload"):
+                full = os.path.join(work, rel)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as handle:
+                    handle.write(body)
+
+            for target in ("chaos-target", "$RESTIC_PASSWORD/target", "brack[1]/target", "star*dir/target "):
+                write(f"{target}/.rustc_info.json", "{}")
+                write(f"{target}/debug/libfoo.rlib", "artifact")
+            write("fp-only/release/.fingerprint/marker", "1")
+            write("fp-only/release/bin", "artifact")
+
+            # Must remain in snapshot:
+            kept = (
+                "notes.txt",
+                "not-cargo/.rustc_info.json",
+                "not-cargo/keep.txt",
+                "my-crate/Cargo.toml",
+                "my-crate/.rustc_info.json",
+                "my-crate/debug/keep.txt",
+                "synthetic-restic-test-password/target/keep.txt",
+                "brack1/target/keep.txt",
+                "starXdir/target /keep.txt",
+            )
+            for rel in kept:
+                write(rel, f"keep:{rel}")
+            write(".rustc_info.json", "{}")
+            write("debug/.fingerprint/root-marker", "keep-root")
+
+            patterns = backup.find_untagged_cargo_dirs(work, work)
+            exclude_file = os.path.join(root, "cargo.excludes")
+            with open(exclude_file, "w", encoding="utf-8") as handle:
+                handle.write("".join(p + "\n" for p in patterns))
+
+            env = {"PATH": "/usr/bin:/bin", "HOME": root,
+                   "RESTIC_PASSWORD": "synthetic-restic-test-password",
+                   "RESTIC_REPOSITORY": repo_dir}
+            subprocess.run([os.environ["RESTIC_TEST_BINARY"], "init"], env=env, check=True, capture_output=True)
+            out = subprocess.run(
+                [os.environ["RESTIC_TEST_BINARY"], "backup", os.path.join(root, "data"),
+                 "--exclude-caches", "--exclude-file", exclude_file, "--json"],
+                env=env, check=True, capture_output=True, text=True,
+            ).stdout
+            snap = next(json.loads(ln)["snapshot_id"] for ln in out.splitlines()
+                        if json.loads(ln).get("message_type") == "summary")
+            ls_paths = set(subprocess.run(
+                [os.environ["RESTIC_TEST_BINARY"], "ls", snap],
+                env=env, check=True, capture_output=True, text=True,
+            ).stdout.splitlines()[1:])
+            meta = subprocess.run(
+                [os.environ["RESTIC_TEST_BINARY"], "snapshots", snap, "--json"],
+                env=env, check=True, capture_output=True, text=True,
+            ).stdout
+            self.assertNotIn("synthetic-restic-test-password", meta)
+
+            for excluded in ("chaos-target", "$RESTIC_PASSWORD/target", "brack[1]/target", "star*dir/target ", "fp-only"):
+                prefix = os.path.join(work, excluded)
+                self.assertFalse([p for p in ls_paths if p == prefix or p.startswith(prefix + "/")])
+            for rel in kept:
+                self.assertIn(os.path.join(work, rel), ls_paths)

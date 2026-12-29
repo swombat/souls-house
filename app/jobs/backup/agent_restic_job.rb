@@ -38,25 +38,7 @@ module Backup
       end
       init_restic_repo!(agent)
       backup_started_at = Time.current
-      checkpoint = nil
-      snapshot_id, size, duration_ms, ok, stderr_tail = Backup::AgentRestic.with_quiesced(agent) do
-        # Under the quiesce lock, which Agents::RetireLocal also takes: a
-        # resident retired since the checks above is not backed up, and a
-        # missing volume is reported, never mounted (a mount would create it).
-        raise NoLongerEligible unless still_eligible?(agent)
-        Backup::AgentRestic.verify_source_volumes!(agent)
-        # Inside the pause: the transcript paths are checked for links when
-        # the resident can no longer change them.
-        transcripts = Backup::AgentRestic.transcript_mounts(agent)
-        # The Chaos journal is dumped inside the pause too, so it matches the
-        # files it is snapshotted with.
-        Backup::ChaosJournalDump.with_volume(agent) do |journal, _receipt|
-          Backup::GraphCheckpoint.with_volume(agent) do |mounts, envelope|
-            checkpoint = envelope
-            run_restic_backup(agent, graph_mounts: mounts + transcripts + journal)
-          end
-        end
-      end
+      snapshot_id, size, duration_ms, ok, stderr_tail, checkpoint = snapshot_while_quiesced(agent)
       if checkpoint && agent.agent_runtime_interactions.where("started_at >= ?", backup_started_at).exists?
         ok = false
         stderr_tail = "Resident activity overlapped graph/identity backup; retry while idle"
@@ -92,7 +74,7 @@ module Backup
         # values in it, as does a missing volume; other errors keep only their
         # class.
         reason = case error
-        when Backup::AgentRestic::TranscriptRefused, Backup::ChaosJournalDump::Error,
+        when Backup::AgentRestic::TranscriptRefused, CargoBackupExcludes::Error, Backup::ChaosJournalDump::Error,
              Backup::AgentRestic::SourceVolumeMissing, Backup::AgentRestic::SourceVolumeUnknown then error.message
         else error.class.name
         end
@@ -124,7 +106,36 @@ module Backup
       raise "restic init failed: #{err}"
     end
 
-    def run_restic_backup(agent, graph_mounts: [])
+    def snapshot_while_quiesced(agent)
+      checkpoint = nil
+      result = Backup::AgentRestic.with_quiesced(agent) do
+        # Under the quiesce lock, which Agents::RetireLocal also takes: a
+        # resident retired since the checks above is not backed up, and a
+        # missing volume is reported, never mounted (a mount would create it).
+        raise NoLongerEligible unless still_eligible?(agent)
+        Backup::AgentRestic.verify_source_volumes!(agent)
+        # Inside the pause: transcript links and untagged Cargo target dirs are
+        # checked when the resident can no longer change them.
+        transcripts = Backup::AgentRestic.transcript_mounts(agent)
+        CargoBackupExcludes.with_volume(agent) do |exclude_mounts, exclude_args|
+          snapshot_with_volumes(agent, transcripts + exclude_mounts, exclude_args) { |envelope| checkpoint = envelope }
+        end
+      end
+      [ *result, checkpoint ]
+    end
+
+    def snapshot_with_volumes(agent, extra_mounts, extra_args)
+      # The Chaos journal is dumped inside the pause too, so it matches the
+      # files it is snapshotted with.
+      Backup::ChaosJournalDump.with_volume(agent) do |journal, _receipt|
+        Backup::GraphCheckpoint.with_volume(agent) do |mounts, envelope|
+          yield envelope
+          run_restic_backup(agent, graph_mounts: mounts + extra_mounts + journal, extra_args:)
+        end
+      end
+    end
+
+    def run_restic_backup(agent, graph_mounts: [], extra_args: [])
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       cmd = restic_env(agent) + [
         Backup::AgentRestic::IMAGE, "backup", "/data",
@@ -132,6 +143,7 @@ module Backup
         # other tools' caches): rebuildable output that bloats every resident's
         # backups and dedups badly.
         "--exclude-caches",
+        *extra_args,
         "--tag", "agent_id=#{agent.uuid}",
         "--tag", "agent_slug=#{agent.name.to_s.parameterize}",
         "--tag", "helixkit_volume_set=v1",
