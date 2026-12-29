@@ -303,7 +303,7 @@ GEM
     net-smtp (0.5.1)
       net-protocol
     net-ssh (7.3.3)
-    nio4r (2.7.5)
+    nio4r (2.8.1)
     nokogiri (1.20.0)
       mini_portile2 (~> 2.8.2)
       racc (~> 1.4)
@@ -377,7 +377,7 @@ GEM
     probabilistic_machines (0.6.1-x86_64-linux)
     probabilistic_machines (0.6.1-x86_64-linux-musl)
     public_suffix (7.1.0)
-    puma (8.2.0)
+    puma (8.2.1)
       nio4r (~> 2.0)
     raabro (1.5.0)
     racc (1.8.1)
