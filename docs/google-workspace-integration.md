@@ -149,10 +149,11 @@ placeholder token.
   or the log. Google's status comes back in `X-Google-Status`.
 - Answers are limited to 200 MB; larger files need `Range`.
 
-**Still open:** `access_token` also answers for Google, because runtime images
-from before the relay and `soulshouse-colab` need it. Until it is closed, a
-resident can still fetch a token and go round the relay, so no check placed in
-`GoogleRelay` can be relied on yet.
+**No way round it:** `access_token` answers `410` for Google, except on a
+connection that holds Colab. Colab isn't on the relay's list and its tools need
+a token, so the house asks Google for one limited to Colab and refuses to hand
+it out if Google returns anything wider. Not tested: whether a Colab runtime can
+mount the owner's Drive with it when they have already allowed that in Colab.
 
 When an older connection still holds Colab access, residents can verify the
 brokered token and Colab hosts or run commands with `GOOGLE_COLAB_ACCESS_TOKEN`:

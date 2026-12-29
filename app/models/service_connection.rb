@@ -266,12 +266,17 @@ class ServiceConnection < ApplicationRecord
     }
   end
 
+  def google_colab?
+    provider == "google_workspace" &&
+      Array(credential_metadata.to_h["granted_scopes"]).include?(Services::GoogleWorkspaceAdapter::COLAB_SCOPE)
+  end
+
   def runtime_credentials(agent:)
     base = broker_origin_for(agent)
     case credential_strategy
     when "refresh_broker"
       {
-        "access_token_endpoint" => "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_access_token_path(public_id)}",
+        "access_token_endpoint" => access_token_endpoint(base),
         "request_endpoint" => (google_request_endpoint(base) if provider == "google_workspace")
       }.compact
     when "connector"
@@ -758,6 +763,13 @@ class ServiceConnection < ApplicationRecord
   end
 
   private
+
+  # Google's own key is handed out only for Colab.
+  def access_token_endpoint(base)
+    return if provider == "google_workspace" && !google_colab?
+
+    "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_access_token_path(public_id)}"
+  end
 
   def google_request_endpoint(base)
     "#{base}#{Rails.application.routes.url_helpers.api_v1_service_connection_google_request_path(public_id)}"
