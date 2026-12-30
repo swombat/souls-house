@@ -2,6 +2,7 @@
 """Read one page from a connected Twenty CRM. Never follows redirects or writes."""
 
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -52,7 +53,7 @@ def build_parser():
         command.add_argument("--limit", type=limit_value, default=20)
         command.add_argument("--after", help="pageInfo cursor; reads only one page")
         if name != "opportunities":
-            command.add_argument("--search", help="name substring (letters, numbers, spaces, . @ _ -)")
+            command.add_argument("--search", help="part of a name, or a full name (letters, numbers, spaces, . @ _ -)")
     get = sub.add_parser("get", parents=[common])
     get.add_argument("object", choices=OBJECTS)
     get.add_argument("uuid")
@@ -111,7 +112,7 @@ def call(base, key, path):
             result = json.loads(response.read())
     except urllib.error.HTTPError as error:
         raise TwentyError(f"Twenty answered HTTP {error.code}") from None
-    except (urllib.error.URLError, OSError, TimeoutError):
+    except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException):
         raise TwentyError("Could not reach Twenty (network error or timeout)") from None
     except (ValueError, RecursionError):
         raise TwentyError("Twenty returned invalid JSON") from None
@@ -143,9 +144,14 @@ def run(args):
             # commas, quotes, parentheses and wildcard operators are refused.
             if not re.fullmatch(r"[\w .@-]{1,200}", search) or not search.strip():
                 raise TwentyError("Search accepts only letters, numbers, spaces, . @ _ - (1..200 characters)")
-            value = json.dumps("%" + search + "%")
-            query["filter"] = (f'or(name.firstName[ilike]:{value},name.lastName[ilike]:{value})'
-                               if plural == "people" else f"name[ilike]:{value}")
+            if plural == "people":
+                # First and last names are separate fields: every word must match
+                # one of them, so a full name works in either order.
+                words = [json.dumps(f"%{word}%") for word in search.split()]
+                either = [f"or(name.firstName[ilike]:{word},name.lastName[ilike]:{word})" for word in words]
+                query["filter"] = either[0] if len(either) == 1 else f"and({','.join(either)})"
+            else:
+                query["filter"] = "name[ilike]:" + json.dumps(f"%{search}%")
         path = "/" + plural + "?" + urllib.parse.urlencode(query)
     key, base = load_connection(args.connection)
     result = call(base, key, path)

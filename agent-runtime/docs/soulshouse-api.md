@@ -3681,13 +3681,15 @@ A Twenty connection supplies `credentials.api_key` and `metadata.api_base`
 
 ```sh
 soulshouse-twenty people --limit 20
+soulshouse-twenty people --search "Ada Lovelace"
 soulshouse-twenty companies --limit 20
 soulshouse-twenty opportunities --limit 20
 soulshouse-twenty get people RECORD_UUID
 soulshouse-twenty --connection svc_123 people --after PREVIOUS_END_CURSOR
 ```
 
-Use `--help` for search options. JSON output preserves `data` and `pageInfo`;
+`--search` takes part of a name; for people every word must match the first or
+last name, so a full name works in either order. JSON output preserves `data` and `pageInfo`;
 pass `pageInfo.endCursor` to `--after` for the next page. There is no automatic
 whole-workspace import, and no create/update/delete command.
 
