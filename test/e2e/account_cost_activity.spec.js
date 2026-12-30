@@ -30,6 +30,8 @@ test('costs discover a new home resident and recover corrected usage without hea
       }
     });
   });
+  // Shorter than the test's own limit, so a reload that never comes is reported as that and cleanup still runs.
+  const reloadWait = { timeout: 20_000 };
   const partialReloadState = () =>
     page.evaluate(() => ({ ...(window.__inertiaCostPartials || { inFlight: 0, completed: 0 }) }));
 
@@ -101,7 +103,7 @@ test('costs discover a new home resident and recover corrected usage without hea
     const createReloadResponse = page.waitForResponse((res) => {
       const props = (res.request().headers()['x-inertia-partial-data'] || '').split(',');
       return res.ok() && props.includes('agents') && props.includes('cost_report');
-    });
+    }, reloadWait);
     const created = await mutate('create');
     const createPayload = await (await createReloadResponse).json();
     expect(createPayload.props.agents).toEqual(expect.arrayContaining([{ id: created.id }]));
@@ -120,7 +122,7 @@ test('costs discover a new home resident and recover corrected usage without hea
     const finishReloadResponse = page.waitForResponse((res) => {
       const props = (res.request().headers()['x-inertia-partial-data'] || '').split(',');
       return res.ok() && props.includes('cost_report');
-    });
+    }, reloadWait);
     await mutate('finish');
     const finishPayload = await (await finishReloadResponse).json();
     expect(finishPayload.props.cost_report?.total_amount_usd).toBeTruthy();
@@ -134,7 +136,7 @@ test('costs discover a new home resident and recover corrected usage without hea
     await expect(page.getByText('≈$61.00').first()).toBeVisible();
     expect(partials.length - beforeFinish).toBeGreaterThanOrEqual(1);
     expect(partials.length - beforeFinish).toBeLessThanOrEqual(2);
-    expect(partials.at(-1)).toEqual(['cost_report']);
+    for (const props of partials.slice(beforeFinish)) expect(props).toEqual(['cost_report']);
     expect(subscriptions).not.toContain('Agent');
     expect(hints.length).toBeGreaterThanOrEqual(2);
     for (const hint of hints) expect(hint).toEqual({ action: 'refresh' });
