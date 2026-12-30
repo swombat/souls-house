@@ -302,7 +302,8 @@ GEM
       net-ssh (>= 5.0.0, < 8.0.0)
     net-smtp (0.5.1)
       net-protocol
-    net-ssh (7.3.3)
+    net-ssh (7.3.11)
+      logger
     nio4r (2.8.1)
     nokogiri (1.20.0)
       mini_portile2 (~> 2.8.2)
@@ -468,7 +469,7 @@ GEM
     ruby-vips (2.3.0)
       ffi (~> 1.12)
       logger
-    rubyzip (3.7.1)
+    rubyzip (3.10.2)
     securerandom (0.4.1)
     selenium-webdriver (4.55.0)
       base64 (~> 0.2)
@@ -683,6 +684,7 @@ DEPENDENCIES
   rubocop-rails-omakase
   ruby-openai
   ruby-vips (~> 2.3.0)
+  rubyzip (~> 3.10, >= 3.10.2)
   selenium-webdriver
   solid_cable (~> 3.0, >= 3.0.12)
   solid_cache
