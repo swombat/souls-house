@@ -46,7 +46,7 @@ def queue_held():
 
 # What a merge must change for residents to need a new image: the image's
 # whole build context. Anything else ships with Rails alone.
-RUNTIME_PATHS = ("agent-runtime",)
+RUNTIME_PATHS = ("agent-runtime", ":(exclude)agent-runtime/chaos-ref")
 
 
 def runtime_source():
@@ -1003,6 +1003,11 @@ class Worker:
                 raise RuntimeError("Residents run different Chaos revisions; operator review required")
             revision = next(iter(previous_refs))
             self.report("Chaos kept", chaos_revision=revision)
+        fallback_path = self.repo / "agent-runtime/chaos-ref"
+        if fallback_path.is_file():
+            fallback_ref = fallback_path.read_text().strip()
+            if fallback_ref != revision:
+                self.data["fallback_chaos_ref"] = fallback_ref or "missing"
         previous_refs.discard(revision)
         target_tree = github(f"git/trees/{revision}?recursive=1") if previous_refs else None
         for old in previous_refs:

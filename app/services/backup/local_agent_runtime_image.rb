@@ -6,10 +6,15 @@ module Backup
     # ChaOS >= 47.17.0 emits SemVer build metadata (`chaos 47.17.0+<sha>`);
     # comparing only the numeric prefix treats two builds of the same release
     # as equal (commit provenance is still checked via `house.souls.chaos-ref`).
-    VERSION_PATTERN = /\Achaos(?:-cli)?\s+(\d+(?:\.\d+)+)(?:\+[0-9A-Za-z.-]+)?\z/
+    VERSION_PATTERN = /\Achaos(?:-cli)?\s+(\d+(?:\.\d+)+)(?:\+([0-9A-Za-z.-]+))?\z/
+    COMMIT_METADATA = /\A[0-9a-f]{7,40}\z/
 
     def self.ensure_current!
       new.ensure_current!
+    end
+
+    def self.fallback_drift
+      new.fallback_drift
     end
 
     def initialize(
@@ -63,6 +68,23 @@ module Backup
       build_and_verify!(expected_version, expected_ref)
     end
 
+    def fallback_drift
+      recorded = production_version.call.to_s
+      pinned = safe_pinned_chaos_ref
+      return invalid_ref_drift(recorded) unless pinned
+
+      recorded_ref = recorded[VERSION_PATTERN, 2]
+      return nil unless recorded_ref&.match?(COMMIT_METADATA)
+      return nil if pinned.start_with?(recorded_ref)
+
+      {
+        pinned_ref: pinned,
+        pinned_short: pinned.first(8),
+        recorded_version: recorded,
+        recorded_short: recorded_ref.first(8)
+      }
+    end
+
     private
 
     attr_reader :image, :runtime_dir, :production_version, :desired_chaos_ref, :capture3, :system
@@ -104,6 +126,21 @@ module Backup
         image
       )
       status.success? ? stdout.strip.presence : nil
+    end
+
+    def safe_pinned_chaos_ref
+      desired_chaos_ref.call
+    rescue BuildError, Errno::ENOENT
+      nil
+    end
+
+    def invalid_ref_drift(recorded)
+      {
+        pinned_ref: nil,
+        pinned_short: nil,
+        recorded_version: recorded.presence,
+        recorded_short: recorded[VERSION_PATTERN, 2]&.first(8)
+      }
     end
 
     def pinned_chaos_ref

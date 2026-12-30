@@ -230,3 +230,25 @@ test('a restart mid-run (502) is retried, not an error page, and the run is foll
   await page.waitForTimeout(600);
   expect(calls).toBe(settled);
 });
+
+test('deploy page warns when fallback chaos-ref differs from live Chaos even without a deploy token', async ({
+  mount,
+  page,
+}) => {
+  await mount(DeploysPage, {
+    props: {
+      workflows,
+      repo: 'swombat/souls-house',
+      chaos_ref_drift: {
+        pinned_ref: '853a26217f4ccdc0e8ea5768f64f593d330160dd',
+        pinned_short: '853a2621',
+        recorded_version: 'chaos 47.19.3+b172fd58',
+        recorded_short: 'b172fd58',
+      },
+      deploy_status: { configured: false, runs: [] },
+    },
+  });
+
+  await expect(page.getByTestId('chaos-ref-drift')).toContainText('853a2621');
+  await expect(page.getByTestId('chaos-ref-drift')).toContainText('chaos 47.19.3+b172fd58');
+});

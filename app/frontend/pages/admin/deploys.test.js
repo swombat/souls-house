@@ -7,6 +7,7 @@ import {
   applyPollResult,
   classifyResponse,
   expiryWarning,
+  chaosRefWarning,
   MAX_CONSECUTIVE_FAILURES,
 } from './deploys.js';
 
@@ -181,5 +182,29 @@ describe('next deploy row', () => {
     expect(shouldPoll(state, 0, 1000)).toBe(true);
     state = applyPollResult(state, { kind: 'ok', status: { runs: [done], next: { ...waiting, state: 'starting' } } });
     expect(state.next.state).toBe('starting');
+  });
+});
+
+describe('chaosRefWarning', () => {
+  it('is quiet when chaos-ref matches live Chaos', () => {
+    expect(chaosRefWarning(null)).toBeNull();
+  });
+
+  it('names both the fallback commit and the live Chaos version when drifted', () => {
+    const warning = chaosRefWarning({
+      pinned_ref: '853a26217f4ccdc0e8ea5768f64f593d330160dd',
+      pinned_short: '853a2621',
+      recorded_version: 'chaos 47.19.3+b172fd58',
+      recorded_short: 'b172fd58',
+    });
+    expect(warning).toContain('853a2621');
+    expect(warning).toContain('chaos 47.19.3+b172fd58');
+    expect(warning).toContain('agent-runtime/chaos-ref');
+  });
+
+  it('reports a missing or invalid chaos-ref file', () => {
+    expect(chaosRefWarning({ pinned_ref: null, recorded_version: 'chaos 47.19.3+b172fd58' })).toBe(
+      'Fallback agent-runtime/chaos-ref is missing or invalid while residents run chaos 47.19.3+b172fd58.'
+    );
   });
 });

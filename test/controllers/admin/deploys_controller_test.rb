@@ -109,6 +109,24 @@ class Admin::DeploysControllerTest < ActionDispatch::IntegrationTest
     assert_nil inertia_shared_props_fresh["deploy_alarm"]
   end
 
+  test "site admin deploy page exposes fallback chaos-ref drift when present" do
+    drift = {
+      pinned_ref: "853a26217f4ccdc0e8ea5768f64f593d330160dd",
+      pinned_short: "853a2621",
+      recorded_version: "chaos 47.19.3+b172fd58",
+      recorded_short: "b172fd58"
+    }
+
+    sign_in users(:site_admin_user)
+    Backup::LocalAgentRuntimeImage.stub(:fallback_drift, drift) do
+      get admin_deploys_path
+    end
+
+    assert_response :success
+    assert_equal "853a2621", inertia_shared_props.dig("chaos_ref_drift", "pinned_short")
+    assert_equal "chaos 47.19.3+b172fd58", inertia_shared_props.dig("chaos_ref_drift", "recorded_version")
+  end
+
   private
 
   def inertia_shared_props_fresh

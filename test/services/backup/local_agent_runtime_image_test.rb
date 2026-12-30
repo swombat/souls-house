@@ -133,6 +133,59 @@ class Backup::LocalAgentRuntimeImageTest < ActiveSupport::TestCase
     assert_equal 1, builds.length
   end
 
+  test "pinned chaos-ref is an upstream 40-hex commit" do
+    ref = File.read(Rails.root.join("agent-runtime/chaos-ref")).strip
+    assert_match(/\A[0-9a-f]{40}\z/, ref)
+  end
+
+  test "fallback_drift is nil when recorded Chaos commit matches pinned chaos-ref" do
+    service = Backup::LocalAgentRuntimeImage.new(
+      production_version: -> { "chaos 47.19.3+b172fd58" },
+      desired_chaos_ref: -> { "b172fd58106d2e250f6ebdd1c472e359190f08a4" }
+    )
+
+    assert_nil service.fallback_drift
+  end
+
+  test "fallback_drift is nil when recorded Chaos version has no commit metadata" do
+    service = Backup::LocalAgentRuntimeImage.new(
+      production_version: -> { "chaos 47.15.0.1795125776" },
+      desired_chaos_ref: -> { desired_ref }
+    )
+
+    assert_nil service.fallback_drift
+  end
+
+  test "fallback_drift reports when pinned chaos-ref differs from live Chaos commit" do
+    service = Backup::LocalAgentRuntimeImage.new(
+      production_version: -> { "chaos 47.19.3+b172fd58" },
+      desired_chaos_ref: -> { "853a26217f4ccdc0e8ea5768f64f593d330160dd" }
+    )
+
+    assert_equal(
+      {
+        pinned_ref: "853a26217f4ccdc0e8ea5768f64f593d330160dd",
+        pinned_short: "853a2621",
+        recorded_version: "chaos 47.19.3+b172fd58",
+        recorded_short: "b172fd58"
+      },
+      service.fallback_drift
+    )
+  end
+
+  test "fallback_drift reports a missing or invalid chaos-ref file without raising" do
+    Dir.mktmpdir("missing-chaos-ref") do |dir|
+      service = Backup::LocalAgentRuntimeImage.new(
+        runtime_dir: Pathname(dir),
+        production_version: -> { "chaos 47.19.3+b172fd58" }
+      )
+
+      drift = service.fallback_drift
+      assert_nil drift[:pinned_ref]
+      assert_equal "chaos 47.19.3+b172fd58", drift[:recorded_version]
+    end
+  end
+
   private
 
   def desired_ref

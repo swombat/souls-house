@@ -11,7 +11,10 @@ unreviewed Chaos release. It never asks upstream for a newer build. It refuses
 when residents run different revisions, and it refuses before restarting anyone
 if the rebuilt `chaos --version` differs from any running one. **Update Chaos**
 remains the only button that moves Chaos, always to the newest published
-mainline build; it does not read `agent-runtime/chaos-ref`. No home computer or additional approval
+mainline build; it does not read `agent-runtime/chaos-ref`. When it moves
+ahead of `agent-runtime/chaos-ref`, both the run summary and **Site Admin →
+Deploy** report the drift; bumping `agent-runtime/chaos-ref` on `master`
+ships with Rails alone without triggering **Rebuild residents**. No home computer or additional approval
 is needed. The host resolves latest master / latest published mainline Chaos
 once and records exact revisions. A green result means verification completed,
 not merely that the request was accepted.

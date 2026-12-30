@@ -7,6 +7,7 @@ class Admin::DeploysController < ApplicationController
     render inertia: "admin/deploys", props: {
       workflows: HouseDeploy.workflows,
       repo: HouseDeploy.repo,
+      chaos_ref_drift: Backup::LocalAgentRuntimeImage.fallback_drift,
       # Set only on the render right after a dispatch, wherever it was pressed
       # (this page or the Site Admin menu), so the page follows the new run
       # even before GitHub lists it.

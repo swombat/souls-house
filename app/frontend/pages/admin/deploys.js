@@ -126,3 +126,16 @@ export function expiryWarning(expiresAt, now = Date.now()) {
     return `The deploy token expires in ${days === 0 ? 'less than a day' : `${days} day${days === 1 ? '' : 's'}`}.`;
   return null;
 }
+
+// A warning line when agent-runtime/chaos-ref falls behind live Chaos.
+export function chaosRefWarning(drift) {
+  if (!drift) return null;
+  if (!drift.pinned_ref) {
+    const suffix = drift.recorded_version ? ` while residents run ${drift.recorded_version}` : '';
+    return `Fallback agent-runtime/chaos-ref is missing or invalid${suffix}.`;
+  }
+  return (
+    `Fallback agent-runtime/chaos-ref (${drift.pinned_short}) differs from live Chaos (${drift.recorded_version}). ` +
+    'Update agent-runtime/chaos-ref on master so local builds and recovery match production.'
+  );
+}

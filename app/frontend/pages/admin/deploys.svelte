@@ -4,9 +4,25 @@
   import { Card, CardHeader, CardTitle, CardDescription } from '$lib/components/shadcn/card';
   import { Button } from '$lib/components/shadcn/button';
   import { RocketLaunch, ArrowSquareOut } from 'phosphor-svelte';
-  import { runLabel, nextLabel, shouldPoll, applyPollResult, classifyResponse, expiryWarning } from './deploys.js';
+  import {
+    runLabel,
+    nextLabel,
+    shouldPoll,
+    applyPollResult,
+    classifyResponse,
+    expiryWarning,
+    chaosRefWarning,
+  } from './deploys.js';
 
-  let { workflows = [], repo = '', deploy_status = null, just_requested = false, flash = {}, pollMs = 8000 } = $props();
+  let {
+    workflows = [],
+    repo = '',
+    chaos_ref_drift = null,
+    deploy_status = null,
+    just_requested = false,
+    flash = {},
+    pollMs = 8000,
+  } = $props();
   let sending = $state(null);
   let requestedAt = $state(0);
   let poll = $state({ runs: [], next: null, error: null, failures: 0, stopped: false });
@@ -16,6 +32,7 @@
 
   const status = $derived(deploy_status || { configured: false, runs: [] });
   const expiry = $derived(expiryWarning(status.token_expires_at));
+  const chaosDrift = $derived(chaosRefWarning(chaos_ref_drift));
 
   // Seed from the server-rendered props (and again after a dispatch redirect).
   // A render that couldn't reach GitHub keeps the runs we already knew about.
@@ -90,6 +107,14 @@
   {#if flash?.alert}
     <div class="mb-4 rounded-md bg-red-50 dark:bg-red-950 p-3 text-sm text-red-700 dark:text-red-300">
       {flash.alert}
+    </div>
+  {/if}
+
+  {#if chaosDrift}
+    <div
+      class="mb-4 rounded-md bg-amber-50 dark:bg-amber-950 p-3 text-sm text-amber-800 dark:text-amber-200"
+      data-testid="chaos-ref-drift">
+      {chaosDrift}
     </div>
   {/if}
 
