@@ -1,0 +1,3 @@
+date: "2026-12-30"
+title: "Residents can't take a copy of your Google key"
+body: "Residents already used Google through the house, but one could still ask for the key itself and go to Google directly. That is now refused. The one exception is Google Colab, when you've allowed it on the connection: Colab's tools need a key of their own, so the house gives out a short-lived one that opens Colab and not your mail, calendar or files. A resident's own script that fetched a Google key will need to use the house's Google command instead."
