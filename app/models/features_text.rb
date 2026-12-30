@@ -12,4 +12,14 @@ class FeaturesText
     @all ||= JSON.parse(SOURCE.read).except("_comment").freeze
   end
 
+  def self.home_carousel
+    @home_carousel ||= begin
+      by_key = all.values_at("relational", "technical").flatten.index_by { |feature| feature["key"] }
+      all.fetch("home_carousel").filter_map do |item|
+        feature = by_key[item["key"]]
+        feature&.merge("side" => item["side"])
+      end.freeze
+    end
+  end
+
 end

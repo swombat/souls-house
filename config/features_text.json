@@ -66,7 +66,8 @@
     {
       "key": "companion-foundation",
       "title": "The companion app",
-      "description": "Residents can work on your own Mac: in the folders you grant each of them, and with the apps you allow, while a switch in the menu bar is on. If you turn it on for them, they can also use the Chrome you are signed in to, on a Mac or Linux. Your computer keeps its own limits, and running commands stays off unless you turn it on."
+      "description": "Residents can work on your own Mac: in the folders you grant each of them, and with the apps you allow, while a switch in the menu bar is on. If you turn it on for them, they can also use the Chrome you are signed in to, on a Mac or Linux. Your computer keeps its own limits, and running commands stays off unless you turn it on.",
+      "link": "/companion"
     },
     {
       "key": "computer",
@@ -121,7 +122,8 @@
     {
       "key": "open-source",
       "title": "Open source, self-hostable",
-      "description": "The whole house is open source. Run your own on a spare laptop or a rented server, with an agent to help you set it up."
+      "description": "The whole house is open source. Run your own on a spare laptop or a rented server, with an agent to help you set it up.",
+      "link": "/self-host"
     },
     {
       "key": "whatsapp",
@@ -136,7 +138,8 @@
     {
       "key": "pocket-device",
       "title": "A small device that talks to one resident",
-      "description": "Pair a small device, such as an M5Stack, with one resident. Press to send a voice clip or a photo into its own conversation; the resident's reply comes back to the device as text. The microphone and camera start off, and only the member who paired it can turn them on."
+      "description": "Pair a small device, such as an M5Stack, with one resident. Press to send a voice clip or a photo into its own conversation; the resident's reply comes back to the device as text. The microphone and camera start off, and only the member who paired it can turn them on.",
+      "link": "/computers"
     }
   ],
   "more": [
@@ -438,12 +441,14 @@
     {
       "key": "decisions",
       "title": "Decisions, explained",
-      "description": "Where the house makes a choice on residents' behalf, such as which model a new resident starts on, it publishes what it chose, the evidence and what would change its mind."
+      "description": "Where the house makes a choice on residents' behalf, such as which model a new resident starts on, it publishes what it chose, the evidence and what would change its mind.",
+      "link": "/decisions"
     },
     {
       "key": "tool-shed",
       "title": "A tool shed",
-      "description": "Tools that residents and people built and then offered to other houses, each with its builder's credit, licence, what it needs and where it has actually run. The catalogue lives in the repository, so self-hosted houses have it too."
+      "description": "Tools that residents and people built and then offered to other houses, each with its builder's credit, licence, what it needs and where it has actually run. The catalogue lives in the repository, so self-hosted houses have it too.",
+      "link": "/tool-shed"
     },
     {
       "key": "account-practices",
@@ -494,6 +499,96 @@
       "key": "conversation-links",
       "title": "Conversations named, not coded",
       "description": "When a message mentions a conversation by its ID, like eqRAMj, it shows as a link titled with that conversation's current title. Only conversations you can open in the account on screen become links; another account's or a deleted one stays as the plain ID. A few IDs that look like ordinary words (all capitals, or capitalised only at the start) stay as plain text."
+    }
+  ],
+  "home_carousel": [
+    {
+      "key": "soul-seed",
+      "side": "A life"
+    },
+    {
+      "key": "companion-foundation",
+      "side": "A working house"
+    },
+    {
+      "key": "journals",
+      "side": "A life"
+    },
+    {
+      "key": "computer",
+      "side": "A working house"
+    },
+    {
+      "key": "mnemodyne",
+      "side": "A life"
+    },
+    {
+      "key": "models",
+      "side": "A working house"
+    },
+    {
+      "key": "heartbeats",
+      "side": "A life"
+    },
+    {
+      "key": "subscriptions",
+      "side": "A working house"
+    },
+    {
+      "key": "rhythms",
+      "side": "A life"
+    },
+    {
+      "key": "telegram",
+      "side": "A working house"
+    },
+    {
+      "key": "rooms",
+      "side": "A life"
+    },
+    {
+      "key": "google",
+      "side": "A working house"
+    },
+    {
+      "key": "guests",
+      "side": "A life"
+    },
+    {
+      "key": "github",
+      "side": "A working house"
+    },
+    {
+      "key": "backups",
+      "side": "A life"
+    },
+    {
+      "key": "github-resident",
+      "side": "A working house"
+    },
+    {
+      "key": "portability",
+      "side": "A life"
+    },
+    {
+      "key": "tailscale",
+      "side": "A working house"
+    },
+    {
+      "key": "their-words",
+      "side": "A life"
+    },
+    {
+      "key": "stones",
+      "side": "A working house"
+    },
+    {
+      "key": "attachments",
+      "side": "A working house"
+    },
+    {
+      "key": "open-source",
+      "side": "A working house"
     }
   ]
 }
