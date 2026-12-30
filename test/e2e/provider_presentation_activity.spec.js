@@ -100,7 +100,7 @@ test('persisted provider updates preserve settings and active ceremony drafts', 
     expect(runtimeReads).toBe(initialRuntimeReads);
     await mutate('clear');
     await page.getByRole('button', { name: 'Connect Claude subscription', exact: true }).click();
-    const code = page.getByPlaceholder('Paste the localhost callback URL or code');
+    const code = page.getByPlaceholder('Paste the code from Claude');
     await code.fill('unfinished-browser-code');
     await mutate('connect');
     await expect(code).toHaveValue('unfinished-browser-code');

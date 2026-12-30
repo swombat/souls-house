@@ -537,6 +537,9 @@ class Store:
             on_disk = [digest for digest in delete if (self.root / "blobs" / digest).exists()]
             result = self._carry_out({"op": "purge", "path": path, "version": version, "delete": delete})
             result.update(deleted=on_disk, shared=[digest for digest in targets if digest in still_held])
+            # The file as it stands may be the very version just purged.
+            result["refreezes"] = path in self.enrolled() and _sha256(
+                sample_file(self.home, path, max_bytes=MAX_SAMPLE_BYTES).data or b"") == version
             return result
 
     def purge_older(self, path: str) -> dict:
@@ -600,7 +603,10 @@ class Store:
             submissions = self.submissions()
             chain = self.chain()
             today = self.now().date().isoformat()
-            known = {item["digest"] for item in submissions}
+            # A digest the house refused, or gave up on, has no proof coming.
+            # If it is still the head (nothing is enrolled any more, say, and
+            # it is the stop mark), offer it again on a later day.
+            known = {item["digest"] for item in submissions if item["state"] in ("pending", "proof_available")}
             due = chain and chain[-1]["sha256"] not in known and not any(item["day"] == today for item in submissions)
             if due and SUBMISSION_ROW_BYTES + PROOF_HOLD_BYTES > self.capture_room():
                 # A digest is only sent when its row and its proof can be kept.

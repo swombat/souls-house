@@ -42,6 +42,9 @@ class AllAgentsResponseJob < ApplicationJob
       begin
         AgentRuntimeInteraction.reserve!(agent: agent, chat: chat, enqueue: true, wake_source_kinds: wake_source_kinds,
           requested_by_user: requested_by_user, requested_by_agent: requested_by_agent, requested_at: @requested_at)
+      rescue Agent::RuntimeAvailability::HeldForBackup
+        # A backup began after the ask partitioned the room. Hold this one.
+        hold_for_backup(chat, agent, wake_source_kinds, requested_by_user, requested_by_agent)
       rescue Agent::RuntimeAvailability::Unavailable
         # Removed/disabled residents do not hold up the others.
         next
@@ -56,6 +59,16 @@ class AllAgentsResponseJob < ApplicationJob
     ActionCable.server.broadcast("Chat:#{chat.to_param}", {
       action: "error", message: "Not woken again: #{busy.to_sentence} #{busy.one? ? "is" : "are"} already responding."
     })
+  end
+
+  # With no requester there is nothing for a held wake to stand on.
+  def hold_for_backup(chat, agent, wake_source_kinds, user, requester_agent)
+    return unless user || requester_agent
+
+    chat.with_lock(PendingWake::DECISION_LOCK) do
+      PendingWake.queue!(chat: chat, agent: agent, user: user, requester_agent: requester_agent,
+        requested_by: requester_agent&.name || ResidentFacingName.for(user), wake_source_kinds: wake_source_kinds.presence)
+    end
   end
 
   def live_reservations?

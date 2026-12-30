@@ -21,7 +21,7 @@ class Accounts::ConversationTitlesController < ApplicationController
 
   def titles_for(ids)
     decoded = ids.filter_map do |public_id|
-      id = decode(public_id)
+      id = Chat.id_from_public_id(public_id)
       [ public_id, id ] if id
     end.to_h
     return {} if decoded.empty?
@@ -31,15 +31,6 @@ class Accounts::ConversationTitlesController < ApplicationController
       chat = chats[id]
       [ public_id, chat.title_or_default ] if chat
     end.to_h
-  end
-
-  # Only an ID that encodes back to itself is a conversation's public ID; any
-  # other six letters (a word, another model's ID) never reaches the query.
-  def decode(public_id)
-    id = Chat.hashids.decode(public_id).first
-    id if id.is_a?(Integer) && Chat.encode_id(id) == public_id
-  rescue Hashids::InputError
-    nil
   end
 
 end

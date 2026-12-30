@@ -220,3 +220,50 @@ test('a platform notice can carry a link to an in-app page, and only an in-app o
   });
   expect(relative.getByTestId('system-notice').querySelector('a')).toBeNull();
 });
+
+test('Commitment due and RepositoryWatch system notices render bold, line breaks, inline code, and in-app links without raw asterisks', () => {
+  const base = { id: 'due', role: 'system', author_name: 'The house', created_at: '2026-12-27T11:00:00Z' };
+  const { getByTestId, unmount } = render(MessageBubble, {
+    message: {
+      ...base,
+      content:
+        '**Commitment due:** Check the rebuild receipt and tell Daniel\n\n' +
+        'Lume · due 11:00, posted 11:00 · made 27 Dec 10:00 in [Deploy thread](/accounts/abc/chats/xyz) (message JpypEV)',
+    },
+  });
+  const notice = getByTestId('system-notice');
+  expect(notice.textContent).not.toContain('**');
+  expect(notice.textContent).not.toContain('](/accounts/');
+  expect(notice.querySelector('strong')).toHaveTextContent('Commitment due:');
+  expect(notice.querySelector('br')).not.toBeNull();
+  expect(notice).toHaveTextContent('Check the rebuild receipt and tell Daniel Lume · due 11:00');
+  const link = notice.querySelector('a');
+  expect(link).toHaveTextContent('Deploy thread');
+  expect(link).toHaveAttribute('href', '/accounts/abc/chats/xyz');
+  unmount();
+
+  const watch = render(MessageBubble, {
+    message: {
+      ...base,
+      id: 'watch',
+      content:
+        'swombat/souls-house · No completion was seen for `4e91e6c` in 24 h; [](/) [  ](/) [Out](https://evil.example/) <img src=x onerror=alert(1)>',
+    },
+  });
+  const watchNotice = watch.getByTestId('system-notice');
+  expect(watchNotice.querySelector('code')).toHaveTextContent('4e91e6c');
+  expect(watchNotice.textContent).not.toContain('`4e91e6c`');
+  expect(watchNotice.querySelector('a')).toBeNull();
+  expect(watchNotice.querySelector('img')).toBeNull();
+  watch.unmount();
+
+  const tight = render(MessageBubble, {
+    message: {
+      ...base,
+      id: 'tight',
+      content: 'See ([Deploy](/accounts/abc/chats/xyz)) and (`4e91e6c`).',
+    },
+  });
+  expect(tight.getByTestId('system-notice')).toHaveTextContent('See (Deploy) and (4e91e6c).');
+  tight.unmount();
+});

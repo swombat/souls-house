@@ -16,11 +16,22 @@ A reviewer should treat a missing changelog entry like a missing test and hold t
 
 ## New features also go on the features page
 
-If the change adds a capability rather than adjusting one (a new integration, a new kind of room, a new resident power), also add it to `app/frontend/lib/components/features/feature-list.js`.
+If the change adds a capability rather than adjusting one (a new integration, a new kind of room, a new resident power), also add it to the "More" list in `app/frontend/lib/components/features/feature-list.js`, or, for a card with its own space on the page, to `feature-data.js` beside it, with its icon in `feature-list.js`. Then run `WRITE_FEATURES_TEXT=1 bun run test:unit --run feature-list` to refresh `config/features_text.json`, which the plain-HTML page and residents' house sheet read.
 
 ## New integrations
 
 Follow [docs/adding-an-integration.md](docs/adding-an-integration.md): the catalog entry, adapter and tests every integration needs, and what a second provider for an existing feature (such as tweet streams) must leave untouched.
+
+## Code health only goes one way
+
+`scripts/code-health` counts the methods and classes over the limits in `.rubocop-metrics.yml`, the duplicated lines, and the Ruby files under `app/services`, and CI fails a pull request that raises any of those against `config/code_health.yml`. [docs/code-health.md](docs/code-health.md) has the numbers, the rules and what the check cannot see.
+
+- If your change makes a count go up, make the new code simpler; do not raise the baseline (CI refuses a baseline higher than the one on `master`).
+- If your change makes a count go down, run `scripts/code-health update` and commit the lowered baseline in the same pull request.
+- New logic goes in `app/models` (with concerns) or `app/lib`, not in a new file under `app/services`.
+- Code that turns a list of records into a list of anything (a transcript, a page, a feed) must cost the same number of queries however long the list is. Test that with `assert_same_query_shapes` from `test/support/query_shape.rb`: the same work over a short and a long list, compared query by query, and a check that nothing was left out of the result. Do not test it with a ceiling ("fewer than 68 queries"): a short list passes that with the query per row still there. `test/models/transcript_queries_test.rb` is the pattern. To read messages for a transcript, start from `Message.for_transcript`.
+- A reviewer asks how a number went down. Splitting a method in two to get under a limit is not the point.
+- Editing the limits or the duplication settings changes what the numbers mean. That is a rule change and needs Lume, Mira and Reed to agree.
 
 ## Review and merge
 

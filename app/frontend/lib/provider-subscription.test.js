@@ -149,13 +149,13 @@ test('rendered browser-code input survives a same-identity refresh without remou
   };
   const view = render(Panel, props);
   await fireEvent.click(view.getByRole('button', { name: 'Connect Claude subscription' }));
-  const input = await view.findByPlaceholderText('Paste the localhost callback URL or code');
+  const input = await view.findByPlaceholderText('Paste the code from Claude');
   await fireEvent.input(input, { target: { value: 'synthetic-browser-code-draft' } });
   await view.rerender({
     ...props,
     subscriptionAgent: { ...props.subscriptionAgent, name: 'Refreshed elsewhere', auth_mode: 'api_key' },
   });
-  expect(view.getByPlaceholderText('Paste the localhost callback URL or code')).toBe(input);
+  expect(view.getByPlaceholderText('Paste the code from Claude')).toBe(input);
   expect(input).toHaveValue('synthetic-browser-code-draft');
   expect(fetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
 });
@@ -531,4 +531,182 @@ test('settings usage panel shows unavailable fallback when no windows apply and 
   await waitFor(() => expect(view.getByText(/5-hour: 94% left/)).toBeInTheDocument());
   expect(view.getByText(/Weekly: 98% left/)).toBeInTheDocument();
   expect(view.queryByText(/Claude\/GPT/)).not.toBeInTheDocument();
+});
+
+const failure = (status, error) => ({ ok: false, status, json: async () => ({ error }) });
+const awaiting = {
+  status: 'awaiting_code',
+  provider: 'anthropic',
+  verification_url: 'https://example.test/sign-in',
+  expires_at: '2099-01-01T00:00:00Z',
+};
+// Answers each kind of request from its own queue; the last answer repeats.
+function stubSignIn({ start = [awaiting], status = [awaiting], code = [{ status: 'finalizing' }] } = {}) {
+  const queues = { start: [...start], status: [...status], code: [...code], cancel: [{ status: 'none' }] };
+  const requests = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url, options) => {
+      if (url.endsWith('?capabilities=1'))
+        return response({ providers: { anthropic: { oauth_account: true }, openai: { oauth_account: true } } });
+      const kind = url.endsWith('/code')
+        ? 'code'
+        : url.endsWith('/cancel')
+          ? 'cancel'
+          : options?.method === 'POST'
+            ? 'start'
+            : 'status';
+      requests.push(kind);
+      const queue = queues[kind];
+      const answer = queue.length > 1 ? queue.shift() : queue[0];
+      if (answer instanceof Error) throw answer;
+      return 'ok' in answer ? answer : response(answer);
+    })
+  );
+  return requests;
+}
+async function openDialog(props = {}) {
+  vi.useFakeTimers();
+  const view = render(Panel, {
+    account: { id: 'house' },
+    subscriptionAgent: { ...agent, available: true, provider_name: 'Claude', ...props },
+    canManage: true,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await fireEvent.click(view.getByRole('button', { name: /^Connect/ }));
+  await vi.advanceTimersByTimeAsync(0);
+  return view;
+}
+
+test('a status check cut off while the person is in the browser keeps the form and the pasted code', async () => {
+  stubSignIn({ status: [new TypeError('Failed to fetch'), failure(502, 'gateway'), awaiting] });
+  const view = await openDialog();
+  const input = view.getByPlaceholderText('Paste the code from Claude');
+  await fireEvent.input(input, { target: { value: 'half#pasted' } });
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByPlaceholderText('Paste the code from Claude')).toBe(input);
+  expect(input).toHaveValue('half#pasted');
+  expect(view.getByText(/Can't check the sign-in right now/)).toBeInTheDocument();
+  expect(view.queryByText('Failed to fetch')).not.toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.queryByText(/Can't check the sign-in right now/)).not.toBeInTheDocument();
+  expect(input).toHaveValue('half#pasted');
+});
+
+test('a refused status check still ends the sign-in and says why', async () => {
+  const requests = stubSignIn({ status: [new TypeError('Failed to fetch'), failure(403, 'Owners only')] });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(view.getByText('Owners only')).toBeInTheDocument();
+  expect(view.queryByText(/Can't check the sign-in right now/)).not.toBeInTheDocument();
+  const count = requests.length;
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(requests).toHaveLength(count);
+});
+
+test('a rejected code says so and offers a new link, even when the runtime only answers "none"', async () => {
+  const requests = stubSignIn({ status: [{ status: 'none' }, awaiting] });
+  const view = await openDialog();
+  await fireEvent.input(view.getByPlaceholderText('Paste the code from Claude'), { target: { value: 'old#code' } });
+  await fireEvent.click(view.getByRole('button', { name: 'Submit code' }));
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/That code wasn't accepted/)).toBeInTheDocument();
+  await fireEvent.click(view.getByRole('button', { name: 'Get a new link' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests.filter((kind) => kind === 'start')).toHaveLength(2);
+  expect(view.getByPlaceholderText('Paste the code from Claude')).toHaveValue('');
+});
+
+test('a sign-in closed elsewhere is not reported as a rejected code', async () => {
+  stubSignIn({ status: [{ status: 'none' }] });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/no longer open/)).toBeInTheDocument();
+  expect(view.queryByText(/wasn't accepted/)).not.toBeInTheDocument();
+});
+
+test('an incomplete code is refused beside the field, and the same sign-in takes the full one', async () => {
+  stubSignIn({ code: [failure(422, "That doesn't look like the full code."), { status: 'finalizing' }] });
+  const view = await openDialog();
+  const input = view.getByPlaceholderText('Paste the code from Claude');
+  await fireEvent.input(input, { target: { value: 'half' } });
+  await fireEvent.click(view.getByRole('button', { name: 'Submit code' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(view.getByRole('alert')).toHaveTextContent("That doesn't look like the full code.");
+  expect(input).toHaveValue('half');
+  await fireEvent.input(input, { target: { value: 'half#rest' } });
+  await fireEvent.click(view.getByRole('button', { name: 'Submit code' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(view.getByText('Finishing provider sign-in…')).toBeInTheDocument();
+});
+
+test('a code whose answer was lost is settled by the next status check', async () => {
+  stubSignIn({
+    status: [{ status: 'connected', provider: 'anthropic' }],
+    code: [new TypeError('Failed to fetch')],
+  });
+  const view = await openDialog();
+  await fireEvent.input(view.getByPlaceholderText('Paste the code from Claude'), { target: { value: 'a#b' } });
+  await fireEvent.click(view.getByRole('button', { name: 'Submit code' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(view.getByRole('alert')).toHaveTextContent("The code didn't go through");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/Connected successfully/)).toBeInTheDocument();
+});
+
+test('connecting again after the page was lost resumes the sign-in still waiting for its code', async () => {
+  const requests = stubSignIn({ start: [failure(409, 'already in progress')], status: [awaiting] });
+  const view = await openDialog();
+  expect(view.getByRole('link', { name: 'Open Claude sign-in' })).toHaveAttribute('href', awaiting.verification_url);
+  expect(requests).not.toContain('cancel');
+});
+
+test('a sign-in that cannot be resumed is replaced by a new one', async () => {
+  const device = { status: 'pending', provider: 'openai', verification_url: 'https://example.test/device' };
+  const requests = stubSignIn({
+    start: [failure(409, 'already in progress'), { ...device, user_code: 'NEW-CODE' }],
+    status: [device],
+  });
+  const view = await openDialog({ provider: 'openai', provider_name: 'OpenAI' });
+  expect(requests.slice(-4)).toEqual(['start', 'status', 'cancel', 'start']);
+  expect(view.getByText('NEW-CODE')).toBeInTheDocument();
+  // Status answers omit the device code; the dialog has to keep it.
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText('NEW-CODE')).toBeInTheDocument();
+});
+
+test("another provider's open sign-in is left alone and explained", async () => {
+  const requests = stubSignIn({
+    start: [failure(409, 'already in progress')],
+    status: [{ ...awaiting, provider: 'gemini' }],
+  });
+  const view = await openDialog();
+  expect(view.getByText(/sign-in open for another provider/)).toBeInTheDocument();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests).toEqual(['start', 'status']);
+});
+
+test('a sign-in that finished as Connect was pressed is used, not cancelled', async () => {
+  const requests = stubSignIn({
+    start: [failure(409, 'already in progress')],
+    status: [{ status: 'connected', provider: 'anthropic' }],
+  });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/Connected successfully/)).toBeInTheDocument();
+  expect(requests).toEqual(['start', 'status', 'status']);
+});
+
+test("a status check that finds another provider's sign-in never shows its link here", async () => {
+  const other = { ...awaiting, provider: 'gemini', verification_url: 'https://example.test/gemini' };
+  const requests = stubSignIn({ status: [other] });
+  const view = await openDialog();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(view.getByText(/sign-in open for another provider/)).toBeInTheDocument();
+  expect(view.queryByRole('link')).not.toBeInTheDocument();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(requests).toEqual(['start', 'status']);
 });

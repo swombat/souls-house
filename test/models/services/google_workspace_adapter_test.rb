@@ -31,8 +31,7 @@ class Services::GoogleWorkspaceAdapterTest < ActiveSupport::TestCase
       "https://www.googleapis.com/auth/drive.readonly",
       "https://www.googleapis.com/auth/documents.readonly",
       "https://www.googleapis.com/auth/spreadsheets.readonly",
-      "https://www.googleapis.com/auth/presentations.readonly",
-      "https://www.googleapis.com/auth/meetings.space.readonly"
+      "https://www.googleapis.com/auth/presentations.readonly"
     ], definition.scopes_for("read_only")
 
     assert_equal [
@@ -43,8 +42,7 @@ class Services::GoogleWorkspaceAdapterTest < ActiveSupport::TestCase
       "https://www.googleapis.com/auth/drive",
       "https://www.googleapis.com/auth/documents",
       "https://www.googleapis.com/auth/spreadsheets",
-      "https://www.googleapis.com/auth/presentations",
-      "https://www.googleapis.com/auth/meetings.space.settings"
+      "https://www.googleapis.com/auth/presentations"
     ], definition.scopes_for("full_access")
   end
 
@@ -69,30 +67,28 @@ class Services::GoogleWorkspaceAdapterTest < ActiveSupport::TestCase
     assert_not_includes scopes, "https://www.googleapis.com/auth/colaboratory"
   end
 
-  test "compiles Colab authority and tracks whether Google granted colaboratory" do
+  test "Meet and Colab are no longer offered or requested, but an older grant still shows them" do
     definition = Services::Definition.fetch("google_workspace")
-    selection = {
-      drive: "none", docs: "none", sheets: "none", slides: "none",
-      calendar: "none", gmail: "none", meet: "none", colab: "write"
-    }
+    assert_empty definition.as_json[:authority_groups].pluck(:key) & %w[meet colab]
 
-    scopes = definition.scopes_for_authority(selection)
-    assert_equal [
-      "openid",
-      "https://www.googleapis.com/auth/userinfo.email",
-      "https://www.googleapis.com/auth/colaboratory"
-    ], scopes
+    held = { "calendar" => "read", "meet" => "write", "colab" => "write" }
+    scopes = definition.scopes_for_authority(held)
+    assert_includes scopes, "https://www.googleapis.com/auth/calendar.readonly"
+    assert_empty scopes.grep(/meetings|colaboratory/)
 
-    granted = @adapter.effective_authority(scopes, requested_selection: selection)
-    assert_equal "write", granted.dig("selection", "colab")
-    assert_empty granted["warnings"]
-
-    denied = @adapter.effective_authority(
-      [ "openid", "https://www.googleapis.com/auth/userinfo.email" ],
-      requested_selection: selection
+    older = @adapter.effective_authority(
+      %w[
+        https://www.googleapis.com/auth/meetings.space.settings
+        https://www.googleapis.com/auth/colaboratory
+      ],
+      requested_selection: definition.default_authority_selection
     )
-    assert_equal "none", denied.dig("selection", "colab")
-    assert_includes denied["warnings"], "Google did not grant all requested access: Colab."
+    assert_equal "write", older.dig("selection", "meet")
+    assert_equal "write", older.dig("selection", "colab")
+
+    reconnected = @adapter.effective_authority(scopes, requested_selection: held)
+    assert_equal "none", reconnected.dig("selection", "meet")
+    assert_empty reconnected["warnings"]
   end
 
   test "Gmail write asks only for gmail.modify and reads old and new grants alike" do

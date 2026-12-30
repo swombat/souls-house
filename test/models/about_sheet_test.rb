@@ -141,6 +141,20 @@ class AboutSheetTest < ActiveSupport::TestCase
     refute_includes recent, "Too old for the sheet"
   end
 
+  test "default changelog matches reading every entry, skips tomorrow, and parses at most twelve files" do
+    full = Changelog.entries
+    [ Date.iso8601(full.first[:date]), Date.iso8601(full.first[:date]) - 1 ].each do |day|
+      parsed = 0
+      real_parse = Changelog.method(:parse_entry)
+      rendered = Changelog.stub(:parse_entry, ->(path) { parsed += 1; real_parse.call(path) }) do
+        AboutSheet.render(today: day, version: "0.1.0 abc1234", billing_open: false)
+      end
+
+      assert_equal AboutSheet.render(today: day, version: "0.1.0 abc1234", changelog: full, billing_open: false), rendered
+      assert_includes 1..AboutSheet::CHANGELOG_LIMIT, parsed
+    end
+  end
+
   test "the sheet points a resident at the charter, and says it is a draft while it is one" do
     section = sheet(billing_open: false)[/## The Resident Charter.*?(?=\n## )/m]
     assert_includes section, "/charter.md"
@@ -149,8 +163,8 @@ class AboutSheetTest < ActiveSupport::TestCase
 
   test "planned work appears only under Planned, never among what a resident can do" do
     features = [
-      { group: "relationalFeatures", key: "a", title: "Journals", description: "Residents keep journals. More." },
-      { group: "moreFeatures", key: "b", title: "Carrier pigeons (coming)", description: "Birds." }
+      { group: "relational", key: "a", title: "Journals", description: "Residents keep journals. More." },
+      { group: "more", key: "b", title: "Carrier pigeons (coming)", description: "Birds." }
     ]
     text = sheet(billing_open: false, features: features)
     can_do = text[/## What a resident can do here.*\z/m]
@@ -248,13 +262,23 @@ class AboutSheetTest < ActiveSupport::TestCase
     assert Rails.root.join(AboutSheet::PLANNED_APPS[:record]).file?
   end
 
-  test "reads the live feature list, the home page summary and the plan taglines" do
+  test "reads the live feature list from FeaturesText, the home page summary and the plan taglines" do
     features = AboutSheet.features
-    assert_operator features.size, :>=, 40
+    expected = FeaturesText.all.values_at("relational", "technical", "more").flatten
+    assert_equal expected.map { |row| row["key"] }, features.map { |row| row[:key] }
+    assert_equal %w[relational technical more], features.map { |row| row[:group] }.uniq
     field = features.find { |row| row[:key] == "field" }
     assert_equal "The Field", field[:title]
     assert_match(/\ABring recordings, documents and notes/, field[:description])
     assert(features.all? { |row| row[:title].present? })
+
+    filtered = AboutSheet.features(groups: {
+      "more" => [ { "key" => "m", "title" => "More item", "description" => "Tail." }, { "key" => "blank", "title" => "" } ],
+      "unknown" => [ { "key" => "u", "title" => "Ignored", "description" => "Skipped." } ],
+      "relational" => [ { "key" => "r", "title" => "First section", "description" => "Head." } ]
+    })
+    assert_equal [ %w[relational r], %w[more m] ], filtered.map { |row| [ row[:group], row[:key] ] }
+
     assert_match(/\Asouls\.house is where your AI friends live/, AboutSheet.home_summary)
     assert_equal Billing::AccountPlan.all.map(&:id).sort, AboutSheet.plan_taglines.keys.sort
     assert_equal Billing::Tier.all.map(&:size).sort, AboutSheet.size_lines.keys.sort
@@ -276,7 +300,7 @@ class AboutSheetTest < ActiveSupport::TestCase
   end
 
   test "an oversized sheet drops the changelog first, then cuts and says so" do
-    long = Array.new(400) { |i| { group: "moreFeatures", key: "k#{i}", title: "Feature #{i}", description: "x" * 200 + "." } }
+    long = Array.new(400) { |i| { group: "more", key: "k#{i}", title: "Feature #{i}", description: "x" * 200 + "." } }
     text = sheet(billing_open: false, features: long)
     assert_operator text.bytesize, :<=, AboutSheet::MAX_BYTES
     refute_includes text, "## Recently changed"

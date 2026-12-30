@@ -804,10 +804,7 @@ class ExternalAgentResponseRequest
   def full_window_entries
     return @full_window_entries if defined?(@full_window_entries)
 
-    candidates = chat.messages.kept
-      .includes(:user, :agent, :safeguard_detection, attachments_attachments: :blob, audio_recording_attachment: :blob)
-      .order(:created_at)
-      .last(TRANSCRIPT_MESSAGE_LIMIT)
+    candidates = chat.messages.kept.for_transcript.order(:created_at).last(TRANSCRIPT_MESSAGE_LIMIT)
     entries = []
     bytes_used = 0
 
@@ -862,11 +859,7 @@ class ExternalAgentResponseRequest
     return @delta_messages if defined?(@delta_messages)
 
     @delta_messages = if prior_cursor_message_id
-      chat.messages.kept
-        .includes(:user, :agent, :safeguard_detection, attachments_attachments: :blob, audio_recording_attachment: :blob)
-        .where("id > ?", prior_cursor_message_id)
-        .order(:id)
-        .to_a
+      chat.messages.kept.for_transcript.where("id > ?", prior_cursor_message_id).order(:id).to_a
     else
       []
     end

@@ -351,9 +351,51 @@ class Api::App::V1::OauthFlowTest < ActionDispatch::IntegrationTest
 
   test "revocation needs the token's own client" do
     tokens = sign_in_device
+    other = Doorkeeper::Application.create!(
+      name: "Other App", uid: "souls-house-other",
+      redirect_uri: CALLBACK, scopes: "chat", confidential: false
+    )
+
     post "/oauth/revoke", params: { token: tokens["refresh_token"] }
-    assert_response :forbidden
+    assert_response :bad_request
+    assert_equal "invalid_client", response.parsed_body["error"]
     assert_nil AppSession.last.revoked_at
+
+    post "/oauth/revoke", params: { token: tokens["refresh_token"], client_id: other.uid }
+    assert_response :bad_request
+    assert_equal "unauthorized_client", response.parsed_body["error"]
+    assert_nil AppSession.last.revoked_at
+    assert_not row_for(tokens).reload.revoked?
+
+    post "/oauth/revoke", params: { token: tokens["refresh_token"] },
+                          headers: { "Authorization" => ActionController::HttpAuthentication::Basic.encode_credentials("wrong", "secret") }
+    assert_response :unauthorized
+    assert_match(/\ABasic /, response.headers["WWW-Authenticate"].to_s)
+    assert_equal "invalid_client", response.parsed_body["error"]
+    assert_nil AppSession.last.revoked_at
+  end
+
+  test "client credentials in the query string are ignored on token and revocation endpoints" do
+    verifier = "v" * 50
+    code = authorize_code(challenge_for(verifier))
+    post "/oauth/token?client_id=#{@client.uid}",
+      params: { grant_type: "authorization_code", code: code, redirect_uri: CALLBACK, code_verifier: verifier }
+    assert_response :unauthorized
+    assert_equal "invalid_client", response.parsed_body["error"]
+
+    exchange_code(code, verifier)
+    assert_response :success
+    tokens = response.parsed_body
+
+    post "/oauth/revoke?client_id=#{@client.uid}", params: { token: tokens["refresh_token"] }
+    assert_response :bad_request
+    assert_equal "invalid_client", response.parsed_body["error"]
+    assert_nil AppSession.last.revoked_at
+  end
+
+  test "authorization server metadata discovery is not exposed" do
+    get "/.well-known/oauth-authorization-server"
+    assert_response :not_found
   end
 
   # --- /api/app/v1/session ---------------------------------------------------

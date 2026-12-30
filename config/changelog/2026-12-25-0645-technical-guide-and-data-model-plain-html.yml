@@ -1,0 +1,3 @@
+date: "2026-12-25"
+title: "Read the technical setup guide and the data model without JavaScript"
+body: "The /self-host/technical setup guide and /data-model schema pages now serve their full contents in plain HTML alongside the browser view—completing plain-HTML coverage across every public page in the sitemap for agents, plain-HTTP readers, and browsers without JavaScript."

@@ -19,6 +19,17 @@ module Agent::RuntimeAvailability
 
   end
 
+  # Its VM is being backed up, which takes a minute or two. Nothing may start
+  # meanwhile, so whoever can hold the request does (PendingWake), and it is
+  # released when the backup lets go (VmBackup).
+  class HeldForBackup < Unavailable
+
+    def initialize(agent)
+      super("#{agent.name} is being backed up, which usually takes a minute or two", code: "backup_pending")
+    end
+
+  end
+
   included do
     scope :hosted, -> { where(runtime: HOSTED_RUNTIMES) }
     scope :eligible_for_conversation, -> { active.where(runtime: CONVERSATION_RUNTIMES).not_billing_held }

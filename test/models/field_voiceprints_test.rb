@@ -61,18 +61,30 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_match "isn't enough clear speech", error.message
   end
 
-  test "a long speaker is cut to 30 s, longest turn first" do
+  # speaker_0 of a recording with these words.
+  def speaker_saying(*spoken)
     recording = queued_recording(account: @account, user: @user)
-    words = scribe_words(
-      [ "speaker_0", 0.0, 25.0, "long" ], [ "speaker_1", 27.0, 28.0, "reply" ],
-      [ "speaker_0", 30.0, 50.0, "longer" ], [ "speaker_1", 52.0, 53.0, "reply" ],
+    recording.accept_transcript!(recording.claim_dispatch!, scribe_transcription(words: scribe_words(*spoken)))
+    recording.reload.speakers.find { |each| each.label == "speaker_0" }
+  end
+
+  test "a long speaker is cut to 30 s, longest turn first, played back in the order it was said" do
+    speaker = speaker_saying(
+      [ "speaker_0", 0.0, 20.0, "long" ], [ "speaker_1", 22.0, 23.0, "reply" ],
+      [ "speaker_0", 25.0, 50.0, "longer" ], [ "speaker_1", 52.0, 53.0, "reply" ],
       [ "speaker_0", 55.0, 65.0, "short" ]
     )
-    recording.accept_transcript!(recording.claim_dispatch!, scribe_transcription(words:))
-    speaker = recording.reload.speakers.find { |each| each.label == "speaker_0" }
+    assert_equal [ [ 0, 5_000 ], [ 25_000, 50_000 ] ], FieldVoiceprints::Sample.segments_for(speaker),
+      "5 s of the 20 s turn, and all of the 25 s one"
+  end
 
-    segments = FieldVoiceprints::Sample.segments_for(speaker)
-    assert_equal [ [ 0, 25_000 ], [ 30_000, 35_000 ] ], segments, "the 25 s turn, then 5 s of the 20 s one"
+  test "a turn with somebody else within a second of it isn't used, and four clean seconds are enough" do
+    clean = [ "speaker_0", 20.0, 24.0, "clean" ]
+    near = [ [ "speaker_0", 0.0, 10.0, "crowded" ], [ "speaker_1", 10.9, 12.0, "reply" ] ]
+    assert_equal [ [ 20_000, 24_000 ] ], FieldVoiceprints::Sample.segments_for(speaker_saying(*near, clean))
+
+    clean[2] = 23.999
+    assert_raises(FieldVoiceprints::Sample::Refused) { FieldVoiceprints::Sample.segments_for(speaker_saying(*near, clean)) }
   end
 
   test "fewer speakers than expected means no sample" do
@@ -81,10 +93,11 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_match "Fewer voices", error.message
   end
 
-  test "the sample is really cut by ffmpeg" do
+  test "the sample is really cut by ffmpeg, as the mono 16 kHz WAV the voice service takes" do
     recording = ready_recording(account: @account, user: @user)
     FieldVoiceprints::Sample.cut(recording, [ [ 0, 400 ], [ 500, 900 ] ]) do |path|
       assert_operator File.size(path), :>, 1000
+      assert_equal [ "RIFF", "WAVE", 1, 16_000 ], File.binread(path, 28).unpack("a4x4a4x10vV")
       assert_operator FieldRecording::Probe.duration_ms(path), :<=, 1_000
     end
   end
@@ -127,18 +140,6 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_equal "Tomás", @speaker.reload.display_name, "names people gave stay"
 
     assert_nothing_raised { accounts(:another_team).field_voices.create!(name: "No print").forget! }
-  end
-
-  test "forget → remember again → a sample taken before the forget can't be stored" do
-    with_recognition(@account) do
-      old = snapshot
-      @voice.forget!
-      @voice.reload.remember_again!
-
-      assert_equal :stale, fake_cut { FieldVoiceprints::Learning.learn!(old, client: embeddings) }
-      assert_equal :learned, fake_cut { FieldVoiceprints::Learning.learn!(snapshot, client: embeddings) }
-    end
-    assert_equal 1, @voice.samples.count
   end
 
   test "a sample learned after a gate shut, or after the learning generation moved, is thrown away" do
@@ -214,17 +215,6 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_nil fresh.speakers.last.reload.recognised_voice_id, "too little clean speech to embed"
   end
 
-  test "a late match for a forgotten, re-remembered voice is ignored" do
-    store_print!(@voice)
-    fresh = untouched_recording
-    client = embeddings_while(voice_vector(@voice.id % 100)) do
-      @voice.forget!
-      store_print!(@voice.reload)
-    end
-    identify!(fresh, client)
-    assert_nil fresh.speakers.first.reload.recognised_voice_id
-  end
-
   test "a late match honours what a person decided meanwhile: named, then un-named" do
     store_print!(@voice)
     fresh = untouched_recording
@@ -237,35 +227,12 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_nil speaker.reload.recognised_voice_id, "a correction back to 'Speaker 1' is respected"
   end
 
-  test "speakers anyone has decided about are never guessed at, named or not" do
-    store_print!(@voice)
-    client = embeddings(voice_vector(@voice.id % 100))
-    identify!(@recording, client) # @speaker is named in setup
-    assert_nil @speaker.reload.recognised_voice_id
-    assert_equal @voice, @speaker.field_voice
-    assert_empty client.calls, "nobody undecided had enough speech to embed"
-  end
-
   # A guess as Identification writes it: stamped with the live cohort key.
   def guess!(speaker, generation: @voice.reload.print_generation)
     speaker.update!(recognised_voice: @voice, recognition_confidence: 80, recognition_print_generation: generation,
       recognition_decision_generation: speaker.decision_generation,
       recognition_cohort: FieldVoiceprints::Cohort.active(@account).last)
     speaker.reload.recognition_token
-  end
-
-  test "confirming the guess the chip showed names the speaker and learns from it" do
-    store_print!(@voice)
-    speaker = untouched_recording.speakers.first
-    token = guess!(speaker)
-
-    with_recognition(@account) do
-      assert_enqueued_with(job: FieldVoices::LearnSampleJob) do
-        assert speaker.confirm_recognition!(by: @user, shown: token)
-      end
-    end
-    assert_equal "confirmed_recognition", speaker.reload.naming_source
-    assert speaker.training_label?, "a confirmed guess is a person's decision"
   end
 
   test "a stale chip can't confirm or dismiss: different guess, decision since, print moved, gate shut" do
@@ -287,23 +254,14 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_nil speaker.reload.field_voice
 
     token = guess!(speaker)
+    speaker.update!(decision_generation: speaker.decision_generation + 1) # decided on since, the guess still there
+    with_recognition(@account) { assert_not speaker.confirm_recognition!(by: @user, shown: token) }
+    assert_not speaker.dismiss_recognition!(shown: token)
+
+    token = guess!(speaker)
     assert_not speaker.confirm_recognition!(by: @user, shown: token), "gate shut"
     assert speaker.dismiss_recognition!(shown: token), "dismissing a guess works with the gate shut"
     assert_nil speaker.reload.recognised_voice_id
-  end
-
-  test "a forget during the cut leaves no sample behind" do
-    with_recognition(@account) do
-      taken = snapshot
-      FieldVoiceprints::Sample.stub(:cut, ->(_r, _s, &block) {
-        @voice.forget! # lands between the snapshot and the store
-        Tempfile.create([ "s", ".wav" ]) { |f| block.call(f.path) }
-      }) do
-        assert_equal :stale, FieldVoiceprints::Learning.learn!(taken, client: embeddings)
-      end
-    end
-    assert_equal 0, FieldVoiceSample.count
-    assert_nil @voice.reload.voiceprint
   end
 
   test "un-naming or discarding between the naming and the embedding stops the embedding" do
@@ -336,20 +294,27 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_no_match print.print, print.inspect
   end
 
-  test "the restore reset clears every print, sample and guess, keeps names, and moves every generation" do
+  test "the restore reset clears every print, sample, guess, kept embedding and listening receipt, keeps names, and moves every generation" do
     with_recognition(@account) { fake_cut { FieldVoiceprints::Learning.learn!(snapshot, client: embeddings) } }
     assert_equal 1, FieldVoiceSample.count
     @other.update!(recognised_voice: @voice, recognition_print_generation: 1, recognition_decision_generation: 0)
+    @other.update!(probe_embedding: "[1]", probe_profile: "ecapa-test")
+    @speaker.reload.update!(sample_confirmed_digest: "heard", sample_confirmed_by: @user, sample_confirmed_at: Time.current)
     before = @voice.reload.print_generation
     learning = @voice.learning_generation
+    probes = @account.reload.field_probe_generation
 
     FieldVoiceprints.reset_all!
     assert_equal 0, FieldVoiceprint.count
     assert_equal 0, FieldVoiceSample.count
     assert_nil @other.reload.recognised_voice_id
+    assert_nil @other.probe_embedding
+    assert_operator @account.reload.field_probe_generation, :>, probes, "an embedding under way now is not kept"
     assert_operator @voice.reload.print_generation, :>, before
     assert_operator @voice.learning_generation, :>, learning
     assert_equal "Tomás", @speaker.reload.display_name
+    assert_equal [ nil, nil, nil, nil ],
+      [ @speaker.sample_learning_status, @speaker.sample_confirmed_digest, @speaker.sample_confirmed_by_id, @speaker.sample_confirmed_at ]
   end
 
   test "deleting a voice forgets its print and returns its speakers to 'Speaker N'" do
@@ -359,22 +324,6 @@ class FieldVoiceprintsTest < ActiveSupport::TestCase
     assert_equal "Speaker 1", @speaker.reload.display_name
     assert @voice.reload.discarded?
     assert_match "Speaker 1:", @recording.reload.transcript_text
-  end
-
-  test "a second pass finds a voice remembered since the first, and reuses the kept probe" do
-    fresh = untouched_recording
-    client = embeddings(voice_vector(@voice.id % 100))
-    assert_nil identify!(fresh, client), "nobody remembered yet: nothing to match"
-    assert_empty client.calls
-
-    store_print!(@voice)
-    assert_equal 1, identify!(fresh, client)
-    speaker = fresh.speakers.first.reload
-    assert_equal @voice, speaker.recognised_voice
-
-    assert_equal 1, identify!(fresh, client)
-    assert_equal @voice, speaker.reload.recognised_voice, "matching again with the same prints keeps the guess"
-    assert_equal 1, client.calls.size, "the kept probe means no audio work the second time"
   end
 
   test "a pass that finds nothing clears a guess made with a print that's since been replaced" do

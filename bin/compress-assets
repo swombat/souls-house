@@ -1,0 +1,39 @@
+#!/usr/bin/env bun
+// Writes .br and .gz copies next to the built JS and CSS, once, at image build
+// (Dockerfile). Rails' static file server sends them to browsers that accept
+// them; nothing else in front of the app compresses. Covers public/vite only:
+// pages and Inertia JSON are left alone because they mix private data with text
+// other people control.
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip } from 'node:zlib';
+
+const root = resolve(process.argv[2] ?? join(import.meta.dir, '../public/vite'));
+// Only types ActionDispatch::Static looks for compressed copies of.
+const files = readdirSync(root, { recursive: true })
+  .filter((name) => /\.(js|mjs|css|svg)$/.test(name))
+  .map((name) => join(root, name))
+  .filter((path) => statSync(path).isFile());
+
+if (files.length === 0) {
+  console.error(`compress-assets: nothing to compress in ${root}`);
+  process.exit(1);
+}
+
+// The async forms run on zlib's thread pool: about 30 s of work for our build.
+const compress = { br: promisify(brotliCompress), gz: promisify(gzip) };
+const total = { plain: 0, br: 0, gz: 0 };
+await Promise.all(
+  files.map(async (path) => {
+    const plain = readFileSync(path);
+    total.plain += plain.length;
+    for (const extension of ['br', 'gz']) {
+      const copy = await compress[extension](plain);
+      const smaller = copy.length < plain.length;
+      if (smaller) writeFileSync(`${path}.${extension}`, copy);
+      total[extension] += smaller ? copy.length : plain.length;
+    }
+  }),
+);
+console.log(`compress-assets: ${files.length} files, ${total.plain} bytes; br ${total.br}, gz ${total.gz}`);

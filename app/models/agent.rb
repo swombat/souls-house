@@ -41,14 +41,18 @@ class Agent < ApplicationRecord
     raise ArgumentError, "unknown expectation #{state.inspect}" unless HookPresence::STATES.include?(state)
     raise ArgumentError, "unknown source #{source.inspect}" unless HookPresence::SOURCES.include?(source.to_s)
 
+    previous_state = nil
     with_lock do
       expectations = (hook_expectations || {}).deep_dup
+      previous_state = expectations.dig(event, "state")
       expectations[event] = { "state" => state, "source" => source.to_s, "at" => Time.current.iso8601 }
       update!(hook_expectations: expectations)
     end
-    # Only switching off clears marks at once; switching an event to expected
-    # waits for the next run, so old warnings never gain a newly expected event.
-    HookPresence.reevaluate_warned!(self) if state == "off"
+    # Switching off clears marks at once, and re-setting an already-expected
+    # event to "expected" drops retired hook ids and clears stale marks (#1506).
+    # Newly expecting an event waits for the next run, so old warnings never
+    # gain a newly expected event.
+    HookPresence.reevaluate_warned!(self) if state == "off" || (state == "expected" && previous_state == "expected")
   end
 
   belongs_to :account

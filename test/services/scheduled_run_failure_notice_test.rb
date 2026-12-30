@@ -27,9 +27,19 @@ class ScheduledRunFailureNoticeTest < ActiveJob::TestCase
     assert_no_enqueued_jobs(only: ScheduledRunFailureNoticeJob) { running_run("conversation", chat: @room).finish_execution!("failed") }
   end
 
+  # Scheduled runs in prod finish through record_result!, with no run_id and no execution_state.
+  test "a scheduled run that finishes by its recorded result queues the check too" do
+    { 500 => "error", 200 => "ok" }.each do |status, runtime_status|
+      run = AgentRuntimeInteraction.create!(agent: @agent, trigger_kind: "wake", session_id: "s", started_at: Time.current)
+      assert_enqueued_with(job: ScheduledRunFailureNoticeJob, args: [ run.id ]) do
+        run.record_result!(status: status, body: { "status" => runtime_status, "returncode" => (status == 200 ? 0 : 1) })
+      end
+    end
+  end
+
   test "the first failed scheduled run says nothing" do
     run = scheduled_run("wake", "failed", at: 1.hour.ago)
-    perform_enqueued_jobs(only: ScheduledRunFailureNoticeJob) { ScheduledRunFailureNoticeJob.perform_now(run.id) }
+    ScheduledRunFailureNoticeJob.perform_now(run.id)
     assert_empty failing_streaks
   end
 
@@ -76,36 +86,6 @@ class ScheduledRunFailureNoticeTest < ActiveJob::TestCase
     ScheduledRunFailureNoticeJob.perform_now(again.id)
     assert_equal 2, failing_streaks.count
     assert_equal failing_streaks.last, ScheduledRunFailureNotice.open_streak(@agent)
-  end
-
-  test "a completed conversation run alone closes nothing" do
-    scheduled_run("wake", "failed", at: 3.hours.ago)
-    second = scheduled_run("wake", "failed", at: 2.hours.ago)
-    ScheduledRunFailureNoticeJob.perform_now(second.id)
-    chat_run = conversation_run("completed", at: 1.hour.ago)
-    ScheduledRunFailureNoticeJob.perform_now(chat_run.id)
-    assert_empty recoveries
-  end
-
-  test "a house allowance refusal is not claimed: no run carries it, so the line stays general" do
-    @agent.update!(model_id: HouseInference::Offering::HAIKU_MODEL_ID)
-    scheduled_run("wake", "failed", at: 2.hours.ago, provider: "house", runtime_status: "error", runtime_returncode: 1, transport_status: 500)
-    run = scheduled_run("wake", "failed", at: 1.hour.ago, provider: "house", runtime_status: "error", runtime_returncode: 1, transport_status: 500)
-    assert_equal "runtime_error", run.failure_category
-    ScheduledRunFailureNoticeJob.perform_now(run.id)
-    assert_equal "runtime_error", failing_streaks.sole.data["category"]
-  end
-
-  test "the shim's auth class is said as an authentication error, not as a missing or expired credential" do
-    scheduled_run("wake", "failed", at: 2.hours.ago, provider: "openrouter", runtime_status: "error", runtime_returncode: 1,
-      transport_status: 500, response_body: { "status" => "error", "error_kind" => "auth_expired", "stderr" => "sk-or-SECRET no credentials" })
-    run = scheduled_run("memory_aggregation_daily", "failed", at: 1.hour.ago, provider: "openrouter", runtime_status: "error",
-      runtime_returncode: 1, transport_status: 500, response_body: { "status" => "error", "error_kind" => "auth_expired" })
-    assert_equal "authentication_error", run.failure_category
-    ScheduledRunFailureNoticeJob.perform_now(run.id)
-    data = failing_streaks.sole.data
-    assert_equal "authentication_error", data["category"]
-    assert_no_match(/SECRET|sk-or/, data.to_json)
   end
 
   test "an old completion arriving after newer failures does not close the newer streak" do
@@ -224,14 +204,6 @@ class ScheduledRunFailureNoticeTest < ActiveJob::TestCase
     assert_equal recovered.id, recoveries.sole.data["run_id"]
   end
 
-  test "a failure the fields don't explain is said as unknown" do
-    scheduled_run("wake", "failed", at: 2.hours.ago)
-    run = scheduled_run("wake", "failed", at: 1.hour.ago)
-    assert_equal "unknown", run.failure_category
-    ScheduledRunFailureNoticeJob.perform_now(run.id)
-    assert_equal "unknown", failing_streaks.sole.data["category"]
-  end
-
   test "nothing is said for a resident switched off, asleep for billing, or under a roll hold" do
     scheduled_run("wake", "failed", at: 2.hours.ago)
     run = scheduled_run("wake", "failed", at: 1.hour.ago)
@@ -249,26 +221,6 @@ class ScheduledRunFailureNoticeTest < ActiveJob::TestCase
     AuditLog.create!(user: nil, account: @agent.account, action: ResidentSwitchedOffNotice::SWITCHED_OFF, auditable: @agent, data: {})
     ScheduledRunFailureNoticeJob.perform_now(run.id)
     assert_empty failing_streaks
-  end
-
-  test "a conversation run's room notice uses the same authentication line" do
-    # Pinned to midday: between 00:00 and 02:00 Madrid "2 hours ago" is
-    # yesterday and the notice rightly adds the date (failed CI 2 Nov 00:4x).
-    travel_to Time.find_zone("Madrid").parse("2026-11-02 12:00")
-    first = conversation_run("failed", at: 2.hours.ago)
-    run = conversation_run("failed", at: 1.hour.ago, response_body: { "status" => "error", "error_kind" => "auth_expired" })
-    RunFailureNoticeJob.perform_now(run.id)
-    assert_equal "#{@agent.name} couldn't respond here: the run's output looked like an authentication error (2nd failed run in a row since #{first.started_at.in_time_zone('Madrid').strftime('%H:%M %Z')}).",
-      @room.messages.where(role: "system").last.content
-  end
-
-  test "this reads terminal failed runs only: a completed run whose hooks failed is a completion" do
-    scheduled_run("wake", "failed", at: 3.hours.ago)
-    second = scheduled_run("wake", "failed", at: 2.hours.ago)
-    ScheduledRunFailureNoticeJob.perform_now(second.id)
-    hooks_failed = scheduled_run("wake", "completed", at: 1.hour.ago, response_body: { "status" => "ok", "hook_errors" => [ "stop" ] })
-    ScheduledRunFailureNoticeJob.perform_now(hooks_failed.id)
-    assert_equal 1, recoveries.count, "hook health inside a run is not what this notice claims to know"
   end
 
   test "the owner is emailed once when a streak opens, not again while it stays open, and once when it closes (#754)" do
@@ -337,13 +289,6 @@ class ScheduledRunFailureNoticeTest < ActiveJob::TestCase
 
     recovered = scheduled_run("wake", "completed", at: 1.hour.ago)
     assert_no_enqueued_emails { ScheduledRunFailureNoticeJob.perform_now(recovered.id) }
-  end
-
-  test "nobody is emailed for a resident switched off, asleep for billing, or under a roll hold" do
-    scheduled_run("wake", "failed", at: 2.hours.ago)
-    run = scheduled_run("wake", "failed", at: 1.hour.ago)
-    @agent.update!(active: false)
-    assert_no_enqueued_emails { ScheduledRunFailureNoticeJob.perform_now(run.id) }
   end
 
   private

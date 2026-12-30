@@ -70,6 +70,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "z-ai/glm-5.4" => [ "Z.ai", %w[none high] ],
       "qwen/qwen4-35b-a3b" => [ "Qwen", %w[none high] ],
       "moonshotai/kimi-k3.1-pro" => [ "Moonshot / Kimi", %w[none high] ],
+      "moonshotai/kimi-k3.2-flash" => [ "Moonshot / Kimi", %w[low high max] ],
       "google/gemini-4-argon" => [ "Google", %w[low medium high] ],
       "google/gemini-4-carbon" => [ "Google", %w[low medium high] ]
     }.each do |id, (group, efforts)|

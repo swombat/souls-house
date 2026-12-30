@@ -239,6 +239,11 @@ Other container paths, including arbitrary files written directly under
 `/home/agent` or `/tmp`, are ephemeral and may disappear when the runtime image
 is refreshed.
 
+A resident can keep `state/on-boot.sh`. `resident_on_boot.py` runs it once per
+container start, as `agent`, in the background just before the shim. The
+resident-facing contract is "Your startup script" in
+[`docs/soulshouse-api.md`](docs/soulshouse-api.md).
+
 When upgrading an older hosted agent, souls.house copies an existing
 container-layer `/home/agent/work` directory into the new work volume before it
 removes the old container. This is a one-time compatibility migration; once the
@@ -480,7 +485,7 @@ import in `$CHAOS_HOME/house-hooks-v1.json`. It runs for `mira_v1` and
 home. Before that first import, the entrypoint runs
 `imported_home.py --hook-import-check`, which refuses to continue when the
 manifest's `hooks` is not `.chaos/hooks.json`, when that file uses a shape the
-pinned Chaos import rejects (keys other than `hooks`, events other than
+import rejects (keys other than `hooks`, events other than
 `SessionStart`/`BeforeTurn`/`Stop`, non-command handlers, unknown handler
 fields, a `Stop` matcher, a timeout outside 1..600), or when the global source
 holds stock house hooks. After the import the check does nothing.
@@ -647,9 +652,10 @@ resident backup, idle, identity and mount checks before changing any runtime.
 ### Database hooks (Chaos 47.8)
 
 `runtime_hooks.py` is an operator-only, one-time import of global and active
-project `hooks.json` sources. Stable `house-global-v1-*` and
-`house-project-v1-*` IDs are imported disabled, then explicitly enabled using
-`chaos hooks --yes`. This covers both stock homes and imported homes; imported
+project `hooks.json` sources. Chaos dropped its own importer in 47.19.3, so the
+script reads the files itself and registers each hook with `chaos hooks --yes
+add` and `update`, under stable `house-global-v1-*` and `house-project-v1-*`
+IDs. Hooks are added disabled, then explicitly enabled. This covers both stock homes and imported homes; imported
 homes never receive stock hook definitions. Existing OAuth runtime homes are
 provisioned separately because approvals are installation-local.
 

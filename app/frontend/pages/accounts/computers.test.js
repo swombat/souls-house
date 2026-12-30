@@ -50,7 +50,10 @@ test('Chrome is a switch of its own that asks first and says what else it needs'
   });
   const allowed = { ...device, residents: [{ ...device.residents[0], browser: true }] };
   await rerender({ ...props, devices: [allowed] });
-  expect(screen.getByText(/its extension added to Chrome/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'its extension added to Chrome' })).toHaveAttribute(
+    'href',
+    'https://chromewebstore.google.com/detail/kbefeccjdoigfffocalbjhfeenpgdonf'
+  );
 });
 
 test('a resident who joined after pairing can be added, and commands say why they stay off', async () => {
@@ -67,7 +70,12 @@ test('a resident who joined after pairing can be added, and commands say why the
   expect(screen.queryByText('Add a resident')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Run commands')).toBeDisabled();
   expect(screen.getByLabelText('Use Chrome')).toBeEnabled();
-  expect(screen.getByTestId('unknown-locally')).toHaveTextContent('choose Reed too');
+  // Never "pair again", and nothing to turn on there: only an update.
+  const note = () => screen.getByTestId('unknown-locally');
+  expect(note()).toHaveTextContent('v0.7.5');
+
+  await rerender({ ...props, devices: [{ ...device, connected: false, residents: [reed], addable_residents: [] }] });
+  expect(note()).toHaveTextContent('Reconnect it');
 });
 
 test('a Windows computer, which has no Chrome bridge yet, offers no Chrome switch', () => {
@@ -290,6 +298,26 @@ test('says when the Mac has not allowed commands, only for a resident with Run c
     expect(screen.queryByTestId('commands-off-locally')).not.toBeInTheDocument();
     u();
   }
+});
+
+test('says when the Mac still refuses this resident without telling its owner to turn on a switch that is on', () => {
+  const macDevice = {
+    ...device,
+    commands_off_locally: false,
+    residents: [
+      {
+        ...device.residents[0],
+        execute: true,
+        commands_off_locally: true,
+        volumes: [{ volume: 'darwin-volume:main', access: 'read' }],
+      },
+    ],
+  };
+  render(Computers, { ...props, devices: [macDevice] });
+  const note = screen.getByTestId('commands-off-locally');
+  expect(note).toHaveTextContent('This Mac still refuses commands for Mira');
+  expect(note).toHaveTextContent('Allow commands for everyone here…');
+  expect(note).not.toHaveTextContent("hasn't allowed commands yet");
 });
 
 test('does not say "this Mac" on Linux and shows per-resident commands-off warning on mixed Linux ceilings', () => {

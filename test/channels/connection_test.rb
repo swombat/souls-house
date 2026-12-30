@@ -1,4 +1,5 @@
 require "test_helper"
+require "websocket/driver"
 
 class ConnectionTest < ActionCable::Connection::TestCase
 

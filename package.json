@@ -29,6 +29,7 @@
     "bits-ui": "^2.8.10",
     "clsx": "^2.1.1",
     "daisyui": "^5.0.51",
+    "jscpd": "4.3.0",
     "jsdom": "^26.1.0",
     "phosphor-svelte": "^3.0.1",
     "prettier": "^3.6.2",

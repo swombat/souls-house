@@ -55,7 +55,6 @@ module Services
       https://www.googleapis.com/auth/documents.readonly
       https://www.googleapis.com/auth/spreadsheets.readonly
       https://www.googleapis.com/auth/presentations.readonly
-      https://www.googleapis.com/auth/meetings.space.readonly
     ]).freeze
     GOOGLE_WORKSPACE_FULL = (GOOGLE_IDENTITY + %w[
       https://mail.google.com/
@@ -64,7 +63,6 @@ module Services
       https://www.googleapis.com/auth/documents
       https://www.googleapis.com/auth/spreadsheets
       https://www.googleapis.com/auth/presentations
-      https://www.googleapis.com/auth/meetings.space.settings
     ]).freeze
     GOOGLE_AUTHORITY_GROUPS = {
       drive: {
@@ -136,8 +134,12 @@ module Services
           }
         }
       },
+      # Meet and Colab stopped being offered on 24 Dec 2026, for Google's app
+      # verification (JKDgvY). They stay here so that connections granted
+      # earlier still show what they hold. See Definition#offered_authority?.
       meet: {
         name: "Meet",
+        offered: false,
         default: "none",
         options: {
           none: { name: "None", rank: 0, scopes: [] },
@@ -147,6 +149,7 @@ module Services
       },
       colab: {
         name: "Colab",
+        offered: false,
         default: "none",
         options: {
           none: { name: "None", rank: 0, scopes: [] },
@@ -202,7 +205,7 @@ module Services
         "Use soulshouse-gws to call Gmail, Calendar, Drive, Docs, Sheets, Slides, and Meet through gws.",
         "Run soulshouse-gws --help or soulshouse-gws <service> --help to inspect available commands.",
         "When Colab access is enabled, use soulshouse-colab to check Colab access or run commands with a short-lived token.",
-        "The helper obtains a current short-lived token without exposing the refresh token."
+        "soulshouse-gws sends each request through the house, which holds Google's keys and adds them. A Google key is handed out only for Colab, and it opens nothing else."
       ],
       adapter_class: "Services::GoogleWorkspaceAdapter"
     )

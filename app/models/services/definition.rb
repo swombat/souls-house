@@ -86,12 +86,20 @@ module Services
       raise ArgumentError, "Unsupported authority group: #{unknown_groups.first}" if unknown_groups.any?
 
       authority_groups.to_h do |group, config|
+        # A withdrawn group is never requested again, even when an older
+        # connection that holds it is reconnected with its current access.
+        next [ group, config.fetch("default") ] unless offered_authority?(group)
+
         option = values[group].presence || config.fetch("default")
         unless config.fetch("options").key?(option.to_s)
           raise ArgumentError, "Unsupported #{config.fetch('name')} authority: #{option}"
         end
         [ group, option.to_s ]
       end
+    end
+
+    def offered_authority?(group)
+      authority_groups.fetch(group.to_s).fetch("offered")
     end
 
     def scopes_for_authority(selection)
@@ -126,7 +134,7 @@ module Services
         connection_method: connection_method,
         credential_fields: credential_fields,
         credential_strategy: credential_strategy,
-        authority_groups: authority_groups.map do |group, config|
+        authority_groups: authority_groups.select { |group, _| offered_authority?(group) }.map do |group, config|
           {
             key: group,
             name: config.fetch("name"),
@@ -174,6 +182,7 @@ module Services
             "name" => normalized.fetch("name"),
             "default" => normalized.fetch("default").to_s,
             "parent" => normalized["parent"]&.to_s,
+            "offered" => normalized.fetch("offered", true),
             "options" => options
           }.freeze
         ]

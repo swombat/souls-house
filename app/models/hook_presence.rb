@@ -51,17 +51,21 @@ class HookPresence
     new(interaction).evaluate!
   end
 
-  # After an event is switched off, re-check the newest run in each conversation
-  # that still carries a warning, so switching an event off clears the yellow
-  # marks at once instead of waiting for the resident's next run there (Pepe,
-  # 15 Nov, jgDQRJ: the switch "didn't work" for ten conversations). Only
-  # warned runs, and only on "off" (Agent#set_hook_expectation!): setting an
-  # event expected never touches old runs, warned or clean.
+  # After an event is switched off—or an already-expected event is reset to
+  # "expected" to drop retired hook ids (#1506)—re-check the newest run in each
+  # conversation that still carries a warning, so stale yellow marks clear at
+  # once instead of waiting for the resident's next run there (Pepe, 15 Nov,
+  # jgDQRJ: the switch "didn't work" for ten conversations). Only warned runs,
+  # and without calling observe!, so older warned runs never re-import retired
+  # hook ids. Newly expecting an event never touches old runs, warned or clean.
   def self.reevaluate_warned!(agent)
     newest = agent.agent_runtime_interactions.where.not(chat_id: nil).where.not(finished_at: nil)
       .select("DISTINCT ON (chat_id) id").order(:chat_id, id: :desc)
-    agent.agent_runtime_interactions.where(id: newest)
-      .where("COALESCE(hook_warning, '') <> ''").find_each { |run| evaluate!(run) }
+    warned = agent.agent_runtime_interactions.where(id: newest).where("COALESCE(hook_warning, '') <> ''")
+    warned.find_each do |run|
+      run.association(:agent).target = agent
+      new(run).recompute_warning!
+    end
   end
 
   def initialize(interaction)
@@ -76,6 +80,14 @@ class HookPresence
     return nil unless report && interaction.agent
 
     observe!
+    recompute_warning!
+  end
+
+  # Recomputes and stores hook_warning against current expectations without
+  # mutating agent.hook_expectations.
+  def recompute_warning!
+    return nil unless report && interaction.agent
+
     warning = warning_text
     interaction.update_column(:hook_warning, warning) if interaction.hook_warning != warning
     warning

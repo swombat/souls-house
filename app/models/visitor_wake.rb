@@ -12,6 +12,7 @@ class VisitorWake < ApplicationRecord
   COLLECTION_WINDOW = 15.minutes
   # A collected run with no completion ends on its own after this.
   RUN_WINDOW = 30.minutes
+  HOME_FAILURES = { "error" => "failed", "timeout" => "timed_out" }.freeze
 
   belongs_to :visitor_admission
   belongs_to :agent_runtime_interaction
@@ -74,11 +75,14 @@ class VisitorWake < ApplicationRecord
     end
   end
 
-  def complete!
+  # `home_status` is what the home says of its own turn (ok, error, timeout):
+  # a turn that broke there must not read as finished here.
+  def complete!(home_status = nil)
     with_lock do
       return false unless state.in?(OPEN_STATES)
 
-      interaction.with_lock { interaction.finish_execution!(collected? ? "completed" : "cancelled") }
+      outcome = HOME_FAILURES.fetch(home_status) { collected? ? "completed" : "cancelled" }
+      interaction.with_lock { interaction.finish_execution!(outcome) }
       update!(state: "completed", completed_at: Time.current)
     end
     true

@@ -24,9 +24,11 @@ class UtilityDecisionsTest < ActiveSupport::TestCase
     end
   end
 
-  test "rejects missing extra malformed and nonfinite answers" do
+  test "rejects missing, extra, renamed and malformed answers" do
     [
       {}, { "wrong" => { type: "noul", noul: 0.9 } },
+      { "daniel" => { type: "noul", noul: 0.9 }, "wrong" => { type: "noul", noul: 0.9 } },
+      { "daniel" => 0.9 },
       { "daniel" => { type: "noul", noul: "0.9" } },
       { "daniel" => { type: "choice", noul: 0.9 } },
       { "daniel" => { type: "noul", noul: 1.1 } }
@@ -50,6 +52,27 @@ class UtilityDecisionsTest < ActiveSupport::TestCase
     end
     assert_raises(UtilityInference::InputTooLong) do
       UtilityInference.decide(state: { text: "a" * 32_001 }, questions: @questions)
+    end
+  end
+
+  test "a refusal by the provider is an error even when its body looks like an answer" do
+    body = { answers: { daniel: { type: "noul", noul: 0.92 } } }.to_json
+    response = Struct.new(:status, :body) { def success? = false }.new(429, body)
+    Account.stub :system_ai_api_key, "synthetic-key" do
+      Faraday.stub :post, ->(*) { response } do
+        error = assert_raises(UtilityInference::InvalidResponse) { UtilityInference.decide(state: {}, questions: @questions) }
+        assert_includes error.message, "429"
+      end
+    end
+  end
+
+  test "without a real key nothing is sent" do
+    [ nil, "<OPENROUTER_API_KEY>" ].each do |key|
+      Account.stub :system_ai_api_key, key do
+        Faraday.stub :post, ->(*) { flunk "no request without a key" } do
+          assert_raises(UtilityInference::MissingCredentials) { UtilityInference.decide(state: {}, questions: @questions) }
+        end
+      end
     end
   end
 

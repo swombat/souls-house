@@ -558,6 +558,18 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "gpt-6.1-terra", Chat.provider_model_id("openai/gpt-6.1-terra")
   end
 
+  test "Kimi K3.2 Flash is priced from the Moonshot AI endpoint" do
+    cost = build_interaction(
+      provider: "openrouter", model: "moonshotai/kimi-k3.2-flash",
+      uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+    ).estimated_cost
+    assert_equal "estimated", cost[:status]
+    assert_equal "1.506", cost[:amount_usd]
+    assert_equal "0.006", cost.dig(:components_usd, :cache_read_input)
+    assert_equal "2026-12-26", cost[:pricing_as_of]
+  end
+
   test "Kimi K3.1 Pro is priced from the Moonshot AI standard endpoint" do
     cost = build_interaction(
       provider: "openrouter", model: "moonshotai/kimi-k3.1-pro",

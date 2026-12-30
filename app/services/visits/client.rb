@@ -29,7 +29,8 @@ module Visits
     end
 
     MAX_JSON_BYTES = 2.megabytes
-    MAX_ATTACHMENT_BYTES = 10.megabytes
+    # As much as a visited house serves (Visiting::AttachmentsController::MAX_BYTES).
+    MAX_ATTACHMENT_BYTES = 20.megabytes
     OPEN_TIMEOUT = 5
     READ_TIMEOUT = 15
     NON_PUBLIC_RANGES = Services::GhostAdapter::NON_PUBLIC_RANGES

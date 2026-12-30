@@ -482,9 +482,9 @@ Rails.application.routes.draw do
     patch "billing_code_redemptions/:id/withdraw", to: "billing_codes#withdraw", as: :withdraw_billing_code_redemption
   end
 
-  # Native-app sign-in (issue #94). No application-management UI.
+  # Native-app sign-in (issue #94). No application-management UI or public metadata discovery.
   use_doorkeeper do
-    skip_controllers :applications, :authorized_applications
+    skip_controllers :applications, :authorized_applications, :metadata
     controllers authorizations: "oauth/authorizations", tokens: "oauth/tokens"
   end
 
@@ -779,6 +779,8 @@ Rails.application.routes.draw do
         post "postiz/posts", to: "postiz#create", as: :postiz_posts
         post "postiz/uploads", to: "postiz#upload", as: :postiz_uploads
         resource :access_token, only: :show, controller: "service_connection_tokens"
+        # Google through the house: the resident never holds the token.
+        post "google_request", to: "service_connection_google_requests#create", as: :google_request
         # Read-only forwarding for services whose tokens can't be scoped
         # down (Monzo). The adapter decides which paths are readable.
         get "read", to: "service_connection_reads#show", as: :read_proxy_root, format: false
@@ -877,6 +879,8 @@ Rails.application.routes.draw do
   get "features" => "pages#features", as: :features
   get "companion" => "pages#companion", as: :companion
   get "computers" => "computers_redirects#show", as: :computers
+  # A conversation's address without its account, as residents write it.
+  %w[conversations chats c].each { |prefix| get "#{prefix}/:id" => "conversation_links#show", as: nil }
   get "changelog" => "pages#changelog", as: :changelog
   get "changelog/:slug" => "pages#changelog_entry", as: :changelog_entry, constraints: { slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ }
   get "privacy" => "pages#privacy", as: :privacy

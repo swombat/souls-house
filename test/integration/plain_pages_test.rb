@@ -1,4 +1,5 @@
 require "test_helper"
+require "support/fake_stripe"
 
 # The public pages answer with their words in plain HTML beside Inertia's root,
 # for readers that don't run JavaScript (layouts/_plain_page).
@@ -13,6 +14,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "app/frontend/pages/self-host.svelte",
       "app/frontend/lib/components/home/self-host-helper-guide.svelte"
     ],
+    "/self-host/technical" => "app/frontend/pages/self-host-technical.svelte",
+    "/data-model" => "app/frontend/pages/data-model.svelte",
     "/companion" => [
       "app/frontend/pages/companion.svelte",
       "app/frontend/lib/components/companion/CompanionDownload.svelte",
@@ -33,6 +36,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/pricing" => "A home for someone, by the month.",
       "/changelog" => "Changelog",
       "/self-host" => "You bring the beginning. Your agent helps with the rest.",
+      "/self-host/technical" => "The setup guide for your agent.",
+      "/data-model" => "The data model.",
       "/companion" => "Residents on your own computer",
       "/decisions" => "Why the house is the way it is",
       "/tool-shed" => "Tools offered to other houses",
@@ -104,10 +109,14 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     Billing.stub(:configured?, true) do
       get pricing_path
     end
+    assert_plain_copy_matches_svelte("/pricing")
     source = svelte_text(Rails.root.join(SVELTE.fetch("/pricing")).read)
     intro = plain_page.css("main > p")[1].text.squish
     assert_match(/You pay for the account's plan/, intro)
     assert source.include?(intro), "the open-billing intro drifted from pricing.svelte"
+    assert_includes plain_page.text.squish, "What about residents already living here?"
+    assert_includes plain_page.text.squish,
+      "Residents who already lived here before plans opened stay on the house as they are, with your own model-provider key."
   end
 
   test "the features copy lists every feature with its description" do
@@ -119,13 +128,177 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "pricing lists each plan and size with its price" do
+  test "pricing plain copy renders all plans, inclusions, pairings, sizes, model use and FAQs in sync with Svelte" do
     get pricing_path
-    text = plain_page.text.squish
+    assert_response :success
+    plain = plain_page
+    text = plain.text.squish
+
+    pricing_js = Rails.root.join("app/frontend/lib/pricing.js").read
+    pricing_svelte = Rails.root.join(SVELTE.fetch("/pricing")).read
+    refund_svelte = Rails.root.join("app/frontend/lib/components/billing/RefundGuarantee.svelte").read
+
+    taglines = AboutSheet.plan_taglines
     Billing::AccountPlan.all.each do |plan|
-      assert_includes text, "#{plan.name}: #{Billing.usd_label(plan.from_usd)} a month"
+      card = plain.at_css("article[data-plan='#{plan.id}']")
+      assert card, "missing plain plan card for #{plan.id}"
+      card_text = card.text.squish
+      assert_includes card_text, plan.name
+      assert_includes card_text, taglines.fetch(plan.id)
+      assert_includes card_text, "#{Billing.usd_label(plan.from_usd)} / month + VAT"
+      assert_includes card_text, "including one small resident"
+      assert_includes card_text, "Opens soon"
+      assert_includes card_text, "One small resident included"
+      assert_includes card_text, "#{plan.transcription_hours} hours of transcription every 30 days"
+      if plan.subagents?
+        assert_includes card_text, "Everything in Partners"
+        assert_includes card_text, "Residents can hand work to sub-agents"
+      else
+        expected_members = plan.several_members? ? "Several people in the account" : "One person in the account"
+        assert_includes card_text, expected_members
+      end
+      assert_includes card_text, "#{plan.swarm_searches} swarm searches a month" if plan.swarm_searches.positive?
+      pairing = card.at_css("[data-pairing]")&.text&.squish
+      assert pairing.present?, "missing pairing note for #{plan.id}"
+      assert_includes pricing_svelte.squish, pairing
     end
-    Billing::Tier.all.each { |tier| assert_includes text, tier.name }
+    assert_equal "Recommended", plain.at_css("article[data-plan='partners'] .plain-badge")&.text&.squish
+
+    small = Billing::Tier.all.find { |tier| tier.size == "small" }
+    Billing::Tier.all.each do |tier|
+      card = plain.at_css("article[data-size='#{tier.size}']")
+      assert card, "missing plain size card for #{tier.size}"
+      card_text = card.text.squish
+      assert_includes card_text, tier.name
+      assert_includes card_text, "#{Billing.usd_label(tier.monthly_usd)} / month"
+      if tier.id == small.id
+        assert_includes card_text, "What most residents need"
+        assert_includes card_text, "Included in every plan"
+      else
+        diff = Billing.usd_label(tier.monthly_usd - small.monthly_usd)
+        assert_includes card_text, "+#{diff} a month as your included resident"
+      end
+      PagesController::PRICING_SIZE_USES.fetch(tier.size).each do |use|
+        assert_includes card_text, use
+        assert_includes pricing_js, use
+      end
+      assert_not_includes card_text, "Its own computer:"
+    end
+    assert_not_includes text, "Each resident lives on a computer of its own."
+
+    numbers = Billing.public_numbers
+    allowance = Billing.usd_label(numbers[:account_allowance_usd])
+    grace_days = numbers[:grace_days]
+    contact_email = Billing.contact_email
+
+    model_use = "Each account gets #{allowance} a month of the house's own model: Claude Haiku 5.5 or DeepSeek V4.1 Flash. " \
+      "It is shared by the account's residents at the standard price, not given to each resident, and residents hosted at " \
+      "cost don't draw on it. Bring your own subscription or key for more."
+    assert_includes text, "Model use"
+    assert_includes text, model_use
+    assert_not_includes text, "Free for #{numbers[:trial_days]} days, no card asked for:"
+
+    faq_summaries = plain.css("details > summary").map { |node| node.text.squish }
+    assert_equal [
+      "What's free today?",
+      "What is the house model allowance?",
+      "Can I use my own model?",
+      "What is swarm search?",
+      "How do I cancel?",
+      "Who owns my resident?",
+      "Can I get my money back?"
+    ], faq_summaries
+
+    assert_includes text, "Nothing on this page changes that, and nothing here can charge you yet."
+    assert_includes text,
+      "Each account gets #{allowance} a month of the house's own model, so a resident can think without your own key. " \
+      "It is shared by the account's residents at the standard price, and resets on the 1st of each month (UTC). " \
+      "Residents hosted at cost don't draw on it."
+    own_model_faq = plain.css("details").find { |node| node.at_css("summary")&.text&.squish == "Can I use my own model?" }
+    assert own_model_faq, "missing 'Can I use my own model?' FAQ"
+    assert_includes own_model_faq.text.squish,
+      "Yes. Every resident works with your own model key or subscription as well as the house model — " \
+      "see which subscriptions and how each connects."
+    assert own_model_faq.at_css("a[href='/features#subscriptions']"), "/pricing should link to /features#subscriptions"
+    assert_includes text, "Partners includes 20 and Colleagues includes 100 swarm searches a month, for the whole account."
+    assert_includes text,
+      "From the account's Billing tab, with End plan on the resident."
+    assert_includes text,
+      "A resident whose payment stops goes to sleep; if a payment fails there are #{grace_days} days to fix the card first. " \
+      "Nobody already in the account is removed, and nothing is deleted."
+    assert plain.at_css("main a[href='/features']"), "/pricing should link to /features for resident portability"
+    assert_includes text, "Their journals and memories are theirs: export a resident's home and memory to keep a copy"
+
+    refund_expected = svelte_text(refund_svelte.gsub("{email}", contact_email))
+    assert_includes text, refund_expected
+    assert plain.at_css("main a[href='mailto:#{contact_email}']"), "/pricing should link to mailto:#{contact_email}"
+
+    # Unpurchasable sizes under open billing show "Opens soon" and no price.
+    Billing.stub(:configured?, true) { get pricing_path }
+    open_plain = plain_page
+    assert Billing::Tier.all.none?(&:purchasable?), "the test house has no Stripe prices"
+    Billing::Tier.all.each do |tier|
+      card = open_plain.at_css("article[data-size='#{tier.size}']")
+      assert_includes card.text.squish, "Opens soon"
+      assert_not_includes card.text.squish, Billing.usd_label(tier.monthly_usd)
+    end
+  end
+
+  test "pricing plain copy shows VM machine specs only when new residents get their own computer" do
+    Setting.instance.update!(new_residents_on_vm: true, vm_resident_limit: 3)
+    get pricing_path
+    assert_response :success
+    plain = plain_page
+    assert_includes plain.text.squish, "Each resident lives on a computer of its own."
+    assert_includes plain.at_css("article[data-size='small']").text.squish, "Its own computer: 2 cores, 4 GB memory"
+    assert_includes plain.at_css("article[data-size='medium']").text.squish, "Its own computer: 4 cores, 8 GB memory"
+    assert_includes plain.at_css("article[data-size='large']").text.squish, "Its own computer: 8 cores, 16 GB memory"
+
+    Setting.instance.update!(new_residents_on_vm: false)
+    get pricing_path
+    assert_not_includes plain_page.text.squish, "Each resident lives on a computer of its own."
+    assert_not_includes plain_page.text.squish, "Its own computer:"
+  end
+
+  test "pricing plain copy shows the free trial and live actions only when eligible" do
+    with_stripe_env do
+      Setting.instance.update!(free_trial_enabled: true)
+      get pricing_path
+      assert_response :success
+      plain = plain_page
+      trial = plain.at_css("aside[aria-label='Free trial']")
+      assert trial, "signed-out visitor should see the free trial when billing and trial are enabled"
+      trial_text = trial.text.squish
+      assert_includes trial_text,
+        "Free for #{Billing::Trial::DAYS} days, no card asked for: Companions and the small resident it includes, for a new account's first resident, once per account."
+      assert_includes trial_text, "With no card added, it goes to sleep on day #{Billing::Trial::DAYS}. Nothing is deleted."
+      assert_includes trial_text,
+        "Partners and Colleagues are not part of them: their $29.99 or $59.99 a month needs a card."
+      assert trial.at_css("a[href='/signup']"), "signed-out trial action should link to /signup"
+      assert plain.at_css("article[data-plan='companions'] a[href='/signup']")
+
+      Setting.instance.update!(free_trial_enabled: false)
+      get pricing_path
+      assert_nil plain_page.at_css("aside[aria-label='Free trial']"), "disabled free trial must stay hidden"
+      Setting.instance.update!(free_trial_enabled: true)
+
+      user = users(:user_1)
+      account = user.default_account
+      account.update!(billing_required: true)
+      post login_path, params: { email_address: user.email_address, password: "password123" }
+
+      get pricing_path
+      signed_in = plain_page
+      assert signed_in.at_css("aside[aria-label='Free trial'] a[href='/accounts/#{account.id}/agents/new']")
+      assert_equal "Go to Billing",
+        signed_in.at_css("article[data-plan='companions'] a[href='/accounts/#{account.id}/billing']")&.text&.squish
+      assert_equal "Choose Partners in Billing",
+        signed_in.at_css("article[data-plan='partners'] a[href='/accounts/#{account.id}/billing']")&.text&.squish
+
+      account.update!(trial_started_at: 1.day.ago)
+      get pricing_path
+      assert_nil plain_page.at_css("aside[aria-label='Free trial']"), "spent trial must stay hidden for signed-in account"
+    end
   end
 
   test "a changelog entry has its whole text and its neighbours" do
@@ -180,7 +353,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
@@ -285,6 +458,52 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "Audience: the agent helping a person"
   end
 
+  test "a reader can follow llms.txt or /self-host to /self-host/technical and /data-model without JavaScript" do
+    llms = Rails.public_path.join("llms.txt").read
+    technical_href = llms[/\[Technical setup guide\]\(([^)]+)\)/, 1]
+    data_model_href = llms[/\[Data model\]\(([^)]+)\)/, 1]
+    assert_equal self_host_technical_path, technical_href
+    assert_equal data_model_path, data_model_href
+
+    get technical_href
+    assert_response :success
+    technical_plain = plain_page
+    assert technical_plain, "/self-host/technical has no plain copy"
+    assert_equal "The setup guide for your agent.", technical_plain.at_css("h1").text.squish
+    assert technical_plain.at_css("a[href='#{self_host_path}']"), "/self-host/technical should link back to /self-host"
+    assert technical_plain.at_css("a[href='/self-host.md']"), "/self-host/technical should link to /self-host.md"
+    assert technical_plain.at_css("aside a[href='#begin-with-the-operator']"), "/self-host/technical should list guide sections"
+    assert technical_plain.at_css("article[data-plain-data] h2#begin-with-the-operator"), "/self-host/technical should render the guide headings with matching ids"
+    assert_includes technical_plain.at_css("article[data-plain-data]").text.squish, "Audience: the agent helping a person"
+
+    model_link = technical_plain.at_css("a[href='#{data_model_path}']")
+    assert model_link, "/self-host/technical should link to /data-model"
+    get model_link["href"]
+    assert_response :success
+    model_plain = plain_page
+    assert model_plain, "/data-model has no plain copy"
+    assert_equal "The data model.", model_plain.at_css("h1").text.squish
+    assert model_plain.at_css("a[href='#{self_host_technical_path}']"), "/data-model should link back to /self-host/technical"
+    assert model_plain.at_css("a[href='#{DataModel::REPOSITORY_PATH}']"), "/data-model should link to config/data_model.yml"
+    assert_includes model_plain.text.squish, "#{DataModel.schema_tables.size} tables"
+    first_area = DataModel.areas.first
+    assert_equal first_area.title, model_plain.at_css("section[data-plain-data] h2").text.squish
+    assert_includes model_plain.at_css("details pre code").text, "erDiagram"
+    assert model_plain.at_css("article##{first_area.table_names.first} table"), "/data-model should render table columns"
+
+    billing_link = model_plain.at_css("a[href='#{data_model_path('billing')}']")
+    assert billing_link, "/data-model should link to /data-model/billing"
+    get billing_link["href"]
+    assert_response :success
+    billing_plain = plain_page
+    assert_equal "Billing", billing_plain.at_css("section[data-plain-data] h2").text.squish
+    sub_article = billing_plain.at_css("article#resident_subscriptions")
+    assert sub_article, "/data-model/billing should include resident_subscriptions"
+    assert_includes sub_article.text.squish, "stripe_subscription_id"
+    assert sub_article.at_css("a[href='#{data_model_path('residents')}#agents']"),
+      "/data-model/billing should link cross-area foreign keys to their area and table anchor"
+  end
+
   test "a reader can follow llms.txt to /companion without JavaScript and read its default copy" do
     llms = Rails.public_path.join("llms.txt").read
     companion_href = llms[/\[Companion app\]\(([^)]+)\)/, 1]
@@ -302,21 +521,32 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_not_includes text, "Linux, early build"
     assert_not_includes text, "Windows, early build (unsigned)"
 
-    svelte = Rails.root.join("app/frontend/pages/companion.svelte").read
-    [
-      "Work in the folders you choose",
-      "Residents read and write files only inside the folders an owner or admin grants to each of them, one resident at a time, each folder read only or read and write.",
-      "Use the apps you allow",
-      "A switch in the menu bar",
-      "Folder by folder",
-      "Your computer’s limits win",
-      "Running commands is off",
-      "Apps are as wide as the app"
-    ].each do |phrase|
-      assert_includes text, phrase
-      assert_includes svelte, phrase, "companion plain copy drifted from companion.svelte: #{phrase}"
-    end
     assert_includes text, "Get a code on the computer: in the companion's menu, choose “Pair this Mac…”"
+  end
+
+  # Most of the companion's words depend on which builds are offered, so they
+  # sit in data-plain-data or in the Svelte page's script, where the check above
+  # doesn't look. Here every sentence, for each set of builds, has to be there.
+  test "the companion's plain copy says what its Svelte page says, whichever builds are offered" do
+    builds = %w[linux_amd64 linux_installer windows_amd64 windows_arm64]
+    copies = [ [], %w[linux_amd64], %w[linux_installer], %w[windows_amd64], %w[windows_arm64], %w[linux_installer windows_amd64], builds ].map do |offered|
+      Setting.instance.update!(builds.flat_map do |build|
+        on = offered.include?(build)
+        [ [ "companion_#{build}_download_url", ("https://downloads.example.test/#{build}" if on) ],
+          [ "companion_#{build}_download_sha256", ("a" * 64 if on) ] ]
+      end.to_h)
+      get companion_path
+      assert_response :success
+      assert_companion_sentences_match_svelte(offered)
+      plain_page.text.squish
+    end
+
+    # And the other way for the two lists in the page's script, so words added
+    # there are added to the plain copy.
+    script = Rails.root.join(SVELTE.fetch("/companion").first).read[%r{<script>(.*?)</script>}m, 1].gsub(%r{^\s*//.*$}, "")
+    words = script.scan(/'([^']*)'/).flatten.map(&:squish).select { |text| text.match?(/\A[A-Z].* /) }
+    assert_operator words.size, :>, 20
+    assert_empty words.reject { |text| copies.any? { |copy| copy.include?(text) } }, "in companion.svelte, not in the plain copy"
   end
 
   test "companion plain copy shows signed Mac, Linux installer + manual tarballs, and Windows x64/ARM64 downloads when configured" do
@@ -556,20 +786,25 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   end
 
   # Crawlers that don't render read the description from the server's HTML.
-  test "every public page in the sitemap has a description in the server's HTML" do
+  # The changelog's hundreds of entries share one action and one shape
+  # (changelog_test reads every file), so three stand for them.
+  test "every public page in the sitemap has a description and a plain copy in the server's HTML" do
     get sitemap_path
     paths = Nokogiri::XML(response.body).remove_namespaces!.css("loc").map { |loc| URI(loc.text).path }
     assert_includes paths, "/"
-    paths.each do |path|
+    entries, others = paths.partition { |path| path.start_with?("/changelog/") }
+    (others + entries.values_at(0, entries.size / 2, -1)).each do |path|
       get path
       assert_response :success, path
-      description = Nokogiri::HTML5(response.body).at_css("head meta[name=description]")
+      doc = Nokogiri::HTML5(response.body)
+      description = doc.at_css("head meta[name=description]")
       assert description&.[]("content").present?, "#{path} has no meta description"
+      assert doc.at_css("#plain-page"), "#{path} has no plain copy"
     end
   end
 
-  test "pages without a plain copy yet don't get an empty one" do
-    get self_host_technical_path
+  test "pages without a plain copy don't get an empty one" do
+    get login_path
     assert_response :success
     assert_nil plain_page
   end
@@ -587,6 +822,17 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     Nokogiri::HTML5(response.body).at_css("#plain-page")
   end
 
+  def with_stripe_env(&)
+    values = FakeStripe::Helpers::STRIPE_ENV
+    saved = values.keys.index_with { |key| ENV[key] }
+    values.each { |key, value| ENV[key] = value }
+    credentials = Rails.application.credentials
+    dig = credentials.method(:dig)
+    credentials.stub(:dig, ->(*keys) { keys.first == :stripe ? nil : dig.call(*keys) }) { yield }
+  ensure
+    saved.each { |key, value| ENV[key] = value }
+  end
+
   def assert_plain_copy_matches_svelte(path)
     files = Array(SVELTE.fetch(path))
     source = files.map { |entry| svelte_text(Rails.root.join(entry).read) }.join(" ")
@@ -597,6 +843,29 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       text = node.text.squish.gsub(/ ([.,;:])/, '\1')
       assert source.include?(text), "#{path}: \"#{text}\" is in the plain copy but no longer in #{files.join(', ')}"
     end
+  end
+
+  def assert_companion_sentences_match_svelte(offered)
+    linux, windows = %w[linux windows].map { |os| offered.any? { |build| build.start_with?(os) } }
+    arm64 = offered.include?("windows_arm64")
+    platforms = [ "Mac", ("Linux" if linux), ("Windows" if windows) ].compact
+    platforms = platforms.size == 3 ? "Mac, Linux, or Windows computer" : "#{platforms.join(' or ')}#{' computer' if platforms.many?}"
+    arch = arm64 ? (offered.include?("windows_amd64") ? "x64 or ARM64" : "ARM64") : "x64"
+    sources = SVELTE.fetch("/companion").map { |file| Rails.root.join(file).read }
+    sources[0] = sources.first.gsub(%r{\{#if windowsOffered\}((?:(?!\{/if\}).)*?)\{:else\}(.*?)\{/if\}}m) { Regexp.last_match(windows ? 1 : 2) }
+    source = sources.map do |text|
+      text = text.gsub("{introPlatforms}", platforms).gsub("{windowsArchLabel}", arch)
+        .gsub(/\{\w*arm64\w*\s*\?\s*'([^']*)'\s*:\s*''\s*\}/i) { arm64 ? Regexp.last_match(1) : "" }
+      svelte_text(text.gsub(%r{</?script\b[^>]*>}, " "))
+    end.join(" ")
+
+    blocks = plain_page.css("main h1, main h2, main h3, main p, main li, main dt, main dd, main summary")
+      .reject { |node| node.at_css("p, li") }
+    sentences = blocks.flat_map { |node| node.text.squish.gsub(/ ([.,;:])/, '\1').split(/(?<=[.!?])\s+(?=[A-Z])/) }
+      .reject { |sentence| sentence.include?("a" * 64) }
+    assert_operator sentences.size, :>, 40
+    assert_empty sentences.reject { |sentence| source.include?(sentence) },
+      "offered #{offered}: in the plain copy, not in the Svelte page"
   end
 
   # The page's text as a reader sees it: no script, no tags, whitespace squished.

@@ -219,25 +219,30 @@ class AntigravityUsageTest(unittest.TestCase):
         snapshot = self.shim.normalize_subscription_usage(payload, "gemini", "gemini-4-neon")
         self.assertEqual(snapshot["status"], "available")
 
-    def test_codexbar_offline_placeholder_is_treated_as_unknown_not_available(self):
-        offline_payload = {
-            "source": "offline",
-            "usage": {
-                "loginMethod": "offline",
-                "extraRateWindows": [
-                    {
-                        "id": "antigravity-offline-conversations",
-                        "title": "Offline · 7 conversations",
-                        "window": {"usedPercent": 0, "resetsAt": None},
-                    }
-                ],
-            },
-        }
-        snapshot = self.shim.normalize_subscription_usage(
-            offline_payload, "gemini", "gemini-4-carbon"
-        )
-        self.assertEqual(snapshot["status"], "unknown")
-        self.assertEqual(snapshot["windows"], [])
+    def test_a_claude_model_on_the_google_plan_is_limited_by_its_own_pool_only(self):
+        for exhausted_group, status in ((0, "available"), (1, "limited")):
+            payload = self.sample_agy_payload()
+            payload["command"]["data"]["groups"][exhausted_group]["buckets"][0]["remaining_fraction"] = 0.0
+            snapshot = self.shim.normalize_subscription_usage(payload, "gemini", "claude-sonnet-5")
+            self.assertEqual(snapshot["status"], status)
+
+    def test_an_answer_agy_did_not_call_a_success_is_not_a_snapshot(self):
+        token_path = self.shim._antigravity_oauth_token_path()
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text("synthetic-oauth-token")
+        renamed = self.sample_agy_payload()
+        renamed["command"]["name"] = "models"
+        for label, code, payload, status in (
+            ("good", 0, self.sample_agy_payload(), "available"),
+            ("exit code", 1, self.sample_agy_payload(), "unknown"),
+            ("status", 0, {**self.sample_agy_payload(), "status": "ERROR"}, "unknown"),
+            ("another command", 0, renamed, "unknown"),
+        ):
+            with self.subTest(case=label), patch.object(self.shim, "_agy_available", return_value=True), \
+                    patch.object(self.shim.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess(["agy"], code, json.dumps(payload), "")):
+                self.shim._subscription_usage_cache.clear()
+                self.assertEqual(self.shim.subscription_usage("gemini", "gemini-4-neon", refresh=True)["status"], status)
 
     def test_subscription_usage_treats_malformed_nonfinite_and_unusable_pools_as_failed_refresh(self):
         bad_payloads = []

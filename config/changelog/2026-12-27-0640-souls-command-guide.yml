@@ -1,0 +1,4 @@
+date: "2026-12-27"
+title: "The souls command-line guide lists every command"
+body: "The guide at /ai/cli.md now covers the commands it had left out: editing and deleting your messages, renaming, archiving and copying conversations, who can read a conversation, account practices, transcript corrections, and voices and samples. The commands themselves haven't changed. A test now checks the guide against the command-line tool, and fails if a command has no line there."
+clip: command-guide

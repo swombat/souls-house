@@ -131,12 +131,12 @@ RUN groupmod --new-name agent node \
 # after a crash with feature flags unloaded (2.1.336), and less memory in long
 # `-p` runs. 2.1.333-336 refused launches whose --tools/--allowedTools held an
 # old tool name or a bare `*`; 2.1.337 fixes that, so skip straight to it.
-# Held at 2.1.337 (14 Dec 2026): from 2.1.341 a `--resume` of a session that
-# another account or API key started can stop, and the only switches are
-# `--allow-account-switch` or CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, which also
-# silences the interactive cross-organization warning. Bump once clamp can
-# pass the exception to its own child only.
-ARG CLAUDE_CODE_VERSION=2.1.337
+# 2.1.352 (28 Dec 2026): headless sessions no longer lose their earlier
+# conversation on resume. Chaos from 47.19.2 needs 2.1.341 or newer: it passes
+# --allow-account-switch when it resumes, without which 2.1.341+ can stop on a
+# session another account started. An older Chaos doesn't pass it, so this pin
+# and that Chaos belong in the same image.
+ARG CLAUDE_CODE_VERSION=2.1.352
 RUN bun install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && claude --version
 
@@ -189,11 +189,15 @@ RUN case "${TARGETARCH}" in \
 # parent pipes held open after a cancellation or stream error, and headless
 # runs no longer open /dev/tty or spawn tmux for terminal probes at startup.
 # 1.6.0's shared `agy server` defaults to off, so bare `-p` stays standalone.
+# 1.6.4 (28 Dec 2026): print mode no longer hangs when a run ends in an error
+# with a tool step still marked running, and a session no longer freezes when an
+# MCP tool is called while its server is loading or reconnecting (both 1.6.2).
+# 1.6.2 also runs up to 16 parallel-safe tool calls from one turn at once.
 # Build ids come from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/releases
-ARG ANTIGRAVITY_VERSION=1.6.1
-ARG ANTIGRAVITY_BUILD=5833254750781440
-ARG ANTIGRAVITY_AMD64_SHA512=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
-ARG ANTIGRAVITY_ARM64_SHA512=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474
+ARG ANTIGRAVITY_VERSION=1.6.4
+ARG ANTIGRAVITY_BUILD=4620199824064512
+ARG ANTIGRAVITY_AMD64_SHA512=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG ANTIGRAVITY_ARM64_SHA512=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN case "${TARGETARCH}" in \
       amd64) artifact=cli_linux_x64.tar.gz; platform=linux-x64; checksum="${ANTIGRAVITY_AMD64_SHA512}" ;; \
       arm64) artifact=cli_linux_arm64.tar.gz; platform=linux-arm; checksum="${ANTIGRAVITY_ARM64_SHA512}" ;; \
@@ -315,7 +319,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-client 
 COPY imported_home.py home_sync_loop.py standard_home_sync.py about_sheet.py /home/agent/
 COPY github_import_approval.py github_import_credential.py /home/agent/
 COPY --chmod=0755 github-import-trust-setup /usr/local/bin/github-import-trust-setup
-COPY runtime_settings.py runtime_hooks.py work_ownership_repair.py /usr/local/share/helixkit-agent/
+COPY runtime_settings.py runtime_hooks.py work_ownership_repair.py resident_on_boot.py /usr/local/share/helixkit-agent/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/soulshouse-post-message /usr/local/bin/soulshouse-send-telegram /usr/local/bin/soulshouse-append-journal /usr/local/bin/soulshouse-usage /usr/local/bin/soulshouse-youtube /usr/local/bin/soulshouse-x /usr/local/bin/soulshouse-linkedin /usr/local/bin/soulshouse-gws /usr/local/bin/soulshouse-comms /usr/local/bin/soulshouse-tailnet /usr/local/bin/soulshouse-ghost /usr/local/bin/soulshouse-twenty /usr/local/bin/soulshouse-integrations \
     /usr/local/libexec/helixkit-antigravity-login/xdg-open \

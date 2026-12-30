@@ -2,7 +2,7 @@ require "minitest/mock"
 require "support/telegram_comms_helpers"
 
 # Reads through a service connection: the refresh-broker token, the read proxy
-# (Monzo), and the comms reads (Telegram). Each finds the connection through
+# (Monzo), the Google relay, and the comms reads (Telegram). Each finds the connection through
 # the calling resident's effective AgentServiceAccess, so only resident keys
 # use them (a person's key gets 403) and another account's resident finds
 # nothing. Sends and Postiz posting are not here.
@@ -48,6 +48,20 @@ module ApiV1CrossAccountSweep
   sweep "GET /api/v1/service_connections/:service_connection_id/access_token", **SC_RESIDENT_ONLY do |side, _kind|
     connection = sweep_oauth_connection(side, provider: "oura", strategy: "refresh_broker", access_token: "oura-sweep")
     { path: "/api/v1/service_connections/#{connection.public_id}/access_token" }
+  end
+
+  # The Google relay (#1470): Google answers only this side's token, so the
+  # effect is a call that left the house carrying the owner's own credential.
+  sweep "POST /api/v1/service_connections/:service_connection_id/google_request", **SC_RESIDENT_ONLY do |side, _kind|
+    token = "google-sweep-#{SecureRandom.hex(6)}"
+    url = "https://www.googleapis.com/drive/v3/files"
+    sent = { headers: { "Authorization" => "Bearer #{token}" } }
+    WebMock::API.stub_request(:post, url).with(**sent).to_return(status: 200, body: "{}")
+    connection = sweep_oauth_connection(side, provider: "google_workspace", strategy: "refresh_broker", access_token: token)
+    { path: "/api/v1/service_connections/#{connection.public_id}/google_request", params: "{}", as: nil,
+      headers: { "CONTENT_TYPE" => "application/octet-stream", "X-Google-Method" => "POST", "X-Google-Url" => url,
+                 "X-Google-Content-Type" => "application/json" },
+      effect: -> { WebMock::RequestRegistry.instance.times_executed(WebMock::RequestPattern.new(:post, url, **sent)).positive? } }
   end
 
   sweep "GET /api/v1/service_connections/:service_connection_id/read/*path", **SC_RESIDENT_ONLY do |side, _kind|

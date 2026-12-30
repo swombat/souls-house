@@ -13,12 +13,8 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
       render json: { error: "This connection does not use the refresh broker" }, status: :unprocessable_entity
       return
     end
-    unless connection.status == "connected"
-      return render_google_reauthorization(connection) if connection.provider == "google_workspace" && connection.status == "reauthorizing"
-
-      render json: { error: "This service connection is not currently connected" }, status: :conflict
-      return
-    end
+    return render_not_connected(connection) unless connection.status == "connected"
+    return render_google_key(connection) if connection.provider == "google_workspace"
 
     access_token = connection.definition.adapter.current_access_token(connection)
     payload = connection.reload.credential_payload_hash
@@ -33,6 +29,29 @@ class Api::V1::ServiceConnectionTokensController < ActionController::API
   end
 
   private
+
+  def render_not_connected(connection)
+    return render_google_reauthorization(connection) if connection.provider == "google_workspace" && connection.status == "reauthorizing"
+
+    render json: { error: "This service connection is not currently connected" }, status: :conflict
+  end
+
+  # Residents reach Google through the house (Services::GoogleRelay), so its
+  # checks can't be walked round with a key from here. Only Colab gets one, and
+  # that key opens nothing else.
+  def render_google_key(connection)
+    unless connection.google_colab?
+      return render json: {
+        error: "google_key_not_available",
+        message: "The house keeps Google's keys. Use soulshouse-gws, which sends each request through the house."
+      }, status: :gone
+    end
+
+    key = connection.definition.adapter.colab_access_token(connection)
+    AuditLog.create!(action: "google_access_token_issued", account: connection.account, auditable: connection,
+      ip_address: request.remote_ip, user_agent: request.user_agent, data: { agent_id: current_api_agent.id, scope: "colab" })
+    render json: key
+  end
 
   def render_google_reauthorization(connection)
     render json: {

@@ -4,8 +4,7 @@
 # BASE (from ruby:4.0.10-slim)
 ########################
 
-# Patch public Rails first (Ruby's 2026-11-18 advisory); resync with
-# .ruby-version once the updated CI tooling image is published.
+# Keep Ruby in sync with .ruby-version (test/ci/ci_image_test.py checks).
 ARG RUBY_VERSION=4.0.10
 # Keep Bun in sync with mise.toml.
 ARG BUN_VERSION=1.4.4
@@ -117,6 +116,9 @@ RUN mkdir -p log tmp && : > log/solid_services_production.log
 # 4) Compile assets (this handles both Rails assets and Vite build)
 RUN --mount=type=cache,target=/rails/node_modules/.vite \
     SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile
+
+# Brotli and gzip copies of the built JS and CSS, which Rails serves as they are
+RUN bin/compress-assets
 
 # 5) Bring in the rest of the app; bootsnap app code
 RUN bundle exec bootsnap precompile app/ lib/

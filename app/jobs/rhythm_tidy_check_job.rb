@@ -13,6 +13,7 @@
 class RhythmTidyCheckJob < ApplicationJob
 
   DELAY = 30.seconds
+  BACKUP_RECHECK = 1.minute
 
   queue_as :default
   limits_concurrency to: 1, key: ->(occurrence_id) { "rhythm-tidy-#{occurrence_id}" }
@@ -47,6 +48,10 @@ class RhythmTidyCheckJob < ApplicationJob
   rescue Chat::AlreadyResponding
     # Someone started a run since the check; its finish enqueues this again.
     nil
+  rescue Agent::RuntimeAvailability::HeldForBackup
+    # Nothing finishes here when a backup lets go, so look again. The cache
+    # window (RhythmTidy#past_cache_window?) bounds how long.
+    self.class.set(wait: BACKUP_RECHECK).perform_later(occurrence_id)
   rescue Agent::RuntimeAvailability::Unavailable, Chat::ParticipantChanged => error
     Rails.logger.info("Rhythm tidy for occurrence #{occurrence_id} not asked: #{error.class}")
     RhythmOccurrence.where(id: occurrence_id, tidy_asked_at: nil).update_all(tidy_asked_at: Time.current)

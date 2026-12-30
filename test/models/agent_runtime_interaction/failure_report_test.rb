@@ -41,6 +41,8 @@ class AgentRuntimeInteraction::FailureReportTest < ActiveSupport::TestCase
     assert_equal "runtime_unavailable", live_run("failed", error_class: "Net::OpenTimeout").failure_category
     assert_equal "runtime_unavailable", plain_run(transport_status: 502).failure_category
     assert_equal "runtime_error", live_run("failed", runtime_status: "error", runtime_returncode: 1).failure_category
+    assert_equal "authentication_error", live_run("failed", runtime_status: "error", runtime_returncode: 1,
+      response_body: { "status" => "error", "error_kind" => "auth_expired" }).failure_category
     assert_equal "unknown", live_run("failed").failure_category
     # Text that looks like a cause is not evidence of one.
     assert_equal "unknown", live_run("failed", stderr: "connection refused: provider 429", error_message: "timeout").failure_category

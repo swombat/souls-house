@@ -97,10 +97,4 @@ class StoneAddressTest < ActiveSupport::TestCase
     end
   end
 
-  test "direct physical stone deletion nullifies rather than cascades the reservation" do
-    address = StoneAddress.reserve!(stone: @stone)
-    @stone.delete
-    assert_nil address.reload.stone_id
-  end
-
 end

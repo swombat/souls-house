@@ -51,6 +51,18 @@ test('read-only connection metadata does not expose authority-edit controls', ()
   expect(screen.queryByRole('button', { name: 'Edit access' })).not.toBeInTheDocument();
 });
 
+test('says that reconnecting drops access that is no longer offered', async () => {
+  const props = { account: { id: 'account' }, connection, services: [service] };
+  const view = render(GoogleAuthority, props);
+  await fireEvent.click(screen.getByRole('button', { name: 'Edit access' }));
+  expect(screen.queryByTestId('withdrawn-access')).not.toBeInTheDocument();
+  await view.rerender({
+    ...props,
+    connection: { ...connection, effective_authority: { gmail: 'read', meet: 'write', colab: 'write' } },
+  });
+  expect(screen.getByTestId('withdrawn-access')).toHaveTextContent('removes Meet and Colab access');
+});
+
 test('reauthorizing shows the existing reconnect action and submits the same connection', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(GoogleAuthority, {

@@ -1,0 +1,29 @@
+# The code-health baseline: what scripts/code-health measured when this file
+# was last written. A measure may be lower than its number here and never
+# higher, and a number here may not rise against the same file on the base
+# commit. Lower it with `scripts/code-health update`. docs/code-health.md
+# says what each measure is and why.
+rubocop_metrics:
+  files: 1213
+  offenders:
+    Metrics/AbcSize: 716
+    Metrics/BlockNesting: 3
+    Metrics/ClassLength: 35
+    Metrics/CyclomaticComplexity: 468
+    Metrics/MethodLength: 210
+    Metrics/ModuleLength: 4
+    Metrics/ParameterLists: 81
+    Metrics/PerceivedComplexity: 471
+duplication:
+  settings:
+    paths:
+    - app
+    - lib
+    format: ruby
+    min_tokens: 40
+    min_lines: 5
+  files: 1196
+  lines: 123189
+  duplicated_lines: 1280
+structure:
+  services_files: 214

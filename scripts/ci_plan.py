@@ -65,6 +65,11 @@ APPLICATION_ONLY_FILES = frozenset({
     "playwright-e2e.config.js",
     "scripts/run-rails-shard.rb",
     "scripts/e2e-shard.mjs",
+    # The code-health ratchet runs in the application suite (docs/code-health.md).
+    ".rubocop.yml",
+    ".rubocop-metrics.yml",
+    "scripts/code-health",
+    "scripts/lib/code_health.rb",
 })
 
 APPLICATION_ONLY_PREFIXES = (

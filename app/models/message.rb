@@ -79,6 +79,16 @@ class Message < ApplicationRecord
   end
 
   scope :sorted, -> { order(created_at: :asc) }
+  # What a written transcript reads from every message: who wrote it (a
+  # person's name is on their profile), whether the house has labelled it,
+  # whether a rhythm opened with it, and its files.
+  # Preloaded together so that a transcript costs the same number of queries
+  # however long the conversation is (test/models/transcript_queries_test.rb).
+  # A reader that prints something more per message adds it at the call.
+  scope :for_transcript, -> {
+    includes(:agent, :companion_device, :safeguard_detection, { user: :profile, rhythm_occurrence: :rhythm },
+      attachments_attachments: :blob, audio_recording_attachment: :blob)
+  }
   # What a resident sent itself, with its own key or from a run. The house also
   # writes lines in a resident's name ("Mira is currently unreachable", a
   # rhythm's opening), which are no sign that it was there.
@@ -144,9 +154,9 @@ class Message < ApplicationRecord
       @expired_oauth_resident = resident if Agents::InferenceAvailability.oauth_sign_in_expired?(resident)
       return
     end
-    # Busy with an earlier message: hold this one as a PendingWake rather
-    # than dropping it, so the resident is woken once when that run ends.
-    return chat.queue_wakes_for_busy!([ resident ], requested_by: "a message from #{wake_requester_name}", message: self) if chat.agent_response_active?(resident)
+    # Busy with an earlier message, or being backed up: hold this one as a PendingWake rather
+    # than dropping it, so the resident is woken once when that ends.
+    return chat.queue_wakes_for_busy!([ resident ], requested_by: "a message from #{wake_requester_name}", message: self) if chat.agent_must_wait?(resident)
 
     @single_resident_dispatch = MessageDispatch.accept!(message: self, target_agent_ids: [ resident.id ], kind: "automatic")
   end

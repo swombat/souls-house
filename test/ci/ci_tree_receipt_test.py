@@ -30,6 +30,7 @@ APPLICATION = [
     for suite, total in (("rails", 4), ("e2e", 10), ("components", 1))
     for shard in range(1, total + 1)
 ]
+RUNTIME = [f"Python {part} tests" for part in ("contracts", "runtime", "telegram")]
 
 
 class CiTreeReceiptTest(unittest.TestCase):
@@ -56,7 +57,7 @@ class CiTreeReceiptTest(unittest.TestCase):
             "pull_requests": [],
         }
         self.jobs = []
-        self.add_jobs(MARKER, "CI result", "Python runtime tests")
+        self.add_jobs(MARKER, "CI result", *RUNTIME)
         self.calls = []
 
     def add_jobs(self, *names):
@@ -110,7 +111,11 @@ class CiTreeReceiptTest(unittest.TestCase):
         rows = jobs["application"]["strategy"]["matrix"]["include"]
         expected = {
             "application": {f"{r['suite']} ({r['shard']}/{r['total']})" for r in rows},
-            **{key: {jobs[key]["name"]} for key in ("frontend", "runtime")},
+            "frontend": {jobs["frontend"]["name"]},
+            "runtime": {
+                jobs["runtime"]["name"].replace("${{ matrix.part }}", part)
+                for part in jobs["runtime"]["strategy"]["matrix"]["part"]
+            },
         }
         self.assertEqual(receipt_module.SUITE_JOBS, expected)
 
@@ -129,6 +134,13 @@ class CiTreeReceiptTest(unittest.TestCase):
                 self.jobs = copy.deepcopy(baseline)
                 self.add_jobs(*(name for name in APPLICATION if name != missing))
                 self.assert_suites({"runtime"})
+
+    def test_each_missing_python_part_withholds_runtime(self):
+        baseline = copy.deepcopy(self.jobs)
+        for missing in RUNTIME:
+            with self.subTest(missing=missing):
+                self.jobs = [job for job in copy.deepcopy(baseline) if job["name"] != missing]
+                self.assertIsNone(self.find())
 
     def test_wrong_pr_tree_or_base_cannot_authorize_reuse(self):
         for marker in (

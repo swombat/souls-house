@@ -110,7 +110,9 @@ def main() -> int:
 
     try:
         connection = select_connection(manifest, connection_id)
-        endpoint = connection["credentials"]["access_token_endpoint"]
+        endpoint = connection["credentials"].get("access_token_endpoint")
+        if not endpoint:
+            raise ValueError("This Google Workspace connection has no Colab access")
         access_token = fetch_access_token(endpoint, bearer_token)
     except (KeyError, ValueError) as error:
         print(str(error), file=sys.stderr)

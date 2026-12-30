@@ -239,7 +239,8 @@ class ChatTest < ActiveSupport::TestCase
   test "as_json returns sidebar format" do
     chat = Chat.create!(account: @account, title: "Sidebar Chat")
 
-    json = chat.as_json(as: :sidebar_json)
+    # The token sums would be a query for every row in the sidebar.
+    json = assert_no_queries_match(/SUM\(/i) { chat.as_json(as: :sidebar_json) }
 
     assert_equal chat.to_param, json["id"]
     assert_equal "Sidebar Chat", json["title_or_default"]
@@ -247,10 +248,10 @@ class ChatTest < ActiveSupport::TestCase
     assert_equal 0, json["message_count"]
     assert_equal false, json["manual_responses"]
 
+    assert_equal 0, json["context_tokens"]
+
     # Should not include other fields
-    assert_nil json["model_id"]
-    assert_nil json["ai_model_name"]
-    assert_nil json["updated_at_formatted"]
+    %w[model_id ai_model_name updated_at_formatted cost_tokens reasoning_tokens].each { |key| assert_not json.key?(key), key }
   end
 
   test "web_access defaults to false" do
@@ -539,13 +540,15 @@ test "cost_tokens sums all message tokens correctly" do
   assert_equal({ input: 450, output: 350 }, chat.cost_tokens)
 end
 
-test "context_tokens returns max input_tokens across last 10 assistant turns" do
+test "context_tokens is the largest input among the last 10 assistant turns, and nobody else's" do
   chat = Chat.create!(account: @account)
   chat.messages.create!(content: "User msg", role: "user", user: @user, input_tokens: 999)
-  chat.messages.create!(content: "A", role: "assistant", input_tokens: 100, output_tokens: 10)
+  chat.messages.create!(content: "A", role: "assistant", input_tokens: 500, output_tokens: 10)
   chat.messages.create!(content: "B", role: "assistant", input_tokens: 250, output_tokens: 10)
-  chat.messages.create!(content: "C", role: "assistant", input_tokens: 175, output_tokens: 10)
+  8.times { |n| chat.messages.create!(content: "Turn #{n}", role: "assistant", input_tokens: 100, output_tokens: 10) }
+  assert_equal 500, chat.context_tokens
 
+  chat.messages.create!(content: "The eleventh", role: "assistant", input_tokens: 175, output_tokens: 10)
   assert_equal 250, chat.context_tokens
 end
 

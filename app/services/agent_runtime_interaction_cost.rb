@@ -32,6 +32,8 @@ class AgentRuntimeInteractionCost
   DECEMBER_19_MODELS = %w[google/gemini-helium].freeze
   DECEMBER_21_PRICING_AS_OF = Date.new(2026, 12, 21)
   DECEMBER_21_MODELS = %w[anthropic/claude-opus-5.6 anthropic/claude-sonnet-5.6].freeze
+  DECEMBER_26_PRICING_AS_OF = Date.new(2026, 12, 26)
+  DECEMBER_26_MODELS = %w[moonshotai/kimi-k3.2-flash].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -127,6 +129,7 @@ class AgentRuntimeInteractionCost
     [ /\A(?:amazon\/)?ergo-1\.0\z/, "amazon/ergo-1.0", 1, 3 ],
     [ /\A(?:thinkingmachines\/)?inkling-2-small\z/, "thinkingmachines/inkling-2-small", 0.3, 1 ],
     [ /minimax\/minimax-m3\z/, "minimax/minimax-m3", 0.3, 1.2 ],
+    [ /\A(?:moonshotai\/)?kimi-k3\.2-flash\z/, "moonshotai/kimi-k3.2-flash", 0.3, 1.2 ],
     [ /\A(?:moonshotai\/)?kimi-k3\.1-pro\z/, "moonshotai/kimi-k3.1-pro", 2, 10 ],
     [ /moonshotai\/kimi-k2\.7-code\z/, "moonshotai/kimi-k2.7-code", 0.82, 3.75 ],
     [ /\A(?:qwen\/)?qwen4-max(?:-\d{8})?\z/, "qwen/qwen4-max", 1.5, 4.5 ],
@@ -194,6 +197,7 @@ class AgentRuntimeInteractionCost
     "inception/mercury-3" => 0.01,
     "amazon/ergo-1.0" => 0.03,
     "thinkingmachines/inkling-2-small" => 0.03,
+    "moonshotai/kimi-k3.2-flash" => 0.006,
     "moonshotai/kimi-k3.1-pro" => 0.2,
     "moonshotai/kimi-k2.7-code" => 0.16,
     "qwen/qwen3.7-max" => 0.295,
@@ -296,7 +300,8 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if DECEMBER_21_MODELS.include?(model) then DECEMBER_21_PRICING_AS_OF
+    date = if DECEMBER_26_MODELS.include?(model) then DECEMBER_26_PRICING_AS_OF
+    elsif DECEMBER_21_MODELS.include?(model) then DECEMBER_21_PRICING_AS_OF
     elsif DECEMBER_19_MODELS.include?(model) then DECEMBER_19_PRICING_AS_OF
     elsif DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF
     elsif DECEMBER_3_MODELS.include?(model) then DECEMBER_3_PRICING_AS_OF

@@ -22,18 +22,6 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_path
   end
 
-  test "single resident is triggered once even when explicitly mentioned" do
-    resident = @account.agents.create!(name: "Solo", system_prompt: "Test", runtime: "external")
-    @chat.agents << resident
-    @chat.update!(manual_responses: true)
-
-    assert_enqueued_jobs 1, only: [ AllAgentsResponseJob, ManualAgentResponseJob ] do
-      post account_chat_messages_path(@account, @chat),
-        params: { message: { content: "Hello @Solo" } }, as: :json
-      assert_response :created
-    end
-  end
-
   test "index catches up handoff receipts for named messages in this room only, within a bound" do
     lume = @account.agents.create!(name: "Lume", system_prompt: "Test", runtime: "external")
     mira = @account.agents.create!(name: "Mira", system_prompt: "Test", runtime: "external")
@@ -62,7 +50,20 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "delivered", entry["handoff_receipts"].sole["state"]
     assert_operator entry["handoff_receipts_version"], :>, version
 
-    assert_equal 50, MessagesController::RECEIPTS_LIMIT
+    # Ids past the bound are ignored, so a page can't ask for a whole history.
+    padding = Array.new(MessagesController::RECEIPTS_LIMIT) { "not-an-id" }
+    get account_chat_messages_path(@account, @chat, receipts_for: [ *padding, message.to_param ].join(",")), as: :json
+    assert_equal({}, response.parsed_body["receipts"])
+  end
+
+  test "token telemetry on older messages is for site admins only" do
+    message = @chat.messages.create!(role: "assistant", content: "Measured", model_id_string: "anthropic/claude-opus-4-6",
+      input_tokens: 200, output_tokens: 50, cached_tokens: 150)
+
+    get account_chat_messages_path(@account, @chat), as: :json
+
+    row = response.parsed_body["messages"].find { |candidate| candidate["id"] == message.to_param }
+    assert_nil row["ruby_llm_telemetry"]
   end
 
   test "index includes estimated interaction costs for paginated messages" do
@@ -96,7 +97,7 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "0.00225", response_message.dig("interaction_cost", "amount_usd")
   end
 
-  test "should create message and trigger AI response" do
+  test "a typed message is saved as its author's, with no recording" do
     assert_difference "Message.count" do
       post account_chat_messages_path(@account, @chat), params: {
         message: { content: "Hello AI" }
@@ -108,8 +109,20 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "user", message.role
     assert_equal @user, message.user
     assert_equal @chat, message.chat
+    assert_not message.audio_source
+    assert_not message.audio_recording.attached?
 
     assert_redirected_to account_chat_path(@account, @chat)
+  end
+
+  test "an archived conversation takes no new messages, and says so" do
+    @chat.update!(archived_at: Time.current)
+
+    assert_no_difference "Message.count" do
+      post account_chat_messages_path(@account, @chat), params: { message: { content: "Too late" } }, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_match "archived", response.parsed_body["error"]
   end
 
   test "a failure after the send committed still reports it sent" do
@@ -121,57 +134,6 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to account_chat_path(@account, @chat)
     assert_nil flash[:alert]
-  end
-
-  test "should trigger AI response job when message is created" do
-    perform_enqueued_jobs do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Hello AI" }
-      }
-    end
-    # This test verifies that the job runs without error
-    # The actual job behavior is tested in the job tests
-  end
-
-  test "should handle single file attachment" do
-    file = fixture_file_upload("test_image.png", "image/png")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Here's an image" },
-        files: [ file ]
-      }
-    end
-
-    message = Message.last
-    assert message.attachments.attached?
-    assert_equal 1, message.attachments.count
-    assert_equal "test_image.png", message.attachments.first.filename.to_s
-    assert_equal "image/png", message.attachments.first.content_type
-    assert_redirected_to account_chat_path(@account, @chat)
-  end
-
-  test "should handle multiple file attachments" do
-    image_file = fixture_file_upload("test_image.png", "image/png")
-    pdf_file = fixture_file_upload("test_document.pdf", "application/pdf")
-    audio_file = fixture_file_upload("test_audio.mp3", "audio/mpeg")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Multiple files attached" },
-        files: [ image_file, pdf_file, audio_file ]
-      }
-    end
-
-    message = Message.last
-    assert message.attachments.attached?
-    assert_equal 3, message.attachments.count
-
-    filenames = message.attachments.map { |f| f.filename.to_s }
-    assert_includes filenames, "test_image.png"
-    assert_includes filenames, "test_document.pdf"
-    assert_includes filenames, "test_audio.mp3"
-    assert_redirected_to account_chat_path(@account, @chat)
   end
 
   test "a file with no caption is a message on the web too" do
@@ -187,94 +149,6 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     message = Message.last
     assert_equal "", message.content.to_s
     assert_equal [ "test_image.png" ], message.attachments.map { |f| f.filename.to_s }
-  end
-
-  test "an empty message with no file is still refused on the web" do
-    assert_no_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: { message: { content: "" } }
-    end
-  end
-
-  test "should create message without files (backwards compatibility)" do
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Message without files" }
-      }
-    end
-
-    message = Message.last
-    assert_not message.attachments.attached?
-    assert_equal 0, message.attachments.count
-    assert_equal "Message without files", message.content
-    assert_redirected_to account_chat_path(@account, @chat)
-  end
-
-  test "should accept files outside the former type allowlist" do
-    invalid_file = fixture_file_upload("test.exe", "application/x-msdownload")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Invalid file type" },
-        files: [ invalid_file ]
-      }
-    end
-
-    assert_response :redirect
-    assert_equal "test.exe", Message.last.attachments.first.filename.to_s
-  end
-
-  test "should accept mixed file formats" do
-    valid_file = fixture_file_upload("test_image.png", "image/png")
-    invalid_file = fixture_file_upload("test.exe", "application/x-msdownload")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Mixed file types" },
-        files: [ valid_file, invalid_file ]
-      }
-    end
-
-    assert_response :redirect
-    assert_equal 2, Message.last.attachments.count
-  end
-
-  test "should provide file metadata in JSON serialization" do
-    file = fixture_file_upload("test_image.png", "image/png")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "File metadata test" },
-        files: [ file ]
-      }
-    end
-
-    message = Message.last
-
-    # Test basic file attachment properties
-    assert message.attachments.attached?
-    assert_equal 1, message.attachments.count
-    attached_file = message.attachments.first
-    assert_equal "test_image.png", attached_file.filename.to_s
-    assert_equal "image/png", attached_file.content_type
-    assert attached_file.byte_size > 0
-  end
-
-  test "should provide attachment download paths for harnesses" do
-    file = fixture_file_upload("test_image.png", "image/png")
-
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "File paths test" },
-        files: [ file ]
-      }
-    end
-
-    message = Message.last
-    file_paths = message.attachments_for_api.map { |file| file[:download_path] }
-
-    assert_equal 1, file_paths.length
-    assert file_paths.first.is_a?(String)
-    assert file_paths.first.length > 0
   end
 
   test "should scope to current account" do
@@ -310,9 +184,9 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
       post account_chat_messages_path(@account, @chat), params: {
         message: { content: "" }
       }
-      # Validation errors redirect back to the chat with an error message
       assert_response :redirect
     end
+    assert_match "Content can't be blank", flash[:alert]
   end
 
   test "should require content for JSON requests" do
@@ -325,71 +199,7 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "should handle Inertia requests properly" do
-    assert_difference "Message.count", 1 do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Hello from Inertia" }
-      }, headers: {
-        "X-Inertia" => "true",
-        "X-Inertia-Version" => "1.0"
-      }
-      assert_response :redirect
-      assert_redirected_to account_chat_path(@account, @chat)
-    end
-
-    assert_equal "Hello from Inertia", Message.last.content
-    assert_equal @user, Message.last.user
-    assert_equal "user", Message.last.role
-  end
-
-  test "should handle first message in a new chat" do
-    # Create a new empty chat
-    new_chat = @account.chats.create!(
-      model_id: "openrouter/auto",
-      title: "New Empty Chat"
-    )
-    assert_equal 0, new_chat.messages.count
-
-    # Send the first message
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, new_chat), params: {
-        message: { content: "First message in new chat" }
-      }
-    end
-
-    message = Message.last
-    assert_equal "First message in new chat", message.content
-    assert_equal "user", message.role
-    assert_equal @user, message.user
-    assert_equal new_chat, message.chat
-
-    assert_redirected_to account_chat_path(@account, new_chat)
-  end
-
-  test "should touch chat when message is created" do
-    original_updated_at = @chat.updated_at
-
-    # Wait a moment to ensure different timestamp
-    sleep 0.1
-
-    post account_chat_messages_path(@account, @chat), params: {
-      message: { content: "Touch test" }
-    }
-
-    @chat.reload
-    assert @chat.updated_at > original_updated_at
-  end
-
   # Edit Last Message feature tests
-
-  test "updates message content" do
-    message = @chat.messages.create!(user: @user, role: "user", content: "Original")
-
-    patch message_path(message), params: { message: { content: "Updated content" } }
-
-    assert_response :ok
-    assert_equal "Updated content", message.reload.content
-  end
 
   test "can edit message even with subsequent messages" do
     message = @chat.messages.create!(user: @user, role: "user", content: "Original")
@@ -399,6 +209,18 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_equal "Updated", message.reload.content
+  end
+
+  test "an edit to nothing is refused with the reason and keeps the message" do
+    message = @chat.messages.create!(user: @user, role: "user", content: "Original")
+
+    assert_no_difference "AuditLog.count" do
+      patch message_path(message), params: { message: { content: "" } }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body["errors"], "Content can't be blank"
+    assert_equal "Original", message.reload.content
   end
 
   test "cannot edit another user's message" do
@@ -431,6 +253,18 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "someone who has left an account can no longer change what they wrote there" do
+    team = accounts(:team_account)
+    message = team.chats.create!(model_id: "openrouter/auto").messages.create!(user: @user, role: "user", content: "Written as a member")
+    team.memberships.find_by!(user: @user).update_columns(confirmed_at: nil)
+
+    patch message_path(message), params: { message: { content: "Changed since" } }
+    assert_response :not_found
+    delete message_path(message), as: :json
+    assert_response :not_found
+    assert_equal [ "Written as a member", false ], [ message.reload.content, message.discarded? ]
+  end
+
   test "update requires authentication" do
     message = @chat.messages.create!(user: @user, role: "user", content: "Original")
 
@@ -442,25 +276,13 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
 
   # Delete Message feature tests
 
-  test "deletes message by discarding it" do
-    message = @chat.messages.create!(user: @user, role: "user", content: "To be deleted")
-
-    assert_no_difference "Message.count" do
-      assert_difference "Message.kept.count", -1 do
-        delete message_path(message), as: :json
-      end
-    end
-
-    assert_response :ok
-    assert message.reload.discarded?
-    assert_equal "To be deleted", message.content
-  end
-
   test "deleting an already-deleted message is a no-op" do
     message = @chat.messages.create!(user: @user, role: "user", content: "Twice")
     delete message_path(message), as: :json
     revision = message.reload.revision
 
+    # Still a no-op when the whole conversation has been deleted since.
+    @chat.discard!
     assert_no_difference "AuditLog.count" do
       delete message_path(message), as: :json
     end
@@ -483,11 +305,15 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     message = @chat.messages.create!(user: @user, role: "user", content: "Original")
     @chat.messages.create!(role: "assistant", content: "Response")
 
-    assert_difference "Message.kept.count", -1 do
-      delete message_path(message), as: :json
+    assert_no_difference "Message.count" do
+      assert_difference "Message.kept.count", -1 do
+        delete message_path(message), as: :json
+      end
     end
 
     assert_response :ok
+    assert message.reload.discarded?
+    assert_equal "Original", message.content
   end
 
   test "cannot delete another user's message" do
@@ -617,36 +443,6 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ first.id ], chat.messages.last.message_dispatch.target_agent_ids
   end
 
-  test "should auto-trigger mentioned agents in group chat" do
-    agent = @account.agents.create!(name: "Grok", system_prompt: "Test", runtime: "external")
-    group_chat = @account.chats.new(model_id: "openrouter/auto", manual_responses: true)
-    other = @account.agents.create!(name: "Other", system_prompt: "Test", runtime: "external")
-    group_chat.agent_ids = [ agent.id, other.id ]
-    group_chat.save!
-
-    assert_enqueued_with(job: MessageDispatchJob) do
-      post account_chat_messages_path(@account, group_chat), params: {
-        message: { content: "Hey @Grok, what do you think?" }
-      }
-    end
-    assert_equal [ agent.id ], group_chat.messages.last.message_dispatch.target_agent_ids
-  end
-
-  test "should not auto-trigger when no agents mentioned in group chat" do
-    agent = @account.agents.create!(name: "Grok", system_prompt: "Test", runtime: "external")
-    group_chat = @account.chats.new(model_id: "openrouter/auto", manual_responses: true)
-    other = @account.agents.create!(name: "Other", system_prompt: "Test", runtime: "external")
-    group_chat.agent_ids = [ agent.id, other.id ]
-    group_chat.save!
-
-    assert_no_enqueued_jobs(only: [ MessageDispatchJob, AllAgentsResponseJob, ManualAgentResponseJob ]) do
-      post account_chat_messages_path(@account, group_chat), params: {
-        message: { content: "Hello everyone" }
-      }
-    end
-    assert_nil group_chat.messages.last.message_dispatch
-  end
-
   # Audio recording attachment tests
 
   test "creates message with audio_recording when audio_signed_id present" do
@@ -666,21 +462,6 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     message = Message.last
     assert message.audio_recording.attached?
     assert_equal "recording.webm", message.audio_recording.filename.to_s
-  end
-
-  test "sets audio_source true when audio_signed_id present" do
-    blob = ActiveStorage::Blob.create_and_upload!(
-      io: StringIO.new("fake audio data"),
-      filename: "recording.webm",
-      content_type: "audio/webm"
-    )
-
-    post account_chat_messages_path(@account, @chat), params: {
-      message: { content: "Voice message" },
-      audio_signed_id: blob.signed_id
-    }
-
-    message = Message.last
     assert message.audio_source
   end
 
@@ -735,6 +516,27 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
   end
 
+  test "a send that loses the race to its twin gets the twin's message back" do
+    send_turn = -> {
+      post account_chat_messages_path(@account, @chat),
+        params: { message: { content: "Said once." }, client_message_id: "turn-race1234" }, as: :json
+    }
+    send_turn.call
+    first = Message.last
+    @chat.messages.create!(role: "assistant", content: "Heard you.", suppress_automatic_dispatch: true)
+
+    # The twin commits after this request has looked for it: its first look finds nothing.
+    looks = 0
+    controller = MessagesController.new
+    controller.define_singleton_method(:find_submission) { |id| (looks += 1) == 1 ? nil : super(id) }
+    MessagesController.stub :new, controller do
+      assert_no_difference("Message.count") { send_turn.call }
+    end
+
+    assert_response :ok
+    assert_equal [ true, first.to_param ], response.parsed_body.values_at("duplicate", "id")
+  end
+
   # #770: since #761 the panel sends every clean turn with its recording, the
   # way a voice note goes; refusing it lost every clean turn.
   test "a voice mode send that carries its recording is created with the recording attached" do
@@ -776,35 +578,17 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "no_transcription_key", JSON.parse(@response.body).dig("voice_mode", "reason")
   end
 
+  test "a submission identity in the wrong shape is ignored, not stored" do
+    post account_chat_messages_path(@account, @chat), params: { message: { content: "Typed." }, client_message_id: "no spaces allowed" }, as: :json
+    assert_response :created
+    assert_nil Message.last.client_message_id
+  end
+
   test "an ordinary send is not a voice mode turn, whatever the account's switch" do
     Setting.instance.update!(voice_mode_scope: "enabled")
     post account_chat_messages_path(@account, @chat), params: { message: { content: "Typed." } }, as: :json
     assert_response :created
     assert_not Message.last.voice_mode?
-  end
-
-  test "creates normal message without audio when no audio_signed_id" do
-    post account_chat_messages_path(@account, @chat), params: {
-      message: { content: "Regular message" }
-    }
-
-    message = Message.last
-    assert_not message.audio_recording.attached?
-    assert_not message.audio_source
-  end
-
-  test "handles invalid audio_signed_id gracefully" do
-    assert_difference "Message.count" do
-      post account_chat_messages_path(@account, @chat), params: {
-        message: { content: "Message with bad audio" },
-        audio_signed_id: "invalid-signed-id-value"
-      }
-    end
-
-    message = Message.last
-    assert_equal "Message with bad audio", message.content
-    assert_not message.audio_recording.attached?
-    assert_not message.audio_source
   end
 
   # #94 B, step 4b-ii: acceptance (message, audit, wake intent) is one
@@ -833,6 +617,7 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unprocessable_entity
+    assert response.parsed_body["errors"].first.present?
     assert_not dispatched
   end
 

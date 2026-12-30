@@ -17,7 +17,8 @@
 #
 # - queued (pending, triggered): accepted, or a run reserved, and that run
 #   has not yet read the transcript;
-# - held: the recipient was busy; the request waits for that run to end;
+# - held: the recipient was busy or being backed up; the request waits for
+#   that to end;
 # - delivered: a run of the recipient's that read the transcript included
 #   this message (the same cursor PendingWake#unseen_messages? reads). A run
 #   that started before the message and never re-read has not delivered it;
@@ -189,7 +190,7 @@ class MessageHandoff < ApplicationRecord
         result = chat.trigger_agent_response!(recipient_agent, wake_source_kinds: WakeProvenance.for(message: message),
           requested_by_agent: message.user ? nil : message.agent)
         update!(status: "triggered", runtime_interaction: result.is_a?(AgentRuntimeInteraction) ? result : nil)
-      rescue Chat::AlreadyResponding
+      rescue Chat::AlreadyResponding, Agent::RuntimeAvailability::HeldForBackup
         wake = PendingWake.queue!(chat: chat, agent: recipient_agent, requested_by: "#{requester_label}'s message", message: message)
         update!(status: "held", pending_wake: wake)
       rescue Agent::RuntimeAvailability::Unavailable => error

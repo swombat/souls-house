@@ -22,9 +22,15 @@
     {#if resident.unknown_locally}
       <p class="flex gap-1.5 px-4 py-3 text-xs text-muted-foreground" data-testid="unknown-locally">
         <WarningCircle size={14} class="mt-px shrink-0" />
-        {resident.name} was added after {device.name} was paired. You can turn on {platform === 'windows'
-          ? 'apps'
-          : 'apps and Chrome'} here. For commands or folders, add this computer again and choose {resident.name} too.
+        <span>
+          {#if !device.connected}
+            {device.name} is offline and hasn't said what {resident.name} may do there. Reconnect it to check what's available.
+          {:else}
+            {device.name} hasn't included {resident.name} yet. Residents added after pairing need companion v0.7.5 or later
+            there: <a class="underline" href="/companion">update it</a>.
+          {/if}
+          {#if device.connected}If you've only just added {resident.name}, reload first.{/if}
+        </span>
       </p>
     {/if}
     <div class="px-4 py-3">
@@ -43,7 +49,13 @@
         <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground" data-testid="commands-off-locally">
           <WarningCircle size={14} class="mt-px shrink-0" />
           {#if platform === 'mac'}
-            This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
+            {#if device.commands_off_locally === false && resident.commands_off_locally}
+              This Mac still refuses commands for {resident.name}. To allow everyone on the Mac's list, choose “Allow
+              commands for everyone here…” in its companion menu. If that isn't there, update the companion, or turn
+              “Let residents run commands on this Mac” off and on again.
+            {:else}
+              This Mac hasn't allowed commands yet. Turn on “Let residents run commands on this Mac” in its menu bar.
+            {/if}
           {:else if platform === 'linux'}
             {#if device.commands_off_locally === false && resident.commands_off_locally}
               Commands are on for other residents here, but not for {resident.name}. Update that resident with
@@ -94,7 +106,15 @@
         {#if resident.browser}
           <p class="mt-2 flex gap-1.5 text-xs text-muted-foreground">
             <WarningCircle size={14} class="mt-px shrink-0" />
-            Also needs Chrome access switched on in the companion on that computer, and its extension added to Chrome.
+            <span>
+              Also needs Chrome access switched on in the companion on that computer, and
+              <a
+                href="https://chromewebstore.google.com/detail/kbefeccjdoigfffocalbjhfeenpgdonf"
+                class="underline underline-offset-4"
+                target="_blank"
+                rel="noopener noreferrer">its extension added to Chrome</a
+              >.
+            </span>
           </p>
         {/if}
       </div>

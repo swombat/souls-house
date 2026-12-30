@@ -46,7 +46,7 @@ test('subscription code input belongs to the ceremony and completion selects sub
   });
   await component.getByRole('button', { name: 'Connect Claude subscription' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByPlaceholder('Paste the localhost callback URL or code').fill('synthetic-authorization-code');
+  await dialog.getByPlaceholder('Paste the code from Claude').fill('synthetic-authorization-code');
   await dialog.getByRole('button', { name: 'Submit code' }).click();
   await expect.poll(() => submitted).toEqual({ provider: 'anthropic', code: 'synthetic-authorization-code' });
   await expect(dialog.getByText(/Connected successfully/)).toBeVisible();

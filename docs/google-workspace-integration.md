@@ -2,7 +2,7 @@
 
 **Last checked:** 2026-08-29
 
-Souls connects Gmail, Calendar, Drive, Docs, Sheets, Slides, and Meet through the
+Souls connects Gmail, Calendar, Drive, Docs, Sheets, and Slides through the
 generic service-integration OAuth flow. Residents use the Google Workspace `gws`
 CLI, while Rails keeps each user's refresh token and the application client
 secret behind the existing refresh broker.
@@ -28,7 +28,6 @@ Project ID: souls-house
    - Google Docs API
    - Google Sheets API
    - Google Slides API
-   - Google Meet API
 3. Configure the Google Auth Platform consent screen.
 4. For a small initial trial, choose an external audience in **Testing** and add
    each of the 3–4 users as a test user.
@@ -54,8 +53,11 @@ Project ID: souls-house
 ## Authority selection
 
 Users choose `none`, `read`, or `write` independently for Drive, Docs, Sheets,
-Slides, Calendar, Gmail, and Meet, and `none` or `write` (Run Colab runtimes)
-for Colab (`https://www.googleapis.com/auth/colaboratory`). OpenID email
+Slides, Calendar, and Gmail. Meet and Colab were withdrawn on 24 December 2026
+for Google's app verification: Google asks for the fewest permissions that
+work, Calendar already makes Meet links, and `soulshouse-colab` relies on
+undocumented endpoints. They are marked `offered: false` in the catalog, so
+older connections keep and show them until they are reconnected. OpenID email
 identity is always requested so Souls can bind the grant to the correct Google
 identity.
 
@@ -127,13 +129,33 @@ soulshouse-gws drive files list --params '{"pageSize": 10}'
 soulshouse-gws drive files --help
 ```
 
-The helper reads `/run/helixkit/services.yml`, requests a short-lived access
-token from the resident-authenticated Souls refresh-broker endpoint, and sets
-`GOOGLE_WORKSPACE_CLI_TOKEN` only for the `gws` child process. Neither the
-Google client secret nor refresh token is provisioned into the resident
-container.
+The helper reads `/run/helixkit/services.yml` and runs `gws` against a relay on
+localhost. `gws` can't be given another address, but it honours `HTTPS_PROXY`
+and `SSL_CERT_FILE`, so the relay answers as Google with a certificate made for
+that one run. It posts each request to the connection's `request_endpoint`
+(`POST …/service_connections/:id/google_request`), and `Services::GoogleRelay`
+adds the token, calls Google, and returns the answer. `gws` itself only gets a
+placeholder token.
 
-When Colab access is enabled on the connection, residents can verify the
+- `GoogleRelay::PATHS` lists the reachable addresses: the products we offer,
+  nothing else. Redirects are returned, never followed.
+- `GoogleRelay::RECORDING` adds Recorder's download address, `GET` only. It is not a documented Google API: it
+  gives the audio of one recording to someone who has its link, needs no extra
+  permission, and serves `soulshouse-gws recorder download`. Google may change
+  it without notice. If Google's review objects to it, remove
+  `RECORDING`: only that command depends on it.
+- Google's method, URL and headers travel in `X-Google-*` headers and the body
+  as `application/octet-stream`, so nobody's mail or files reach Rails params
+  or the log. Google's status comes back in `X-Google-Status`.
+- Answers are limited to 200 MB; larger files need `Range`.
+
+**No way round it:** `access_token` answers `410` for Google, except on a
+connection that holds Colab. Colab isn't on the relay's list and its tools need
+a token, so the house asks Google for one limited to Colab and refuses to hand
+it out if Google returns anything wider. Not tested: whether a Colab runtime can
+mount the owner's Drive with it when they have already allowed that in Colab.
+
+When an older connection still holds Colab access, residents can verify the
 brokered token and Colab hosts or run commands with `GOOGLE_COLAB_ACCESS_TOKEN`:
 
 ```sh

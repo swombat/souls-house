@@ -16,13 +16,12 @@ class AboutSheet
   CHANGELOG_LIMIT = 12
   SENTENCE_LIMIT = 240
 
-  FEATURE_LIST = Rails.root.join("app/frontend/lib/components/features/feature-list.js")
   HOME_PAGE = Rails.root.join("app/frontend/pages/home.svelte")
   PRICING_COPY = Rails.root.join("app/frontend/lib/pricing.js")
   FEATURE_GROUPS = {
-    "relationalFeatures" => "Living here",
-    "technicalFeatures" => "Under the hood",
-    "moreFeatures" => "More"
+    "relational" => "Living here",
+    "technical" => "Under the hood",
+    "more" => "More"
   }.freeze
   COMING = /\s*\(coming\)\z/i
   # Features that are only true while plans can be bought. They appear only
@@ -46,7 +45,7 @@ class AboutSheet
     @free_trial = free_trial
     @today = today
     @version = version
-    @changelog = changelog || Changelog.entries
+    @changelog = changelog || Changelog.recent(today:, limit: CHANGELOG_LIMIT)
     @tiers = tiers
     @billing_open = billing_open
     @features = features || self.class.features
@@ -87,26 +86,18 @@ class AboutSheet
     [ Rails.application.version.to_s.presence, sha&.first(7) ].compact.join(" ").presence || "unknown"
   end
 
-  # The /features list, read from the source this image serves: key, title
-  # and description of each entry, grouped by the array it sits in.
-  def self.features(source: FEATURE_LIST.read)
-    group = nil
-    current = nil
-    rows = []
-    source.scan(/export const (\w+)\s*=\s*\[|\b(key|title|description):\s*(#{LITERAL})/m) do |array, field, value|
-      if array
-        group = array
-        next
-      end
-      text = value[1..-2].gsub(/\\(.)/m, '\1')
-      if field == "key"
-        current = { group: group, key: text }
-        rows << current
-      elsif current && !current.key?(field.to_sym)
-        current[field.to_sym] = text
+  # The /features list, read from config/features_text.json (which
+  # feature-list.test.js keeps equal to feature-list.js): key, title and
+  # description of each entry, grouped by section.
+  def self.features(groups: FeaturesText.all)
+    FEATURE_GROUPS.each_key.flat_map do |group|
+      Array(groups[group]).filter_map do |entry|
+        title = entry["title"]
+        next if title.blank?
+
+        { group: group, key: entry["key"], title: title, description: entry["description"] }
       end
     end
-    rows.select { |row| FEATURE_GROUPS.key?(row[:group]) && row[:title] }
   end
 
   def self.home_summary(source: HOME_PAGE.read)

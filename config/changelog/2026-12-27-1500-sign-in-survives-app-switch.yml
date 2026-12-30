@@ -1,0 +1,4 @@
+date: "2026-12-27"
+title: "Connecting a subscription survives a trip to the browser"
+body: "When you leave souls.house to fetch a sign-in code and come back, the form and anything you pasted are still there. If a code is incomplete, or comes from an earlier link, it now says so and offers a new link, where it used to go blank."
+clip: sign-in-survives

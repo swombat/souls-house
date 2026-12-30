@@ -28,13 +28,14 @@ class FollowThroughCheckJob < ApplicationJob
     # be working: wait rather than judge or discard. Other rooms don't count.
     # A later run that finished does not settle this one: the check still
     # judges this run's promise, with everything after it as evidence.
-    return defer(interaction_id, deferrals) if chat.agent_response_active?(agent) || later_run_unsettled?(interaction)
+    # Being backed up is waited out the same way.
+    return defer(interaction_id, deferrals) if chat.agent_must_wait?(agent) || later_run_unsettled?(interaction)
 
     check = FollowThroughCheck.new(interaction)
     boundary = check.evidence_boundary
     verdict = check.call
     act!(interaction, check, verdict, boundary)
-  rescue StaleEvidence, Chat::AlreadyResponding
+  rescue StaleEvidence, Chat::AlreadyResponding, Agent::RuntimeAvailability::HeldForBackup
     defer(interaction_id, deferrals)
   end
 
@@ -84,6 +85,8 @@ class FollowThroughCheckJob < ApplicationJob
     AgentRuntimeInteraction.reserve!(agent: agent, chat: chat, enqueue: true, follow_through_of: interaction,
       requested_at: interaction.response_requested_at || interaction.created_at)
     chat.messages.create!(role: "user", content: check.nudge_notice)
+  rescue Agent::RuntimeAvailability::HeldForBackup
+    raise
   rescue Agent::RuntimeAvailability::Unavailable => error
     # Paused or unavailable: the check is done, and there is no one to wake.
     Rails.logger.info("Follow-through nudge for interaction #{interaction.id} not sent: #{error.class}")

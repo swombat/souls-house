@@ -168,10 +168,10 @@ def validate(root=None):
 
 # Chaos 47.8 no longer reads hooks.json at runtime. runtime_hooks.py imports
 # <AGENT_REPO_PATH>/.chaos/hooks.json (project) and $CHAOS_HOME/hooks.json
-# (global) once, into the database, and never again. These mirror the strict
-# legacy schema at the pinned commit (share/dtrace/src/engine/config.rs,
-# sys/kern/kern/src/hooks.rs validate_definition) so a home that Chaos would
-# reject fails here with a readable reason instead of an opaque provisioning error.
+# (global) once, into the database, and never again. These mirror what it and
+# Chaos's own check (sys/kern/kern/src/hooks.rs validate_definition) accept, so
+# a home either would reject fails here with a readable reason instead of an
+# opaque provisioning error.
 HOOK_MIGRATION_MANIFEST = 'house-hooks-v1.json'
 HOOK_EVENTS = ('SessionStart', 'BeforeTurn', 'Stop')
 HOOK_HANDLER_KEYS = {'type', 'command', 'timeout', 'timeoutSec', 'async', 'statusMessage'}

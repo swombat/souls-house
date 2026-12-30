@@ -118,4 +118,24 @@ class InteractiveStonesTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "with no address left, publishing is refused whole and an unaddressed stone's page says to come back" do
+    user = users(:confirmed_user)
+    headers = { "Authorization" => "Bearer #{ApiKey.generate_for(user, name: "Stones", account: @stone.chat.account).raw_token}" }
+    StoneAddress.where(stone: @stone).delete_all
+    StoneAddress.create!(name: "abyss-abyss-abyss")
+
+    StoneAddress.stub(:random_name, "abyss-abyss-abyss") do
+      assert_no_difference [ "Stone.count", "StoneRevision.count" ] do
+        post "/api/v1/conversations/#{@stone.chat.to_param}/stones", params: {
+          title: "One too many", html: @stone.latest_revision.html_document, public: true, interactive: true
+        }, headers: headers, as: :json
+      end
+      assert_response :service_unavailable
+      assert_match "ask a site administrator", response.parsed_body["error"]
+
+      get "/stones/#{@stone.public_token}"
+      assert_response :service_unavailable
+    end
+  end
+
 end

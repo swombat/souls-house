@@ -125,6 +125,17 @@ class RhythmTidyCheckJobTest < ActiveSupport::TestCase
     assert_equal "cancelled", wake.reload.execution_state
   end
 
+  test "a last finisher being backed up is asked once the backup is over" do
+    finish_all
+    Backup::VmResident.stub(:held?, true) do
+      assert_enqueued_with(job: RhythmTidyCheckJob, args: [ @occurrence.id ]) { perform }
+    end
+    assert_nil @occurrence.reload.tidy_asked_at
+
+    perform
+    assert @occurrence.reload.tidy_interaction
+  end
+
   test "nothing is asked or settled while a run is still going" do
     finish(run_of(@first))
 

@@ -19,6 +19,13 @@ class FieldTagTest < ActiveSupport::TestCase
     assert_equal 1, @account.field_tags.kept.count
   end
 
+  test "any number of leading hashes is the same tag, when adding and when removing" do
+    @file.change_tags!(by: @user, add: [ "life" ])
+    assert_equal [ "life" ], @file.change_tags!(by: @user, add: [ "##life" ])
+    assert_equal [ "life" ], @note.change_tags!(by: @user, add: [ "### # Life" ])
+    assert_empty @file.change_tags!(by: @user, remove: [ "##life" ])
+  end
+
   test "add, remove and set; removal keeps who did it" do
     @file.change_tags!(by: @user, add: %w[zar life])
     assert_equal %w[life zar], @file.tag_names
@@ -38,6 +45,18 @@ class FieldTagTest < ActiveSupport::TestCase
     assert_raises(FieldTag::Invalid) { @file.change_tags!(by: @user, add: [ "a" ], remove: [ "a" ]) }
     assert_raises(FieldTag::Invalid) { @file.change_tags!(by: @user, add: [ 1 ]) }
     assert_empty @file.tag_names
+
+    assert_equal 32, @file.change_tags!(by: @user, add: (1..32).map { |i| "t#{i}" }).size
+    assert_includes @file.change_tags!(by: @user, add: [ "swapped in" ], remove: [ "t1" ]), "swapped in"
+    assert_raises(FieldTag::Invalid) { @file.change_tags!(by: @user, add: [ "one more" ]) }
+  end
+
+  test "a full Field takes no new tag names, but its own can still be used" do
+    FieldTag.insert_all!((1..FieldTag::MAX_PER_ACCOUNT).map { |i| { account_id: @account.id, name: "t#{i}" } })
+    error = assert_raises(FieldTag::Invalid) { @file.change_tags!(by: @user, add: %w[t1 new]) }
+    assert_match "already has 1000 tags", error.message
+    assert_empty @file.tag_names, "a refused change adds none of its tags"
+    assert_equal [ "t1" ], @file.change_tags!(by: @user, add: [ "t1" ])
   end
 
   test "rename everywhere, conflict, merge" do
@@ -63,7 +82,9 @@ class FieldTagTest < ActiveSupport::TestCase
   test "deleting a tag hides it everywhere, keeps the rows, and the name can be used again" do
     @file.change_tags!(by: @user, add: [ "zar" ])
     tag = @account.field_tags.find_by!(name: "zar")
+    stale = FieldTag.find(tag.id)
     tag.discard_by!(@user)
+    assert_raises(ActiveRecord::RecordNotFound) { stale.rename!("back", by: @user) }
 
     assert_empty @file.tag_names
     assert_equal @user, tag.reload.discarded_by
@@ -75,11 +96,19 @@ class FieldTagTest < ActiveSupport::TestCase
   end
 
   test "counts only items still in the Field" do
-    @file.change_tags!(by: @user, add: [ "zar" ])
-    @note.change_tags!(by: @user, add: [ "zar" ])
-    @note.soft_delete!
+    recording = ready_recording(account: @account, user: @user)
+    tweet = @account.field_tweets.create!(provider_tweet_id: "385", author_handle: "local", text: "Post",
+      posted_at: Time.current, fetched_at: Time.current, url: "https://example.com/post/385")
+    song = @account.field_songs.create!(title: "Bird on the Wire", links: [ "https://example.com/song" ])
+    items = [ @file, recording, tweet, song, @note ]
+    items.each { |item| item.change_tags!(by: @user, add: [ "zar" ]) }
     tag = @account.field_tags.find_by!(name: "zar")
-    assert_equal({ tag.id => 1 }, FieldTag.item_counts(@account))
+    assert_equal({ tag.id => 5 }, FieldTag.item_counts(@account))
+
+    items.each_with_index do |item, index|
+      item.is_a?(Whiteboard) ? item.soft_delete! : item.discard!
+      assert_equal 4 - index, FieldTag.item_counts(@account).fetch(tag.id, 0), item.class.name
+    end
   end
 
   private

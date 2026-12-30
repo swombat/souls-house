@@ -264,4 +264,10 @@ HOOK
     chown 1000:1000 "$AGENT_HOME/identity/.git/hooks/pre-commit" || true
 fi
 
+# The resident's own startup script, ~/state/on-boot.sh, if they wrote one.
+# Last, so the approval and trust checks above have passed and the journal is
+# up. In the background and unwaited: it can hang or fail without holding up the
+# boot. The subshell hands it to tini, which reaps it; the shim would not.
+(gosu agent python3 /usr/local/share/helixkit-agent/resident_on_boot.py </dev/null >/dev/null &)
+
 exec gosu agent "$@"

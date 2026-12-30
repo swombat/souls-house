@@ -38,6 +38,50 @@ module Api
         assert_not json.key?("refresh_token")
       end
 
+      test "Google's own key is never handed out, however the connection was granted" do
+        @connection.update!(provider: "google_workspace")
+        assert_no_difference -> { AuditLog.count } do
+          get api_v1_service_connection_access_token_url(@connection.public_id),
+            headers: { "Authorization" => "Bearer #{@api_key.raw_token}" }
+        end
+
+        assert_response :gone
+        assert_match "soulshouse-gws", response.parsed_body["message"]
+        assert_not_includes response.body, "current-access"
+        assert_not_includes @connection.runtime_credentials(agent: @agent).keys, "access_token_endpoint"
+      end
+
+      test "a connection holding Colab gets a key limited to Colab, on record, and keeps its own" do
+        grant_colab
+        google = stub_google_key(scope: "openid https://www.googleapis.com/auth/userinfo.email #{COLAB}")
+
+        assert_difference -> { AuditLog.where(action: "google_access_token_issued").count }, 1 do
+          get_google_key
+        end
+
+        assert_response :ok
+        assert_equal "colab-only", response.parsed_body["access_token"]
+        assert response.parsed_body["expires_at"].present?
+        assert_requested google
+        assert_equal "current-access", @connection.reload.credential_payload_hash["access_token"]
+        assert_includes @connection.runtime_credentials(agent: @agent).keys, "access_token_endpoint"
+        record = AuditLog.where(action: "google_access_token_issued").last
+        assert_equal [ @connection, @agent.account, @agent.id, "own-script/1" ],
+          [ record.auditable, record.account, record.data["agent_id"], record.user_agent ]
+        assert_not_includes record.attributes.to_s, "colab-only"
+      end
+
+      test "a key Google did not limit to Colab is not handed out" do
+        grant_colab
+        [ "#{COLAB} https://www.googleapis.com/auth/drive", "openid", nil ].each do |scope|
+          stub_google_key(scope:)
+          assert_no_difference(-> { AuditLog.count }) { get_google_key }
+
+          assert_response :bad_gateway, scope.inspect
+          assert_not_includes response.body, "colab-only", scope.inspect
+        end
+      end
+
       # The house holds proxied credentials itself; a resident with access
       # reaches them only through the proxy, never as a token in hand.
       test "a connection the house proxies yields no token, and a person's key gets nothing" do
@@ -79,7 +123,8 @@ module Api
       end
 
       test "Google rejected refresh returns readable refusal on the first and subsequent calls" do
-        @connection.update!(provider: "google_workspace", credential_payload_hash: {
+        grant_colab
+        @connection.update!(credential_payload_hash: {
           "access_token" => "expired", "refresh_token" => "private-refresh",
           "expires_at" => 1.minute.ago.iso8601
         })
@@ -123,7 +168,7 @@ module Api
       end
 
       test "ordinary Google provider errors remain bad gateway without marking reauthorization" do
-        @connection.update!(provider: "google_workspace")
+        grant_colab
         adapter = Services::Definition.fetch("google_workspace").adapter
         adapter.stub(:current_access_token, ->(*) { raise Services::GoogleWorkspaceAdapter::Error, "Google unavailable" }) do
           Services::Definition.fetch("google_workspace").stub(:adapter, adapter) do
@@ -134,6 +179,32 @@ module Api
         assert_response :bad_gateway
         assert_equal "Google unavailable", response.parsed_body["error"]
         assert_equal "connected", @connection.reload.status
+      end
+
+      private
+
+      COLAB = Services::GoogleWorkspaceAdapter::COLAB_SCOPE
+      private_constant :COLAB
+
+      def grant_colab
+        @connection.update!(provider: "google_workspace",
+          credential_metadata: { "credential_strategy" => "refresh_broker", "granted_scopes" => [ COLAB, "https://www.googleapis.com/auth/drive" ] })
+      end
+
+      def stub_google_key(scope:)
+        stub_request(:post, Services::GoogleWorkspaceAdapter::TOKEN_URL)
+          .with(body: hash_including("refresh_token" => "private-refresh",
+            "scope" => "openid https://www.googleapis.com/auth/userinfo.email #{COLAB}"))
+          .to_return(status: 200, body: { access_token: "colab-only", expires_in: 3599, scope: }.compact.to_json)
+      end
+
+      def get_google_key
+        credentials = Object.new
+        credentials.define_singleton_method(:dig) { |*| "fake-oauth-credential" }
+        Rails.application.stub(:credentials, credentials) do
+          get api_v1_service_connection_access_token_url(@connection.public_id),
+            headers: { "Authorization" => "Bearer #{@api_key.raw_token}", "User-Agent" => "own-script/1" }
+        end
       end
 
     end

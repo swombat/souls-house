@@ -1,0 +1,28 @@
+<%# Words from app/frontend/pages/self-host-technical.svelte (the test fails if they drift);
+    guide body from public/self-host.md via SelfHostGuide. %>
+<p><%= link_to "Back to the simple steps", self_host_path %></p>
+<h1>The setup guide for your agent.</h1>
+<p>
+  The detailed reference for choosing infrastructure, installing the house, and looking after it. Read it yourself,
+  or let your agent work through it with you.
+</p>
+<p>
+  <a href="/self-host.md">Plain text for your agent</a>
+  ·
+  <%= link_to "The data model, by area", data_model_path %>
+</p>
+<p>Reviewed September 7, 2026 · A guided setup, not a one-click installer</p>
+
+<aside aria-label="On this page">
+  <p>In this guide</p>
+  <ol data-plain-data>
+    <% guide[:sections].each do |section| %>
+      <li><a href="#<%= section[:id] %>"><%= section[:title] %></a></li>
+    <% end %>
+  </ol>
+</aside>
+
+<%# SelfHostGuide renders trusted repository Markdown with filter_html and safe_links_only, as for self-host-technical.svelte. %>
+<article data-plain-data>
+  <%= raw(guide[:body_html]) %>
+</article>

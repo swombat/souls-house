@@ -140,7 +140,7 @@ module CommsEvents
       require_status!(connection, %w[connected])
       chats = batch!(event["chats"])
       consume_nonce!(connection, nonce, now)
-      chats.each { |checkpoint| apply_checkpoint!(connection, checkpoint) }
+      apply_checkpoints!(connection, chats)
     when "status.changed"
       change = STATUS_CHANGES[event["status"]] || raise(Refused.new(:unknown_status, :unprocessable_entity))
       require_status!(connection, change.fetch(:from))
@@ -366,15 +366,24 @@ module CommsEvents
     merged.compact
   end
 
-  def apply_checkpoint!(connection, checkpoint)
-    chat = connection.comms_chats.find_by(provider_chat_id: checkpoint["provider_chat_id"].to_s)
-    return unless chat
+  # One checkpoint event names every synced chat of a connection, up to
+  # MAX_BATCH of them. The chats are read in one query and written together
+  # (CommsChat.save_synced_through!), so an event that gives its chats one
+  # time costs the same however many it names. A chat Rails does not have is
+  # skipped. Each chat that moves is validated where it stands in the batch,
+  # as saving it there used to: a stored chat that is no longer valid refuses
+  # the whole event. Validating reads nothing, because the chats are loaded
+  # through the connection and so already have it.
+  def apply_checkpoints!(connection, checkpoints)
+    ids = checkpoints.map { |checkpoint| checkpoint["provider_chat_id"].to_s }
+    chats = connection.comms_chats.where(provider_chat_id: ids).index_by(&:provider_chat_id)
 
-    through = time(checkpoint["synced_through"]) || raise(Refused.new(:bad_checkpoint, :unprocessable_entity))
-    current = time(chat.sync_state.to_h["synced_through"])
-    return if current && current >= through
-
-    chat.update!(sync_state: chat.sync_state.to_h.merge("synced_through" => through.utc.iso8601))
+    checkpoints.zip(ids) do |checkpoint, id|
+      chat = chats[id] || next
+      through = time(checkpoint["synced_through"]) || raise(Refused.new(:bad_checkpoint, :unprocessable_entity))
+      chat.validate! if chat.advance_synced_through(through)
+    end
+    CommsChat.save_synced_through!(chats.values)
   end
 
   def upsert_message!(connection, attributes)

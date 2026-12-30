@@ -134,6 +134,104 @@ class XIntegrationControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested :post, "https://api.x.com/2/oauth2/token"
   end
 
+  test "coming back from X connects the handle, with the verifier the page's challenge was made from" do
+    state, challenge = start_connecting
+    verifier = nil
+    stub_request(:post, "https://api.x.com/2/oauth2/token").to_return do |request|
+      verifier = Rack::Utils.parse_query(request.body)["code_verifier"]
+      { status: 200, body: { access_token: "a", refresh_token: "r", expires_in: 7200, scope: "tweet.write" }.to_json }
+    end
+    stub_request(:get, "https://api.x.com/2/users/me").to_return(status: 200, body: { data: { username: "handle" } }.to_json)
+
+    get callback_x_integration_path(state:, code: "code")
+
+    assert_redirected_to x_integration_path(account_id: @account.to_param)
+    assert_equal "handle", @account.reload.x_integration.x_username
+    assert @account.x_integration.connected?
+    assert_equal challenge, Base64.urlsafe_encode64(Digest::SHA256.digest(verifier), padding: false)
+    get x_integration_path(account_id: @account.to_param)
+    assert_equal [ true, false ], inertia_props["props"]["integration"].values_at("connected", "media_scope_granted")
+
+    # The state was for that one return.
+    get callback_x_integration_path(state:, code: "again", account_id: @account.to_param)
+    assert_equal "Invalid or expired authorization", flash[:alert]
+    assert_requested :post, "https://api.x.com/2/oauth2/token", times: 1
+  end
+
+  test "a callback with another state, a late one, or a refusal at X never asks for tokens" do
+    start_connecting
+    get callback_x_integration_path(state: "forged", code: "code")
+    assert_equal "Invalid or expired authorization", flash[:alert]
+
+    state, = start_connecting
+    travel 11.minutes do
+      get callback_x_integration_path(state:, code: "code")
+    end
+    assert_equal "Invalid or expired authorization", flash[:alert]
+
+    state, = start_connecting
+    get callback_x_integration_path(state:, error: "access_denied")
+    assert_equal "Authorization was denied", flash[:alert]
+
+    assert_not_requested :post, "https://api.x.com/2/oauth2/token"
+    assert_not @account.reload.x_integration.connected?
+  end
+
+  test "X not answering, or answering nonsense, is said on the page and keeps nothing" do
+    [ ->(stub) { stub.to_timeout }, ->(stub) { stub.to_raise(Errno::ECONNRESET) }, ->(stub) { stub.to_return(status: 200, body: "<html>") } ].each do |answer|
+      state, = start_connecting
+      answer.call(stub_request(:post, "https://api.x.com/2/oauth2/token"))
+
+      get callback_x_integration_path(state:, code: "code")
+
+      assert_redirected_to x_integration_path(account_id: @account.to_param)
+      assert_match(/\AFailed to connect: X.*could not be/, flash[:alert])
+      assert_not @account.reload.x_integration.connected?
+    end
+  end
+
+  test "a connection X accepted stands when it won't then say the handle's name" do
+    state, = start_connecting
+    stub_request(:post, "https://api.x.com/2/oauth2/token")
+      .to_return(status: 200, body: { access_token: "a", refresh_token: "r", expires_in: 7200 }.to_json)
+    stub_request(:get, "https://api.x.com/2/users/me").to_timeout
+
+    get callback_x_integration_path(state:, code: "code")
+
+    assert_equal "X/Twitter connected successfully", flash[:notice]
+    assert @account.reload.x_integration.connected?
+    assert_nil @account.x_integration.x_username
+  end
+
+  test "an ordinary member can neither connect nor disconnect; an admin disconnects" do
+    integration = @account.create_x_integration!(enabled: false, client_id: "own-cid", client_secret: "own-secret",
+      access_token: "t", refresh_token: "r")
+    sign_in(@member)
+    post x_integration_path(account_id: @account.to_param)
+    assert_redirected_to x_integration_path(account_id: @account.to_param)
+    delete x_integration_path(account_id: @account.to_param)
+    assert integration.reload.connected?
+
+    delete logout_path
+    sign_in(@owner)
+    delete x_integration_path(account_id: @account.to_param)
+    assert_not integration.reload.connected?
+  end
+
+  test "the page lists what residents posted and counts posts with an unknown outcome" do
+    integration = @account.create_x_integration!(enabled: true, access_token: "t", refresh_token: "r")
+    resident = @account.agents.create!(name: "Poster", system_prompt: "Test", runtime: "external")
+    integration.tweet_logs.create!(agent: resident, text: "Hello X", status: "posted", tweet_id: "1")
+    integration.tweet_logs.create!(agent: resident, text: "Lost", status: "outcome_unknown")
+    sign_in(@owner)
+
+    get x_integration_path(account_id: @account.to_param)
+
+    props = inertia_props["props"]
+    assert_equal [ [ "Hello X", "Poster" ], [ "Lost", "Poster" ] ], props["recent_posts"].map { it.values_at("text", "resident_name") }.sort
+    assert_equal 1, props["integration"]["outcome_unknown_count"]
+  end
+
   test "an ordinary member cannot set or remove the account's X app" do
     integration = @account.create_x_integration!(enabled: false, client_id: "own-cid", client_secret: "own-secret")
     sign_in(@member)
@@ -169,6 +267,14 @@ class XIntegrationControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # The Connect click: the state X will send back, and the challenge it was given.
+  def start_connecting
+    @account.x_integration || @account.create_x_integration!(enabled: false, client_id: "own-cid", client_secret: "own-secret")
+    sign_in(@owner)
+    post x_integration_path(account_id: @account.to_param)
+    Rack::Utils.parse_query(URI(response.location).query).values_at("state", "code_challenge")
+  end
 
   def with_x_credentials(&block)
     credentials = Rails.application.credentials

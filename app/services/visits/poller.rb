@@ -124,7 +124,7 @@ module Visits
     def recomplete_if_finished!(wake)
       return unless wake.completed? || wake.agent_runtime_interaction&.finished_at?
 
-      client.complete_wake(visit, wake_id: wake.remote_wake_id)
+      client.complete_wake(visit, wake_id: wake.remote_wake_id, status: wake.agent_runtime_interaction&.runtime_status)
       wake.mark_completed!
     rescue Visits::Client::Error
       nil
