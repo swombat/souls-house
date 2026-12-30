@@ -35,23 +35,24 @@ test('costs discover a new home resident and recover corrected usage without hea
   const partialReloadState = () =>
     page.evaluate(() => ({ ...(window.__inertiaCostPartials || { inFlight: 0, completed: 0 }) }));
 
-  const requestedSubscriptions = new Set();
-  const confirmedSubscriptions = new Set();
-  const confirmed = new Set();
+  // Per connection: a page left before its subscriptions were confirmed must not count against the next one.
+  let current = { requested: new Set(), confirmed: new Set() };
   const subscriptions = [];
   const hints = [];
   let socket;
   let drop = false;
   await page.routeWebSocket('**/cable', (cable) => {
     socket = cable;
+    const connection = { requested: new Set(), confirmed: new Set() };
+    current = connection;
     const server = cable.connectToServer();
     cable.onMessage((raw) => {
       const message = JSON.parse(raw);
       if (message.command === 'subscribe' && message.identifier) {
-        requestedSubscriptions.add(message.identifier);
+        connection.requested.add(message.identifier);
       } else if (message.command === 'unsubscribe' && message.identifier) {
-        requestedSubscriptions.delete(message.identifier);
-        confirmedSubscriptions.delete(message.identifier);
+        connection.requested.delete(message.identifier);
+        connection.confirmed.delete(message.identifier);
       }
       server.send(raw);
     });
@@ -60,9 +61,8 @@ test('costs discover a new home resident and recover corrected usage without hea
       if (message.identifier) {
         const identifier = JSON.parse(message.identifier);
         if (message.type === 'confirm_subscription') {
-          confirmedSubscriptions.add(message.identifier);
+          connection.confirmed.add(message.identifier);
           subscriptions.push(identifier.model);
-          confirmed.add(identifier.model);
         }
         if (message.message && ['HomeResidentRoster', 'AccountCostActivity'].includes(identifier.model))
           hints.push(message.message);
@@ -83,12 +83,14 @@ test('costs discover a new home resident and recover corrected usage without hea
     await expect(page).not.toHaveURL(/\/login/);
     await page.goto(`/accounts/${setup.account_param}/costs`);
     await expect
-      .poll(
-        () =>
-          confirmed.has('HomeResidentRoster') &&
-          confirmed.has('AccountCostActivity') &&
-          confirmedSubscriptions.size === requestedSubscriptions.size
-      )
+      .poll(() => {
+        const models = [...current.confirmed].map((identifier) => JSON.parse(identifier).model);
+        return (
+          models.includes('HomeResidentRoster') &&
+          models.includes('AccountCostActivity') &&
+          current.confirmed.size === current.requested.size
+        );
+      })
       .toBe(true);
     await expect(page.getByText('No estimated interaction costs are available yet.')).toBeVisible();
     await expect
