@@ -1,7 +1,10 @@
 """No Docker, SSH, credentials, network, or production DB used by these tests."""
 import fcntl
 import importlib.util
+import contextlib
+import io
 import json
+import runpy
 import shutil
 import os
 from pathlib import Path
@@ -137,13 +140,13 @@ class WorkflowAuthorityTest(unittest.TestCase):
         self.assertEqual(["acknowledge " + "a" * 32, "chaos accept " + entry, "status " + "b" * 32],
                          calls.splitlines())
 
-    def receipt_transport(self, receipt, operation="runtime"):
+    def receipt_transport(self, receipt, operation="runtime", **env):
         job = "b" * 32
         return self.run_transport(
             'echo "${@: -1}" >> "$(dirname "$0")/calls"\n'
             'case "${@: -1}" in status*) echo \'' + json.dumps(receipt) + '\';; '
             '*) echo \'{"id":"' + job + '","state":"starting"}\';; esac\n',
-            OPERATION=operation)
+            OPERATION=operation, **env)
 
     def test_successful_rails_deploy_passes_on_the_rebuild_answer(self):
         base = {"id": "b" * 32, "state": "success", "rails_revision": "c" * 40}
@@ -195,31 +198,19 @@ class WorkflowAuthorityTest(unittest.TestCase):
             result, _calls = self.receipt_transport({"id": "b" * 32, "state": state})
             self.assertNotEqual(0, result.returncode, state)
 
-    def test_superseded_is_a_failed_github_job_not_a_green_nothing(self):
-        # #313: host superseded with GitHub success looks like a deploy.
+    def test_a_deploy_that_shipped_nothing_is_red_named_and_rebuilds_nobody(self):
+        # #313: a host that deployed nothing under a green GitHub job looks like a deploy.
         transport = (OPS.parents[1] / ".github/workflows/deploy-house.yml").read_text()
-        superseded = transport.split("superseded)")[1].split("\n              partial)")[0]
-        self.assertIn("outcome=superseded", superseded)
-        self.assertIn("exit 1", superseded)
-        self.assertNotIn("exit 0", superseded)
-        deployed = transport.split("success)")[1].split("superseded)")[0]
-        self.assertIn("exit 0", deployed)
-        marker = next(block for block in transport.split("- name: ")
-                      if block.startswith("Master moved on, nothing deployed"))
-        self.assertIn("failure() && steps.request.outputs.outcome == 'superseded'", marker)
-        self.assertNotIn("if: steps.request.outputs.outcome == 'superseded'\n", marker)
-
-
-    def test_deferred_is_a_red_job_with_nothing_deployed_and_no_rebuild(self):
-        transport = (OPS.parents[1] / ".github/workflows/deploy-house.yml").read_text()
-        deferred = transport.split("deferred)")[1].split("\n              partial)")[0]
-        self.assertIn("outcome=deferred", deferred)
-        self.assertIn("exit 1", deferred)
-        self.assertNotIn("exit 0", deferred)
-        self.assertNotIn("runtime_rebuild_needed", deferred)
-        marker = next(block for block in transport.split("- name: ")
-                      if block.startswith("A backup held the switch, nothing deployed"))
-        self.assertIn("failure() && steps.request.outputs.outcome == 'deferred'", marker)
+        for state, marker in [("superseded", "Master moved on, nothing deployed"),
+                              ("deferred", "A backup held the switch, nothing deployed")]:
+            receipt = {"id": "b" * 32, "state": state, "runtime_rebuild_needed": True}
+            with tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "out"
+                result, _calls = self.receipt_transport(receipt, operation="rails", GITHUB_OUTPUT=str(out))
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertEqual([f"outcome={state}"], out.read_text().splitlines())
+            step = next(block for block in transport.split("- name: ") if block.startswith(marker))
+            self.assertIn(f"if: failure() && steps.request.outputs.outcome == '{state}'\n", step)
 
 
 class GateTest(unittest.TestCase):
@@ -257,13 +248,64 @@ class GateTest(unittest.TestCase):
                      ["rails", "deploy", sha], ["rails", "expect", sha, "extra"]]:
             self.assertFalse(gate.valid_args(args), args)
 
-    def test_forced_command_accepts_expected_revision_only_for_rails_and_runtime(self):
-        import re
-        grammar = re.search(r're\.fullmatch\(r"(.+?)", command\)', (OPS / "ssh-command").read_text())[1]
-        self.assertTrue(re.fullmatch(grammar, "rails expect " + "c" * 40))
-        self.assertTrue(re.fullmatch(grammar, "runtime expect " + "c" * 40))
-        for command in ["chaos expect " + "c" * 40, "both expect " + "c" * 40, "rails expect " + "c" * 39, "rails expect master"]:
-            self.assertFalse(re.fullmatch(grammar, command), command)
+    def forwarded(self, command):
+        """What ssh-command hands to sudo for this SSH command; None if refused."""
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": command}), patch.object(os, "execv") as execv:
+            try:
+                runpy.run_path(str(OPS / "ssh-command"))
+            except SystemExit:
+                execv.assert_not_called()
+                return None
+        path, args = execv.call_args.args
+        self.assertEqual(("/usr/bin/sudo", ["sudo", "-n", "/opt/house-deploy/gate.py"]), (path, args[:3]))
+        return args[3:]
+
+    def test_the_forced_command_forwards_what_the_gate_accepts_and_no_more(self):
+        sha, job = "c" * 40, "a" * 32
+        two = f"both accept a.sql@{'1' * 40},b/c.sql@{'2' * 40}"
+        for command in [*gate.OPERATIONS, f"rails expect {sha}", f"runtime expect {sha}", f"status {job}",
+                        f"acknowledge {job}", f"chaos accept x/y.sql@{'1' * 40}", two]:
+            self.assertEqual(command.split(), self.forwarded(command), command)
+            self.assertTrue(gate.valid_args(command.split()), command)
+        for command in [f"chaos expect {sha}", f"both expect {sha}", f"rails expect {sha[:39]}",
+                        "rails expect master", f"acknowledge {job[:31]}", "acknowledge ../../etc",
+                        f"release {job}", f"rails accept a.sql@{'1' * 40}", "chaos accept a.sql;id",
+                        "chaos accept a b"]:
+            self.assertIsNone(self.forwarded(command), command)
+            self.assertFalse(gate.valid_args(command.split()), command)
+
+    def main(self, *args):
+        out = io.StringIO()
+        previous = os.umask(0o022)
+        try:
+            with patch.object(sys, "argv", ["gate.py", *args]), contextlib.redirect_stdout(out):
+                gate.main()
+        finally:
+            os.umask(previous)
+        return json.loads(out.getvalue())
+
+    def test_each_command_reaches_its_own_action(self):
+        sha, entry = "c" * 40, "srv/migrations/001.sql@" + "1" * 40
+        with patch.object(gate, "active", return_value=False), patch.object(gate, "exited", return_value=True), \
+             patch.object(gate.subprocess, "run") as run:
+            started = self.main("rails", "expect", sha)
+            self.assertEqual(("rails", sha), (started["operation"], started["expected_revision"]))
+            path = self.root / "runs" / started["id"] / "status.json"
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+            self.assertEqual("interrupted", self.main("status", started["id"])["state"])
+            run.reset_mock()
+            # Refused in one fixed sentence: no path, id or exception text.
+            for args in [("rails",), ("status", "b" * 32), ("acknowledge", "b" * 32)]:
+                with self.assertRaises(SystemExit) as refused:
+                    self.main(*args)
+                self.assertEqual("Deployment request unavailable; inspect host status", refused.exception.code)
+            with self.assertRaises(SystemExit) as refused:
+                self.main("rails;id")
+            self.assertEqual("Unsupported deployment command", refused.exception.code)
+            run.assert_not_called()
+            self.assertTrue(self.main("acknowledge", started["id"])["acknowledged"])
+            accepted = self.main("chaos", "accept", entry)
+            self.assertEqual(("chaos", [entry]), (accepted["operation"], accepted["accepted_migrations"]))
 
     def test_forced_command_refuses_before_sudo(self):
         for command in ["", "bash", "rails; id", "rails\n", " rails", "status ../../etc/passwd"]:
@@ -300,7 +342,7 @@ class GateTest(unittest.TestCase):
     def test_running_job_with_another_expectation_is_not_joined(self):
         self.job()  # a running rails job with no expectation
         with patch.object(gate, "active", return_value=True), patch.object(gate.subprocess, "run") as run:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "Another deployment is running"):
                 gate.request("rails", "c" * 40)
             run.assert_not_called()
 
@@ -408,6 +450,13 @@ class GateTest(unittest.TestCase):
             (self.root / "runs").mkdir()
             run = self.job("partial", operation="runtime")
 
+    def test_a_partial_run_that_is_still_the_latest_can_release_its_held_queue(self):
+        run = self.job("partial", operation="runtime")
+        self.queue(run, held=[9])
+        with patch.object(gate, "active", return_value=False), patch.object(gate.subprocess, "run"):
+            self.assertTrue(gate.acknowledge(run)["acknowledged"])
+            self.assertEqual("runtime", gate.request("runtime")["operation"])
+
     def test_busy_only_queue_does_not_block_a_rebuild(self):
         run = self.job("partial", operation="runtime")
         self.queue(run, held=[])
@@ -433,8 +482,10 @@ class GateTest(unittest.TestCase):
             self.assertFalse((self.root / "current.json").exists())
             self.assertEqual("runtime", gate.request("runtime")["operation"])
 
-    def test_rebuild_answer_is_a_public_status_field(self):
-        for field in ["runtime_rebuild_needed", "runtime_source", "waiting"]:
+    def test_what_an_operator_needs_from_a_receipt_is_public(self):
+        for field in ["runtime_rebuild_needed", "runtime_source", "waiting", "held", "absent",
+                      "vm_without_server", "waiting_for_backups", "backups_cut_off", "backup_wait",
+                      "backup_fence", "stale_pause_claims"]:
             self.assertIn(field, gate.FIELDS)
 
     def test_chaos_may_carry_reviewed_migration_changes(self):
@@ -501,16 +552,6 @@ class GateTest(unittest.TestCase):
                 gate.acknowledge(job_id)
         self.assertTrue((self.root / "current.json").exists())
 
-    def test_forced_command_admits_accept_and_acknowledge_shapes(self):
-        import re
-        grammar = re.search(r're\.fullmatch\(r"(.+?)", command\)', (OPS / "ssh-command").read_text())[1]
-        for command in ["acknowledge " + "a" * 32, "chaos accept x/y.sql@" + "1" * 40,
-                        "both accept a.sql@" + "1" * 40 + ",b.sql@" + "2" * 40]:
-            self.assertTrue(re.fullmatch(grammar, command), command)
-        for command in ["acknowledge " + "a" * 31, "rails accept a.sql@" + "1" * 40,
-                        "chaos accept a.sql;id", "chaos accept a b"]:
-            self.assertFalse(re.fullmatch(grammar, command), command)
-
     def test_failed_unit_start_is_failed(self):
         with patch.object(gate.subprocess, "run", side_effect=subprocess.CalledProcessError(1, [])):
             self.assertEqual("failed", gate.request("rails")["state"])
@@ -522,7 +563,11 @@ class ReleaseTest(unittest.TestCase):
             {"path": path, "sha": sha, "type": "blob"} for path, sha in paths.items()]}
 
     def test_complete_migration_check_allows_additions(self):
-        before = self.tree(**{"db/migrations/001.sql": "a"})
+        # Only applied SQL migrations are frozen: a README beside them, other SQL
+        # and directory entries may change.
+        before = self.tree(**{"db/migrations/001.sql": "a", "db/migrations/README.md": "a",
+                              "tests/fixture.sql": "a"})
+        before["tree"].append({"path": "db/migrations.sql", "sha": "a", "type": "tree"})
         after = self.tree(**{"db/migrations/001.sql": "a", "db/migrations/002.sql": "b",
                              **{f"src/{i}.rs": "changed" for i in range(350)}})
         worker.verify_migrations(before, after)
@@ -572,12 +617,18 @@ class ReleaseTest(unittest.TestCase):
         first, second = self.release(date="2026-10-01"), self.release("b" * 40)
         self.assertEqual("b" * 40, worker.published_revision([first, second], lambda _: True))
 
-    def test_skips_draft_missing_asset_and_off_mainline(self):
-        draft = self.release(); draft["draft"] = True
-        missing = self.release(); missing["assets"].pop()
-        old = self.release("c" * 40, "2026-10-01")
+    def test_skips_draft_missing_asset_foreign_tag_and_off_mainline(self):
+        good = self.release("c" * 40, "2026-10-01")
+        flawed = {name: self.release() for name in ["draft", "checksum", "archive", "version tag", "short"]}
+        flawed["draft"]["draft"] = True
+        flawed["checksum"]["assets"].pop()
+        flawed["archive"]["assets"].pop(0)
+        flawed["version tag"]["tag_name"] = "a" * 40
+        flawed["short"] = self.release("a" * 12)
+        for name, release in flawed.items():
+            self.assertEqual("c" * 40, worker.published_revision([release, good], lambda _: True), name)
         self.assertEqual("c" * 40, worker.published_revision(
-            [draft, missing, self.release("b" * 40), old], lambda sha: sha == "c" * 40))
+            [self.release(), good], lambda sha: sha == "c" * 40))
 
     def test_no_artifact_is_failure_not_source_fallback(self):
         with self.assertRaises(RuntimeError):
@@ -1403,10 +1454,57 @@ class WorkerTest(unittest.TestCase):
             self.w.web()
         self.assertEqual(worker.LOOKUP_TIMEOUT, run.call_args.kwargs["timeout"])
 
-    def test_backup_wait_fields_reach_the_status_and_the_script_is_installed(self):
-        for field in ("waiting_for_backups", "backups_cut_off", "backup_wait", "backup_fence", "stale_pause_claims"):
-            self.assertIn(field, gate.FIELDS)
-        self.assertIn("backup-in-flight.rb", (OPS / "install").read_text())
+    def test_a_deploy_counts_only_when_both_roles_run_it_and_the_site_answers(self):
+        sha, url = "d" * 40, "https://house.example/up"
+        self.w.data["rails_revision"] = sha
+        self.w.settings["health_url"] = url
+
+        def deploy(web=f"souls-house-web-{sha}", jobs=f"souls-house-jobs-{sha}", site=True):
+            asked = []
+
+            def run(args, **kwargs):
+                if args[:2] == ["docker", "ps"]:
+                    return web if "label=role=web" in args else jobs
+                self.assertEqual(("curl", "--fail", url), (args[0], args[1], args[-1]))
+                asked.append(url)
+                if not site:
+                    raise RuntimeError("Subprocess failed; private diagnostics retained")
+            self.w.report("deploying")
+            with patch.object(self.w, "run", side_effect=run), patch.object(self.w, "kamal"), \
+                 patch.object(self.w, "raise_backup_fence", return_value=False), \
+                 patch.object(self.w, "wait_for_backups"), patch.object(self.w, "rails") as rails:
+                self.w.deploy_rails()
+            self.assertIn("RefreshTelegramWebhooksJob", rails.call_args.args[0])
+            return asked
+
+        self.assertEqual([url], deploy())
+        self.assertEqual("Rails healthy", self.w.data["step"])
+        old = "e" * 40
+        for broken in [dict(web=f"souls-house-web-{old}"), dict(jobs=f"souls-house-jobs-{old}"), dict(jobs=""),
+                       dict(web=f"souls-house-web-{old}\nsouls-house-web-{sha}")]:
+            with self.assertRaisesRegex(RuntimeError, "revision mismatch"):
+                deploy(**broken)
+        with self.assertRaises(RuntimeError):
+            deploy(site=False)
+        self.assertNotEqual("Rails healthy", self.w.data["step"])
+
+    def test_the_house_is_asked_in_its_one_live_web_container(self):
+        def ask(names, answer=""):
+            calls = []
+
+            def run(args, **kwargs):
+                calls.append((args, kwargs.get("input")))
+                return subprocess.CompletedProcess(args, 0, names if args[1] == "ps" else answer, "")
+            with patch.object(worker.subprocess, "run", side_effect=run):
+                return self.w.rails("puts 1", {"DEPLOY_RESIDENT_ID": "7"}), calls
+
+        answer, calls = ask("web-1\n", 'booting\n{"old": 1}\n{"ok": true}\nbye\n')
+        self.assertEqual({"ok": True}, answer)
+        self.assertEqual((["docker", "exec", "-i", "-e", "DEPLOY_RESIDENT_ID=7", "web-1",
+                           "bin/rails", "runner", "-"], "puts 1"), calls[1])
+        for names in ["", "web-1\nweb-2\n"]:
+            with self.assertRaisesRegex(RuntimeError, "exactly one live web container"):
+                ask(names, '{"ok": true}')
 
     def test_master_moved_on_deploys_nothing(self):
         self.w.data["expected_revision"] = "c" * 40
@@ -1459,12 +1557,6 @@ class WorkerTest(unittest.TestCase):
                 path.read_text() for path in (root / ".github/workflows").glob("deploy-*.yml")))
             self.assertIn(operation, transport.split('case "$OPERATION" in ')[1].split(")")[0])
             self.assertIn(operation, install.split("for operation in ")[1].split(";")[0])
-            # Read the forced command's grammar rather than executing it: an
-            # accepted command would exec sudo.
-            import re
-            grammar = re.search(r're\.fullmatch\(r"(.+?)", command\)',
-                                (OPS / "ssh-command").read_text())[1]
-            self.assertTrue(re.fullmatch(grammar, operation), operation)
 
     def test_rails_deploy_answers_whether_residents_need_a_rebuild(self):
         self.w.data["operation"] = "rails"
@@ -1635,7 +1727,7 @@ class WorkerTest(unittest.TestCase):
     RUNNING = "sha256:" + "1" * 64
     BUILT = "sha256:" + "2" * 64
 
-    def update_fixture(self, accepted=None):
+    def update_fixture(self, accepted=None, history="ahead"):
         """Update Chaos from c... to n..., where upstream deleted one applied migration."""
         self.pinned_fixture(["c" * 40])
         old, new = "c" * 40, "e" * 40
@@ -1651,7 +1743,7 @@ class WorkerTest(unittest.TestCase):
                 return [dict(tag_name="build-" + new, draft=False, published_at="2026-10-14",
                              assets=[{"name": name}, {"name": name + ".sha256"}])]
             if path.startswith("compare/"):
-                return {"status": "ahead"}
+                return {"status": history if path.startswith(f"compare/{old}") else "ahead"}
             return trees[path.split("/")[2].split("?")[0]]
         p = patch.object(worker, "github", side_effect=github)
         p.start()
@@ -1703,6 +1795,61 @@ class WorkerTest(unittest.TestCase):
             self.w.rebuild_residents()
         self.assertFalse(any(c[:2] == ["docker", "build"] for c in commands))
 
+    def refuses_before_building(self, commands, reason, start=None):
+        with self.assertRaisesRegex(RuntimeError, reason):
+            (start or self.w.rebuild_residents)()
+        self.assertFalse(any(c[:2] == ["docker", "build"] for c in commands), reason)
+        self.assertEqual([], self.rolled(), reason)
+
+    def test_a_house_it_does_not_recognise_stops_before_building(self):
+        self.refuses_before_building(self.pinned_fixture([]), "No resident containers")
+        self.refuses_before_building(self.pinned_fixture([""]), "no source label")
+        self.refuses_before_building(
+            self.pinned_fixture(["c" * 40], missing=(0,), on_vm=(0,), vm={0: dict(image=None)}),
+            "No reachable residents")
+        commands = self.pinned_fixture(["c" * 40])
+        self.w.settings["stock_repositories"] = ["elsewhere"]
+        self.refuses_before_building(commands, "Unrecognised custom image")
+
+    def test_chaos_is_never_moved_back_or_onto_another_line(self):
+        for history in ["behind", "diverged"]:
+            self.update_fixture(history=history)
+            with self.assertRaisesRegex(RuntimeError, "downgrade or divergent"):
+                self.w.update_chaos()
+            self.assertEqual([], self.rolled())
+
+    def test_a_vm_on_another_binary_is_never_restarted(self):
+        def on_the_vm(version):
+            run = self.w.run.side_effect
+            self.w.run.side_effect = lambda args, **kw: version if self.RUNNING in args else run(args, **kw)
+        # A rebuild keeps the Chaos residents run, so any other binary stops it.
+        self.vm_fixture(start=[])
+        on_the_vm("chaos 47.10.0.1")
+        with self.assertRaisesRegex(RuntimeError, "differs from the running one"):
+            self.w.rebuild_residents()
+        self.assertEqual([], self.rolled())
+        # An update may move it forward, never back.
+        with self.assertRaisesRegex(RuntimeError, "version downgrade"), \
+             patch.object(self.w, "image_version", return_value="chaos 47.12.0.1"):
+            self.w.roll_vm_residents([{"id": 1, "running_image": self.RUNNING}], "stock:x",
+                                     "chaos 47.11.0.1", [], [])
+        self.assertEqual(["inspect"], [env["DEPLOY_VM_MODE"] for env in self.vm_calls])
+
+    def test_a_custom_resident_gets_the_development_image_and_stock_ones_do_not(self):
+        commands = self.pinned_fixture(["c" * 40, "c" * 40])
+        self.w.settings["custom_residents"] = {"0": "development"}
+        self.w.rebuild_residents()
+        tag = "deploy-" + "a" * 32
+        images = {c.args[1]["DEPLOY_RESIDENT_ID"]: c.args[1]["DEPLOY_RESIDENT_IMAGE"]
+                  for c in self.w.rails.call_args_list if c.args[1:]}
+        self.assertEqual({"0": f"dev:{tag}", "1": f"stock:{tag}"}, images)
+        layer = next(c for c in commands if c[:2] == ["docker", "build"] and f"dev:{tag}" in c)
+        self.assertIn(f"MIRA_BASE_IMAGE=stock:{tag}", layer)
+        # Both are checked, and the stock one runs the tests that need real Chaos.
+        self.assertEqual([call(f"stock:{tag}"), call(f"dev:{tag}")],
+                         self.w.check_runtime_permissions.call_args_list)
+        self.assertTrue(any("CHAOS_TEST_BIN=/usr/local/bin/chaos" in c and f"stock:{tag}" in c for c in commands))
+
     def test_rebuild_refuses_a_different_binary_before_rolling_anyone(self):
         self.pinned_fixture(["c" * 40], running="chaos 47.10.0.1")
         with self.assertRaisesRegex(RuntimeError, "differs from the running one"):
@@ -1746,7 +1893,6 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("all residents healthy", self.w.data["step"])
         self.assertNotEqual("partial", self.w.data["state"])
         self.assertEqual([1, 2, 3], self.w.data["vm_without_server"])
-        self.assertIn("vm_without_server", gate.FIELDS)
         self.assertNotIn("on_vm", self.w.data)
         self.assertNotIn("skipped", self.w.data)
         self.assertIn("active VM residents without a live server left alone", steps)
@@ -2133,6 +2279,8 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "downgrade"):
             self.w.rebuild_residents()
         self.assertEqual([], self.rolled())
+        # Nor does the minute sweep find a queue and roll them onto it.
+        self.assertIsNone(self.queue())
 
     def assert_queue_survives(self, fail):
         self.pinned_fixture(["c" * 40, "c" * 40])
@@ -2198,6 +2346,7 @@ class WorkerTest(unittest.TestCase):
         exception when unreadable). Returns the VM modes called."""
         answers = list(vm)
         modes = []
+        self.tagged = []
 
         def for_id(value, resident_id):
             return value[resident_id] if isinstance(value, dict) else value
@@ -2215,12 +2364,17 @@ class WorkerTest(unittest.TestCase):
                     # The approved image goes to the start, compared under its locks.
                     self.assertEqual(for_id(confirmed, resident_id), env.get("DEPLOY_RESIDENT_EXPECTED_IMAGE_ID"))
                 self.assertEqual(self.BUILT, env["DEPLOY_RESIDENT_IMAGE_ID"])
-                return answers.pop(0)
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
             return {"result": host}
 
         def run(args, **kw):
             if args[:3] == ["docker", "image", "inspect"]:
                 return self.BUILT
+            if args[:2] == ["docker", "tag"]:
+                self.tagged.append(args[2:])
             if "--version" in args:
                 self.assertIn(confirmed, args, "the version read is of the image the VM runs")
                 if isinstance(running_version, Exception):
@@ -2314,12 +2468,35 @@ class WorkerTest(unittest.TestCase):
             "canary_proven": False, "births_image_moved": False, "births_allowed": True})
         self.assertEqual(["inspect", "start"], self.vm_sweep(vm=[{"result": "started", "command_id": 81}]))
         self.assertEqual(["status"], self.vm_sweep(vm=[{"result": "pending"}]))
+        self.assertEqual([], self.tagged)
         # Proven: births move to the image, and the others start at once.
         self.assertEqual(["status", "inspect", "start", "inspect", "start"], self.vm_sweep(vm=[
             {"result": "healthy"}, {"result": "started", "command_id": 82},
             {"result": "started", "command_id": 83}]))
+        self.assertEqual([["stock:deploy-x", "stock:latest"]], self.tagged)
         self.assertTrue(self.queue()["births_image_moved"])
         self.assertEqual([2, 3], self.queue()["external_skipped"])
+
+    def test_a_vm_already_on_the_image_proves_it_and_moves_births(self):
+        self.owe([1], canary_proven=False, births_image_moved=False)
+        self.vm_sweep(vm=[{"result": "current"}])
+        self.assertEqual([["stock:deploy-x", "stock:latest"]], self.tagged)
+        self.assertIsNone(self.queue())
+
+    def test_a_proven_vm_leaves_births_where_a_run_said_so(self):
+        for settled in [dict(births_allowed=False, births_image_moved=False), dict(births_image_moved=True),
+                        dict(births_image_moved=False, births_alias_failed=True)]:
+            self.owe([1], canary_proven=False, **settled)
+            self.vm_sweep(vm=[{"result": "current"}])
+            self.assertEqual([], self.tagged, settled)
+
+    def test_a_vm_start_with_an_unknown_outcome_is_held_not_retried(self):
+        for answer in [{"result": "error"}, {}, RuntimeError("Subprocess failed; private diagnostics retained")]:
+            self.owe([1, 2], births_image_moved=False)
+            self.assertEqual(["inspect", "start"], self.vm_sweep(vm=[answer]))
+            queue = self.queue()
+            self.assertEqual(([1], [2], False), (queue["held"], queue["external_skipped"], queue["births_allowed"]))
+            self.assertEqual([], self.vm_sweep())
 
     def owe(self, ids, **extra):
         self.pinned_fixture(["c" * 40])
@@ -2484,8 +2661,13 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([], self.vm_calls)
         self.assertFalse(any(c[:2] == ["docker", "build"] for c in commands))
 
-    def test_install_ships_the_vm_restart_script(self):
-        self.assertIn("roll-vm-resident.rb", (OPS / "install").read_text())
+    def test_install_ships_every_script_the_worker_reads(self):
+        import re
+        scripts = set(re.findall(r'''CODE / ["']([^"']+)''', (OPS / "worker.py").read_text()))
+        self.assertIn("backup-in-flight.rb", scripts)
+        for script in scripts:
+            self.assertTrue((OPS / script).exists(), script)
+            self.assertIn(script, (OPS / "install").read_text())
 
     def test_rails_query_marks_residents_on_their_own_vm(self):
         source = (OPS / "worker.py").read_text()
@@ -2509,9 +2691,6 @@ class WorkerTest(unittest.TestCase):
         with fake("Cannot connect to the Docker daemon", 1):
             with self.assertRaisesRegex(RuntimeError, "private diagnostics"):
                 self.w.container_exists("r0")
-
-    def test_absent_is_a_public_status_field(self):
-        self.assertIn("absent", gate.FIELDS)
 
     def test_permission_preflight_uses_resident_user_without_network(self):
         with patch.object(self.w, "run") as run:
@@ -2680,6 +2859,35 @@ class SweepTest(unittest.TestCase):
              patch.object(s, "run", side_effect=lambda args, **kw: commands.append(args)):
             s.sweep()
         self.assertEqual([["docker", "tag", "stock:deploy-x", "stock:latest"]], commands)
+
+    def test_births_stay_put_unless_a_stock_resident_proves_an_untroubled_run(self):
+        def tags(stock=True, **queue):
+            self.pending([2])
+            state = self.state()
+            state["residents"][0]["stock"] = stock
+            state.update(dict(births_image_moved=False, births_allowed=True, canary_proven=True), **queue)
+            gate.atomic(self.root / "pending-rolls.json", state)
+            s = worker.Sweeper()
+            s.settings["stock_aliases"] = ["stock:latest"]
+            with patch.object(s, "rails", return_value={"result": "healthy"}), patch.object(s, "run") as run:
+                s.sweep()
+            return run.call_count
+        self.assertEqual(1, tags())
+        for trouble in [dict(stock=False), dict(births_allowed=False), dict(held=[9]),
+                        dict(births_image_moved=True), dict(births_alias_failed=True)]:
+            self.assertEqual(0, tags(**trouble), trouble)
+
+    def test_a_queue_replaced_during_a_pass_is_not_overwritten(self):
+        self.pending([2])
+        newer = {"run": "b" * 32, "residents": [{"id": 5, "image": "stock:newer"}], "held": []}
+        s = worker.Sweeper()
+
+        def rails(code, env=None):
+            gate.atomic(self.root / "pending-rolls.json", newer)
+            return {"result": "healthy"}
+        with patch.object(s, "rails", side_effect=rails):
+            s.sweep()
+        self.assertEqual(newer, self.state())
 
     def test_failed_births_alias_tag_is_held_not_swallowed(self):
         run = self.root / "runs" / ("a" * 32)

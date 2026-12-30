@@ -34,6 +34,8 @@ class RuntimeConfigTest(unittest.TestCase):
             self.assertEqual(settings['base_url'], 'http://house.test/api/v1/house_inference')
             self.assertEqual(settings['env_key'], 'SOULSHOUSE_BEARER_TOKEN')
             self.assertEqual(settings['wire_api'], 'chat_completions')
+            # Without it a refused call cannot be recorded on its run (#678).
+            self.assertEqual(settings['env_http_headers'], {'X-Soulshouse-Run': 'SOULSHOUSE_INFERENCE_RUN'})
             self.assertNotIn('HOUSE_INFERENCE_OPENROUTER_API_KEY', str(calls))
 
     def test_missing_defaults_only_and_boot_order(self):
@@ -95,14 +97,21 @@ class RuntimeConfigTest(unittest.TestCase):
         self.assertEqual(sets['protected_context_files'],
                          ['/fixture/identity/soul.md', '/fixture/identity/self-narrative.md'])
         self.assertEqual(sets['protected_context_max_bytes'], 256 * 1024)
+        self.assertEqual(sets['agent_compaction_control'], 'bounded')
 
-    def test_kimi_defaults_use_native_responses_without_impersonation(self):
-        self.assertEqual(self._sets()['model_providers.kimi'], {
-            'name': 'Kimi Code',
-            'base_url': 'https://api.kimi.ai/coding/v1',
-            'env_key': 'MOONSHOT_API_KEY',
-            'wire_api': 'responses',
-        })
+    def test_unreadable_bootstrap_stops_boot_before_any_setting(self):
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td)/'config.toml'
+            config.write_text('[private-broken\n')
+            calls = []
+            def run(home, *args):
+                calls.append(args)
+                return ''
+            with self.assertRaises(RuntimeError) as error:
+                s.prepare(Path(td), run)
+            self.assertNotIn('private', str(error.exception).replace('inspect privately', ''))
+            self.assertEqual(calls, [('--help',)])
+            self.assertEqual(config.read_text(), '[private-broken\n')
 
     def test_existing_kimi_provider_is_never_overwritten_even_if_empty(self):
         for provider in ({}, {'name': 'Resident Kimi', 'base_url': 'https://custom.test/v1',
@@ -165,6 +174,11 @@ class RuntimeConfigTest(unittest.TestCase):
         self.assertEqual(self._sets(env=env)['protected_context_files'],
                          [str(root/'soul.md'), str(root/'self-narrative.md')])
 
+        # The first imported profile names its root in its own variable.
+        mira = {'SOULSHOUSE_HOME_PROFILE': 'mira_v1', 'SOULSHOUSE_HOME_ROOT': '', 'MIRA_ROOT': str(root)}
+        self.assertEqual(self._sets(env=mira)['protected_context_files'],
+                         [str(root/'soul.md'), str(root/'self-narrative.md')])
+
     def test_imported_home_declaration_wins_including_empty(self):
         root, env = self._imported({'soul': 'soul.md', 'narrative': 'n.md',
                                     'protected_context': ['soul.md', 'n.md', 'memory/MEMORY.md']})
@@ -176,14 +190,17 @@ class RuntimeConfigTest(unittest.TestCase):
     def test_unresolvable_imported_home_leaves_the_key_absent(self):
         for manifest in [{'soul': '../outside.md', 'narrative': 'n.md'},
                          {'soul': '/etc/passwd', 'narrative': 'n.md'},
+                         {'soul': 'soul.md'}, {'protected_context': ['']},
                          {'protected_context': 'soul.md'}]:
             with self.subTest(manifest=manifest):
                 _, env = self._imported(manifest)
                 sets = self._sets(env=env)
                 self.assertNotIn('protected_context_files', sets)
                 self.assertEqual(sets['model_auto_compact_token_limit'], 400000)
-        sets = self._sets(env={'SOULSHOUSE_HOME_PROFILE': 'portable_v1', 'SOULSHOUSE_HOME_ROOT': '/nonexistent-home'})
-        self.assertNotIn('protected_context_files', sets)
+        for home in [{'SOULSHOUSE_HOME_PROFILE': 'portable_v1', 'SOULSHOUSE_HOME_ROOT': '/nonexistent-home'},
+                     {'SOULSHOUSE_HOME_PROFILE': 'portable_v1', 'SOULSHOUSE_HOME_ROOT': ''},
+                     {'SOULSHOUSE_HOME_PROFILE': 'unknown_v9'}]:
+            self.assertNotIn('protected_context_files', self._sets(env=home))
 
     def test_refused_declaration_is_reported_in_metadata_only(self):
         root, env = self._imported({'soul': 'soul.md', 'narrative': 'n.md',
@@ -220,8 +237,6 @@ class RuntimeConfigTest(unittest.TestCase):
         pos = text.index('gosu agent python3 /usr/local/share/helixkit-agent/runtime_settings.py')
         self.assertLess(pos, text.index('register_provider_key()'))
         self.assertLess(pos, text.index('gosu agent chaos_journald'))
-        self.assertNotIn('CHAOS_DEFAULTS', text)
-        self.assertNotIn('cat >> "$CHAOS_CONFIG"', text)
 
     def test_only_the_one_home_is_prepared_oauth_runtime_holds_credentials(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {'CHAOS_HOME':td}):

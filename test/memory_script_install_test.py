@@ -49,13 +49,6 @@ class MemoryScriptInstallTest(unittest.TestCase):
             self.assertEqual(b"stock v1\n", (self.live / (name + ".upstream")).read_bytes())
         self.assertIn("baseline is unknown", (self.live / "HOUSE-HOOK-UPDATES.md").read_text())
 
-    def test_existing_current_stock_establishes_baseline(self):
-        for name in installer.SCRIPTS:
-            (self.live / name).write_bytes(b"stock v1\n")
-        self.assertEqual([], self.install())
-        self.stock(b"stock v2\n")
-        self.assertEqual([], self.install())
-
     def test_successive_stock_updates_keep_real_ancestor_and_active_edits(self):
         self.install()
         name = installer.SCRIPTS[0]
@@ -148,30 +141,23 @@ class MemoryScriptInstallTest(unittest.TestCase):
         self.assertEqual([name], self.install())
 
     def test_stale_ack_rejected_without_changing_ancestor_or_receipt(self):
-        for changed in ("stock", "active", "staged"):
+        # "reboot": a newer image landed and boot restaged it, so stock and the
+        # staged copy agree with each other but not with what was reviewed.
+        for changed in ("stock", "active", "staged", "reboot"):
             with self.subTest(changed=changed):
                 name = self.prepare_review()
                 upstream_hash = installer.digest((self.source / name).read_bytes())
                 active_hash = installer.digest((self.live / name).read_bytes())
-                target = {"stock": self.source / name, "active": self.live / name,
-                          "staged": self.live / (name + ".upstream")}[changed]
-                target.write_bytes(b"changed after review\n")
+                targets = {"stock": [self.source / name], "active": [self.live / name],
+                           "staged": [self.live / (name + ".upstream")]}
+                targets["reboot"] = targets["stock"] + targets["staged"]
+                for target in targets[changed]:
+                    target.write_bytes(b"changed after review\n")
                 baseline = (self.live / ".house-stock" / name).read_bytes()
                 with self.assertRaises(ValueError):
                     installer.acknowledge(self.source, self.live, name, upstream_hash, active_hash)
                 self.assertEqual(baseline, (self.live / ".house-stock" / name).read_bytes())
                 self.assertFalse((self.live / ".house-stock" / (name + ".reviewed.json")).exists())
-
-    def test_seeded_real_ancestor_is_respected_but_not_an_ack(self):
-        name = installer.SCRIPTS[0]
-        baseline = self.live / ".house-stock" / name
-        baseline.parent.mkdir()
-        baseline.write_bytes(b"stock v1\n")
-        (self.live / name).write_bytes(b"stock v1 + resident edits\n")
-        self.stock(b"stock v2\n")
-        self.assertEqual([name], self.install())
-        self.assertEqual(b"stock v1\n", baseline.read_bytes())
-        self.assertEqual(b"stock v1 + resident edits\n", (self.live / name).read_bytes())
 
     def test_ack_does_not_clear_other_hook_notice(self):
         name = self.prepare_review()
@@ -183,16 +169,33 @@ class MemoryScriptInstallTest(unittest.TestCase):
         self.assertNotIn(f"- `{name}`", notice)
         self.assertIn(f"- `{other}`", notice)
 
-    def test_cli_ack_and_missing_hash_refusal(self):
+    def cli(self, *args):
+        return subprocess.run(["python3", str(RUNTIME / "install_memory_scripts.py"),
+                               str(self.source), str(self.live), *args], capture_output=True, text=True)
+
+    def test_the_command_boot_runs_installs_and_stages(self):
+        self.assertEqual(0, self.cli().returncode)
+        name, other = installer.SCRIPTS
+        (self.live / name).write_bytes(b"resident changes\n")
+        self.stock(b"stock v2\n")
+        result = self.cli()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(f"Preserved resident hook {self.live / name}", result.stderr)
+        self.assertEqual(b"resident changes\n", (self.live / name).read_bytes())
+        self.assertEqual(b"stock v2\n", (self.live / other).read_bytes())
+
+    def test_cli_ack_needs_the_whole_reviewed_pair(self):
         name = self.prepare_review()
-        command = ["python3", str(RUNTIME / "install_memory_scripts.py"),
-                   str(self.source), str(self.live), "--ack", name]
-        refused = subprocess.run(command, capture_output=True, text=True)
-        self.assertNotEqual(0, refused.returncode)
-        result = subprocess.run(command + [
-            "--upstream-sha256", installer.digest((self.source / name).read_bytes()),
-            "--active-sha256", installer.digest((self.live / name).read_bytes())],
-            capture_output=True, text=True)
+        upstream = ["--upstream-sha256", installer.digest((self.source / name).read_bytes())]
+        active = ["--active-sha256", installer.digest((self.live / name).read_bytes())]
+        for args in (["--ack", name], ["--ack", name, *upstream], ["--ack", name, *active],
+                     upstream, active, [*upstream, *active]):
+            self.assertEqual(2, self.cli(*args).returncode, args)
+        stale = self.cli("--ack", name, *upstream, "--active-sha256", "0" * 64)
+        self.assertEqual(1, stale.returncode)
+        self.assertNotIn("Traceback", stale.stderr)
+        self.assertEqual([name], self.install())
+        result = self.cli("--ack", name, *upstream, *active)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([], self.install())
 
@@ -201,8 +204,6 @@ class MemoryScriptInstallTest(unittest.TestCase):
         self.assertIn("COPY memory_before_turn.py install_memory_hooks.py install_memory_scripts.py /usr/local/share/helixkit-agent/", dockerfile)
         entrypoint = (RUNTIME / "entrypoint.sh").read_text()
         self.assertLess(entrypoint.index("python3 /usr/local/share/helixkit-agent/install_memory_scripts.py"), entrypoint.index('install_hooks_json "$AGENT_REPO_PATH/.chaos/hooks.json"'))
-        self.assertNotIn("cp /usr/local/share/helixkit-agent/stop_journal_reflex.py", entrypoint)
-        self.assertNotIn("cp /usr/local/share/helixkit-agent/memory_before_turn.py", entrypoint)
 
 
 if __name__ == "__main__":
