@@ -212,6 +212,33 @@ class WorkflowAuthorityTest(unittest.TestCase):
             step = next(block for block in transport.split("- name: ") if block.startswith(marker))
             self.assertIn(f"if: failure() && steps.request.outputs.outcome == '{state}'\n", step)
 
+    def test_summary_reports_when_fallback_chaos_ref_differs_from_deployed_chaos(self):
+        for state, extra in [
+            ("success", {}),
+            ("partial", {"skipped": [3], "waiting": [3], "held": []}),
+        ]:
+            with tempfile.TemporaryDirectory() as directory:
+                summary = Path(directory) / "summary"
+                receipt = dict(
+                    id="b" * 32, state=state, operation="chaos",
+                    chaos_revision="e" * 40, fallback_chaos_ref="a" * 40, **extra
+                )
+                result, _calls = self.receipt_transport(
+                    receipt, operation="chaos", GITHUB_STEP_SUMMARY=str(summary)
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                text = summary.read_text()
+                self.assertIn("Fallback `agent-runtime/chaos-ref` (`" + "a" * 40 + "`)", text)
+                self.assertIn("deployed Chaos (`" + "e" * 40 + "`)", text)
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary"
+            receipt = dict(id="b" * 32, state="success", operation="chaos", chaos_revision="e" * 40)
+            result, _calls = self.receipt_transport(
+                receipt, operation="chaos", GITHUB_STEP_SUMMARY=str(summary)
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn("Fallback `agent-runtime/chaos-ref`", summary.read_text())
+
 
 class GateTest(unittest.TestCase):
     def setUp(self):
@@ -485,7 +512,7 @@ class GateTest(unittest.TestCase):
     def test_what_an_operator_needs_from_a_receipt_is_public(self):
         for field in ["runtime_rebuild_needed", "runtime_source", "waiting", "held", "absent",
                       "vm_without_server", "waiting_for_backups", "backups_cut_off", "backup_wait",
-                      "backup_fence", "stale_pause_claims"]:
+                      "backup_fence", "stale_pause_claims", "fallback_chaos_ref"]:
             self.assertIn(field, gate.FIELDS)
 
     def test_chaos_may_carry_reviewed_migration_changes(self):
@@ -1619,10 +1646,41 @@ class WorkerTest(unittest.TestCase):
     def test_change_under_agent_runtime_needs_a_rebuild(self):
         commands = self.runtime_change("c" * 40, diff="agent-runtime/runtime_hooks.py")
         self.assertIn(["git", "fetch", "--quiet", "--depth", "1", "origin", "c" * 40], commands)
-        self.assertEqual(["git", "diff", "--name-only", "c" * 40, "HEAD", "--", "agent-runtime"],
+        self.assertEqual(["git", "diff", "--name-only", "c" * 40, "HEAD", "--",
+                          "agent-runtime", ":(exclude)agent-runtime/chaos-ref"],
                          commands[-1])
         self.assertIs(True, self.w.data["runtime_rebuild_needed"])
         self.assertEqual("c" * 40, self.w.data["runtime_source"])
+
+    def test_chaos_ref_only_change_needs_no_resident_rebuild_in_real_git(self):
+        with tempfile.TemporaryDirectory() as directory:
+            git_dir = Path(directory)
+            (git_dir / "agent-runtime").mkdir()
+            (git_dir / "agent-runtime/chaos-ref").write_text("a" * 40 + "\n")
+            (git_dir / "agent-runtime/Dockerfile").write_text("FROM scratch\n")
+            for cmd in [
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "test@example.test"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "add", "."],
+                ["git", "commit", "-qm", "base"],
+            ]:
+                subprocess.run(cmd, cwd=git_dir, check=True)
+            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=git_dir, text=True).strip()
+            (git_dir / "agent-runtime/chaos-ref").write_text("b" * 40 + "\n")
+            subprocess.run(["git", "commit", "-qam", "bump chaos-ref"], cwd=git_dir, check=True)
+            diff = subprocess.check_output(
+                ["git", "diff", "--name-only", base, "HEAD", "--", *worker.RUNTIME_PATHS],
+                cwd=git_dir, text=True
+            )
+            self.assertEqual("", diff.strip())
+            (git_dir / "agent-runtime/Dockerfile").write_text("FROM scratch\nENV X=1\n")
+            subprocess.run(["git", "commit", "-qam", "touch dockerfile"], cwd=git_dir, check=True)
+            diff2 = subprocess.check_output(
+                ["git", "diff", "--name-only", base, "HEAD", "--", *worker.RUNTIME_PATHS],
+                cwd=git_dir, text=True
+            )
+            self.assertEqual("agent-runtime/Dockerfile", diff2.strip())
 
     def test_rails_only_change_needs_no_rebuild(self):
         self.runtime_change("c" * 40, diff="")
@@ -1767,6 +1825,20 @@ class WorkerTest(unittest.TestCase):
         self.w.update_chaos()
         self.assertEqual("e" * 40, self.w.data["chaos_revision"])
         self.assertEqual("all residents healthy", self.w.data["step"])
+
+    def test_roll_runtime_records_fallback_chaos_ref_only_when_it_differs(self):
+        change = self.update_fixture()
+        self.w.data["accepted_migrations"] = [change]
+        (self.w.repo / "agent-runtime").mkdir(parents=True, exist_ok=True)
+        (self.w.repo / "agent-runtime/chaos-ref").write_text("a" * 40 + "\n")
+        self.w.update_chaos()
+        self.assertEqual("a" * 40, self.w.data["fallback_chaos_ref"])
+
+        self.w.data.pop("fallback_chaos_ref", None)
+        self.pinned_fixture(["c" * 40])
+        (self.w.repo / "agent-runtime/chaos-ref").write_text("c" * 40 + "\n")
+        self.w.rebuild_residents()
+        self.assertNotIn("fallback_chaos_ref", self.w.data)
 
     def test_rebuild_keeps_the_running_chaos_revision(self):
         commands = self.pinned_fixture(["c" * 40, "c" * 40])

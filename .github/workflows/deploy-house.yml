@@ -131,6 +131,9 @@ jobs:
                   echo runtime_rebuild_needed=true >> "$GITHUB_OUTPUT"
                   echo 'Resident image changed: residents are rebuilt next.' >> "$GITHUB_STEP_SUMMARY"
                 fi
+                if fallback="$(jq -er '.fallback_chaos_ref // empty' <<<"$receipt")"; then
+                  printf '\nFallback `agent-runtime/chaos-ref` (`%s`) differs from deployed Chaos (`%s`); update it on master so local builds and recovery match production.\n' "$fallback" "$(jq -r '.chaos_revision // "?"' <<<"$receipt")" >> "$GITHUB_STEP_SUMMARY"
+                fi
                 exit 0 ;;
               superseded)
                 printf '\nMaster moved on; nothing deployed:\n```json\n%s\n```\n' "$receipt" >> "$GITHUB_STEP_SUMMARY"
@@ -157,6 +160,9 @@ jobs:
                           and ((.skipped // []) | sort) == ((.waiting // [null]) | sort)' \
                        >/dev/null <<<"$receipt"; then
                   printf '\nImage built; busy residents roll when idle:\n```json\n%s\n```\n' "$receipt" >> "$GITHUB_STEP_SUMMARY"
+                  if fallback="$(jq -er '.fallback_chaos_ref // empty' <<<"$receipt")"; then
+                    printf '\nFallback `agent-runtime/chaos-ref` (`%s`) differs from deployed Chaos (`%s`); update it on master so local builds and recovery match production.\n' "$fallback" "$(jq -r '.chaos_revision // "?"' <<<"$receipt")" >> "$GITHUB_STEP_SUMMARY"
+                  fi
                   echo outcome=rolling >> "$GITHUB_OUTPUT"
                   exit 0
                 fi

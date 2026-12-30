@@ -91,6 +91,7 @@ COPY db db
 COPY public public
 COPY Rakefile config.ru VERSION ./
 COPY config/ config/
+COPY agent-runtime/chaos-ref agent-runtime/chaos-ref
 COPY agent-runtime/command_preview_policy.json agent-runtime/command_preview_policy.json
 COPY agent-runtime/imported_home.py agent-runtime/imported_home.py
 COPY agent-runtime/standard_home_sync.py agent-runtime/standard_home_sync.py
