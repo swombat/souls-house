@@ -1,0 +1,3 @@
+date: "2026-12-30"
+title: "The privacy and account deletion pages are now accurate about backups"
+body: "The privacy page said deleted information stays in backups only temporarily, until they are rotated, and the account deletion page said the copies expire. In fact the house has kept every nightly copy of its database. Both pages now say so: we keep these backups with no fixed end date, so information you delete can remain in them."
