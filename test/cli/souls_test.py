@@ -289,6 +289,16 @@ class ReadingTest(CliTestCase):
                     self.assertEqual([req["path"] for req in self.house.requests], [endpoint] * pages)
                     self.assertEqual(json.loads(out), {key: items[:count]})
 
+    def test_search_only_reports_no_matches_when_it_actually_searched(self):
+        self.assertEqual(self.run_cli("search", "needle", "--limit", "0"), (0, "", ""))
+        self.assertEqual(self.house.requests, [])
+
+        self.house.route("GET", "/api/v1/conversations/search", body={"messages": []})
+        code, out, err = self.run_cli("search", "needle")
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("No accessible message", err)
+        self.assertEqual(len(self.house.requests), 1)
+
     def test_negative_read_rooms_and_search_counts_are_usage_errors_without_requests(self):
         for argv in (("read", "c1", "--last"), ("rooms", "--limit"), ("search", "needle", "--limit")):
             with self.subTest(argv=argv):

@@ -581,7 +581,7 @@ def cmd_search(client, args):
     if args.json:
         emit({"messages": results})
         return
-    if not results:
+    if not results and args.limit != 0:
         print("No accessible message contains that exact text (search is a case-sensitive literal substring).", file=sys.stderr)
     for hit in results:
         author = hit.get("author")
