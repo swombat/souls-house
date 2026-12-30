@@ -54,6 +54,10 @@ gem "bootsnap", require: false
 # Deploy this application anywhere as a Docker container [https://kamal-deploy.org]
 gem "kamal", "~> 2.13.0", require: false
 
+# Account archives are zip files (Accounts::Portability::Archive). Declared here because
+# it otherwise only arrives through selenium-webdriver, a test gem.
+gem "rubyzip", "~> 3.10", ">= 3.10.2", require: false
+
 # Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]
 gem "thruster", require: false
 
