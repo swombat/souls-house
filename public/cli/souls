@@ -256,15 +256,16 @@ class Client:
 
     def paginate(self, path, key, query=None, limit=None):
         items, cursor = [], None
-        while True:
+        while limit is None or len(items) < limit:
             q = list(query or [])
             if cursor:
                 q.append(("cursor", cursor))
             page = self.get(path, query=q)
             items.extend(page.get(key) or [])
             cursor = page.get("next_cursor")
-            if not cursor or (limit and len(items) >= limit):
-                return items[:limit] if limit else items
+            if not cursor:
+                break
+        return items if limit is None else items[:limit]
 
 
 def http_timeout():
@@ -419,7 +420,9 @@ def cmd_read(client, args):
     data = client.get(f"conversations/{args.room}", query=query)
     conv = data.get("conversation", data)
     transcript = conv.get("transcript") or []
-    if args.last:
+    if args.last == 0:
+        transcript = []
+    elif args.last is not None:
         transcript = transcript[-args.last:]
     if args.json:
         conv = dict(conv, transcript=transcript)
@@ -578,7 +581,7 @@ def cmd_search(client, args):
     if args.json:
         emit({"messages": results})
         return
-    if not results:
+    if not results and args.limit != 0:
         print("No accessible message contains that exact text (search is a case-sensitive literal substring).", file=sys.stderr)
     for hit in results:
         author = hit.get("author")
@@ -1279,6 +1282,16 @@ def cmd_integrations_disconnect(client, args):
 
 # ---------------------------------------------------------------- parser
 
+def nonnegative_count(value):
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an integer") from None
+    if count < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative integer")
+    return count
+
+
 class VoiceArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         print(json.dumps({"error": message, "exit_code": EXIT_USAGE, "status": None}), file=sys.stderr)
@@ -1335,7 +1348,7 @@ def build_parser():
     group.add_argument("--archived", dest="filter", action="store_const", const="archived")
     group.add_argument("--deleted", dest="filter", action="store_const", const="deleted")
     p.set_defaults(filter="active")
-    p.add_argument("--limit", type=int, default=100, help="stop after this many (default 100)")
+    p.add_argument("--limit", type=nonnegative_count, default=100, help="stop after this many (default 100)")
     p.add_argument("--all", action="store_true", help="follow every page")
     p.add_argument("--json", action="store_true")
 
@@ -1343,7 +1356,7 @@ def build_parser():
     p.add_argument("room")
     p.add_argument("--after", metavar="MESSAGE_ID", help="only messages after this one")
     p.add_argument("--since", metavar="ISO_TIME", help="only messages since this time")
-    p.add_argument("--last", type=int, metavar="N", help="only the last N messages")
+    p.add_argument("--last", type=nonnegative_count, metavar="N", help="only the last N messages (0 for room details only)")
     p.add_argument("--json", action="store_true")
 
     p = add("new", cmd_new, "Create a conversation")
@@ -1404,7 +1417,7 @@ def build_parser():
 
     p = add("search", cmd_search, "Find messages containing exact text (case-sensitive substring)")
     p.add_argument("query")
-    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--limit", type=nonnegative_count, default=50)
     p.add_argument("--json", action="store_true")
 
     add("attention", cmd_attention, "Where you were asked to respond")
