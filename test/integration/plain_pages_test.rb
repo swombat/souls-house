@@ -178,6 +178,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       password: "password123",
       skip_initial_personal_account: true
     )
+    solo.update_column(:email_confirmed_at, Time.current) # an unconfirmed address cannot log in
     post login_path, params: { email_address: solo.email_address, password: "password123" }
     get root_path
     assert_response :success
@@ -186,6 +187,15 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_nil solo_hero.at_css("a[href='#{signup_path}']")
     assert_nil solo_hero.at_css("a[href='#{login_path}']")
     assert_nil plain_page.at_css("[data-home-cta='closing']")
+  end
+
+  # The calls to action are data-plain-data, so the word-for-word check skips them.
+  test "home's calls to action keep the Svelte page's labels" do
+    source = Rails.root.join("app/frontend/pages/home.svelte").read
+    [ "Begin someone", "Log in", "Your residents", "Your accounts" ].each do |label|
+      assert_includes source, "<span>#{label}</span>", "#{label} is no longer a button in home.svelte"
+    end
+    assert_includes source, ">from ${fromUsd}/m</a>", "from ${fromUsd}/m is no longer in home.svelte"
   end
 
   test "home plain copy renders the alternating video-clip feature cards with side labels and links" do
