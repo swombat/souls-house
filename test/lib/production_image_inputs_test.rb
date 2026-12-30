@@ -29,6 +29,13 @@ class ProductionImageInputsTest < ActiveSupport::TestCase
     end
   end
 
+  # LocalAgentRuntimeImage joins the directory and the name separately, so the
+  # scan above can't see it. Without the file, Site Admin > Deploy would always
+  # call the fallback Chaos version missing.
+  test "the fallback Chaos version is copied into the image" do
+    assert_includes Rails.root.join("Dockerfile").read, "COPY agent-runtime/chaos-ref agent-runtime/chaos-ref"
+  end
+
   test "the import validator's own import is copied beside it" do
     validator = Rails.root.join("agent-runtime/imported_home.py").read
     assert_match(/from standard_home_sync import/, validator)
