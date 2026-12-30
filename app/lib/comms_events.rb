@@ -368,15 +368,19 @@ module CommsEvents
 
   # One checkpoint event names every synced chat of a connection, up to
   # MAX_BATCH of them. The chats are read in one query and written together
-  # (CommsChat.save_synced_through!), so the event costs the same however
-  # many chats it names. A chat Rails does not have is skipped.
+  # (CommsChat.save_synced_through!), so an event that gives its chats one
+  # time costs the same however many it names. A chat Rails does not have is
+  # skipped. Each chat that moves is validated where it stands in the batch,
+  # as saving it there used to: a stored chat that is no longer valid refuses
+  # the whole event.
   def apply_checkpoints!(connection, checkpoints)
     ids = checkpoints.map { |checkpoint| checkpoint["provider_chat_id"].to_s }
     chats = connection.comms_chats.where(provider_chat_id: ids).index_by(&:provider_chat_id)
 
     checkpoints.zip(ids) do |checkpoint, id|
       chat = chats[id] || next
-      chat.advance_synced_through(time(checkpoint["synced_through"]) || raise(Refused.new(:bad_checkpoint, :unprocessable_entity)))
+      through = time(checkpoint["synced_through"]) || raise(Refused.new(:bad_checkpoint, :unprocessable_entity))
+      chat.validate! if chat.advance_synced_through(through)
     end
     CommsChat.save_synced_through!(chats.values)
   end

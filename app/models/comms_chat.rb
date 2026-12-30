@@ -31,15 +31,13 @@ class CommsChat < ApplicationRecord
 
   # Writes synced_through for those of the given chats whose time
   # advance_synced_through moved, in one statement per distinct time (the
-  # Telegram connector's checkpoint gives all its chats the same one).
-  # Nothing else about a chat changes, so no validation or callback has
-  # anything to say.
+  # Telegram connector's checkpoint gives all its chats the same one). It
+  # does not validate: the caller validates each chat as it moves.
   def self.save_synced_through!(chats)
     chats.select(&:sync_state_changed?).group_by { |chat| chat.sync_state["synced_through"] }.each do |through, moved|
       where(id: moved.map(&:id)).update_all([
         "sync_state = jsonb_set(sync_state, '{synced_through}', to_jsonb(?::text)), updated_at = ?", through, Time.current
       ])
-      moved.each(&:clear_changes_information)
     end
   end
 
@@ -49,12 +47,13 @@ class CommsChat < ApplicationRecord
     nil
   end
 
-  # synced_through only moves forward. This changes the record in memory;
-  # save_synced_through! writes it.
+  # synced_through only moves forward. This changes the record in memory and
+  # says whether it moved; save_synced_through! writes it.
   def advance_synced_through(through)
-    return if synced_through&.>=(through)
+    return false if synced_through&.>=(through)
 
     self.sync_state = sync_state.to_h.merge("synced_through" => through.utc.iso8601)
+    true
   end
 
   def public_id

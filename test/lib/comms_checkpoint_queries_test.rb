@@ -78,6 +78,29 @@ class CommsCheckpointQueriesTest < ActiveSupport::TestCase
     assert_equal 0, @connection.comms_request_nonces.count
   end
 
+  test "a stored chat that is no longer valid refuses the whole checkpoint, as saving it did" do
+    first = @connection.comms_chats.create!(provider_chat_id: "user:1")
+    second = @connection.comms_chats.create!(provider_chat_id: "user:2")
+    second.update_column(:kind, "obsolete")
+
+    assert_raises(ActiveRecord::RecordInvalid) do
+      checkpoint!([ [ first, "2026-10-12T10:00:00Z" ], [ second, "2026-10-12T10:00:00Z" ], [ first, "yesterday" ] ])
+    end
+
+    assert_equal({}, first.reload.sync_state)
+    assert_equal({}, second.reload.sync_state)
+    assert_equal 0, @connection.comms_request_nonces.count
+  end
+
+  test "an invalid chat whose checkpoint does not move is left alone" do
+    stale = @connection.comms_chats.create!(provider_chat_id: "user:1", sync_state: { "synced_through" => "2026-10-12T12:00:00Z" })
+    stale.update_column(:kind, "obsolete")
+
+    checkpoint!([ [ stale, "2026-10-12T10:00:00Z" ] ])
+
+    assert_equal "2026-10-12T12:00:00Z", stale.reload.sync_state["synced_through"]
+  end
+
   private
 
   def checkpoint!(pairs, unknown: nil)
