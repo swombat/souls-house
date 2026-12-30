@@ -128,6 +128,119 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "home plain copy renders hero and closing calls to action for visitors, native app, and signed-in users" do
+    from_usd = Billing.usd(Billing::AccountPlan.all.map(&:from_usd).min)
+    Setting.instance.update!(allow_signups: true)
+
+    get root_path
+    assert_response :success
+    plain = plain_page
+    hero = plain.at_css("[data-home-cta='hero']")
+    closing = plain.at_css("[data-home-cta='closing']")
+    assert_equal "Begin someone", hero.at_css("a[href='#{signup_path}']")&.text&.squish
+    assert_equal "from $#{from_usd}/m", hero.at_css("a[href='#{pricing_path}']")&.text&.squish
+    assert_equal "Log in", hero.at_css("a[href='#{login_path}']")&.text&.squish
+    assert_equal "Begin someone", closing.at_css("a[href='#{signup_path}']")&.text&.squish
+    assert_equal "from $#{from_usd}/m", closing.at_css("a[href='#{pricing_path}']")&.text&.squish
+
+    get root_path, headers: { "User-Agent" => "Mozilla/5.0 SoulsHouseApp/ios" }
+    assert_response :success
+    native_plain = plain_page
+    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='hero'] a[href='#{signup_path}']")&.text&.squish
+    assert_equal "Log in", native_plain.at_css("[data-home-cta='hero'] a[href='#{login_path}']")&.text&.squish
+    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='closing'] a[href='#{signup_path}']")&.text&.squish
+    assert_nil native_plain.at_css("a[href='#{pricing_path}']")
+    assert_not_includes native_plain.text, "from $#{from_usd}/m"
+
+    Setting.instance.update!(allow_signups: false)
+    get root_path
+    assert_response :success
+    closed_plain = plain_page
+    assert_equal "Log in", closed_plain.at_css("[data-home-cta='hero'] a[href='#{login_path}']")&.text&.squish
+    assert_nil closed_plain.at_css("[data-home-cta='hero'] a[href='#{signup_path}']")
+    assert_nil closed_plain.at_css("[data-home-cta='hero'] a[href='#{pricing_path}']")
+    assert_nil closed_plain.at_css("[data-home-cta='closing']")
+    Setting.instance.update!(allow_signups: true)
+
+    user = users(:user_1)
+    post login_path, params: { email_address: user.email_address, password: "password123" }
+    get root_path
+    assert_response :success
+    signed_in_hero = plain_page.at_css("[data-home-cta='hero']")
+    assert_equal "Your residents", signed_in_hero.at_css("a[href='#{account_agents_path(user.default_account)}']")&.text&.squish
+    assert_nil signed_in_hero.at_css("a[href='#{signup_path}']")
+    assert_nil signed_in_hero.at_css("a[href='#{login_path}']")
+    assert_nil plain_page.at_css("[data-home-cta='closing']")
+
+    delete logout_path
+    solo = User.create!(
+      email_address: "solo-home-plain@example.com",
+      password: "password123",
+      skip_initial_personal_account: true
+    )
+    solo.update_column(:email_confirmed_at, Time.current) # an unconfirmed address cannot log in
+    post login_path, params: { email_address: solo.email_address, password: "password123" }
+    get root_path
+    assert_response :success
+    solo_hero = plain_page.at_css("[data-home-cta='hero']")
+    assert_equal "Your accounts", solo_hero.at_css("a[href='#{no_account_path}']")&.text&.squish
+    assert_nil solo_hero.at_css("a[href='#{signup_path}']")
+    assert_nil solo_hero.at_css("a[href='#{login_path}']")
+    assert_nil plain_page.at_css("[data-home-cta='closing']")
+  end
+
+  # The calls to action are data-plain-data, so the word-for-word check skips them.
+  test "home's calls to action keep the Svelte page's labels" do
+    source = Rails.root.join("app/frontend/pages/home.svelte").read
+    [ "Begin someone", "Log in", "Your residents", "Your accounts" ].each do |label|
+      assert_includes source, "<span>#{label}</span>", "#{label} is no longer a button in home.svelte"
+    end
+    assert_includes source, ">from ${fromUsd}/m</a>", "from ${fromUsd}/m is no longer in home.svelte"
+  end
+
+  test "home plain copy renders the alternating video-clip feature cards with side labels and links" do
+    get root_path
+    assert_response :success
+    expected = FeaturesText.home_carousel
+    assert_operator expected.size, :>, 10
+
+    cards = plain_page.css("[data-home-features] article[data-feature]")
+    assert_equal expected.map { |feature| feature["key"] }, cards.map { |card| card["data-feature"] }
+    assert_not_includes cards.map { |card| card["data-feature"] }, "commitments"
+    assert_not_includes cards.map { |card| card["data-feature"] }, "whatsapp"
+
+    expected.zip(cards).each do |feature, card|
+      assert_equal feature["side"], card.at_css("p").text.squish
+      assert_equal feature["title"], card.at_css("h3").text.squish
+      assert_includes card.text.squish, feature["description"].squish
+      if feature["link"].present?
+        link = card.at_css("a[href='#{feature["link"]}']")
+        assert link, "missing Read more link for #{feature["key"]}"
+        assert_equal "Read more", link.text.squish
+      else
+        assert_nil card.at_css("a"), "unexpected link for #{feature["key"]}"
+      end
+    end
+  end
+
+  test "home plain copy renders latest clipped changelog entries with summaries, dates and links" do
+    get root_path
+    assert_response :success
+    expected = Changelog.clipped(PagesController::HOME_CHANGELOG_SIZE)
+    assert_predicate expected, :any?
+
+    cards = plain_page.css("[data-home-changelog] article[data-changelog-entry]")
+    assert_equal expected.map { |entry| entry[:slug] }, cards.map { |card| card["data-changelog-entry"] }
+
+    expected.zip(cards).each do |entry, card|
+      assert_equal entry[:date], card.at_css("time")&.[]("datetime")
+      link = card.at_css("h3 a[href='#{changelog_entry_path(entry[:slug])}']")
+      assert link, "missing changelog link for #{entry[:slug]}"
+      assert_equal entry[:title].squish, link.text.squish
+      assert_includes card.text.squish, entry[:body].squish
+    end
+  end
+
   test "pricing plain copy renders all plans, inclusions, pairings, sizes, model use and FAQs in sync with Svelte" do
     get pricing_path
     assert_response :success

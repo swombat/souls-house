@@ -24,9 +24,10 @@ class PagesController < ApplicationController
   def home
     @share_video = true
     changelog = Changelog.clipped(HOME_CHANGELOG_SIZE)
-    plain_page :home, changelog: changelog
-    render inertia: "home", props: { changelog:,
-      from_usd: Billing.usd(Billing::AccountPlan.all.map(&:from_usd).min) }
+    from_usd = Billing.usd(Billing::AccountPlan.all.map(&:from_usd).min)
+    plain_page :home, changelog: changelog, features: FeaturesText.home_carousel,
+      from_usd: from_usd, allow_signups: shared_site_settings[:allow_signups]
+    render inertia: "home", props: { changelog:, from_usd: }
   end
 
   def features

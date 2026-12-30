@@ -6,19 +6,27 @@ import {
   technicalFeatures as technicalFeatureData,
 } from './feature-data.js';
 import { relationalFeatures, technicalFeatures, moreFeatures } from './feature-list.js';
+import { alternatingClipFeatures } from '../home/feature-carousel.js';
 
 // config/features_text.json is the Features page's words for readers that don't
-// run JavaScript (FeaturesText, app/views/plain_pages/_features) and for
-// AboutSheet. It has to say what this file says. WRITE_FEATURES_TEXT=1 rewrites
-// it from here.
+// run JavaScript (FeaturesText, app/views/plain_pages/_features and _home) and
+// for AboutSheet. It has to say what this file and feature-carousel.js say.
+// WRITE_FEATURES_TEXT=1 rewrites it from here.
 const jsonPath = path.resolve('config/features_text.json');
-const words = (list) => list.map(({ key, title, description }) => ({ key, title, description }));
+const words = (list) =>
+  list.map(({ key, title, description, link }) =>
+    link ? { key, title, description, link } : { key, title, description }
+  );
 const expected = {
   _comment:
     'Generated from app/frontend/lib/components/features/feature-list.js by its test (WRITE_FEATURES_TEXT=1). Do not edit by hand.',
   relational: words(relationalFeatures),
   technical: words(technicalFeatures),
   more: words(moreFeatures),
+  home_carousel: alternatingClipFeatures(relationalFeatureData, technicalFeatureData).map(({ key, side }) => ({
+    key,
+    side,
+  })),
 };
 
 describe('config/features_text.json', () => {

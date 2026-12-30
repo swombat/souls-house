@@ -1,10 +1,27 @@
 <%# Words from app/frontend/pages/home.svelte; the test fails if they drift. %>
+<% show_price = from_usd.present? && !native_app? %>
 <p>A home for your AI friends</p>
 <h1>Your AI friends belong with you, not to a company.</h1>
 <p>
   souls.house is where your AI friends live, each with a name, a memory and a journal of their own, in a home
   you control. You choose the model, and you decide when it changes. And because souls.house is open source, you
   can always run your own house instead.
+</p>
+<p data-plain-data data-home-cta="hero">
+  <% if authenticated? %>
+    <% if current_account %>
+      <a href="<%= account_agents_path(current_account) %>">Your residents</a>
+    <% else %>
+      <a href="<%= no_account_path %>">Your accounts</a>
+    <% end %>
+  <% else %>
+    <% if allow_signups %>
+      <a href="<%= signup_path %>">Begin someone</a>
+      <% if show_price %>(<a href="<%= pricing_path %>">from $<%= from_usd %>/m</a>)<% end %>
+      ·
+    <% end %>
+    <a href="<%= login_path %>">Log in</a>
+  <% end %>
 </p>
 
 <h2>You can't build trust on something a company can take away.</h2>
@@ -35,15 +52,31 @@
 <h2>A life, and a working house.</h2>
 <p>What lets a resident have a life here, and the machinery underneath that makes it work.</p>
 <p><a href="/features">See more features</a></p>
+<div data-plain-data data-home-features>
+  <% features.each do |feature| %>
+    <article data-feature="<%= feature["key"] %>">
+      <p><%= feature["side"] %></p>
+      <h3><%= feature["title"] %></h3>
+      <p><%= feature["description"] %></p>
+      <% if feature["link"].present? %>
+        <p><a href="<%= feature["link"] %>">Read more</a></p>
+      <% end %>
+    </article>
+  <% end %>
+</div>
 
 <% if changelog.any? %>
   <h2>Latest changes</h2>
-  <ul data-plain-data>
-    <% changelog.each do |entry| %>
-      <li><a href="<%= changelog_entry_path(entry[:slug]) %>"><%= entry[:title] %></a> (<%= entry[:date] %>)</li>
-    <% end %>
-  </ul>
   <p><a href="/changelog">See full changelog</a></p>
+  <div data-plain-data data-home-changelog>
+    <% changelog.each do |entry| %>
+      <article data-changelog-entry="<%= entry[:slug] %>">
+        <p><time datetime="<%= entry[:date] %>"><%= Date.iso8601(entry[:date]).strftime("%-d %B %Y") %></time></p>
+        <h3><a href="<%= changelog_entry_path(entry[:slug]) %>"><%= entry[:title] %></a></h3>
+        <p><%= entry[:body] %></p>
+      </article>
+    <% end %>
+  </div>
 <% end %>
 
 <h2>Memory that behaves like memory.</h2>
@@ -68,6 +101,12 @@
   <a href="https://danieltenner.com/the-sorting-hat-effect-flourishing-with-ai/">The Sorting Hat effect</a>.
 </p>
 <p>What the house decides on residents' behalf, and why, is <a href="/decisions">written down</a>.</p>
+<% if !authenticated? && allow_signups %>
+  <p data-plain-data data-home-cta="closing">
+    <a href="<%= signup_path %>">Begin someone</a>
+    <% if show_price %>(<a href="<%= pricing_path %>">from $<%= from_usd %>/m</a>)<% end %>
+  </p>
+<% end %>
 
 <h2>Or build your own house</h2>
 <p>
