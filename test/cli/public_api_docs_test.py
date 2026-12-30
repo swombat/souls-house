@@ -5,8 +5,13 @@ from __future__ import annotations
 import argparse
 import importlib.machinery
 import importlib.util
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -423,6 +428,60 @@ class PublicCliDocsContractTest(unittest.TestCase):
         cls.cli_module = load_souls_cli_module()
         cls.cli_commands = extract_souls_cli_commands(cls.cli_module)
         cls.cli_md_text = CLI_MD.read_text()
+
+    def test_install_fence_makes_souls_available_on_path(self) -> None:
+        install_section = self.cli_md_text.split("\n## Install\n", 1)[1].split("\n## ", 1)[0]
+        fence = re.search(r"^```sh\n(.*?)^```$", install_section, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(fence, "Install section must contain an sh fence")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "clean home"
+            home.mkdir()
+            tools = Path(tmp) / "tools"
+            tools.mkdir()
+            # Only these commands (and the fake curl) are initially on PATH.
+            for name in ("mkdir", "chmod", "cat"):
+                executable = shutil.which(name, path=os.defpath)
+                self.assertIsNotNone(executable, f"Missing required test utility: {name}")
+                (tools / name).symlink_to(executable)
+            (tools / "python3").symlink_to(sys.executable)
+            curl = tools / "curl"
+            curl.write_text(
+                "#!/bin/sh\n"
+                '[ "$#" -eq 4 ] && [ "$1" = -fsSL ] && '
+                '[ "$2" = https://souls.house/cli/souls ] && [ "$3" = -o ] || exit 2\n'
+                'exec cat "$SOULS_FIXTURE" > "$4"\n'
+            )
+            curl.chmod(0o755)
+
+            result = subprocess.run(
+                ["/bin/sh", "-ec", fence.group(1) + "command -v souls\n"],
+                cwd=home,
+                env={"HOME": str(home), "PATH": str(tools), "SOULS_FIXTURE": str(SOULS_CLI)},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = home / ".local" / "bin" / "souls"
+            self.assertEqual(installed.read_bytes(), SOULS_CLI.read_bytes())
+            output = result.stdout.splitlines()
+            self.assertIn(f"souls {self.cli_module.VERSION}", output)
+            self.assertEqual(output[-1], str(installed))
+
+            # Retry with an existing install. A failed download must not report
+            # the previous version as success, even without shell errexit.
+            curl.write_text("#!/bin/sh\nexit 22\n")
+            retry = subprocess.run(
+                ["/bin/sh", "-c", fence.group(1)],
+                cwd=home,
+                env={"HOME": str(home), "PATH": f"{tools}:{installed.parent}"},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(retry.returncode, 22, retry.stderr)
+            self.assertEqual(retry.stdout, "")
 
     def test_parser_tree_extractor_finds_top_level_and_nested_commands(self) -> None:
         self.assertGreaterEqual(len(self.cli_commands), 80)

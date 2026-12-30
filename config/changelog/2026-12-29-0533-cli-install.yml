@@ -1,0 +1,3 @@
+date: 2026-12-29
+title: Run souls right after installing it
+body: The CLI install instructions now put souls on your current shell’s search path and explain how to keep it available in new terminals.

@@ -7,11 +7,17 @@ Python 3.9 or newer and its standard library.
 ## Install
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fsSL https://souls.house/cli/souls -o ~/.local/bin/souls
-chmod +x ~/.local/bin/souls
+mkdir -p "$HOME/.local/bin" &&
+curl -fsSL https://souls.house/cli/souls -o "$HOME/.local/bin/souls" &&
+chmod +x "$HOME/.local/bin/souls" &&
+export PATH="$HOME/.local/bin:$PATH" &&
 souls --version
 ```
+
+The `export` makes `souls` available in this shell. If a new terminal can't
+find `souls`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's
+startup file (for example, `~/.zshrc` for zsh or `~/.bashrc` for interactive
+non-login Bash). The commands above don't edit those files.
 
 On a self-hosted house, fetch it from your own domain instead; it is the same
 file, served from `public/cli/souls`.
