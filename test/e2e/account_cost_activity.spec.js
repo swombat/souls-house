@@ -14,7 +14,27 @@ test('costs discover a new home resident and recover corrected usage without hea
       data: { account_id: setup.account_id, operation },
     });
     expect(result.ok()).toBe(true);
+    return operation === 'create' ? result.json() : null;
   };
+  await page.addInitScript(() => {
+    window.__inertiaCostPartials = { inFlight: 0, completed: 0 };
+    document.addEventListener('inertia:start', (event) => {
+      if (event.detail?.visit?.only?.length) window.__inertiaCostPartials.inFlight += 1;
+    });
+    document.addEventListener('inertia:finish', (event) => {
+      const only = event.detail?.visit?.only;
+      if (!only?.length) return;
+      window.__inertiaCostPartials.inFlight = Math.max(0, window.__inertiaCostPartials.inFlight - 1);
+      if (event.detail.visit.completed && only.includes('cost_report')) {
+        window.__inertiaCostPartials.completed += 1;
+      }
+    });
+  });
+  const partialReloadState = () =>
+    page.evaluate(() => ({ ...(window.__inertiaCostPartials || { inFlight: 0, completed: 0 }) }));
+
+  const requestedSubscriptions = new Set();
+  const confirmedSubscriptions = new Set();
   const confirmed = new Set();
   const subscriptions = [];
   const hints = [];
@@ -22,11 +42,23 @@ test('costs discover a new home resident and recover corrected usage without hea
   let drop = false;
   await page.routeWebSocket('**/cable', (cable) => {
     socket = cable;
-    cable.connectToServer().onMessage((raw) => {
+    const server = cable.connectToServer();
+    cable.onMessage((raw) => {
+      const message = JSON.parse(raw);
+      if (message.command === 'subscribe' && message.identifier) {
+        requestedSubscriptions.add(message.identifier);
+      } else if (message.command === 'unsubscribe' && message.identifier) {
+        requestedSubscriptions.delete(message.identifier);
+        confirmedSubscriptions.delete(message.identifier);
+      }
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
       const message = JSON.parse(raw);
       if (message.identifier) {
         const identifier = JSON.parse(message.identifier);
         if (message.type === 'confirm_subscription') {
+          confirmedSubscriptions.add(message.identifier);
           subscriptions.push(identifier.model);
           confirmed.add(identifier.model);
         }
@@ -48,27 +80,65 @@ test('costs discover a new home resident and recover corrected usage without hea
     await page.getByRole('button', { name: /log in/i }).click();
     await expect(page).not.toHaveURL(/\/login/);
     await page.goto(`/accounts/${setup.account_param}/costs`);
-    await expect.poll(() => confirmed.has('HomeResidentRoster') && confirmed.has('AccountCostActivity')).toBe(true);
+    await expect
+      .poll(
+        () =>
+          confirmed.has('HomeResidentRoster') &&
+          confirmed.has('AccountCostActivity') &&
+          confirmedSubscriptions.size === requestedSubscriptions.size
+      )
+      .toBe(true);
     await expect(page.getByText('No estimated interaction costs are available yet.')).toBeVisible();
-    await expect.poll(() => partials.length).toBeGreaterThan(0);
-    await page.waitForLoadState('networkidle');
+    await expect
+      .poll(async () => {
+        const state = await partialReloadState();
+        return partials.length > 0 && state.completed > 0 && state.inFlight === 0;
+      })
+      .toBe(true);
 
     const beforeCreate = partials.length;
-    await mutate('create');
-    await expect.poll(() => partials.length).toBeGreaterThan(beforeCreate);
+    const completedBeforeCreate = (await partialReloadState()).completed;
+    const createReloadResponse = page.waitForResponse((res) => {
+      const props = (res.request().headers()['x-inertia-partial-data'] || '').split(',');
+      return res.ok() && props.includes('agents') && props.includes('cost_report');
+    });
+    const created = await mutate('create');
+    const createPayload = await (await createReloadResponse).json();
+    expect(createPayload.props.agents).toEqual(expect.arrayContaining([{ id: created.id }]));
+    await expect
+      .poll(async () => {
+        const state = await partialReloadState();
+        return state.completed > completedBeforeCreate && state.inFlight === 0;
+      })
+      .toBe(true);
+    await expect(page.getByText('No estimated interaction costs are available yet.')).toBeVisible();
+    expect(partials.length).toBeGreaterThan(beforeCreate);
     expect(partials.at(-1)).toEqual(expect.arrayContaining(['agents', 'cost_report']));
-    await page.waitForLoadState('networkidle');
+
     const beforeFinish = partials.length;
+    const completedBeforeFinish = (await partialReloadState()).completed;
+    const finishReloadResponse = page.waitForResponse((res) => {
+      const props = (res.request().headers()['x-inertia-partial-data'] || '').split(',');
+      return res.ok() && props.includes('cost_report');
+    });
     await mutate('finish');
+    const finishPayload = await (await finishReloadResponse).json();
+    expect(finishPayload.props.cost_report?.total_amount_usd).toBeTruthy();
+    await expect
+      .poll(async () => {
+        const state = await partialReloadState();
+        return state.completed > completedBeforeFinish && state.inFlight === 0;
+      })
+      .toBe(true);
     await expect(page.locator('thead th').filter({ hasText: /^Live cost resident$/ })).toBeVisible();
     await expect(page.getByText('≈$61.00').first()).toBeVisible();
+    expect(partials.length - beforeFinish).toBeGreaterThanOrEqual(1);
     expect(partials.length - beforeFinish).toBeLessThanOrEqual(2);
     expect(partials.at(-1)).toEqual(['cost_report']);
     expect(subscriptions).not.toContain('Agent');
     expect(hints.length).toBeGreaterThanOrEqual(2);
     for (const hint of hints) expect(hint).toEqual({ action: 'refresh' });
 
-    await page.waitForLoadState('networkidle');
     const beforeHealth = partials.length;
     await mutate('health');
     await page.waitForTimeout(900); // negative assertion beyond the shared debounce

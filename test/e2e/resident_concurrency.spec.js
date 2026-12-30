@@ -6,6 +6,30 @@ test('admin can inspect and pause resident admission without enabling the rollou
   expect(response.ok()).toBe(true);
   const setup = await response.json();
   let previous;
+  const saveCapacity = async (value) => {
+    const limit = page.getByLabel('Turn limit (0 pauses admission)');
+    await limit.fill(String(value));
+    const patchResponse = page.waitForResponse(
+      (res) => new URL(res.url()).pathname === '/admin/resident_turns/capacity' && res.request().method() === 'PATCH'
+    );
+    const redirectedGet = page.waitForResponse((res) => {
+      const origin = res.request().redirectedFrom();
+      return (
+        new URL(res.url()).pathname === '/admin/resident_turns' &&
+        res.request().method() === 'GET' &&
+        origin?.method() === 'PATCH' &&
+        new URL(origin.url()).pathname === '/admin/resident_turns/capacity'
+      );
+    });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await patchResponse).status()).toBe(303);
+    const getResponse = await redirectedGet;
+    expect(getResponse.status()).toBe(200);
+    const payload = await getResponse.json();
+    expect(payload.props.limit).toBe(Number(value));
+    expect(payload.props.errors ?? {}).toEqual({});
+    await expect(limit).toHaveValue(String(value));
+  };
   try {
     await page.goto('/login');
     await page.getByLabel(/email/i).fill(setup.admin_user.email);
@@ -16,9 +40,7 @@ test('admin can inspect and pause resident admission without enabling the rollou
     await expect(page.getByRole('heading', { name: 'Resident concurrency' })).toBeVisible();
     const limit = page.getByLabel('Turn limit (0 pauses admission)');
     previous = await limit.inputValue();
-    await limit.fill('0');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(limit).toHaveValue('0');
+    await saveCapacity('0');
     await page.reload();
     await expect(limit).toHaveValue('0');
     await expect(page.getByText(/disabled \(legacy synchronous dispatch\)/)).toBeVisible();
@@ -30,8 +52,8 @@ test('admin can inspect and pause resident admission without enabling the rollou
   } finally {
     if (previous !== undefined) {
       await page.goto('/admin/resident_turns');
-      await page.getByLabel('Turn limit (0 pauses admission)').fill(previous);
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Resident concurrency' })).toBeVisible();
+      await saveCapacity(previous);
     }
     await request.post('/test/e2e/cleanup', { data: { run_id: runId } });
   }
