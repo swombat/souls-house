@@ -251,13 +251,61 @@ class ErrorTest(CliTestCase):
 
 
 class ReadingTest(CliTestCase):
+    def test_read_last_zero_prints_only_room_metadata(self):
+        messages = [{"id": "m1", "content": "Older"}, {"id": "m2", "content": "Newer"}]
+        metadata = {"id": "c1", "title": "Sample room", "agents": [{"name": "Sample agent"}]}
+        self.house.route("GET", "/api/v1/conversations/c1", body={
+            "conversation": dict(metadata, transcript=messages),
+        })
+
+        code, out, err = self.run_cli("read", "c1", "--last", "0")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines(), ["# Sample room (c1) with Sample agent"])
+        for flags, expected in ((("--last", "0"), []), (("--last", "1"), messages[-1:]), ((), messages)):
+            with self.subTest(flags=flags):
+                code, out, err = self.run_cli("read", "c1", "--json", *flags)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out), {"conversation": dict(metadata, transcript=expected)})
+
+    def test_rooms_and_search_limits_control_output_and_page_requests(self):
+        cases = (
+            (("rooms",), "/api/v1/conversations", "conversations", "id", 100),
+            (("search", "needle"), "/api/v1/conversations/search", "messages", "message_id", 50),
+        )
+        for argv, endpoint, key, id_key, default in cases:
+            items = [{id_key: str(n)} for n in range(default + 1)]
+
+            def page(req):
+                if "cursor=p2" in req["query"]:
+                    return 200, {key: items[2:], "next_cursor": None}, {}
+                return 200, {key: items[:2], "next_cursor": "p2"}, {}
+
+            self.house.routes[("GET", endpoint)] = page
+            for flags, count, pages in ((("--limit", "0"), 0, 0), (("--limit", "1"), 1, 1), ((), default, 2)):
+                with self.subTest(argv=argv, flags=flags):
+                    self.house.requests.clear()
+                    code, out, err = self.run_cli(*argv, "--json", *flags)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual([req["path"] for req in self.house.requests], [endpoint] * pages)
+                    self.assertEqual(json.loads(out), {key: items[:count]})
+
+    def test_negative_read_rooms_and_search_counts_are_usage_errors_without_requests(self):
+        for argv in (("read", "c1", "--last"), ("rooms", "--limit"), ("search", "needle", "--limit")):
+            with self.subTest(argv=argv):
+                self.house.requests.clear()
+                with self.assertRaises(SystemExit) as exc:
+                    self.run_cli(*argv, "-1")
+                self.assertEqual(exc.exception.code, souls.EXIT_USAGE)
+                self.assertEqual(self.house.requests, [])
+
     def test_rooms_follows_next_cursor(self):
         def page(req):
             if "cursor=p2" in req["query"]:
                 return 200, {"conversations": [{"id": "c2", "title": "Two"}], "next_cursor": None}, {}
             return 200, {"conversations": [{"id": "c1", "title": "One"}], "next_cursor": "p2"}, {}
         self.house.routes[("GET", "/api/v1/conversations")] = page
-        code, out, _ = self.run_cli("rooms", "--all", "--json")
+        code, out, err = self.run_cli("rooms", "--all", "--limit", "1", "--json")
+        self.assertEqual(code, 0, err)
         self.assertEqual([c["id"] for c in json.loads(out)["conversations"]], ["c1", "c2"])
 
     def test_download_does_not_carry_the_bearer_to_storage(self):

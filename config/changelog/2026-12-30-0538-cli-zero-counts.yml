@@ -1,0 +1,3 @@
+date: 2026-12-30
+title: Zero means zero in the souls CLI
+body: After updating the CLI, `souls read --last 0` shows room details without messages, and `rooms` and `search` return no results for `--limit 0`. Negative counts now give an error.
