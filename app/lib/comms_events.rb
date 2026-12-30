@@ -372,7 +372,8 @@ module CommsEvents
   # time costs the same however many it names. A chat Rails does not have is
   # skipped. Each chat that moves is validated where it stands in the batch,
   # as saving it there used to: a stored chat that is no longer valid refuses
-  # the whole event.
+  # the whole event. Validating reads nothing, because the chats are loaded
+  # through the connection and so already have it.
   def apply_checkpoints!(connection, checkpoints)
     ids = checkpoints.map { |checkpoint| checkpoint["provider_chat_id"].to_s }
     chats = connection.comms_chats.where(provider_chat_id: ids).index_by(&:provider_chat_id)

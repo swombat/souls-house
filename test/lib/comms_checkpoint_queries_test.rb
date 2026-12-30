@@ -27,8 +27,8 @@ class CommsCheckpointQueriesTest < ActiveSupport::TestCase
     chats = Array.new(SHORT + LONG) { |index| @connection.comms_chats.create!(provider_chat_id: "user:#{index}", sync_state: { "synced" => true }) }
     short, long = chats.first(SHORT), chats.last(LONG)
 
-    short_shapes = query_shapes { checkpoint!(short.map { |chat| [ chat, "2026-10-12T10:00:00Z" ] }) }
-    long_shapes = query_shapes { checkpoint!(long.map { |chat| [ chat, "2026-10-12T10:00:00Z" ] }) }
+    short_shapes = query_shapes { checkpoint!(short.map { |chat| [ chat, "2026-10-12T10:00:00.482Z" ] }) }
+    long_shapes = query_shapes { checkpoint!(long.map { |chat| [ chat, "2026-10-12T10:00:00.482Z" ] }) }
 
     assert_same_query_shapes short_shapes, long_shapes
     assert_equal 1, long_shapes.keys.grep(/\AUPDATE "comms_chats"/).sum { |shape| long_shapes[shape] }, "every chat moved, in one write"
@@ -38,11 +38,16 @@ class CommsCheckpointQueriesTest < ActiveSupport::TestCase
   test "a checkpoint that moves nothing writes no chat, for two chats or many" do
     chats = Array.new(SHORT + LONG) { |index| @connection.comms_chats.create!(provider_chat_id: "user:#{index}", sync_state: { "synced_through" => "2026-10-12T10:00:00Z" }) }
 
-    short_shapes = query_shapes { checkpoint!(chats.first(SHORT).map { |chat| [ chat, "2026-10-12T10:00:00Z" ] }) }
-    long_shapes = query_shapes { checkpoint!(chats.last(LONG).map { |chat| [ chat, "2026-10-12T09:00:00Z" ] }) }
+    # The connector sends milliseconds and Rails stores seconds: the same
+    # time again, and an earlier one.
+    short_shapes = query_shapes { checkpoint!(chats.first(SHORT).map { |chat| [ chat, "2026-10-12T10:00:00.482Z" ] }) }
+    long_shapes = query_shapes { checkpoint!(chats.last(LONG).map { |chat| [ chat, "2026-10-12T10:00:00.482Z" ] }) }
+    earlier = query_shapes { checkpoint!(chats.last(LONG).map { |chat| [ chat, "2026-10-12T09:00:00.000Z" ] }) }
 
     assert_same_query_shapes short_shapes, long_shapes
+    assert_same_query_shapes long_shapes, earlier
     assert_empty long_shapes.keys.grep(/\AUPDATE "comms_chats"/)
+    assert_equal [ "2026-10-12T10:00:00Z" ], chats.map { |chat| chat.reload.sync_state["synced_through"] }.uniq
   end
 
   test "each chat gets its own time, only forward, and the rest of its sync state is kept" do
@@ -76,6 +81,15 @@ class CommsCheckpointQueriesTest < ActiveSupport::TestCase
     assert_equal :bad_checkpoint, error.code
     assert_equal({}, first.reload.sync_state)
     assert_equal 0, @connection.comms_request_nonces.count
+  end
+
+  test "a chat with no time to write is not written" do
+    chat = @connection.comms_chats.create!(provider_chat_id: "user:1")
+    chat.sync_state = { "synced" => false }
+
+    CommsChat.save_synced_through!([ chat ])
+
+    assert_equal({}, chat.reload.sync_state)
   end
 
   test "a stored chat that is no longer valid refuses the whole checkpoint, as saving it did" do
