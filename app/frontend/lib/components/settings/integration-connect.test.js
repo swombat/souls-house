@@ -96,6 +96,40 @@ describe('integration scope and connection flow', () => {
     });
   });
 
+  it('asks people to accept the Google data notice before Google opens', async () => {
+    const google = {
+      key: 'google_workspace',
+      name: 'Google Workspace',
+      management_scopes: ['personal'],
+      connection_method: 'oauth2',
+      access_profiles: [],
+      authority_groups: [
+        {
+          key: 'calendar',
+          name: 'Calendar',
+          default: 'none',
+          options: [
+            { key: 'none', name: 'None', rank: 0 },
+            { key: 'read', name: 'Read only', rank: 1 },
+          ],
+        },
+      ],
+    };
+    render(IntegrationConnect, { account, focusedService: google, canManageAccount: false });
+    await fireEvent.change(screen.getByLabelText('Calendar'), { target: { value: 'read' } });
+    const connect = screen.getByRole('button', { name: 'Connect Google Workspace' });
+    expect(connect).toBeDisabled();
+    expect(screen.getByTestId('google-data-notice')).toHaveTextContent('sent to the AI provider');
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(connect);
+    expect(submitNativePost).toHaveBeenCalledWith('/accounts/selected-house/service_authorizations', {
+      provider: 'google_workspace',
+      management_scope: 'personal',
+      authority_selection: JSON.stringify({ calendar: 'read' }),
+      google_data_accepted: '1',
+    });
+  });
+
   it('connects personal OAuth for ordinary members without a scope selector', async () => {
     render(IntegrationConnect, { account, focusedService: dropbox, canManageAccount: false });
     expect(screen.queryByLabelText('Integration scope')).not.toBeInTheDocument();

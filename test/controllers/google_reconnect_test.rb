@@ -194,7 +194,7 @@ class GoogleReconnectTest < ActionDispatch::IntegrationTest
     }) do
       definition.stub(:adapter, adapter) do
         post account_service_authorizations_path(@account), params: {
-          provider: "google_workspace", management_scope: management_scope, access_profile: "read_only",
+          provider: "google_workspace", google_data_accepted: "1", management_scope: management_scope, access_profile: "read_only",
           service_connection_id: service_connection&.public_id
         }
       end
