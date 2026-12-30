@@ -43,7 +43,7 @@ class Billing::AccountPlanTest < ActiveSupport::TestCase
   end
 
   test "Stripe prices: credentials first, then ENV, a list whose first is sold; Companions too" do
-    saved = ENV.slice("STRIPE_PRICE_ACCOUNT_PARTNERS", "STRIPE_PRICE_ACCOUNT_COLLEAGUES", "STRIPE_PRICE_ACCOUNT_COMPANIONS")
+    saved = [ "STRIPE_PRICE_ACCOUNT_PARTNERS", "STRIPE_PRICE_ACCOUNT_COLLEAGUES", "STRIPE_PRICE_ACCOUNT_COMPANIONS" ].index_with { |key| ENV[key] }
     ENV["STRIPE_PRICE_ACCOUNT_PARTNERS"] = "price_partners_new, price_partners_old"
     ENV["STRIPE_PRICE_ACCOUNT_COMPANIONS"] = "price_env_companions"
     ENV["STRIPE_PRICE_ACCOUNT_COLLEAGUES"] = "price_env_colleagues"

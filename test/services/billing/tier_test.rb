@@ -103,7 +103,7 @@ class Billing::TierTest < ActiveSupport::TestCase
   end
 
   test "a Stripe price resolves to one offer, standard or at cost" do
-    saved = ENV.slice("STRIPE_PRICE_LIFE", "STRIPE_PRICE_LIFE_AT_COST")
+    saved = [ "STRIPE_PRICE_LIFE", "STRIPE_PRICE_LIFE_AT_COST" ].index_with { |key| ENV[key] }
     ENV["STRIPE_PRICE_LIFE"] = "price_life"
     ENV["STRIPE_PRICE_LIFE_AT_COST"] = "price_life_at_cost,price_life_at_cost_old"
     life = Billing::Tier.find!("life")
@@ -261,4 +261,5 @@ class Billing::TierTest < ActiveSupport::TestCase
     total = Billing::Tier.find!("life").offer("at_cost_hetzner").monthly_usd + Billing::Tier.find!("work").offer("at_cost_hetzner").monthly_usd
     assert_equal BigDecimal("31"), total
   end
+
 end
