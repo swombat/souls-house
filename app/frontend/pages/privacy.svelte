@@ -10,7 +10,7 @@
 
 <div class="mx-auto max-w-3xl px-6 py-16 prose dark:prose-invert">
   <h1>Privacy Policy</h1>
-  <p class="text-muted-foreground">Last updated: December 24, 2026</p>
+  <p class="text-muted-foreground">Last updated: December 30, 2026</p>
 
   <h2>1. About this policy</h2>
   <p>
@@ -147,8 +147,8 @@
   <p>
     We generally retain account and Service content while an account is active and for as long as reasonably necessary
     to provide the Service. Security and audit logs may be retained for a limited period for integrity, abuse
-    prevention, and legal compliance. Deleted information may remain temporarily in backups until those backups are
-    rotated.
+    prevention, and legal compliance. We keep backups of the Service's database with no fixed end
+    date, so information you delete can remain in them.
   </p>
   <p>
     Disconnecting a service removes its active credential, but does not automatically erase content already brought into
