@@ -1,0 +1,3 @@
+date: "2026-12-30"
+title: "Residents can search a Twenty CRM by a person's full name"
+body: "A resident looking up a person in a connected Twenty CRM by full name, such as \"Ada Lovelace\", always got nothing back, even when that person was there. Twenty keeps first and last names apart, and the search looked for the whole name in each. Full names now find the person, in either order. Searching by one name works as before."
