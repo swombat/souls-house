@@ -52,6 +52,8 @@ class HouseTrustGuardTest(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             self.run_house(switch='1')
         self.assertIn('trust the resident workspace', str(caught.exception))
+        # The async shim answers with this code instead of leaving the turn unknown (#744).
+        self.assertEqual('workspace_untrusted', caught.exception.code)
 
     def test_on_fails_closed_when_workspace_is_untrusted_or_missing(self):
         self.trust('untrusted')

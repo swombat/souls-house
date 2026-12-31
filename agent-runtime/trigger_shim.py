@@ -291,6 +291,7 @@ def turn_store():
             _turn_store = TurnStore(
                 os.environ.get("SOULSHOUSE_TURN_STORE", str(CHAOS_HOME / "house-turns")),
                 execute_async_turn,
+                logger=log,
             )
     return _turn_store
 
@@ -298,16 +299,23 @@ def turn_store():
 def execute_async_turn(payload, cancel):
     # The request context belongs to this thread, not the short-lived HTTP
     # submission request. All invocation context remains thread-local.
+    from async_turns import PreLaunchError
     with app.test_request_context("/trigger", json=payload,
                                   headers={"Authorization": f"Bearer {TRIGGER_BEARER_TOKEN}"}):
         _activity_context.cancel_event = cancel
+        _activity_context.subprocess_started = False
         try:
             if cancel.is_set():
                 return {"status": 409, "body": {"status": "cancelled"}}
             response = app.make_response(trigger())
             return {"status": response.status_code, "body": response.get_json()}
+        except Exception as error:
+            if not getattr(_activity_context, "subprocess_started", False):
+                raise PreLaunchError(type(error).__name__) from None
+            raise
         finally:
             _activity_context.cancel_event = None
+            _activity_context.subprocess_started = False
 
 
 def async_turn(turn_id):
@@ -513,25 +521,28 @@ def legacy_trigger(
     """Run a fresh, unmapped Chaos process while still capturing JSON telemetry."""
     provider = provider or AGENT_PROVIDER
     subscription_notice = subscription_usage_notice(subscription_snapshot)
-    full_prompt, prompt_components = build_prompt_with_components(
-        prompt,
-        runtime_notice=subscription_notice,
-        memory_notice=memory_notice,
-    )
-    prompt_info = prompt_telemetry(
-        full_prompt=full_prompt,
-        delta_prompt=None,
-        selected_prompt=full_prompt,
-        mode="full",
-        components=prompt_components,
-    )
-
+    full_prompt = None
+    prompt_info = None
     try:
+        full_prompt, prompt_components = build_prompt_with_components(
+            prompt,
+            runtime_notice=subscription_notice,
+            memory_notice=memory_notice,
+        )
+        prompt_info = prompt_telemetry(
+            full_prompt=full_prompt,
+            delta_prompt=None,
+            selected_prompt=full_prompt,
+            mode="full",
+            components=prompt_components,
+        )
         result = run_chaos(
             model, timeout_secs, full_prompt, json_output=True,
             provider=provider, reasoning_effort=reasoning_effort,
             **({"auth_mode": auth_mode} if auth_mode != "api_key" else {}),
         )
+    except PreExecRefusal as refusal:
+        result = _pre_exec_refusal_result(refusal)
     except subprocess.TimeoutExpired as error:
         log.error(f"chaos exec timed out after {timeout_secs}s")
         return timeout_response(
@@ -680,6 +691,30 @@ def persistent_trigger(
                     reasoning_effort=reasoning_effort,
                     **({"auth_mode": auth_mode} if auth_mode != "api_key" else {}),
                 )
+            except PreExecRefusal as refusal:
+                refused = _pre_exec_refusal_result(refusal)
+                events = parse_events(refused.stdout)
+                return instrumented_response(
+                    session_id, refused, events, resume_prompt,
+                    usage=None,
+                    runtime=runtime_telemetry(provider, model, timeout_secs, events),
+                    session=session_telemetry(
+                        session_id=session_id,
+                        mapping_found=True,
+                        resume_attempted=False,
+                        outcome="failed",
+                        roll_reason=None,
+                        changed_identity_files=[],
+                        prior_process_id=prior_process_id,
+                        process_id=prior_process_id,
+                        record=record,
+                    ),
+                    prompt=prompt_info,
+                    resumed=False,
+                    fresh_fallback=False,
+                    roll=None,
+                    auth_mode=auth_mode,
+                )
             except subprocess.TimeoutExpired as error:
                 # The subprocess is killed on timeout, so the persisted session
                 # may contain only part of this turn. Retire the ambiguous
@@ -771,24 +806,28 @@ def persistent_trigger(
         # Build this only after deciding not to resume. Reading journals on a
         # successful resume is unnecessary work and can make an append appear
         # to affect a turn whose actual prompt contains only the delta.
-        full_prompt, prompt_components = build_prompt_with_components(
-            prompt,
-            runtime_notice=append_runtime_notice(policy_roll_notice, subscription_notice),
-            memory_notice=memory_notice,
-        )
-        prompt_info = prompt_telemetry(
-            full_prompt=full_prompt,
-            delta_prompt=request_delta,
-            selected_prompt=full_prompt,
-            mode="full",
-            components=prompt_components,
-        )
+        full_prompt = None
+        prompt_info = None
         try:
+            full_prompt, prompt_components = build_prompt_with_components(
+                prompt,
+                runtime_notice=append_runtime_notice(policy_roll_notice, subscription_notice),
+                memory_notice=memory_notice,
+            )
+            prompt_info = prompt_telemetry(
+                full_prompt=full_prompt,
+                delta_prompt=request_delta,
+                selected_prompt=full_prompt,
+                mode="full",
+                components=prompt_components,
+            )
             result = run_chaos(
                 model, timeout_secs, full_prompt, json_output=True,
                 provider=provider, reasoning_effort=reasoning_effort,
                 **({"auth_mode": auth_mode} if auth_mode != "api_key" else {}),
             )
+        except PreExecRefusal as refusal:
+            result = _pre_exec_refusal_result(refusal)
         except subprocess.TimeoutExpired as error:
             log.error(f"chaos exec timed out after {timeout_secs}s session_id={session_id}")
             outcome = "fresh_fallback" if roll == "resume-failed" else ("rolled" if mapping_found else "failed")
@@ -903,6 +942,31 @@ def house_trust_required(environ=None):
     2026-09-28 a settings migration dropped trust and every house resident's
     hooks stopped without any error."""
     return _env_flag(REQUIRE_HOUSE_TRUST_ENV, environ)
+
+
+class PreExecRefusal(ValueError):
+    """A turn refused before any Chaos subprocess started (#744).
+
+    Subclasses ValueError so direct callers of run_chaos() and
+    build_prompt_with_components() keep their fail-closed ValueError contract,
+    while HTTP trigger paths return a finished 500 runtime_failure without
+    wedging TurnStore in unknown or retiring a persistent session sidecar.
+    """
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _pre_exec_refusal_result(refusal):
+    return subprocess.CompletedProcess([CHAOS_BIN], 1, "", f"{refusal.code}: {refusal}\n")
+
+
+def _validate_imported_home():
+    try:
+        return imported_home.validate()
+    except (ValueError, KeyError, OSError) as error:
+        raise PreExecRefusal("imported_home_invalid", str(error)) from error
 
 
 def require_house_trust(cwd, chaos_home):
@@ -1065,8 +1129,11 @@ def _run_chaos_once(
         # map for resume; turn.completed carries token usage.
         args.append("--json")
     if imported_home.enabled():
-        cwd, home = imported_home.validate()
-        imported_home.require_runtime_trust(cwd, Path(env.get("CHAOS_HOME", CHAOS_HOME)))
+        cwd, home = _validate_imported_home()
+        try:
+            imported_home.require_runtime_trust(cwd, Path(env.get("CHAOS_HOME", CHAOS_HOME)))
+        except ValueError as error:
+            raise PreExecRefusal("imported_home_untrusted", str(error)) from error
         args += ["-c", f'model_instructions_file={json.dumps(str(cwd / home["instructions"]))}']
         login_method = imported_forced_login_method(selected_provider, auth_mode)
         if login_method is not None:
@@ -1074,7 +1141,10 @@ def _run_chaos_once(
     else:
         cwd = AGENT_REPO_PATH if AGENT_REPO_PATH.exists() else Path.home()
         if house_trust_required():
-            require_house_trust(cwd, Path(env.get("CHAOS_HOME", CHAOS_HOME)))
+            try:
+                require_house_trust(cwd, Path(env.get("CHAOS_HOME", CHAOS_HOME)))
+            except ValueError as error:
+                raise PreExecRefusal("workspace_untrusted", str(error)) from error
     # Off the critical path: it never delays a turn or blocks cancelling one.
     # A listing can outlive a cancelled turn by up to its own 10 s timeout.
     if hook_inventory_enabled():
@@ -1142,6 +1212,7 @@ def _run_chaos_once(
     env.pop("SOULSHOUSE_MEMORY_AGGREGATION", None)
     if getattr(_activity_context, "memory_aggregation", False):
         env["SOULSHOUSE_MEMORY_AGGREGATION"] = "1"
+    _activity_context.subprocess_started = True
     reporter = getattr(_activity_context, "reporter", None)
     if reporter:
         reporter.cancel_event = getattr(_activity_context, "cancel_event", None)
@@ -2277,7 +2348,7 @@ def graph_memory_notice(envelope):
 def build_prompt_with_components(request_text, runtime_notice=None, memory_notice=None):
     """Build a fresh prompt and return byte sizes without retaining its contents twice."""
     if imported_home.enabled():
-        imported_home.validate()
+        _validate_imported_home()
         # SessionStart supplies the home's soul/narrative/journals exactly once.
         identity = imported_runtime_context()
         journals = ""

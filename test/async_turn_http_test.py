@@ -251,5 +251,172 @@ class AsyncTurnHTTPTest(unittest.TestCase):
                     pass
 
 
+    def _await_turn(self, turn_id):
+        for _ in range(200):
+            body = self.client.get("/turns/" + turn_id, headers=self.headers).json
+            if body["state"] not in ("accepted", "running"):
+                return body
+            time.sleep(.01)
+        self.fail(f"turn {turn_id} did not settle")
+
+    def _prepare_imported_home(self):
+        import json
+        root = Path(self.directory.name).resolve() / "imported-home"
+        root.mkdir(exist_ok=True)
+        manifest = {
+            "format": "souls-home/v1",
+            "profile": "mira_v1",
+            "identity_id": "test-janis",
+            "graph": "external",
+            "hooks": "hooks.json",
+        }
+        for key in ("instructions", "soul", "narrative", "journal_reader"):
+            manifest[key] = key + ".md"
+            (root / manifest[key]).write_text("PRIVATE HOME TEXT")
+        (root / "hooks.json").write_text(
+            json.dumps({"hooks": {k: [{}] for k in ("SessionStart", "BeforeTurn", "Stop")}})
+        )
+        (root / "resident-home.json").write_text(json.dumps(manifest))
+        return root, manifest
+
+    def test_untrusted_imported_home_finishes_with_runtime_failure_and_unblocks_session(self):
+        # #744: when an imported home fails require_runtime_trust before Chaos
+        # starts, the async turn must finish as a 500 runtime_failure rather
+        # than wedging TurnStore in `unknown`.
+        import sqlite3
+        root, _ = self._prepare_imported_home()
+        self.shim.turn_store().execute = self.shim.execute_async_turn
+        env = {
+            "MIRA_ROOT": str(root),
+            "SOULSHOUSE_HOME_PROFILE": "mira_v1",
+            "SOULSHOUSE_PORTABLE_HOME_ID": "test-janis",
+        }
+        canary = Path(self.directory.name) / "chaos-ran.sentinel"
+        executable = Path(self.directory.name) / "canary-chaos"
+        executable.write_text(f"#!/bin/sh\nif [ \"$1\" = \"exec\" ]; then touch {canary}; fi\nexit 0\n")
+        executable.chmod(0o700)
+        with patch.dict(os.environ, env), \
+                patch.object(self.shim, "_auth_home_supported", True), \
+                patch.object(self.shim, "CHAOS_BIN", str(executable)), \
+                patch.object(self.shim, "subscription_usage", return_value={"status": "available", "windows": []}):
+            payload = {
+                "session_id": "janis-sub-chat",
+                "request": "hello",
+                "provider": "openai",
+                "auth_mode": "oauth_account",
+            }
+            resp = self.client.post(self.url, json=payload, headers=self.headers)
+            self.assertEqual(202, resp.status_code)
+            settled = self._await_turn(self.turn_id)
+            self.assertFalse(canary.exists(), "Chaos subprocess must not start when imported home is untrusted")
+
+        self.assertEqual("finished", settled["state"])
+        self.assertEqual(500, settled["result"]["status"])
+        body = settled["result"]["body"]
+        self.assertEqual("error", body["status"])
+        self.assertEqual(1, body["returncode"])
+        self.assertEqual("imported_home_untrusted", body["runtime_failure"]["code"])
+        self.assertIn("trust the imported root", body["runtime_failure"]["message"])
+
+        # Once project_trust is granted, the same session_id accepts the next turn.
+        with sqlite3.connect(Path(self.directory.name) / "chaos.sqlite") as db:
+            db.execute("CREATE TABLE project_trust(project_path TEXT, trust_level TEXT)")
+            db.execute("INSERT INTO project_trust VALUES(?, ?)", (str(root), "trusted"))
+
+        next_id = str(uuid.uuid4())
+        with patch.dict(os.environ, env), \
+                patch.object(self.shim, "legacy_trigger",
+                             side_effect=lambda *args, **kwargs: self.shim.jsonify({"status": "ok", "returncode": 0})):
+            resp2 = self.client.post("/turns/" + next_id, json=payload, headers=self.headers)
+            self.assertEqual(202, resp2.status_code)
+            settled2 = self._await_turn(next_id)
+        self.assertEqual("finished", settled2["state"])
+        self.assertEqual("ok", settled2["result"]["body"]["status"])
+
+    def test_invalid_imported_home_finishes_on_fresh_and_resumed_turns_without_retiring_session(self):
+        import json
+        root, _ = self._prepare_imported_home()
+        # Break Stop hook in hooks.json (#1033/#744 pre-exec validation failure).
+        (root / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [{}], "BeforeTurn": [{}]}}))
+        self.shim.turn_store().execute = self.shim.execute_async_turn
+        session_id = "janis-persistent-chat"
+        self.shim.save_session_record(
+            session_id, "gpt-5", {"process_id": "proc-keep", "telemetry_status": "missing"},
+            provider="openai", auth_mode="api_key",
+        )
+        sidecar = self.shim.session_record_path(session_id)
+        self.assertTrue(sidecar.exists())
+
+        env = {
+            "MIRA_ROOT": str(root),
+            "SOULSHOUSE_HOME_PROFILE": "mira_v1",
+            "SOULSHOUSE_PORTABLE_HOME_ID": "test-janis",
+        }
+        with patch.dict(os.environ, env):
+            # 1) Resumed turn refuses pre-exec without retiring the saved session mapping.
+            resumed_id = str(uuid.uuid4())
+            r1 = self.client.post(
+                "/turns/" + resumed_id,
+                json={"session_id": session_id, "request": "hi", "persistent_session": True, "provider": "openai"},
+                headers=self.headers,
+            )
+            self.assertEqual(202, r1.status_code)
+            s1 = self._await_turn(resumed_id)
+            self.assertEqual("finished", s1["state"])
+            self.assertEqual(500, s1["result"]["status"])
+            self.assertEqual("imported_home_invalid", s1["result"]["body"]["runtime_failure"]["code"])
+            self.assertIn("wake and memory hooks", s1["result"]["body"]["runtime_failure"]["message"])
+            self.assertTrue(sidecar.exists(), "pre-exec refusal must not retire a valid session sidecar")
+
+            # 2) Fresh turn (build_prompt_with_components path) also finishes cleanly.
+            fresh_id = str(uuid.uuid4())
+            r2 = self.client.post(
+                "/turns/" + fresh_id,
+                json={"session_id": "janis-fresh-chat", "request": "hi", "persistent_session": True, "provider": "openai"},
+                headers=self.headers,
+            )
+            self.assertEqual(202, r2.status_code)
+            s2 = self._await_turn(fresh_id)
+            self.assertEqual("finished", s2["state"])
+            self.assertEqual(500, s2["result"]["status"])
+            self.assertEqual("imported_home_invalid", s2["result"]["body"]["runtime_failure"]["code"])
+
+    def test_unexpected_exception_before_vs_after_subprocess_start(self):
+        self.shim.turn_store().execute = self.shim.execute_async_turn
+
+        # 1) Unexpected exception BEFORE any subprocess starts -> finished 500, class logged, secret stripped, session free.
+        pre_id = str(uuid.uuid4())
+        with patch.object(self.shim, "aggregation_request", side_effect=RuntimeError("secret-prompt-material")), \
+                self.assertLogs(self.shim.log.name, level="ERROR") as pre_logs:
+            r1 = self.client.post("/turns/" + pre_id, json=self.payload, headers=self.headers)
+            self.assertEqual(202, r1.status_code)
+            s1 = self._await_turn(pre_id)
+        self.assertEqual("finished", s1["state"])
+        self.assertEqual(500, s1["result"]["status"])
+        self.assertEqual("pre_exec_error", s1["result"]["body"]["runtime_failure"]["code"])
+        self.assertIn("RuntimeError", s1["result"]["body"]["runtime_failure"]["message"])
+        self.assertNotIn("secret-prompt-material", str(s1))
+        self.assertIn("RuntimeError", "\n".join(pre_logs.output))
+        self.assertNotIn("secret-prompt-material", "\n".join(pre_logs.output))
+
+        # 2) Unexpected exception AFTER subprocess starts -> unknown, class logged, secret stripped, session stays reserved.
+        executable = Path(self.directory.name) / "synthetic-ok-chaos"
+        executable.write_text("#!/bin/sh\ncat > /dev/null\necho '{}'\n")
+        executable.chmod(0o700)
+        post_id = str(uuid.uuid4())
+        with patch.object(self.shim, "CHAOS_BIN", str(executable)), \
+                patch.object(self.shim, "parse_events", side_effect=RuntimeError("secret-post-exec")), \
+                self.assertLogs(self.shim.log.name, level="ERROR") as post_logs:
+            r2 = self.client.post("/turns/" + post_id, json=self.payload, headers=self.headers)
+            self.assertEqual(202, r2.status_code)
+            s2 = self._await_turn(post_id)
+        self.assertEqual("unknown", s2["state"])
+        self.assertIsNone(s2["result"])
+        self.assertIn("RuntimeError", "\n".join(post_logs.output))
+        self.assertNotIn("secret-post-exec", "\n".join(post_logs.output))
+        # Reservation holds while unknown.
+        self.assertEqual(409, self.client.post("/turns/" + str(uuid.uuid4()), json=self.payload, headers=self.headers).status_code)
+
+
 if __name__ == "__main__":
     unittest.main()
