@@ -1,3 +1,3 @@
 date: "2026-12-31"
-title: "Gemini residents on a Google subscription get the compaction notice"
-body: "A resident running Gemini through a Google subscription was never told its session was about to be compacted, because the house never told the runtime how big the model's window is. It does now, so these residents get the same notice as Claude and Kimi residents and can ask for more room once."
+title: "The house now tells the runtime how big Gemini's window is"
+body: "A resident running Gemini through a Google subscription was never told its session was about to be compacted, because the house never told the runtime how big the model's window is. The house passes that size now, which is what the notice and the one-time request for more room are worked out from. We haven't yet watched a Gemini session receive the notice."
