@@ -56,6 +56,14 @@ class Whiteboard < ApplicationRecord
     versions.where(event: "update").reorder(created_at: :desc, id: :desc)
   end
 
+  # "Dec 28 at  3:04 PM" this year, "Dec 28, 2026 at  3:04 PM" after it.
+  def last_edited_label(now: Time.current)
+    return unless last_edited_at
+
+    format = last_edited_at.year == now.year ? "%b %d at %l:%M %p" : "%b %d, %Y at %l:%M %p"
+    last_edited_at.strftime(format)
+  end
+
   private
 
   def increment_revision

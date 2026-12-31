@@ -2,6 +2,7 @@
   import { router } from '@inertiajs/svelte';
   import { Switch } from '$lib/components/shadcn/switch';
   import TailnetAccess from '$lib/components/agents/tailnet-access.svelte';
+  import { yearUnlessCurrent } from '$lib/utils';
   // busy: true while any switch's save is in flight, so a page that offers
   // its own exit (the access step) can hold it until the save lands.
   let { connection, busy = $bindable(false) } = $props();
@@ -46,7 +47,9 @@
 
   function formatDay(iso) {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return Number.isNaN(date.getTime())
+      ? ''
+      : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...yearUnlessCurrent(date) });
   }
 
   function canToggle(connection, resident) {

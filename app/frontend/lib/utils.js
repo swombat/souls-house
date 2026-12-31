@@ -29,6 +29,13 @@ export function formatDateTime(dateString, dateOnly = false) {
   });
 }
 
+// One rule for every date the house shows without a time of year to anchor it:
+// no year while it is this year, the year once it isn't. Spread it into the
+// options of toLocaleDateString / toLocaleString.
+export function yearUnlessCurrent(date, now = new Date()) {
+  return date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
+}
+
 export function formatDate(value) {
   if (!value) return '';
 
@@ -47,7 +54,7 @@ export function formatDate(value) {
     return date.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
-      year: date.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
+      ...yearUnlessCurrent(date, today),
     });
   }
 }

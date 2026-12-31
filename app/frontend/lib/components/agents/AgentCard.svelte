@@ -1,5 +1,6 @@
 <script>
   import { Button } from '$lib/components/shadcn/button/index.js';
+  import { yearUnlessCurrent } from '$lib/utils';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/shadcn/card';
   import { Badge } from '$lib/components/shadcn/badge';
   import {
@@ -71,7 +72,7 @@
     const since = new Date(iso);
     const time = since.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     if (since.toDateString() === new Date().toDateString()) return time;
-    return `${since.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
+    return `${since.toLocaleDateString([], { day: 'numeric', month: 'short', ...yearUnlessCurrent(since) })} ${time}`;
   }
 </script>
 

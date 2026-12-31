@@ -1,3 +1,5 @@
+import { yearUnlessCurrent } from './utils.js';
+
 export function initialsFor(name) {
   if (!name) return '?';
   return name
@@ -8,7 +10,8 @@ export function initialsFor(name) {
     .toUpperCase();
 }
 
-export function shortDate(dateString) {
+// The conversation list's date: "Dec 28" this year, "Dec 28, 2026" after it.
+export function shortDate(dateString, now = new Date()) {
   if (!dateString) return '';
 
   const date = new Date(dateString);
@@ -17,6 +20,7 @@ export function shortDate(dateString) {
   return date.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
+    ...yearUnlessCurrent(date, now),
   });
 }
 

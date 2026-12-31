@@ -72,3 +72,44 @@ test.describe('touch', () => {
     await expect(component.getByRole('button', { name: /^Actions for / })).toBeHidden();
   });
 });
+
+// The hover line's date gains a year once the thread's last activity is from
+// another year. It has a third of the row: the longer text must stay on one
+// line and inside the row, with resident avatars beside it too.
+test('a date from another year fits the hover line on one line', async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const participants = ['Lume', 'Mira', 'Reed'].map((name, i) => ({
+    id: `a${i}`,
+    type: 'agent',
+    name,
+    colour: 'teal',
+    icon: 'Leaf',
+  }));
+  const old = [
+    { id: 'o1', title: 'Last year, a bare model', message_count: 12345, activity_at: '2025-09-28T12:00:00Z' },
+    {
+      id: 'o2',
+      title: 'Last year, three residents',
+      message_count: 12345,
+      context_tokens: 987000,
+      activity_at: '2025-09-28T12:00:00Z',
+      manual_responses: true,
+      participants_json: participants,
+    },
+  ].map((chat) => ({ manual_responses: false, visual_tag: null, room_id: null, ...chat }));
+  const component = await mount(ChatListItemsHarness, { props: { chats: old, rooms } });
+
+  for (const name of [/bare model/, /three residents/]) {
+    const row = component.getByRole('link', { name });
+    const date = row.getByText('Sep 28, 2025');
+    // The date shows while the row's bottom line is hovered, not the title.
+    await date.locator('..').hover();
+    await expect(date).toBeVisible();
+    const [d, r] = [await date.boundingBox(), await row.boundingBox()];
+    expect(d.height).toBeLessThan(24);
+    expect(d.x).toBeGreaterThanOrEqual(r.x);
+    expect(d.x + d.width).toBeLessThanOrEqual(r.x + r.width);
+    expect(await date.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: `tmp/row-date-year-${name.source.replace(/\W+/g, '-')}.png` });
+  }
+});

@@ -8,6 +8,7 @@
   import { router } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { authorityDescription } from '$lib/connection-authority';
+  import { yearUnlessCurrent } from '$lib/utils';
 
   // `waiting` renders the requests still needing a decision, which
   // AgentIntegrationsPanel puts above the resident's own integrations so they
@@ -62,7 +63,9 @@
 
   function formatDay(iso) {
     const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return Number.isNaN(date.getTime())
+      ? ''
+      : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...yearUnlessCurrent(date) });
   }
 </script>
 

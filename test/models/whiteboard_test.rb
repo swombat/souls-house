@@ -73,4 +73,20 @@ class WhiteboardTest < ActiveSupport::TestCase
     assert_nil board.editor_name
   end
 
+
+  test "last_edited_label leaves the year off this year and adds it afterwards" do
+    board = whiteboards(:project_notes)
+    board.update_columns(last_edited_at: Time.zone.local(2026, 12, 28, 15, 4))
+
+    assert_equal "Dec 28 at  3:04 PM", board.last_edited_label(now: Time.zone.local(2026, 12, 31, 12))
+    assert_equal "Dec 28, 2026 at  3:04 PM", board.last_edited_label(now: Time.zone.local(2027, 1, 1, 12))
+  end
+
+  test "last_edited_label is nil for a note nobody has edited" do
+    board = whiteboards(:project_notes)
+    board.update_columns(last_edited_at: nil)
+
+    assert_nil board.last_edited_label
+  end
+
 end

@@ -8,6 +8,8 @@ import {
   lastValue,
   weeklyDelta,
   timeAgo,
+  shortDate,
+  shortDateTime,
 } from './format.js';
 
 describe('dashboard formatting', () => {
@@ -55,5 +57,22 @@ describe('dashboard formatting', () => {
     expect(timeAgo('2026-10-25T11:15:00Z', now)).toBe('45m ago');
     expect(timeAgo('2026-10-24T12:00:00Z', now)).toBe('24h ago');
     expect(timeAgo('2026-10-20T12:00:00Z', now)).toBe('5d ago');
+  });
+});
+
+describe('dates across a new year', () => {
+  const newYearsEve = new Date('2026-12-31T12:00:00Z');
+  const newYearsDay = new Date('2027-01-01T12:00:00Z');
+
+  it('shortDate names the year only for days outside the current one', () => {
+    expect(shortDate('2026-12-28', newYearsEve)).toBe('28 Dec');
+    expect(shortDate('2026-12-28', newYearsDay)).toBe('28 Dec 2026');
+    expect(shortDate('2027-01-01', newYearsDay)).toBe('1 Jan');
+  });
+
+  it('shortDateTime does the same', () => {
+    expect(shortDateTime('2026-12-28T12:00:00Z', newYearsEve)).not.toMatch(/2026/);
+    expect(shortDateTime('2026-12-28T12:00:00Z', newYearsDay)).toMatch(/28 Dec 2026/);
+    expect(shortDateTime(null)).toBe('?');
   });
 });
