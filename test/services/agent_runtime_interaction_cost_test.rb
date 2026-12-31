@@ -558,6 +558,22 @@ class AgentRuntimeInteractionCostTest < ActiveSupport::TestCase
     assert_equal "gpt-6.1-terra", Chat.provider_model_id("openai/gpt-6.1-terra")
   end
 
+  test "Qwen3.8 Flash and Ternary Bonsai 2 9B are priced from their OpenRouter endpoints" do
+    {
+      "qwen/qwen3.8-flash" => "0.836",
+      "qwen/qwen3.8-flash-20260826" => "0.836",
+      "prism-ml/ternary-bonsai-2-9b" => "0.33"
+    }.each do |model, amount|
+      cost = build_interaction(
+        provider: "openrouter", model: model,
+        uncached_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000,
+        cache_read_input_tokens: 1_000_000, output_tokens: 1_000_000
+      ).estimated_cost
+      assert_equal amount, cost[:amount_usd], model
+      assert_equal "2026-12-31", cost[:pricing_as_of], model
+    end
+  end
+
   test "Kimi K3.2 Flash is priced from the Moonshot AI endpoint" do
     cost = build_interaction(
       provider: "openrouter", model: "moonshotai/kimi-k3.2-flash",

@@ -34,6 +34,8 @@ class AgentRuntimeInteractionCost
   DECEMBER_21_MODELS = %w[anthropic/claude-opus-5.6 anthropic/claude-sonnet-5.6].freeze
   DECEMBER_26_PRICING_AS_OF = Date.new(2026, 12, 26)
   DECEMBER_26_MODELS = %w[moonshotai/kimi-k3.2-flash].freeze
+  DECEMBER_31_PRICING_AS_OF = Date.new(2026, 12, 31)
+  DECEMBER_31_MODELS = %w[prism-ml/ternary-bonsai-2-9b qwen/qwen3.8-flash].freeze
   TOKENS_PER_MILLION = BigDecimal("1000000")
 
   # Public list prices in USD per million tokens, taken from the route's
@@ -138,6 +140,8 @@ class AgentRuntimeInteractionCost
     [ /\A(?:qwen\/)?qwen3\.8-max(?:-\d{4})?\z/, "qwen/qwen3.8-max", 2, 6 ],
     [ /qwen\/qwen3\.7-max\z/, "qwen/qwen3.7-max", 1.475, 4.425 ],
     [ /qwen\/qwen3\.8-omni-flash\z/, "qwen/qwen3.8-omni-flash", 0.15, 0.47 ],
+    [ /\A(?:qwen\/)?qwen3\.8-flash(?:-\d{8})?\z/, "qwen/qwen3.8-flash", 0.15, 0.47 ],
+    [ /\A(?:prism-ml\/)?ternary-bonsai-2-9b(?:-\d{8})?\z/, "prism-ml/ternary-bonsai-2-9b", 0.08, 0.13 ],
     [ /\A(?:z-ai\/)?glm-5\.4\z/, "z-ai/glm-5.4", 1.4, 4.4 ],
     [ /\A(?:z-ai\/)?glm-5\.3-prime\z/, "z-ai/glm-5.3-prime", 2.8, 8.8 ],
     [ /\A(?:z-ai\/)?glm-5\.3-flashx-legal\z/, "z-ai/glm-5.3-flashx-legal", 0.37, 1.25 ],
@@ -202,6 +206,8 @@ class AgentRuntimeInteractionCost
     "moonshotai/kimi-k2.7-code" => 0.16,
     "qwen/qwen3.7-max" => 0.295,
     "qwen/qwen3.8-omni-flash" => 0.016,
+    "qwen/qwen3.8-flash" => 0.016,
+    "prism-ml/ternary-bonsai-2-9b" => 0.04,
     "qwen/qwen4-max" => 0.075,
     "qwen/qwen4-35b-a3b" => 0.003,
     "qwen/qwen3.8-max-prime" => 0.5,
@@ -233,6 +239,7 @@ class AgentRuntimeInteractionCost
     "qwen/qwen3.7-max" => 1.84375,
     "qwen/qwen4-max" => 1.875,
     "qwen/qwen4-35b-a3b" => 0.075,
+    "qwen/qwen3.8-flash" => 0.2,
     "meta/muse-ember" => 0.125
   }.transform_values { |rate| BigDecimal(rate.to_s) }.freeze
 
@@ -300,7 +307,8 @@ class AgentRuntimeInteractionCost
 
   def pricing_as_of(price)
     model = price&.dig(:model)
-    date = if DECEMBER_26_MODELS.include?(model) then DECEMBER_26_PRICING_AS_OF
+    date = if DECEMBER_31_MODELS.include?(model) then DECEMBER_31_PRICING_AS_OF
+    elsif DECEMBER_26_MODELS.include?(model) then DECEMBER_26_PRICING_AS_OF
     elsif DECEMBER_21_MODELS.include?(model) then DECEMBER_21_PRICING_AS_OF
     elsif DECEMBER_19_MODELS.include?(model) then DECEMBER_19_PRICING_AS_OF
     elsif DECEMBER_5_MODELS.include?(model) then DECEMBER_5_PRICING_AS_OF

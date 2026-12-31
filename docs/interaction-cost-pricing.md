@@ -241,6 +241,18 @@ these estimates do not model. Direct id `gpt-6.1-terra`. Same reasoning
 controls as GPT-6.1 Sol (none to max). Recheck against OpenAI's pricing page,
 which returned HTTP 403 from the house.
 
+Ternary Bonsai 2 9B (added December 31, 2026; announced October 15 on
+prismml.com): input 0.08, cache read 0.04, output 0.13, from the one OpenRouter
+endpoint for `prism-ml/ternary-bonsai-2-9b` on 2026-12-31. The host is
+Darkbloom (int4), a third party; Prism ML has no route of its own there. No
+cache-write price is listed, so cache writes fall back to the input rate.
+Reasoning can be turned off, so it has the on/off toggle.
+
+Qwen3.8 Flash (price rule added December 31, 2026; the model was already
+selectable): input 0.15, cache read 0.016, cache write 0.20, output 0.47, from
+the OpenRouter endpoints for `qwen/qwen3.8-flash` (Alibaba, served as
+`qwen/qwen3.8-flash-20260826`) on 2026-12-31.
+
 Kimi K3.2 Flash (added December 26, 2026; announced December 22,
 kimi.com/en/blog/kimi-k3-2-flash): input 0.30, cache read 0.006, output 1.20,
 stated in Moonshot AI's post and matching the one OpenRouter endpoint for

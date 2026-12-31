@@ -66,6 +66,7 @@ class ChatThinkingTest < ActiveSupport::TestCase
       "minimax/minimax-m4" => [ "MiniMax", %w[none high] ],
       "minimax/minimax-m3.1-flash" => [ "MiniMax", %w[none high] ],
       "inception/mercury-3" => [ "Inception", %w[none high] ],
+      "prism-ml/ternary-bonsai-2-9b" => [ "Prism ML", %w[none high] ],
       "amazon/ergo-1.0" => [ "Amazon", %w[none high] ],
       "z-ai/glm-5.4" => [ "Z.ai", %w[none high] ],
       "qwen/qwen4-35b-a3b" => [ "Qwen", %w[none high] ],

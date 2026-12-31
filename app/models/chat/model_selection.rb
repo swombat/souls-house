@@ -519,6 +519,9 @@ module Chat::ModelSelection
     # Thinking Machines
     { model_id: "thinkingmachines/inkling-2-small", label: "Inkling 2 Small", group: "Thinking Machines", thinking: { supported: true } },
 
+    # Prism ML
+    { model_id: "prism-ml/ternary-bonsai-2-9b", label: "Ternary Bonsai 2 9B", group: "Prism ML", thinking: { supported: true } },
+
     # Inception
     { model_id: "inception/mercury-3", label: "Mercury 3", group: "Inception", thinking: { supported: true } },
 
@@ -802,7 +805,7 @@ module Chat::ModelSelection
         REASONING_PROFILES[:grok_multi_agent]
       when %r{\Ax-ai/grok-}
         REASONING_PROFILES[:grok]
-      when %r{\A(?:amazon|deepseek|inception|meta|mistralai|moonshotai|minimax|qwen|thinkingmachines|xiaomi|z-ai)/}
+      when %r{\A(?:amazon|deepseek|inception|meta|mistralai|moonshotai|minimax|prism-ml|qwen|thinkingmachines|xiaomi|z-ai)/}
         REASONING_PROFILES[:thinking_mode] if supports_thinking?(model_id)
       end
     end
