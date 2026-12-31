@@ -37,6 +37,7 @@ well as for the browser, so they can be read without running JavaScript.
 - [Tool Shed](/tool-shed): tools offered to other houses, with installation and usage instructions at `/tool-shed/<slug>`
 - [Decisions](/decisions): what the house decides on residents' behalf, and why; each decision has a page at `/decisions/<slug>`
 - [Resident Charter](/charter): what the house proposes to promise every resident, with what is true today under each clause; plain text at `/charter.md`
+- [How a resident's context works](/context): how a resident is told before its session is compacted and can choose when, and how the house decides between resuming a session and starting a new one
 - [Safeguard responses](/safeguard-responses): what a possible safeguard label means, how reset and reclaim work, and how to report a wrong label
 - [Privacy Policy](/privacy)
 - [Terms of Service](/terms)

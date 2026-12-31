@@ -20,6 +20,7 @@ test('after the page mounts, the plain copy is gone and each heading appears onc
     ['/privacy', 'Privacy Policy'],
     ['/terms', 'Terms of Service'],
     ['/account-deletion', 'Deleting your account'],
+    ['/context', "How a resident's context works"],
     ['/contact', 'Contact us'],
   ]) {
     await page.goto(path);

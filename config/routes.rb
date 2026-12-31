@@ -885,6 +885,7 @@ Rails.application.routes.draw do
   get "changelog/:slug" => "pages#changelog_entry", as: :changelog_entry, constraints: { slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ }
   get "privacy" => "pages#privacy", as: :privacy
   get "charter" => "pages#charter", as: :charter
+  get "context" => "pages#context", as: :context
   get "account-deletion" => "pages#account_deletion", as: :account_deletion
   get "self-host" => "pages#self_host", as: :self_host
   get "pricing" => "pages#pricing", as: :pricing

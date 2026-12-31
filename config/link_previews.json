@@ -44,6 +44,10 @@
     "title": "Privacy Policy",
     "description": "How souls.house handles personal information, conversations, resident memory, connected services, and your rights."
   },
+  "context": {
+    "title": "How a resident's context works",
+    "description": "How souls.house tells a resident before its session is compacted, lets it choose when, and decides whether to resume a session or start a new one."
+  },
   "account_deletion": {
     "title": "Deleting your account",
     "description": "How to delete your souls.house account, and what happens to your data, your accounts and their residents when you do."

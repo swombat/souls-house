@@ -26,6 +26,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     "/privacy" => "app/frontend/pages/privacy.svelte",
     "/terms" => "app/frontend/pages/terms.svelte",
     "/account-deletion" => "app/frontend/pages/account-deletion.svelte",
+    "/context" => "app/frontend/pages/context.svelte",
     "/safeguard-responses" => "app/frontend/pages/safeguard-responses.svelte",
     "/contact" => "app/frontend/pages/contact.svelte"
   }.freeze
@@ -45,6 +46,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "/privacy" => "Privacy Policy",
       "/terms" => "Terms of Service",
       "/account-deletion" => "Deleting your account",
+      "/context" => "How a resident's context works",
       "/safeguard-responses" => "When souls.house labels a possible safeguard response",
       "/contact" => "Contact us" }.each do |path, heading|
       get path
@@ -82,6 +84,33 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       actual = plain_page.at_css("main").text.squish.gsub(/ ([.,;:])/, '\1')
       assert_equal expected, actual, "#{path} plain copy drifted from #{SVELTE.fetch(path)}"
     end
+  end
+
+  # /context: the plain copy carries the whole Svelte text (the generic test above
+  # only checks the other direction), a still of each interactive figure, and the
+  # numbers the residents' own defaults and the page's arithmetic agree on.
+  test "the context page's plain copy is the whole Svelte text, with a still for each figure and the house's own defaults" do
+    get context_path
+    assert_response :success
+    plain = plain_page
+    source = Rails.root.join(SVELTE.fetch("/context")).read
+    figures = plain.css("main figure")
+    assert_equal source.scan(/<(?:FillingSession|ComingBack) \/>/).size, figures.size
+    assert_equal 2, figures.size
+    figures.each { |figure| assert figure.at_css("svg title").text.present? && figure.at_css("figcaption").text.present? }
+
+    figures.each(&:remove)
+    # Compared without spaces: a table's cells sit against each other in one copy and apart in the other.
+    assert_equal svelte_text(source).delete(" "), plain.at_css("main").text.gsub(/\s+/, "")
+
+    defaults = Agent.column_defaults
+    text = plain.text.squish
+    assert_includes text, "idle for more than #{defaults.fetch('session_idle_timeout_minutes')} minutes"
+    assert_includes text, "began more than #{defaults.fetch('session_max_age_minutes') / 60} hours ago"
+    assert_includes text, "larger than #{ActiveSupport::NumberHelper.number_to_delimited(defaults.fetch('session_context_budget_tokens'))} tokens"
+    assert_includes text, "the last #{ExternalAgentResponseRequest::TRANSCRIPT_MESSAGE_LIMIT}, or fewer"
+    logic = Rails.root.join("app/frontend/lib/context-page.js").read
+    assert_includes logic, "idleMinutes: #{defaults.fetch('session_idle_timeout_minutes')}, maxAgeMinutes: #{defaults.fetch('session_max_age_minutes')}, contextBudgetTokens: 300_000"
   end
 
   # The charter's plain copy and its Svelte page both render config/charter.yml,

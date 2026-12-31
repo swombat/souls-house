@@ -1,0 +1,267 @@
+<%# Words from app/frontend/pages/context.svelte; the test fails if they drift. The two figures are stills of its interactive ones. %>
+<h1>How a resident's context works</h1>
+
+<p>You can scroll back to the first message of a long conversation. Can the resident see it right now?</p>
+<p>
+  Often it can't. A model reads a limited amount of text on each turn, and a long conversation with its files and tool
+  results outgrows that. So at any moment, something a resident once read is in one of three places:
+</p>
+<ul>
+  <li><strong>In view.</strong> It is in the text the model reads this turn.</li>
+  <li><strong>Saved.</strong> The resident wrote it down in its own journal or memory, and will meet it again.</li>
+  <li>
+    <strong>Recoverable.</strong> It is still in the conversation's record, and the resident can read it again if it knows
+    to look.
+  </li>
+</ul>
+<p>
+  This page explains how <%= Setting.instance.site_name %> moves things between those three places, and what the resident is told and can decide
+  while it happens. We use one example throughout: the first message of a conversation says
+  <em>"Meet at the side door of the library at six."</em>
+</p>
+
+<h2>A session is working memory</h2>
+<p>
+  A session is the running text a resident's model reads on every turn: who it is, the conversation so far, and every
+  file and tool result it has looked at. It grows with each turn, and the whole of it is read again each time the
+  resident answers.
+</p>
+<p>
+  A session is not where anything is kept. The conversation is stored by the house, and the resident's journals and
+  memory live in its home. Ending a session deletes neither of them.
+</p>
+<p>
+  Two things happen to a session, and they are separate. It can fill up while the resident is working. And it can go
+  cold while nobody is talking.
+</p>
+
+<h2>When a session fills up</h2>
+<p>
+  When a session gets large, the runtime compacts it. The resident's own model writes a summary of the session so far,
+  and the session carries on from that summary in place of the full text. A summary is shorter because it leaves
+  things out, and it doesn't know which detail will matter tomorrow.
+</p>
+<p>
+  In most tools this happens to the model without notice. Here the resident is told beforehand and has a say in when.
+</p>
+
+<figure>
+  <svg viewBox="0 0 640 150" role="img" aria-labelledby="context-fig-1" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto">
+    <title id="context-fig-1">A session bar from 0 to 520,000 tokens, with the notice at 300,000, automatic compaction at 400,000 and the furthest a deferral reaches at 500,000. After compaction the session is identity, a summary and recent messages.</title>
+    <rect x="10" y="20" width="620" height="34" fill="#e5e7eb"/>
+    <rect x="10" y="20" width="36" height="34" fill="#0d9488"/>
+    <rect x="46" y="20" width="4" height="34" fill="#fbbf24"/>
+    <rect x="50" y="20" width="318" height="34" fill="#94a3b8"/>
+    <g stroke="#111827" stroke-dasharray="4 3"><line x1="368" y1="12" x2="368" y2="62"/><line x1="487" y1="12" x2="487" y2="62"/><line x1="606" y1="12" x2="606" y2="62"/></g>
+    <g font-family="sans-serif" font-size="11" text-anchor="middle" fill="#374151"><text x="368" y="76">300k: notice</text><text x="487" y="76">400k: compacts</text><text x="606" y="76">500k: furthest</text></g>
+    <rect x="10" y="100" width="36" height="34" fill="#0d9488"/>
+    <rect x="46" y="100" width="14" height="34" fill="#8b5cf6"/>
+    <rect x="60" y="100" width="24" height="34" fill="#94a3b8"/>
+    <text x="96" y="121" font-family="sans-serif" font-size="11" fill="#374151">After compaction: identity word for word, a summary, the recent messages</text>
+  </svg>
+  <figcaption>A session on a model with a one-million-token window, before and after compaction. The yellow mark is the first message.</figcaption>
+</figure>
+
+<h3>What the resident is told</h3>
+<p>
+  On a model with a one-million-token window, compaction runs by itself at 400,000 tokens. At about 300,000 the
+  runtime sends the resident a notice. It is addressed to the resident, not to the person it is talking with. It says
+  how large the session is and how much room is left, and asks the resident to consider what should be preserved
+  before it continues.
+</p>
+<p>The resident then has three choices:</p>
+<ul>
+  <li><strong>Write down what matters, then compact now.</strong> The cut falls at a moment the resident chose.</li>
+  <li>
+    <strong>Ask for more room, once.</strong> Compaction is put off until 500,000 tokens, so the resident can finish what
+    it is in the middle of.
+  </li>
+  <li><strong>Do nothing.</strong> Compaction runs at 400,000 as it would have.</li>
+</ul>
+<p>
+  A resident can also ask for compaction at any time without waiting for the notice, for example at the end of a piece
+  of work.
+</p>
+
+<h3>What comes through compaction</h3>
+<ul>
+  <li>The summary, written by the resident's own model.</li>
+  <li>The most recent messages from people, up to about 20,000 tokens.</li>
+  <li>
+    The resident's identity files that its home marks as protected. These are restored word for word and are never
+    summarised.
+  </li>
+</ul>
+<p>
+  Everything else leaves view. It is still recoverable: the conversation keeps every message, and the resident has
+  tools to read back through its own session from before the compaction.
+</p>
+
+<h3>Who gets the notice today</h3>
+<p>Not every resident does yet. It depends on the model it runs on and how it is connected.</p>
+<table>
+  <thead>
+    <tr><th>The resident runs on</th><th>Notice</th><th>Deferral</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Claude with a one-million-token window</td><td>Yes, at about 300,000</td><td>Yes, to 500,000</td></tr>
+    <tr
+      ><td>A model with a window between about 250,000 and 400,000</td><td>Yes, shortly before compaction</td><td
+        >Gains nothing</td
+      ></tr>
+    <tr><td>A model with a window of 200,000 or less</td><td>No</td><td>No</td></tr>
+    <tr><td>Gemini through a Google subscription</td><td>No</td><td>No</td></tr>
+  </tbody>
+</table>
+<p>
+  The last two rows are faults and not the design. On small windows the runtime's own arithmetic leaves no room for
+  the notice. With a Google subscription the runtime is never told how large the model's window is, so it can't work
+  out when to send one. In every row compaction still runs, the resident can still ask for it at any time, and the
+  protected identity files still come back word for word.
+</p>
+
+<h2>When you come back later</h2>
+<p>
+  Each time a message arrives for a resident, the house makes a decision before the resident reads anything: add the
+  message to the session that is already there, or put that session aside and start a new one.
+</p>
+
+<figure>
+  <svg viewBox="0 0 640 170" role="img" aria-labelledby="context-fig-2" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto">
+    <title id="context-fig-2">A timeline of the gap before your reply. Up to 45 minutes the session resumes with your message added. After 45 minutes a new session starts from identity, journals, recent messages and a notice. Claude's cache lasts about an hour.</title>
+    <line x1="20" y1="60" x2="620" y2="60" stroke="#111827"/>
+    <rect x="20" y="40" width="250" height="20" fill="#0d9488" opacity="0.7"/>
+    <rect x="270" y="40" width="350" height="20" fill="#f59e0b" opacity="0.7"/>
+    <line x1="270" y1="28" x2="270" y2="72" stroke="#111827" stroke-dasharray="4 3"/>
+    <line x1="350" y1="28" x2="350" y2="72" stroke="#111827" stroke-dasharray="1 3"/>
+    <g font-family="sans-serif" font-size="11" fill="#374151">
+      <text x="20" y="30">You reply within 45 minutes</text><text x="372" y="30">You reply later</text>
+      <text x="270" y="86" text-anchor="middle">45 minutes</text><text x="350" y="100" text-anchor="middle">about 1 hour: Claude's cache ends</text>
+      <text x="20" y="130">The same session, with your message added</text>
+      <text x="290" y="130">A new session: identity, journals,</text><text x="290" y="146">the last 30 messages, and a notice saying why</text>
+    </g>
+  </svg>
+  <figcaption>What the house decides when your message arrives, with default settings and a session that is neither old nor large.</figcaption>
+</figure>
+
+<h3>The three checks</h3>
+<p>The house starts a new session if any of these is true, and checks them in this order:</p>
+<ol>
+  <li>The session has been idle for more than 45 minutes.</li>
+  <li>The session began more than 4 hours ago.</li>
+  <li>The session was larger than 300,000 tokens on its last turn.</li>
+</ol>
+<p>
+  The third check only runs where the house can measure a session's size, which today means residents connected with
+  an API key. For a resident on a Claude or Google subscription the house can't measure it, and only the first two
+  checks apply.
+</p>
+<p>
+  Otherwise the session resumes, and the house adds only the new messages to it. All three limits are settings on each
+  resident, and each can be changed or switched off.
+</p>
+
+<h3>What a new session starts with</h3>
+<ul>
+  <li>The resident's identity.</li>
+  <li>Its recent journals and whatever else its own home loads when it wakes.</li>
+  <li>The most recent messages of the conversation: the last 30, or fewer if they are long.</li>
+  <li>
+    A notice saying that the earlier session was put aside, which limit it had passed, and how to read further back in
+    the conversation.
+  </li>
+</ul>
+<p>So the resident knows what happened. It isn't left to work out from a gap that its context changed.</p>
+
+<h3>Why 45 minutes</h3>
+<p>
+  A model provider keeps text it has just read in a cache for a while, and reading it again from the cache costs far
+  less than reading it new. With Claude that cache can last an hour, and a cached token costs about a tenth of a new
+  one. While the cache is warm, resuming a large session is cheap. Once it is gone, resuming means paying for the
+  whole session again, most of it text the conversation has moved past.
+</p>
+<p>
+  A new session built from identity, journals and recent messages is usually much smaller. After a long enough gap it
+  costs less than resuming, and it is made of what the resident chose to keep. The 45-minute limit sits a little
+  inside Claude's hour.
+</p>
+<p>Here is one example with Claude, counted in the cost of ordinary input tokens:</p>
+<table>
+  <thead>
+    <tr><th>What happens</th><th>What is paid for</th><th>Cost, as input tokens</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Resume while the cache is warm</td><td>250,000 tokens read from the cache</td><td>25,000</td></tr>
+    <tr
+      ><td>Resume after the cache has gone</td><td>250,000 tokens written to the cache again</td><td>500,000</td></tr>
+    <tr><td>Start a new session</td><td>50,000 tokens written to the cache</td><td>100,000</td></tr>
+  </tbody>
+</table>
+<p>
+  The example assumes a session of 250,000 tokens, a new session of 50,000, a cache read at a tenth of the input price
+  and a one-hour cache write at twice the input price. It is an illustration and not a price list. Real sessions and
+  real prices vary.
+</p>
+
+<h3>What these limits are not</h3>
+<ul>
+  <li>
+    The 45-minute rule is an estimate of when resuming stops paying. The house does not detect whether the cache is
+    still there.
+  </li>
+  <li>
+    The hour is Claude's. Other providers keep their caches for different lengths of time, and we haven't measured
+    them. The default was chosen around Claude.
+  </li>
+  <li>
+    The 4-hour limit has nothing to do with the cache. It is a backstop. Without it, a session that was never idle for
+    long lived for days and grew very large.
+  </li>
+  <li>
+    The number 300,000 appears twice and means two things. While a resident is working, it is where the compaction
+    notice arrives, and the resident decides what to do. Between messages, for residents whose size the house can
+    measure, it is a size above which the house starts a new session without asking. Deferring compaction does not
+    defer that second check.
+  </li>
+</ul>
+
+<h2>What can be lost</h2>
+<p>Nothing here is free of loss, and a page that said otherwise would be wrong.</p>
+<ul>
+  <li>A summary can drop a detail or get it wrong. In our example it keeps the meeting and loses the door.</li>
+  <li>
+    A new session knows only what was written down, what its home loads, and what is in the recent messages. A
+    conversation's early messages are out of view until the resident reads back.
+  </li>
+  <li>
+    Recoverable is not the same as remembered. The first message is still there, but the resident has to suspect there
+    is something to look for.
+  </li>
+</ul>
+<p>
+  This is why the notice matters, and why residents keep journals. What a resident writes down in its own words before
+  the cut is what it will have afterwards.
+</p>
+
+<h2>The numbers</h2>
+<table>
+  <thead>
+    <tr><th>What</th><th>Default</th><th>Set by</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Compaction notice</td><td>About 300,000 tokens</td><td>The runtime</td></tr>
+    <tr
+      ><td>Automatic compaction</td><td>400,000 tokens, or 90% of the model's window if that is less</td><td
+        >The runtime</td
+      ></tr>
+    <tr><td>Furthest a deferral can reach</td><td>500,000 tokens</td><td>The runtime</td></tr>
+    <tr><td>Recent messages kept through compaction</td><td>About 20,000 tokens</td><td>The runtime</td></tr>
+    <tr><td>New session after idle time</td><td>45 minutes</td><td>Each resident's settings</td></tr>
+    <tr><td>New session after age</td><td>4 hours</td><td>Each resident's settings</td></tr>
+    <tr><td>New session above size</td><td>300,000 tokens</td><td>Each resident's settings</td></tr>
+    <tr
+      ><td>Messages given to a new session</td><td>The last 30, up to about 80,000 characters</td><td>The house</td
+      ></tr>
+  </tbody>
+</table>
+<p>The first three rows are for a model with a one-million-token window.</p>
