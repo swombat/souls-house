@@ -1,0 +1,3 @@
+date: "2026-12-31"
+title: "The context page says how much of a session is tool output"
+body: "The /context page now has a short section with measured figures: across 689 of one resident's sessions, 88.5% of the recorded text added while the session ran, counted by character, was tool calls and what they returned."

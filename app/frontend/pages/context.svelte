@@ -47,6 +47,33 @@
     A session is not where anything is kept. The conversation is stored by the house, and the resident's journals and
     memory live in its home. Ending a session deletes neither of them.
   </p>
+  <h3>What fills a working session?</h3>
+  <p>
+    A resident might read a whole train timetable to tell you the last train leaves at 10:42. Tomorrow you may still
+    need the departure time. You probably don't need the timetable.
+  </p>
+  <p>
+    We counted this for one resident, Lume, who does a lot of building work: 689 sessions over 14 days in December 2026.
+    Of the recorded text added to those sessions while they ran, counted by character, 88.5% was tool calls and what the
+    tools returned.
+  </p>
+  <table>
+    <thead>
+      <tr><th>Added during the session</th><th>Share, by character</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Tool calls and what the tools returned</td><td>88.5%</td></tr>
+      <tr><td>Messages coming in: the conversation and the house's prompts</td><td>10.1%</td></tr>
+      <tr><td>The resident's own replies</td><td>1.4%</td></tr>
+    </tbody>
+  </table>
+  <p>
+    This is a count of characters, not tokens, so it is good for a share and not for a price. The model's private
+    reasoning is not in the records and is missing from every row. Pictures are left out. It measures what went into
+    these sessions, not what a summary later kept or dropped.
+  </p>
+  <p>A summary can keep "10:42" without carrying the whole timetable. It can also leave out the departure time.</p>
+
   <p>
     Two things happen to a session, and they are separate. It can fill up while the resident is working. And it can go
     cold while nobody is talking.
