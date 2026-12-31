@@ -51,7 +51,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     saved_changes.keys.intersect?(COST_ACTIVITY_FIELDS)
   }
   after_update_commit :enqueue_follow_through_check, if: -> { saved_change_to_finished_at? && finished_at.present? }
-  after_update_commit :enqueue_pending_wake_release, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind == "conversation" }
+  after_update_commit :enqueue_pending_wake_release, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind.in?([ "conversation", QuietWake::TRIGGER_KIND ]) }
   after_update_commit :enqueue_oom_check, if: -> { saved_change_to_finished_at? && finished_at.present? }
   after_update_commit :enqueue_rhythm_tidy_check, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind == "conversation" && chat_id }
   after_update_commit :enqueue_telegram_completion_notice, if: -> {
@@ -162,16 +162,16 @@ class AgentRuntimeInteraction < ApplicationRecord
   end
   scope :waking, -> { working.where(Arel.sql(waking_phase_sql)) }
 
-  def self.record_trigger!(agent:, chat:, trigger_kind:, conversation_id:, requested_by:, session_id:, endpoint_url:, request_text:, last_included_message_id: nil, shown_message_ids: [], provider_auth_mode: "api_key", provider: nil, model: nil, wake_source_kinds: [], requested_at: nil)
+  def self.record_trigger!(agent:, chat:, trigger_kind:, conversation_id:, requested_by:, session_id:, endpoint_url:, request_text:, last_included_message_id: nil, shown_message_ids: [], provider_auth_mode: "api_key", provider: nil, model: nil, wake_source_kinds: [], requested_at: nil, admission: nil)
     interaction = transaction do
+      # A turn the house starts on its own (the quiet wake) brings its own
+      # admission: it takes the room and resident locks, room first, and
+      # raises if what it was reserved for changed while the runtime was
+      # being readied.
+      admission&.call
       # Legacy conversation transport still admits under the same room lock as
       # live reservations and seat removal; never hold it across the network.
-      if trigger_kind == "conversation" && requested_at
-        chat.lock!(PendingWake::DECISION_LOCK)
-        raise ArgumentError, "Conversation unavailable" unless chat.respondable? && chat.manual_responses?
-        raise Chat::ParticipantChanged, "Resident's conversation seat has changed" unless chat.agent_seated_for_request?(agent.id, requested_at)
-        raise Chat::AlreadyResponding, "#{agent.name} is already responding" if chat.agent_response_active?(agent)
-      end
+      admit_conversation_turn!(agent, chat, requested_at) if trigger_kind == "conversation" && requested_at
       agent.with_lock(PendingWake::DECISION_LOCK) do
         raise Agent::RuntimeAvailability::Unavailable, "Resident is inactive" unless agent.active?
         if Agents::RemoteRuntime.refresh_pending?(agent)
@@ -206,6 +206,14 @@ class AgentRuntimeInteraction < ApplicationRecord
     interaction&.record_error!(e)
     raise
   end
+
+  def self.admit_conversation_turn!(agent, chat, requested_at)
+    chat.lock!(PendingWake::DECISION_LOCK)
+    raise ArgumentError, "Conversation unavailable" unless chat.respondable? && chat.manual_responses?
+    raise Chat::ParticipantChanged, "Resident's conversation seat has changed" unless chat.agent_seated_for_request?(agent.id, requested_at)
+    raise Chat::AlreadyResponding, "#{agent.name} is already responding" if chat.agent_response_active?(agent)
+  end
+  private_class_method :admit_conversation_turn!
 
   def record_result!(result = nil, from_callback: false, **fields)
     result ||= fields
@@ -823,7 +831,10 @@ class AgentRuntimeInteraction < ApplicationRecord
   # takes the chat lock before looking), so a wake whose queue! had not yet
   # committed is still found.
   def enqueue_pending_wake_release
-    PendingWakeJob.set(wait: PendingWakeJob::DELAY).perform_later(chat_id, agent_id)
+    # A quiet wake is recorded without a chat; the room it held is in its
+    # conversation id.
+    held_chat_id = chat_id || Chat.decode_id(conversation_obfuscated_id)
+    PendingWakeJob.set(wait: PendingWakeJob::DELAY).perform_later(held_chat_id, agent_id) if held_chat_id
   rescue StandardError => error
     Rails.logger.warn("Pending wake release enqueue failed for interaction #{id}: #{error.class}")
   end

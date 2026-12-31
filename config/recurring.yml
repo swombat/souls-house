@@ -10,6 +10,12 @@
 #     schedule: at 5am every day
 
 production:
+  # One quiet turn before a resident's sitting ends (QuietWake).
+  quiet_wake_sweep:
+    class: QuietWakeSweepJob
+    queue: default
+    schedule: every minute
+
   # Inert unless the house explicitly enables resident file witness.
   resident_witness_sweep:
     class: ResidentWitnessSweepJob

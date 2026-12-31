@@ -273,6 +273,11 @@ def main() -> None:
         append_trace(event, assistant, False)
         return
 
+    # A quiet wake asks one question and is done: no journal prompt behind it.
+    if os.environ.get("SOULSHOUSE_QUIET_WAKE") == "1":
+        append_trace(event, assistant, False)
+        return
+
     # Resident scripts live in identity; implementation support is runtime-owned.
     support = Path(os.environ.get("AGENT_RUNTIME_DOCS_PATH", "/usr/local/share/helixkit-agent"))
     sys.path.insert(0, str(support))

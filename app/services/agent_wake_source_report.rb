@@ -15,7 +15,7 @@ class AgentWakeSourceReport
   # In display order.
   ROWS = %w[person resident own_schedule house visiting mixed unknown].freeze
 
-  HOUSE_TRIGGER_KINDS = %w[orientation safeguard_reclaim_offer].freeze
+  HOUSE_TRIGGER_KINDS = %w[orientation safeguard_reclaim_offer quiet_note].freeze
 
   def initialize(agent:, now: Time.current)
     @agent = agent

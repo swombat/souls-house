@@ -315,6 +315,7 @@
             {hostingLocation}
             {canManageAllowanceBrake}
             allowanceBrakeStatus={agent.allowance_brake_status}
+            quietWake={agent.quiet_wake_status}
             bind:selectedModel>
             {#snippet subscription()}
               {#if providerSubscription}

@@ -1890,6 +1890,381 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_equal 1, result["retired"]
   end
 
+  test "a note left before the break is shown only to a fresh session in its conversation, then removed" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      from datetime import datetime, timedelta, timezone
+      policy = {"idle_timeout_secs": 45 * 60}
+      note = mod.bench_note_path("convA")
+      prompts = []
+      real = mod.run_chaos
+      def recording(model, timeout_secs, prompt, *args, **kwargs):
+          prompts.append(prompt)
+          return real(model, timeout_secs, prompt, *args, **kwargs)
+      mod.run_chaos = recording
+      first, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA")
+      note.parent.mkdir(parents=True, exist_ok=True)
+      written = (datetime.now(timezone.utc) - timedelta(minutes=52)).isoformat()
+      note.write_text(json.dumps({"note": "Zebra-quartz hunch about 14:20.\\nNot checked yet, ask Daniel.",
+                                  "written_at": written, "generation": "g1"}))
+      other_resumed, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 2", "DELTA ONLY", "claude-opus-4-7", 30,
+                                                session_policy=policy, conversation_id="convB")
+      resumed = other_resumed
+      kept_on_resume = note.exists()
+      path = mod.session_record_path("sess-bench")
+      record = json.loads(path.read_text())
+      record["last_finished_at"] = (datetime.now(timezone.utc) - timedelta(minutes=50)).isoformat()
+      path.write_text(json.dumps(record))
+      other, _ = mod.persistent_trigger("sess-other", "OTHER FULL", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convB")
+      kept_for_other = note.exists()
+      fresh, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 3", "DELTA ONLY", "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA")
+      print(json.dumps({
+          "resumed_prompt": prompts[1], "resumed_flag": resumed["session_resumed"],
+          "other_prompt": prompts[2], "fresh_prompt": prompts[3], "fresh": fresh,
+          "kept_on_resume": kept_on_resume, "kept_for_other": kept_for_other, "left": note.exists(),
+          "unsafe": [mod.bench_note_path(v) is None for v in ("../x", "a/b", "", None, "x" * 65)],
+      }))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal true, result["resumed_flag"]
+    assert_not_includes result["resumed_prompt"], "before the break"
+    assert_equal true, result["kept_on_resume"]
+    assert_not_includes result["other_prompt"], "before the break"
+    assert_equal true, result["kept_for_other"]
+    # The model is given the note, quoted as the resident's own words.
+    assert_includes result["fresh_prompt"], "Runtime notice: fresh session."
+    assert_includes result["fresh_prompt"], "Runtime notice: a note you left yourself before the break (use or drop)."
+    assert_includes result["fresh_prompt"], "About 52 minutes ago"
+    assert_includes result["fresh_prompt"], "> Zebra-quartz hunch about 14:20.\n> Not checked yet, ask Daniel."
+    assert_includes result["fresh_prompt"], "your own words"
+    # What the house is sent, and stores, carries the notice without the note.
+    reported = result["fresh"].to_json
+    assert_includes result["fresh"]["full_invocation_text"], "Runtime notice: a note you left yourself before the break (use or drop)."
+    assert_includes result["fresh"]["full_invocation_text"], "[bench note withheld from house diagnostics]"
+    assert_not_includes reported, "Zebra-quartz"
+    assert_not_includes reported, "ask Daniel"
+    assert_equal false, result["left"]
+    assert_equal [ true ] * 5, result["unsafe"]
+  end
+
+  test "a note left before the break survives a failed or timed-out fresh turn, unreported, and a rewrite is kept" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import subprocess
+      note = mod.bench_note_path("convA")
+      note.parent.mkdir(parents=True, exist_ok=True)
+      def leave(generation):
+          note.write_text(json.dumps({"note": "Zebra-quartz hunch.\\nNot checked yet, ask Daniel.", "generation": generation}))
+      leave("g1")
+      real = mod.run_chaos
+      def failing(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.returncode = 1
+          result.stderr = "boom while reading: > Zebra-quartz hunch.\\n> Not checked yet, ask Daniel."
+          return result
+      mod.run_chaos = failing
+      failed, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      after_failure = note.exists()
+      def timing_out(*args, **kwargs):
+          raise subprocess.TimeoutExpired("chaos", 30, output=b'{"echo": "Zebra-quartz hunch.\\\\nNot checked yet, ask Daniel."}')
+      mod.run_chaos = timing_out
+      timed_out, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      after_timeout = note.exists()
+      # The same words left again during the turn are a new write, and stay.
+      def rewriting(*args, **kwargs):
+          leave("g2")
+          return real(*args, **kwargs)
+      mod.run_chaos = rewriting
+      ok, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      kept = json.loads(note.read_text())["generation"] if note.exists() else None
+      mod.run_chaos = real
+      mod.retire_session_record("sess-fail", reason="test")
+      mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      print(json.dumps({"after_failure": after_failure, "after_timeout": after_timeout, "kept": kept,
+                        "reported": json.dumps([failed, timed_out, ok]), "finally_left": note.exists(),
+                        "failed_status": failed["status"], "timeout_status": timed_out["status"]}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal "error", result["failed_status"]
+    assert_equal "timeout", result["timeout_status"]
+    assert_equal true, result["after_failure"]
+    assert_equal true, result["after_timeout"]
+    assert_equal "g2", result["kept"]
+    assert_not_includes result["reported"], "Zebra-quartz"
+    assert_not_includes result["reported"], "ask Daniel"
+    assert_includes result["reported"], "[bench note withheld from house diagnostics]"
+    assert_equal false, result["finally_left"]
+  end
+
+  test "a quiet wake keeps the reply as the note, tells the house only that one was left, and a resumed turn drops it" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import os
+      policy = {"idle_timeout_secs": 45 * 60}
+      note = mod.bench_note_path("convA")
+      said, envs, prompts = [], [], []
+      real_events, real_popen = mod.parse_events, mod.subprocess.Popen
+      def events(stdout):
+          parsed = real_events(stdout)
+          if said:
+              parsed["agent_messages"] = list(said)
+          return parsed
+      mod.parse_events = events
+      real = mod.run_chaos
+      def recording(model, timeout_secs, prompt, *args, **kwargs):
+          prompts.append(prompt)
+          envs.append(bool(getattr(mod._activity_context, "quiet_wake", False)))
+          return real(model, timeout_secs, prompt, *args, **kwargs)
+      mod.run_chaos = recording
+      def wake(session="sess-q"):
+          mod._activity_context.quiet_wake = True
+          try:
+              return mod.persistent_trigger(session, "QUIET QUESTION", None, "claude-opus-4-7", 30,
+                                            session_policy=policy, conversation_id="convA", quiet_wake=True)[0]
+          finally:
+              mod._activity_context.quiet_wake = False
+      no_session = wake()
+      mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      said[:] = ["Looking at what I had open.", "Nothing."]
+      nothing = wake()
+      after_nothing = note.exists()
+      said[:] = ["Let me look.", "Zebra-quartz hunch about 14:20.\\nNot checked yet, ask Daniel."]
+      kept = wake()
+      stored = json.loads(note.read_text())
+      mode = oct(note.stat().st_mode & 0o777)
+      said[:] = []
+      mod.persistent_trigger("sess-q", "REQUEST FULL 2", "DELTA", "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      print(json.dumps({"no_session": no_session, "nothing": nothing, "after_nothing": after_nothing, "kept": kept,
+                        "stored": stored["note"], "mode": mode, "after_resume": note.exists(),
+                        "wake_runs": envs, "prompts": prompts}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal({ "outcome" => "skipped", "reason" => "no-session" }, result.dig("no_session", "quiet_wake"))
+    assert_equal({ "outcome" => "nothing" }, result.dig("nothing", "quiet_wake"))
+    assert_equal "[quiet wake: nothing left]", result.dig("nothing", "stdout")
+    assert_equal false, result["after_nothing"]
+    assert_equal({ "outcome" => "kept" }, result.dig("kept", "quiet_wake"))
+    assert_equal true, result.dig("kept", "session_resumed")
+    # Only the last thing said is the note.
+    assert_equal "Zebra-quartz hunch about 14:20.\nNot checked yet, ask Daniel.", result["stored"]
+    assert_equal "0o600", result["mode"]
+    reported = result["kept"].to_json
+    assert_not_includes reported, "Zebra-quartz"
+    assert_not_includes reported, "ask Daniel"
+    assert_not_includes reported, "Let me look"
+    assert_not_includes result["nothing"].to_json, "Looking at what I had open"
+    # The sitting went on: what it left itself is not owed to a later one.
+    assert_equal false, result["after_resume"]
+    # No run for the skipped wake; the quiet wakes resume with the delta only.
+    assert_equal [ false, true, true, false ], result["wake_runs"]
+    assert_equal "QUIET QUESTION", result["prompts"][1].lines.first.strip
+  end
+
+  test "nothing the resident or its tools wrote leaves a quiet turn, on any way out" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import subprocess
+      policy = {"idle_timeout_secs": 45 * 60}
+      real = mod.run_chaos
+      real_events = mod.parse_events
+      said = []
+      def events(stdout):
+          parsed = real_events(stdout)
+          if said:
+              parsed["agent_messages"] = list(said)
+              parsed["errors"] = ["CANARY-ERR provider said something"]
+          return parsed
+      mod.parse_events = events
+      def first_turn():
+          mod.run_chaos = real
+          said[:] = []
+          mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      def wake():
+          body, status = mod.persistent_trigger("sess-q", "QUIET QUESTION CANARY-PROMPT", None, "claude-opus-4-7", 30,
+                                                session_policy=policy, conversation_id="convA", quiet_wake=True,
+                                                memory_notice="CANARY-MEMORY recalled line")
+          return {"body": body, "status": status}
+      results = {}
+
+      first_turn()
+      def noisy(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.stderr = "CANARY-STDERR tool wrote this"
+          return result
+      mod.run_chaos = noisy
+      said[:] = ["CANARY-SAID thinking aloud", "nothing"]
+      results["nothing"] = wake()
+      said[:] = ["CANARY-SAID thinking aloud", "CANARY-NOTE the hunch"]
+      results["kept"] = wake()
+
+      def timing_out(*args, **kwargs):
+          raise subprocess.TimeoutExpired(["chaos"], 30, output="CANARY-STDOUT half a reply", stderr="CANARY-STDERR half an error")
+      mod.run_chaos = timing_out
+      results["timeout"] = wake()
+      results["timeout_mapped"] = mod.session_record_path("sess-q").exists()
+
+      first_turn()
+      def refusing(*args, **kwargs):
+          raise mod.PreExecRefusal("imported_home_invalid", "CANARY-REFUSAL /home/agent/private-path")
+      mod.run_chaos = refusing
+      results["refused"] = wake()
+
+      first_turn()
+      def failing(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.returncode = 1
+          result.stderr = "CANARY-STDERR crash text"
+          return result
+      mod.run_chaos = failing
+      said[:] = ["CANARY-SAID before the crash"]
+      results["failed"] = wake()
+      print(json.dumps(results))
+    PY
+
+    result = JSON.parse(out)
+    assert_not_includes out, "CANARY"
+    assert_equal({ "outcome" => "nothing" }, result.dig("nothing", "body", "quiet_wake"))
+    assert_equal({ "outcome" => "kept" }, result.dig("kept", "body", "quiet_wake"))
+    assert_equal({ "outcome" => "failed" }, result.dig("timeout", "body", "quiet_wake"))
+    assert_equal "timeout", result.dig("timeout", "body", "status")
+    assert_equal 504, result.dig("timeout", "status")
+    # A resume that timed out may be half-written: that mapping is retired, as for any turn.
+    assert_equal false, result["timeout_mapped"]
+    assert_equal({ "outcome" => "failed" }, result.dig("refused", "body", "quiet_wake"))
+    assert_equal({ "code" => "imported_home_invalid", "message" => "withheld: quiet wake" }, result.dig("refused", "body", "runtime_failure"))
+    assert_equal({ "outcome" => "skipped", "reason" => "resume-failed" }, result.dig("failed", "body", "quiet_wake"))
+    %w[nothing kept timeout refused failed].each do |path|
+      body = result.dig(path, "body")
+      assert_equal "", body["stderr"], path
+      assert_equal "[quiet wake: the house's question; see request_text]", body["full_invocation_text"], path
+      assert_empty body.keys - %w[session_id quiet_wake stdout stderr full_invocation_text status returncode timeout_secs
+        chaos_session_id session_resumed fresh_fallback session_roll_reason error_kind usage telemetry runtime_failure], path
+    end
+    # The numbers the house measures the wake by still arrive.
+    assert_equal "claude-opus-4-7", result.dig("kept", "body", "telemetry", "runtime", "model")
+    assert_kind_of Integer, result.dig("kept", "body", "telemetry", "prompt", "selected_prompt_bytes")
+  end
+
+  test "the runtime says on its health check that it knows the quiet wake" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      print(json.dumps(mod.health()))
+    PY
+    assert_includes JSON.parse(out)["capabilities"], "quiet_note"
+  end
+
+  test "a quiet wake reads the session's real size from Chaos when the shim has none" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import sqlite3
+      policy = {"idle_timeout_secs": 45 * 60}
+      mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      path = mod.session_record_path("sess-q")
+      record = json.loads(path.read_text())
+      record["last_context_tokens"] = None
+      path.write_text(json.dumps(record))
+      pid = record["chaos_process_id"]
+      absent = mod.chaos_context_tokens(pid)
+      db = sqlite3.connect(str(mod.CHAOS_HOME / "journal.sqlite"))
+      db.execute("CREATE TABLE journal_entries (process_id TEXT, seq INTEGER, recorded_at INTEGER, item_type TEXT, payload_json TEXT, PRIMARY KEY (process_id, seq))")
+      def count(seq, total, process=pid):
+          event = {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"total_tokens": total}}}}
+          db.execute("INSERT INTO journal_entries VALUES (?, ?, 0, 'event_msg', ?)", (process, seq, json.dumps(event)))
+      count(1, 290000)
+      count(2, 120000)
+      count(9, 999999, process="someone-else")
+      db.execute("INSERT INTO journal_entries VALUES (?, 3, 0, 'event_msg', ?)", (pid, json.dumps({"payload": {"type": "agent_message"}})))
+      db.commit()
+      def wake():
+          return mod.persistent_trigger("sess-q", "QUIET QUESTION", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA", quiet_wake=True)[0]["quiet_wake"]
+      roomy_size = mod.chaos_context_tokens(pid)
+      roomy = wake()
+      record = json.loads(path.read_text())
+      record["last_context_tokens"] = None
+      path.write_text(json.dumps(record))
+      count(4, mod.QUIET_WAKE_CONTEXT_CEILING + 5)
+      db.commit()
+      crowded = wake()
+      print(json.dumps({"absent": absent, "roomy_size": roomy_size, "roomy": roomy, "crowded": crowded}))
+    PY
+
+    result = JSON.parse(out)
+    assert_nil result["absent"], "no journal file is no answer, not an error"
+    assert_equal 120_000, result["roomy_size"], "the newest count for this session, not the largest or another session's"
+    assert_not_equal "skipped", result.dig("roomy", "outcome")
+    assert_equal({ "outcome" => "skipped", "reason" => "near-compaction" }, result["crowded"])
+  end
+
+  test "a bench belongs to a conversation only, and a delivered note is withheld line by line" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      ids = [mod.bench_conversation_id(kind, "12345") for kind in ("conversation", "quiet_note", "telegram", "wake", None)]
+      note = chr(10).join(['ask "D" ' + chr(92) + ' soon', "no", "fine", "ab"])
+      mod.write_bench_note("convA", note)
+      notice = mod.bench_note_notice("convA")
+      raw = "he said: " + note.replace(chr(10), " / ")
+      escaped = json.dumps({"text": note})
+      print(json.dumps({"ids": ids, "raw": mod.withhold_text(raw, notice), "escaped": mod.withhold_text(escaped, notice)}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal [ "12345", "12345", nil, nil, nil ], result["ids"]
+    assert_not_includes result["raw"], "ask"
+    assert_not_includes result["raw"], "fine"
+    assert_includes result["raw"], "ab", "a two-letter line is too common a string to blank everywhere"
+    assert_not_includes result["escaped"], "ask"
+    assert_not_includes result["escaped"], "soon"
+    assert_not_includes result["escaped"], "fine"
+  end
+
+  test "a quiet wake never retires, restarts or crowds a session" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      from datetime import datetime, timedelta, timezone
+      policy = {"idle_timeout_secs": 45 * 60}
+      runs = []
+      real = mod.run_chaos
+      def recording(*args, **kwargs):
+          runs.append(1)
+          return real(*args, **kwargs)
+      mod.run_chaos = recording
+      mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      path = mod.session_record_path("sess-q")
+      def wake():
+          return mod.persistent_trigger("sess-q", "QUIET QUESTION", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA", quiet_wake=True)[0]
+      record = json.loads(path.read_text())
+      record["last_context_tokens"] = mod.QUIET_WAKE_CONTEXT_CEILING
+      path.write_text(json.dumps(record))
+      crowded = wake()
+      record["last_context_tokens"] = 120
+      record["last_finished_at"] = (datetime.now(timezone.utc) - timedelta(minutes=50)).isoformat()
+      path.write_text(json.dumps(record))
+      late = wake()
+      still_mapped = path.exists()
+      stale = json.loads(path.read_text())
+      stale["last_finished_at"] = datetime.now(timezone.utc).isoformat()
+      stale["chaos_process_id"] = "gone"
+      path.write_text(json.dumps(stale))
+      def failing(*args, **kwargs):
+          runs.append(1)
+          result = real(*args, **kwargs)
+          result.returncode = 1
+          return result
+      mod.run_chaos = failing
+      broken = wake()
+      print(json.dumps({"crowded": crowded["quiet_wake"], "late": late["quiet_wake"], "still_mapped": still_mapped,
+                        "broken": broken["quiet_wake"], "runs": len(runs)}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal({ "outcome" => "skipped", "reason" => "near-compaction" }, result["crowded"])
+    assert_equal({ "outcome" => "skipped", "reason" => "would-roll:idle-timeout" }, result["late"])
+    assert_equal true, result["still_mapped"], "a late quiet wake must leave the retirement to the next real turn"
+    assert_equal({ "outcome" => "skipped", "reason" => "resume-failed" }, result["broken"])
+    # The first turn and the one failed resume: no fresh run behind a quiet wake.
+    assert_equal 2, result["runs"]
+  end
+
   test "an over-budget persistent session rolls on the next trigger" do
     out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
       policy = {"context_budget_tokens": 100}

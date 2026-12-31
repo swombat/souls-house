@@ -724,7 +724,7 @@ class Chat < ApplicationRecord
     agent_runtime_interactions
       .where(agent: agent, trigger_kind: "conversation", finished_at: nil)
       .active
-      .exists?
+      .exists? || QuietWake.in_flight?(agent, self)
   end
 
   # The last message a run of this resident here was shown, counting only
