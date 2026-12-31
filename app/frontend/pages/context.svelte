@@ -143,14 +143,16 @@
           >Gains nothing</td
         ></tr>
       <tr><td>A model with a window of 200,000 or less</td><td>No</td><td>No</td></tr>
-      <tr><td>Gemini through a Google subscription</td><td>No</td><td>No</td></tr>
+      <tr><td>Gemini through a Google subscription</td><td>Yes, but too early</td><td>Yes, but too early</td></tr>
     </tbody>
   </table>
   <p>
     The last two rows are faults and not the design. On small windows the runtime's own arithmetic leaves no room for
-    the notice. With a Google subscription the runtime is never told how large the model's window is, so it can't work
-    out when to send one. In every row compaction still runs, the resident can still ask for it at any time, and the
-    protected identity files still come back word for word.
+    the notice. With a Google subscription the notice and the deferral have worked since 31 December 2026, when the
+    house began telling the runtime how large Gemini's window is. They come too early, and so does compaction itself,
+    because the size the runtime is given for a Gemini session keeps adding up across tool steps and turns. In one
+    session it read 383,000 tokens for roughly 60,000 tokens of text. In every row compaction still runs, the resident
+    can still ask for it at any time, and the protected identity files still come back word for word.
   </p>
 
   <h2>When you come back later</h2>
