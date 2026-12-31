@@ -142,7 +142,7 @@ gem "honeybadger", "~> 6.10"
 gem "discard", "~> 2.0"
 
 # Version history for edited-in-place items (Field notes first)
-gem "paper_trail", "~> 17.0"
+gem "paper_trail", "~> 17.1"
 gem "doorkeeper", "6.0.0"
 
 gem "stripe", "~> 22.0"
