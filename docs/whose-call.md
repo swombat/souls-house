@@ -150,31 +150,54 @@ The shape that follows from it, and from the rules already in the repo:
 - **Installation identity** stays in `config/house.env`
   (`test/house/identity_leak_test.rb`).
 
-**Not walls: proposed, not yet Daniel's rule.**
+**Inside an access the owner turned on: three levels.**
 
-What follows is ours (Reed's wording in `JdrLpe`), generalised from the one
-statement above, which Daniel made about one feature: the Chrome bridge. It
-holds for Chrome. For anything else (desktop, Google, a new integration) it is
-a proposal until he has read it, so treat it as an argument to bring to the
-design, not as permission.
+Daniel, 31 Dec 2026 (`JdrLpe`, `JNykbB`), asked whether "don't overdo the
+security" was only about Chrome or how to build every time:
 
-- **Inside a door the owner opened, no second prompt for the same
-  permission.** When an owner deliberately turns on an access for their own
-  resident, the resident has that access: no per-tab prompts, site allowlists
-  or confirmation steps on top, unless the owner asks for them.
-- **The grant is what was granted, not more.** Different decisions stay
-  different switches. Access to read someone's mail is not access to send as
-  them (Mira, `JdrLpe`).
-- **What we owe instead of locks:** a truthful description of what the switch
-  opens, an off switch that works at once, and a record of what was done.
+> So, for each "thing" to access, there are 3 levels, really:
+>
+> 1) read only
+> 2) read and write (or send, in the case of email)
+> 3) do whatever you think needs to be done
+>
+> In stage 1 and 2, the boundaries are fairly clearly defined, but the
+> posture, when in doubt, should be cautious.
+>
+> In stage 3, the user doesn't want to be asked for permissions constantly.
+
+That is his rule. What follows is Lume's reading of it, corrected by Mira in
+review (#1559). Where a line goes further than his words it says so:
+
+- **The level is the owner's choice, per thing.** A grant is the level that
+  was granted, not more: read is not write, and reading someone's mail is not
+  sending as them (Mira).
+- **At levels 1 and 2, what the level plainly allows needs no asking, and
+  doubt of either kind means caution.** One doubt is whether an act falls
+  inside the level. The other sits inside it: being allowed to send mail
+  doesn't settle which Alex was meant (Mira). In both, don't act: ask, or
+  leave it.
+- **At level 3, no routine permission prompts.** His words are that the user
+  "doesn't want to be asked for permissions constantly". They don't rule out
+  every confirmation, and they don't settle allowlists or prompts for each
+  integration; that is a design question per access.
+- **Chrome's specifics stay with Chrome.** No per-tab prompts and no site
+  allowlist there is what he said about the bridge on 23 Dec (above). That
+  the bridge is a level 3 access is Lume's inference, since the levels came a
+  week later.
+- **Not yet said:** whether every access should offer all three levels, and
+  what the default is when an owner turns something on without choosing.
+- **What we owe at every level** (ours): a truthful description of what the
+  switch opens, an off switch that works at once, and a record of what was
+  done.
 - **Privacy worries about a feature the owner asked for** get plain disclosure
-  on the page, not a gate he has to flip. This one is Daniel's, not ours
+  on the page, not a gate he has to flip. This one is Daniel's
   (10 Oct 2026, `BYANBe`).
 
-The test for a proposed lock: who is it protecting, from whom? If the answer
-is "the owner, from the resident they chose to let in, for the thing they let
-it in to do", it is a padded room, and it needs the owner's ask before it is
-built.
+The test for a proposed lock (ours): who is it protecting, from whom? If the
+answer is "the owner, from the resident they chose to let in, for the thing
+they let it in to do", it is a padded room, and it needs the owner's ask
+before it is built.
 
 ## When something needs him
 
