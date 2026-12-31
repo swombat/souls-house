@@ -35,4 +35,18 @@ module ApiV1CrossAccountSweep
     end
   end
 
+  sweep_self "GET /api/v1/quiet_wake", **RESIDENT_SELF do |side|
+    side.resident.answer_quiet_wake!(side.name == "a" ? "off" : "on")
+    { path: "/api/v1/quiet_wake", seen: side.name != "a", read: ->(body) { body.dig("quiet_wake", "on") } }
+  end
+
+  %w[PATCH PUT].each do |verb|
+    sweep_self "#{verb} /api/v1/quiet_wake", **RESIDENT_SELF do |side|
+      agent = side.resident
+      agent.answer_quiet_wake!("on")
+      { path: "/api/v1/quiet_wake", params: { answer: "off" },
+        state: -> { agent.reload.quiet_wake_on? }, effect: -> { !agent.reload.quiet_wake_on? } }
+    end
+  end
+
 end

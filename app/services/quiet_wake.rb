@@ -24,6 +24,11 @@ module QuietWake
   LEAD_MINUTES = 5
   # Below this an idle limit leaves no quiet spell worth the name.
   MINIMUM_IDLE_MINUTES = 15
+  # Above this the wake would resume a session nobody has a warm cache for,
+  # and the sweep would have to look back further than a day each minute.
+  MAXIMUM_IDLE_MINUTES = 24.hours.in_minutes.to_i
+  # The longest a turn may run (ChaosTriggerClient accepts up to a day).
+  LONGEST_TURN = 24.hours
 
   module_function
 
@@ -35,7 +40,9 @@ module QuietWake
       .joins(:agent)
       .merge(Agent.active.unpaused.not_billing_held.where(runtime: "external", persistent_session: true, quiet_wake_off_at: nil))
       .where(agents: { account_id: Account.enabled.select(:id) })
-      .where("agents.session_idle_timeout_minutes >= ?", MINIMUM_IDLE_MINUTES)
+      .where(agents: { session_idle_timeout_minutes: MINIMUM_IDLE_MINUTES..MAXIMUM_IDLE_MINUTES })
+      # started_at is indexed and finished_at is not: this bounds the scan.
+      .where("agent_runtime_interactions.started_at > ?", now - MAXIMUM_IDLE_MINUTES.minutes - LONGEST_TURN)
       .where(trigger_kind: "conversation", runtime_status: "ok")
       .where.not(chat_id: nil).where.not(chaos_session_id: nil).where.not(session_id: nil)
       .where("agent_runtime_interactions.finished_at <= ?::timestamptz - (agents.session_idle_timeout_minutes - ?) * interval '1 minute'", now, LEAD_MINUTES)

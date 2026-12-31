@@ -52,6 +52,14 @@ class QuietWakeTest < ActiveSupport::TestCase
       @agent.update_columns(before)
     end
     assert_equal [ early.id ], QuietWake.due(now).pluck(:id)
+
+    # A long idle limit still gets its wake five minutes short of it; past a day it gets none.
+    @agent.update_columns(session_idle_timeout_minutes: 600)
+    early.update_columns(started_at: now - 597.minutes, finished_at: now - 596.minutes)
+    assert_equal [ early.id ], QuietWake.due(now).pluck(:id)
+    @agent.update_columns(session_idle_timeout_minutes: 1500)
+    early.update_columns(started_at: now - 1497.minutes, finished_at: now - 1496.minutes)
+    assert_empty QuietWake.due(now)
   end
 
   test "the wake resumes the same session with the question, records no chat, and is not sent twice" do
