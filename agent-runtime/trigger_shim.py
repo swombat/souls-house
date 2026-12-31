@@ -125,6 +125,7 @@ SHIM_PORT = int(os.environ.get("SHIM_PORT", "4000"))
 CHAOS_BIN = os.environ.get("CHAOS_BIN", "/usr/local/bin/chaos")
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "/usr/local/bin/claude")
 AGY_BIN = os.environ.get("AGY_BIN", "/usr/local/bin/agy")
+GEMINI_SUBSCRIPTION_CONTEXT_WINDOW = 1048576
 CODEXBAR_BIN = os.environ.get("CODEXBAR_BIN", "/usr/local/bin/codexbar")
 SCRIPT_BIN = os.environ.get("SCRIPT_BIN", "/usr/bin/script")
 ANTIGRAVITY_BROWSER_HELPER_DIR = Path(os.environ.get(
@@ -1180,6 +1181,12 @@ def _run_chaos_once(
         # agy's default is only five minutes. Leave room for Chaos's 30-second
         # transport grace and reporting before the outer turn deadline.
         env["CHAOS_AGY_PRINT_TIMEOUT_SECONDS"] = str(max(1, int(timeout_secs) - 35))
+        # #1565: agy reports no context window and the metered keys are removed,
+        # so Chaos has no catalog either. Without a window Chaos never sends the
+        # compaction notice or offers a deferral; it only compacts at the limit.
+        # Every Gemini text model is listed at 1,048,576 input tokens (OpenRouter
+        # model list, read 2026-12-31; agy's own IDs carry an effort suffix).
+        args += ["-c", f"model_context_window={GEMINI_SUBSCRIPTION_CONTEXT_WINDOW}"]
     if selected_provider == "kimi":
         # Unknown-model Responses otherwise silently drops the requested effort.
         # Kimi supports Responses reasoning; scope this capability to this route.
