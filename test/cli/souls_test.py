@@ -818,7 +818,7 @@ class ResidentWatchTest(CliTestCase):
 
 
 class WatchDeadlineTest(unittest.TestCase):
-    def test_expiry_during_a_page_prints_it_but_does_not_fetch_another(self):
+    def test_poll_finishes_its_pages_even_if_the_deadline_passes(self):
         parser, _ = souls.build_parser()
         args = parser.parse_args(["watch", "c1", "--since", "0", "--json", "--timeout", "1"])
         client = mock.Mock()
@@ -827,43 +827,47 @@ class WatchDeadlineTest(unittest.TestCase):
             clock.monotonic.return_value = 0
 
             def page(*args, **kwargs):
-                self.assertEqual(client.get.call_count, 1)
+                self.assertLessEqual(client.get.call_count, 2)
                 clock.monotonic.return_value = 1
+                if client.get.call_count == 2:
+                    return {"changes": [{"id": "m2"}]}
                 return {"changes": [{"id": "m1"}], "has_more": True, "next_since": 1}
 
             client.get.side_effect = page
             souls.cmd_watch(client, args)
-        client.get.assert_called_once()
-        self.assertEqual(json.loads(out.getvalue()), {"id": "m1"})
+        self.assertEqual([json.loads(line)["id"] for line in out.getvalue().splitlines()], ["m1", "m2"])
+        clock.sleep.assert_not_called()
 
-    def check_watch(self, resident, timeout, expected_code, expected_sleep):
+    def check_watch(self, resident, timeout, finished_at, expected_code, expected_sleep):
         parser, _ = souls.build_parser()
         args = parser.parse_args(["watch", "c1", "--once", "--json", "--timeout", str(timeout)])
         self.assertEqual(args.interval, 5)
         room = "conversations/c1"
-        changes = room + "/changes"
-        probe = mock.call(changes, query=[("since", 0), ("limit", 1)])
         reply = {"id": "m1", "content": "finished", "completed": True}
-        if resident:
-            setup = [souls.CliError("person only", status=403), {"conversation": {"transcript": []}}]
-            polls = [{"conversation": {"transcript": rows}} for rows in ([], [reply])]
-            setup_calls = [probe, mock.call(room)]
-            poll = mock.call(room, query=[("after_message_id", None)])
-        else:
-            setup = [{"latest_revision": 10}]
-            polls = [{"changes": rows} for rows in ([], [reply])]
-            setup_calls = [probe]
-            poll = mock.call(changes, query=[("since", 10), ("limit", 200)])
-        client = mock.Mock()
-        client.get.side_effect = setup + polls
+        now = 0.0
+        polls = []
 
-        now = 100.0
+        def get(path, query=None):
+            if query and ("limit", 1) in query:
+                if resident:
+                    raise souls.CliError("person only", status=403)
+                return {"latest_revision": 10}
+            if query is None:
+                return {"conversation": {"transcript": []}}
+            self.assertEqual(path, room if resident else room + "/changes")
+            polls.append(now)
+            self.assertLessEqual(len(polls), 2)
+            rows = [reply] if now >= finished_at else []
+            return {"conversation": {"transcript": rows}} if resident else {"changes": rows}
+
+        client = mock.Mock()
+        client.get.side_effect = get
 
         def sleep(seconds):
             nonlocal now
             now += seconds
 
-        clock = mock.Mock(time=lambda: now, monotonic=lambda: now, sleep=mock.Mock(side_effect=sleep))
+        clock = mock.Mock(monotonic=lambda: now, sleep=mock.Mock(side_effect=sleep))
         out = io.StringIO()
         with mock.patch.object(souls, "time", clock), contextlib.redirect_stdout(out):
             try:
@@ -872,22 +876,22 @@ class WatchDeadlineTest(unittest.TestCase):
             except souls.CliError as err:
                 code = err.code
 
-        # A second poll would return a finished message, so it must not start at expiry.
-        self.assertEqual(client.get.call_args_list, setup_calls + [poll] * (1 if expected_code else 2))
+        self.assertEqual(polls, [0, expected_sleep])
         clock.sleep.assert_called_once_with(expected_sleep)
         self.assertEqual(code, expected_code)
         self.assertEqual([json.loads(line) for line in out.getvalue().splitlines()],
                          [] if expected_code else [reply])
 
-    def test_short_timeout_caps_sleep_and_does_not_poll_at_expiry(self):
+    def test_final_poll_catches_a_reply_during_sleep_but_not_one_at_five_seconds(self):
         for resident in (False, True):
             with self.subTest(resident=resident):
-                self.check_watch(resident, timeout=1, expected_code=souls.EXIT_TIMEOUT, expected_sleep=1)
+                self.check_watch(resident, timeout=1, finished_at=0.5, expected_code=0, expected_sleep=1)
+                self.check_watch(resident, timeout=1, finished_at=5, expected_code=souls.EXIT_TIMEOUT, expected_sleep=1)
 
     def test_finished_reply_on_second_poll_before_deadline_succeeds(self):
         for resident in (False, True):
             with self.subTest(resident=resident):
-                self.check_watch(resident, timeout=6, expected_code=0, expected_sleep=5)
+                self.check_watch(resident, timeout=6, finished_at=4, expected_code=0, expected_sleep=5)
 
 
 class GlossaryTest(CliTestCase):
