@@ -1,6 +1,6 @@
 <script>
   import { Button } from '$lib/components/shadcn/button/index.js';
-  import { yearUnlessCurrent } from '$lib/utils';
+  import { sinceLabel } from '$lib/utils';
   import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/shadcn/card';
   import { Badge } from '$lib/components/shadcn/badge';
   import {
@@ -66,14 +66,6 @@
         ? `On the house server${agent.hosting.state === 'ready' ? '' : ` · ${agent.hosting.state}`}`
         : null
   );
-  // The streak start in the reader's own clock; a date only when it isn't today.
-  function sinceLabel(iso) {
-    if (!iso) return '';
-    const since = new Date(iso);
-    const time = since.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (since.toDateString() === new Date().toDateString()) return time;
-    return `${since.toLocaleDateString([], { day: 'numeric', month: 'short', ...yearUnlessCurrent(since) })} ${time}`;
-  }
 </script>
 
 <Card
@@ -207,9 +199,7 @@
           <Graph class="size-4" aria-label="Mnemodyne nodes / connections" />
           {(agent.mnemodyne_node_count ?? 0).toLocaleString()} / {(agent.mnemodyne_edge_count ?? 0).toLocaleString()}
         </span>
-        <span
-          class="inline-flex items-center gap-1"
-          title={journalTitle(agent.journal_entry_stats)}>
+        <span class="inline-flex items-center gap-1" title={journalTitle(agent.journal_entry_stats)}>
           <Notebook class="size-4" aria-label="Journal entries" />
           {#if agent.journal_entry_stats?.status === 'not_shared'}
             <span class="opacity-60">not shared</span>
