@@ -152,6 +152,16 @@ module QuietWake
     raise NoLongerDue unless still
   end
 
+  # A quiet wake holds the sitting's session while it runs, and is recorded
+  # without a chat, so the room cannot see it among its own runs. Asked by
+  # Chat#agent_response_active?: a message that arrives meanwhile is held as a
+  # pending wake, not sent into a busy session (Reed, YWdRzZ).
+  def in_flight?(agent, chat)
+    wakes = AgentRuntimeInteraction.where(agent: agent, trigger_kind: TRIGGER_KIND, conversation_obfuscated_id: chat.to_param, finished_at: nil)
+    wakes.each(&:reconcile_activity!)
+    wakes.active.exists?
+  end
+
   # True only when the running runtime lists this trigger kind on its health
   # check. No answer, an old runtime or a malformed body all mean no.
   def runtime_supports?(endpoint_url)

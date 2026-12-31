@@ -51,7 +51,7 @@ class AgentRuntimeInteraction < ApplicationRecord
     saved_changes.keys.intersect?(COST_ACTIVITY_FIELDS)
   }
   after_update_commit :enqueue_follow_through_check, if: -> { saved_change_to_finished_at? && finished_at.present? }
-  after_update_commit :enqueue_pending_wake_release, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind == "conversation" }
+  after_update_commit :enqueue_pending_wake_release, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind.in?([ "conversation", QuietWake::TRIGGER_KIND ]) }
   after_update_commit :enqueue_oom_check, if: -> { saved_change_to_finished_at? && finished_at.present? }
   after_update_commit :enqueue_rhythm_tidy_check, if: -> { saved_change_to_finished_at? && finished_at.present? && trigger_kind == "conversation" && chat_id }
   after_update_commit :enqueue_telegram_completion_notice, if: -> {
@@ -831,7 +831,10 @@ class AgentRuntimeInteraction < ApplicationRecord
   # takes the chat lock before looking), so a wake whose queue! had not yet
   # committed is still found.
   def enqueue_pending_wake_release
-    PendingWakeJob.set(wait: PendingWakeJob::DELAY).perform_later(chat_id, agent_id)
+    # A quiet wake is recorded without a chat; the room it held is in its
+    # conversation id.
+    held_chat_id = chat_id || Chat.decode_id(conversation_obfuscated_id)
+    PendingWakeJob.set(wait: PendingWakeJob::DELAY).perform_later(held_chat_id, agent_id) if held_chat_id
   rescue StandardError => error
     Rails.logger.warn("Pending wake release enqueue failed for interaction #{id}: #{error.class}")
   end

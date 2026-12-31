@@ -4,6 +4,8 @@ require "webmock/minitest"
 # One quiet turn before a sitting ends (jNzkVj, YmKzLj).
 class QuietWakeTest < ActiveSupport::TestCase
 
+  include ActiveJob::TestHelper
+
   setup do
     @agent = agents(:research_assistant)
     @agent.update!(runtime: "external", uuid: SecureRandom.uuid_v7, endpoint_url: "https://agent.example.com",
@@ -118,6 +120,34 @@ class QuietWakeTest < ActiveSupport::TestCase
     assert_empty QuietWake.due(now), "the wake is the newest run on the session"
     assert_nil ResidentTurn.stub(:enabled?, false) { QuietWake.deliver(source, now: now) }
     assert_requested :post, "https://agent.example.com/trigger", times: 1
+  end
+
+  # Reed (YWdRzZ): the wake is recorded without a chat, so the room has to be
+  # told it holds the session, or a message meanwhile runs into a busy one.
+  test "a message during the wake waits for it, and the wake ending releases what was held" do
+    now = Time.current
+    source = turn(finished: now - 41.minutes)
+    assert_not @chat.agent_response_active?(@agent)
+    during = nil
+    stub_request(:post, "https://agent.example.com/trigger").with { |_request|
+      during = [ @chat.agent_response_active?(@agent), @chat.agent_must_wait?(@agent) ]
+      true
+    }.to_return(status: 200, body: { status: "ok", returncode: 0, stdout: "[quiet wake: nothing left]", stderr: "",
+      quiet_wake: { outcome: "nothing" } }.to_json)
+
+    recorded = nil
+    assert_enqueued_with(job: PendingWakeJob, args: [ @chat.id, @agent.id ]) { recorded = deliver(source, now) }
+
+    assert_equal [ true, true ], during, "the room sees the resident as responding while the wake runs"
+    assert recorded.reload.finished_at
+    assert_not @chat.agent_response_active?(@agent), "and as free once it has finished"
+
+    other = @agent.account.chats.new(model_id: "openrouter/auto", title: "Elsewhere", manual_responses: true)
+    other.agent_ids = [ @agent.id ]
+    other.save!
+    recorded.update_columns(finished_at: nil, started_at: Time.current)
+    assert @chat.agent_response_active?(@agent)
+    assert_not other.agent_response_active?(@agent), "a wake holds its own conversation only"
   end
 
   test "no wake for an archived conversation, a resident who has left it, or another lane's session" do
