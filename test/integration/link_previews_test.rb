@@ -19,7 +19,8 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
     terms: "/terms",
     contact: "/contact",
     safeguard_responses: "/safeguard-responses",
-    account_deletion: "/account-deletion"
+    account_deletion: "/account-deletion",
+    context: "/context"
   }.freeze
 
   SVELTE_PAGES = {
@@ -36,7 +37,8 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
     terms: "app/frontend/pages/terms.svelte",
     contact: "app/frontend/pages/contact.svelte",
     safeguard_responses: "app/frontend/pages/safeguard-responses.svelte",
-    account_deletion: "app/frontend/pages/account-deletion.svelte"
+    account_deletion: "app/frontend/pages/account-deletion.svelte",
+    context: "app/frontend/pages/context.svelte"
   }.freeze
 
   PAGES.each do |key, path|

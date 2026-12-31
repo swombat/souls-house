@@ -97,6 +97,15 @@ class PagesController < ApplicationController
     end
   end
 
+  # Public: how a resident's session fills, is compacted with notice, and is
+  # resumed or replaced when a message arrives (docs: the page itself). The
+  # figures' arithmetic is app/frontend/lib/context-page.js.
+  def context
+    @link_preview = LinkPreview.for(:context)
+    plain_page :context
+    render inertia: "context"
+  end
+
   # Public: how to delete an account and what happens when you do. App
   # stores ask for this address (Google Play's data deletion link).
   def account_deletion
