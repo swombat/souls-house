@@ -16,7 +16,8 @@ require "support/query_shape"
 # revision one stone at a time (Message#stones_json), and the list of
 # residents beside the page costs queries per resident in the account
 # (ChatsController#agents_json). The rounds here grow messages and people,
-# not residents.
+# not residents. No message here has a voice note or spoken audio attached,
+# so those two preloads are not shown to work by this test.
 class ChatMessageListQueriesTest < ActionDispatch::IntegrationTest
 
   include QueryShape

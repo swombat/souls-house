@@ -15,14 +15,19 @@ class Current < ActiveSupport::CurrentAttributes
   # Whether the person making this request is a site admin: the same answer
   # as `Current.user&.site_admin`, asked of the database once a request and
   # not once for each thing on the page that depends on it. A page of thirty
-  # messages asked up to four times a message. Kept with the person it was
-  # asked about, so a request that changes who is signed in asks again.
+  # messages asked up to four times a message. Kept with the user object
+  # it was asked of, so a request that changes who is signed in asks again.
+  #
+  # It is a snapshot for the length of a request: right for deciding what a
+  # page shows, wrong for authorising a write, which asks the user itself
+  # (Message#owned_by?).
   def site_admin?
     viewer = user
     return unless viewer
 
-    self.site_admin_answer = [ viewer.id, viewer.site_admin ] unless site_admin_answer&.first == viewer.id
-    site_admin_answer.last
+    answer = site_admin_answer
+    answer = self.site_admin_answer = [ viewer, viewer.site_admin ] unless answer && answer.first.equal?(viewer)
+    answer.last
   end
 
 end

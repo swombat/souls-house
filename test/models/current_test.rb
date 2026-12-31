@@ -31,6 +31,14 @@ class CurrentTest < ActiveSupport::TestCase
     assert_equal true, Current.site_admin?
   end
 
+  test "site_admin? answers for a viewer who has not been saved" do
+    Current.session = Session.new(user: User.new(is_site_admin: true))
+    assert_equal true, Current.site_admin?
+
+    Current.session = Session.new(user: User.new)
+    assert_equal false, Current.site_admin?
+  end
+
   test "site_admin? is nil with nobody signed in, as Current.user&.site_admin is" do
     assert_nil Current.site_admin?
   end
