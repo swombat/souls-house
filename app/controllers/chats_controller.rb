@@ -122,7 +122,7 @@ class ChatsController < ApplicationController
 
     agents = selected_agents
     if agents.empty?
-      redirect_to new_account_chat_path(current_account), alert: "Select at least one resident"
+      redirect_to refused_new_chat_path, alert: "Select at least one resident"
       return
     end
 
@@ -142,10 +142,10 @@ class ChatsController < ApplicationController
     audit("create_chat", @chat, **chat_create_params.to_h)
     redirect_to chat_view_path(@chat)
   rescue ActiveRecord::RecordNotFound
-    redirect_to new_account_chat_path(current_account), alert: "Select valid residents from this account"
+    redirect_to refused_new_chat_path, alert: "Select valid residents from this account"
   rescue ActiveRecord::RecordInvalid => error
     # A form left open on a room that has since been archived, for instance.
-    redirect_to new_account_chat_path(current_account), alert: error.record.errors.full_messages.to_sentence
+    redirect_to refused_new_chat_path, alert: error.record.errors.full_messages.to_sentence
   end
 
   def update
@@ -176,6 +176,13 @@ class ChatsController < ApplicationController
 
   def select_room_from_params
     select_room!(room_from_key(params[:room])) if params[:room].is_a?(String)
+  end
+
+  # A refused form reopens in the room it was sent from, not the room some
+  # other tab looked at last.
+  def refused_new_chat_path
+    room = params[:room_id].presence || RoomSelection::MAIN if params[:room_id].is_a?(String)
+    new_account_chat_path(current_account, **{ room: }.compact)
   end
 
   # An explicit choice from the form wins; otherwise the room being viewed.

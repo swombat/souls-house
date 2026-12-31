@@ -30,6 +30,7 @@ beforeEach(() => {
   localStorage.clear();
   page.set({ props: pageProps, url: '/' });
   vi.spyOn(router, 'visit').mockImplementation(() => {});
+  vi.spyOn(router, 'replace').mockImplementation(() => {});
   vi.spyOn(router, 'post').mockImplementation(() => {});
   // jsdom has no scrolling API; the select scrolls its highlighted option.
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -87,6 +88,34 @@ test.each([
   await fireEvent.click(screen.getByRole('button', { name: 'Start conversation' }));
   expect(router.post).toHaveBeenCalledTimes(1);
   expect(router.post.mock.calls[0][1].get('room_id')).toBe(expectedRoomId);
+});
+
+test('a page opened without a room writes the one it opened in into its URL, once', async () => {
+  page.set({ props: { ...pageProps, current_room: 'work' }, url: '/accounts/account/chats?tag=red' });
+  render(NewChatForm, props);
+  await tick();
+  expect(router.replace).toHaveBeenCalledExactlyOnceWith({
+    url: '/accounts/account/chats?tag=red&room=work',
+    preserveState: true,
+    preserveScroll: true,
+  });
+
+  router.replace.mockClear();
+  page.set({ props: pageProps, url: '/accounts/account/chats?room=work' });
+  await tick();
+  expect(router.replace).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['work', 'New conversation in Work'],
+  ['main', 'New conversation in Home'],
+  ['all', 'New conversation in Home'],
+])('on a phone, viewing %s, the page says where the conversation will start', (current_room, text) => {
+  page.set({ props: { ...pageProps, current_room }, url: '/?room=x' });
+  render(NewChatForm, props);
+  const line = screen.getByTestId('new-chat-destination');
+  expect(line.textContent.replace(/\s+/g, ' ').trim()).toBe(text);
+  expect(line).toHaveClass('md:hidden');
 });
 
 test('the mobile selector is absent for an account without rooms', () => {

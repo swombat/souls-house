@@ -1,10 +1,10 @@
 <script>
   import { router, page } from '@inertiajs/svelte';
-  import { newAccountChatPath } from '@/routes';
   import { createDynamicSync } from '$lib/use-sync';
   import ChatSidebarEmptyState from '$lib/components/chat/ChatSidebarEmptyState.svelte';
   import ChatSidebarHeader from '$lib/components/chat/ChatSidebarHeader.svelte';
   import ChatSidebarItem from '$lib/components/chat/ChatSidebarItem.svelte';
+  import { newChatPath } from '$lib/rooms';
   import { keepSidebarScroll } from '$lib/sidebar-scroll';
 
   let { chats = [], activeChatId = null, accountId, isOpen = false, onClose = () => {} } = $props();
@@ -113,7 +113,7 @@
   }
 
   function createNewChat() {
-    router.visit(newAccountChatPath(accountId));
+    router.visit(newChatPath(accountId, $page.props.current_room));
   }
 </script>
 

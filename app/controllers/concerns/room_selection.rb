@@ -1,5 +1,7 @@
 # Which room the chat list is showing, per session and account. One state is
-# shared by the navbar's Chat menu and the sidebar switcher.
+# shared by the navbar's Chat menu and the sidebar switcher. The session holds
+# only the last room chosen in any tab, as a starting point for a bare /chats;
+# an open page carries its own room in its URL (?room=, pinned by NewChatForm).
 #   nil   -> Main (conversations with no room)
 #   :all  -> every room (a view, not a place)
 #   Room  -> that room
@@ -18,8 +20,13 @@ module RoomSelection
     @selected_room = room_from_key(session.dig(:rooms, current_account.id.to_s))
   end
 
+  # A partial request is an open page refreshing itself, not somebody choosing
+  # a room, so it must not move the remembered room under the person's other
+  # tabs (Daniel, jZrKzj).
   def select_room!(selection)
     @selected_room = selection
+    return if request.headers["X-Inertia-Partial-Component"].present?
+
     session[:rooms] = (session[:rooms] || {}).merge(current_account.id.to_s => room_key(selection))
   end
 

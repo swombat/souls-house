@@ -184,3 +184,14 @@ test('visually distinguishes hidden rows from normal and archived rows', () => {
   expect(bothLink.className).not.toContain('opacity-70');
   expect(bothLink.querySelector('[data-testid="chat-hidden-indicator"]')).not.toBeNull();
 });
+
+test.each([
+  ['work', 'work'],
+  ['all', 'all'],
+  [undefined, 'main'],
+])('New chat opens in the room this tab shows (%s)', async (current_room, room) => {
+  visit('/accounts/house/chats', { current_room });
+  render(ChatList, { accountId: 'house' });
+  await fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(router.visit).toHaveBeenLastCalledWith(`/accounts/house/chats/new?room=${room}`);
+});

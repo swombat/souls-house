@@ -158,8 +158,43 @@ class ChatsControllerRoomsTest < ActionDispatch::IntegrationTest
     assert_no_difference -> { Chat.count } do
       post account_chats_path(@account), params: { agent_ids: [ @agent.to_param ], room_id: @work.to_param, message: "hi" }
     end
-    assert_redirected_to new_account_chat_path(@account)
+    assert_redirected_to new_account_chat_path(@account, room: @work.to_param)
     assert_match(/archived/, flash[:alert])
+  end
+
+  test "a page refreshing itself in one tab leaves the last chosen room alone" do
+    get account_chats_path(@account, room: "main"), headers: inertia_headers
+    partial = ->(component, props) { inertia_headers.merge("X-Inertia-Partial-Component" => component, "X-Inertia-Partial-Data" => props) }
+
+    # Another tab's conversation, then its room's list, refresh in the background.
+    [ [ account_chat_path(@account, @work_chat), "chats/show" ],
+      [ account_chats_path(@account, room: @work.to_param), "chats/new" ] ].each do |path, component|
+      @inertia_props = nil
+      get path, headers: partial.(component, "chats,current_room")
+      assert_equal @work.to_param, inertia_shared_props["current_room"]
+      assert_equal [ @work_chat.to_param ], inertia_shared_props.fetch("chats").pluck("id")
+
+      @inertia_props = nil
+      get new_account_chat_path(@account), headers: inertia_headers
+      assert_equal "main", inertia_shared_props["current_room"]
+    end
+  end
+
+  test "a new-conversation page that names its room keeps it whatever another tab opens" do
+    get account_chat_path(@account, @work_chat), headers: inertia_headers # the other tab
+
+    @inertia_props = nil
+    get new_account_chat_path(@account, room: "main"), headers: inertia_headers
+    assert_equal "main", inertia_shared_props["current_room"]
+  end
+
+  test "a refused form reopens in the room it was sent from" do
+    get account_chats_path(@account, room: @work.to_param), headers: inertia_headers
+
+    post account_chats_path(@account), params: { agent_ids: [], room_id: @life.to_param, message: "hi" }
+    assert_redirected_to new_account_chat_path(@account, room: @life.to_param)
+    post account_chats_path(@account), params: { agent_ids: [], room_id: "", message: "hi" }
+    assert_redirected_to new_account_chat_path(@account, room: "main")
   end
 
 end

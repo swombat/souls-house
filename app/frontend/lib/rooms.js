@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/svelte';
+import { newAccountChatPath } from '@/routes';
 
 // Rooms are where conversations live. Main is "no room"; All chats is a view
 // across every room, never a place a conversation can be moved to. An account
@@ -69,6 +70,12 @@ export function workingIn(key, activity) {
 
 export function roomsPath(accountId, key) {
   return `/accounts/${accountId}/chats?room=${encodeURIComponent(key)}`;
+}
+
+// The new-conversation page for the room this tab is showing. Without the room
+// in its URL, that page opens in whichever room any tab looked at last.
+export function newChatPath(accountId, currentRoom) {
+  return `${newAccountChatPath(accountId)}?room=${encodeURIComponent(currentRoom || MAIN)}`;
 }
 
 export function visitRoom(accountId, key) {

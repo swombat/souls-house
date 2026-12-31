@@ -63,6 +63,7 @@ export const router = {
     return () => {};
   }),
   visit: vi.fn(),
+  replace: vi.fn(),
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
