@@ -183,7 +183,7 @@ class MessagesController < ApplicationController
   end
 
   def message_json(message, interaction_cost = nil)
-    message.as_json(include_ruby_llm_telemetry: Current.user&.site_admin).tap do |json|
+    message.as_json(include_ruby_llm_telemetry: Current.site_admin?).tap do |json|
       json["interaction_cost"] = interaction_cost if interaction_cost
     end
   end
