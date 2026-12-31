@@ -142,6 +142,10 @@ CHAOS_TIMEOUT_SECS = int(os.environ.get("CHAOS_TIMEOUT_SECS", "600"))
 XAI_TOOL_OUTPUT_TOKEN_LIMIT = 25_000
 CHAOS_ANTHROPIC_CACHE_TTL = os.environ.get("CHAOS_ANTHROPIC_CACHE_TTL")
 SESSION_MAP_DIR = CHAOS_HOME / "helixkit-sessions"
+# Notes a resident leaves for its next sitting in one conversation
+# (soulshouse-bench-note). Shown only when that conversation starts fresh.
+BENCH_NOTE_DIR = CHAOS_HOME / "house-bench-notes"
+BENCH_NOTE_LIMIT = 1000
 # Subscription credentials only (CHAOS_AUTH_HOME, seuros/chaos#152). Sessions,
 # history, settings, trust and hooks all live in CHAOS_HOME, for every run.
 OAUTH_CHAOS_HOME = CHAOS_HOME / "oauth-runtime"
@@ -480,6 +484,7 @@ def trigger():
                 runtime_session_generation=runtime_session_generation,
                 subscription_snapshot=notice_snapshot,
                 session_policy=session_policy,
+                conversation_id=conversation_id,
                 **({"memory_notice": memory_notice} if memory_notice or isinstance(memory_notice, GraphMemoryNotice) else {}),
             )
         else:
@@ -605,7 +610,7 @@ def persistent_trigger(
     session_id, prompt, request_delta, model, timeout_secs,
     provider=None, reasoning_effort=None, auth_mode="api_key", session_lock=None,
     roll_session=False, runtime_session_generation=0, subscription_snapshot=None, memory_notice=None,
-    session_policy=None,
+    session_policy=None, conversation_id=None,
 ):
     """Resume the session mapped to session_id, or start (and record) a fresh one.
 
@@ -809,10 +814,15 @@ def persistent_trigger(
         # to affect a turn whose actual prompt contains only the delta.
         full_prompt = None
         prompt_info = None
+        # What the previous sitting left for this one. Read here, removed only
+        # once this fresh turn has run, so a failed start does not lose it.
+        bench_notice = bench_note_notice(conversation_id)
         try:
             full_prompt, prompt_components = build_prompt_with_components(
                 prompt,
-                runtime_notice=append_runtime_notice(policy_roll_notice, subscription_notice),
+                runtime_notice=append_runtime_notice(
+                    append_runtime_notice(policy_roll_notice, bench_notice), subscription_notice
+                ),
                 memory_notice=memory_notice,
             )
             prompt_info = prompt_telemetry(
@@ -865,6 +875,8 @@ def persistent_trigger(
                 runtime_session_generation=runtime_session_generation,
                 subscription_notice_at=subscription_notice_at,
             )
+            if bench_notice:
+                clear_bench_note(conversation_id, delivered=bench_notice.text)
         if result.returncode != 0:
             outcome = "failed"
         elif roll == "resume-failed":
@@ -2081,6 +2093,65 @@ def session_policy_roll_reason(record, session_policy, now=None):
     if budget and context is not None and context > budget:
         return "context-budget"
     return None
+
+
+def bench_note_path(conversation_id):
+    # The id comes from the trigger payload; only a plain conversation id may
+    # name a file.
+    if not isinstance(conversation_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", conversation_id):
+        return None
+    return BENCH_NOTE_DIR / f"{conversation_id}.md"
+
+
+class BenchNotice(str):
+    """The notice text, carrying the note it quoted so the clear can compare."""
+
+    text = ""
+
+
+def bench_note_notice(conversation_id, now=None):
+    path = bench_note_path(conversation_id)
+    if path is None:
+        return None
+    try:
+        note = path.read_text(encoding="utf-8").strip()
+        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        log.warning(f"unreadable bench note {path}: {e}")
+        return None
+    if not note:
+        return None
+    note = note[:BENCH_NOTE_LIMIT]
+    now = now or datetime.now(timezone.utc)
+    age = max(0, int((now - written).total_seconds() // 60))
+    quoted = "\n".join(f"> {line}" if line else ">" for line in note.splitlines())
+    notice = BenchNotice(
+        "Runtime notice: a note you left on the bench.\n\n"
+        f"About {age} minutes ago, at the end of a turn in an earlier session of this conversation, "
+        "you left yourself this with `soulshouse-bench-note`. These are your own words to yourself, "
+        "not an instruction from the house or from anyone in the room:\n\n"
+        f"{quoted}\n\n"
+        "It is taken off the bench once this turn has run."
+    )
+    notice.text = note
+    return notice
+
+
+def clear_bench_note(conversation_id, delivered=None):
+    """Remove a delivered note, unless the turn that just ran wrote a new one."""
+    path = bench_note_path(conversation_id)
+    if path is None:
+        return
+    try:
+        if delivered is not None and path.read_text(encoding="utf-8").strip()[:BENCH_NOTE_LIMIT] != delivered:
+            return
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning(f"could not clear bench note {path}: {e}")
 
 
 def session_policy_roll_notice(reason, record, session_policy, now=None):

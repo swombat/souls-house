@@ -1890,6 +1890,103 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_equal 1, result["retired"]
   end
 
+  test "a bench note is shown only to a fresh session in its conversation, then removed" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      from datetime import datetime, timedelta, timezone
+      policy = {"idle_timeout_secs": 45 * 60}
+      note = mod.bench_note_path("convA")
+      first, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA")
+      note.parent.mkdir(parents=True, exist_ok=True)
+      note.write_text("Suspect the 14:20 figure double-counts.\\nNot checked.\\n")
+      resumed, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 2", "DELTA ONLY", "claude-opus-4-7", 30,
+                                          session_policy=policy, conversation_id="convA")
+      kept_on_resume = note.exists()
+      path = mod.session_record_path("sess-bench")
+      record = json.loads(path.read_text())
+      record["last_finished_at"] = (datetime.now(timezone.utc) - timedelta(minutes=50)).isoformat()
+      path.write_text(json.dumps(record))
+      other, _ = mod.persistent_trigger("sess-other", "OTHER FULL", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convB")
+      kept_for_other = note.exists()
+      fresh, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 3", "DELTA ONLY", "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA")
+      print(json.dumps({
+          "resumed": resumed["full_invocation_text"], "resumed_flag": resumed["session_resumed"],
+          "other": other["full_invocation_text"], "fresh": fresh["full_invocation_text"],
+          "kept_on_resume": kept_on_resume, "kept_for_other": kept_for_other, "left": note.exists(),
+          "unsafe": [mod.bench_note_path(v) is None for v in ("../x", "a/b", "", None, "x" * 65)],
+      }))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal true, result["resumed_flag"]
+    assert_not_includes result["resumed"], "on the bench"
+    assert_equal true, result["kept_on_resume"]
+    assert_not_includes result["other"], "on the bench"
+    assert_equal true, result["kept_for_other"]
+    assert_includes result["fresh"], "Runtime notice: fresh session."
+    assert_includes result["fresh"], "Runtime notice: a note you left on the bench."
+    assert_includes result["fresh"], "> Suspect the 14:20 figure double-counts.\n> Not checked."
+    assert_includes result["fresh"], "your own words"
+    assert_equal false, result["left"]
+    assert_equal [ true ] * 5, result["unsafe"]
+  end
+
+  test "a bench note survives a fresh turn that fails, and one written during the turn is kept" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      note = mod.bench_note_path("convA")
+      note.parent.mkdir(parents=True, exist_ok=True)
+      note.write_text("old note\\n")
+      real = mod.run_chaos
+      def failing(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.returncode = 1
+          return result
+      mod.run_chaos = failing
+      mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      after_failure = note.exists()
+      def rewriting(*args, **kwargs):
+          note.write_text("newer note\\n")
+          return real(*args, **kwargs)
+      mod.run_chaos = rewriting
+      ok, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      print(json.dumps({"after_failure": after_failure, "shown": "> old note" in ok["full_invocation_text"],
+                        "now": note.read_text() if note.exists() else None}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal true, result["after_failure"]
+    assert_equal true, result["shown"]
+    assert_equal "newer note\n", result["now"]
+  end
+
+  test "soulshouse-bench-note saves, shows and clears a note for the run's conversation" do
+    Dir.mktmpdir do |dir|
+      env = { "CHAOS_HOME" => dir, "SOULSHOUSE_RUNTIME_CHAT_ID" => "convA" }
+      helper = Rails.root.join("agent-runtime/soulshouse-bench-note").to_s
+      run = ->(*args, stdin: "") { Open3.capture3(env, "python3", helper, *args, stdin_data: stdin) }
+
+      out, _err, status = run.call(stdin: "  a hunch\n")
+      assert status.success?
+      assert_includes out, "fresh session"
+      assert_equal "a hunch\n", File.read(File.join(dir, "house-bench-notes", "convA.md"))
+      assert_equal "a hunch\n", run.call("--show").first
+      assert_equal "(no note)\n", run.call("convB", "--show").first
+
+      _out, err, status = run.call(stdin: "x" * 1001)
+      assert_equal 66, status.exitstatus
+      assert_includes err, "at most 1000"
+
+      _out, err, status = run.call("../escape", stdin: "x")
+      assert_equal 64, status.exitstatus
+      assert_includes err, "conversation id"
+
+      assert_equal "cleared\n", run.call("--clear").first
+      assert_not File.exist?(File.join(dir, "house-bench-notes", "convA.md"))
+    end
+  end
+
   test "an over-budget persistent session rolls on the next trigger" do
     out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
       policy = {"context_budget_tokens": 100}

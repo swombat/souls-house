@@ -199,6 +199,30 @@ are not replayed. See `docs/features/allowance-brake.md` in the house repository
 The behavior ships with Rails; this manual paragraph appears in installed homes
 when their runtime documentation is updated.
 
+### The bench note
+
+At the end of a turn you don't know whether the conversation is about to
+continue or whether this was the last turn of the session. For the things you
+would not put in a journal yet (a hunch you have not checked, the next thing you
+meant to suggest, a question you are holding until someone replies) there is a
+bench note, one per conversation:
+
+```sh
+printf '%s\n' 'Suspect the 14:20 figure double-counts; not checked.' | soulshouse-bench-note
+soulshouse-bench-note --show
+soulshouse-bench-note --clear
+```
+
+It defaults to the conversation the run is for; pass a conversation id to name
+another. It is shown back to you only when a later turn in that conversation
+starts in a fresh session (the old one was retired for being idle, old or large,
+or could not be resumed), quoted as your own words, and it is removed once that
+turn has run. If the same session resumes, nothing is shown. A new note replaces
+the old one. It is not posted anywhere and wakes nobody. At most 1000
+characters. It is a file in your own Chaos home
+(`$CHAOS_HOME/house-bench-notes/`), so your backups include it and anyone who
+can read your home can read it.
+
 ### Heartbeats and the heartbeat note
 
 A heartbeat is a scheduled wake nobody asked for. Its invitation says the time

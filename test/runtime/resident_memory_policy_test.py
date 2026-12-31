@@ -229,4 +229,17 @@ class SubagentTurnFloorTest(unittest.TestCase):
         self.assertFalse(stop.is_subagent({'session_id': 's', 'agent_depth': 0}))
 
 
+class BenchNoteInvitationTest(unittest.TestCase):
+    def test_only_a_conversation_turn_is_offered_the_bench(self):
+        now = dt.datetime(2026, 12, 31, 19, 0)
+        with patch.dict(os.environ):
+            for key in ('SOULSHOUSE_RUNTIME_CHAT_ID', 'HELIXKIT_RUNTIME_CHAT_ID'):
+                os.environ.pop(key, None)
+            self.assertNotIn('soulshouse-bench-note', stop.journal_prompt(now, 'reply'))
+            os.environ['SOULSHOUSE_RUNTIME_CHAT_ID'] = 'convA'
+            prompt = stop.journal_prompt(now, 'reply')
+        self.assertIn("printf '%s\\n' '...' | soulshouse-bench-note", prompt)
+        self.assertLess(prompt.index('soulshouse-bench-note'), prompt.index('After completing this reflection'))
+
+
 if __name__=='__main__':unittest.main()

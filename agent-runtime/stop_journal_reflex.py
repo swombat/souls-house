@@ -177,6 +177,23 @@ Agent: {AGENT_SLUG}
 """
 
 
+BENCH_NOTE_INVITATION = """Separately from the journal: if something from this turn is still half-formed,
+or you are holding it until someone replies, you can leave it on the bench for
+this conversation: `printf '%s\\n' '...' | soulshouse-bench-note`. It is shown
+back to you only if a later turn here starts in a fresh session, and not if this
+session resumes. It is optional, it is not a journal entry, and it does not
+change the receipt below.
+
+"""
+
+
+def bench_note_invitation() -> str:
+    # Only a conversation turn has a bench; heartbeats and Telegram turns do not.
+    if os.environ.get("SOULSHOUSE_RUNTIME_CHAT_ID") or os.environ.get("HELIXKIT_RUNTIME_CHAT_ID"):
+        return BENCH_NOTE_INVITATION
+    return ""
+
+
 def journal_prompt(now: dt.datetime, assistant: str) -> str:
     today = now.strftime("%Y-%m-%d")
     hhmm = now.strftime("%H:%M")
@@ -246,7 +263,7 @@ If the graph is unavailable, keep the journal safe and report `journaled:
 <title>; graph pending` rather than claiming handles were saved. Reuse the same
 idempotency key on retry. The journal body comes first; the graph is its index.
 
-After completing this reflection, respond exactly:
+{bench_note_invitation()}After completing this reflection, respond exactly:
 
 journaled: <title>
 
