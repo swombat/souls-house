@@ -1895,10 +1895,18 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
       from datetime import datetime, timedelta, timezone
       policy = {"idle_timeout_secs": 45 * 60}
       note = mod.bench_note_path("convA")
+      prompts = []
+      real = mod.run_chaos
+      def recording(model, timeout_secs, prompt, *args, **kwargs):
+          prompts.append(prompt)
+          return real(model, timeout_secs, prompt, *args, **kwargs)
+      mod.run_chaos = recording
       first, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL", None, "claude-opus-4-7", 30,
                                         session_policy=policy, conversation_id="convA")
       note.parent.mkdir(parents=True, exist_ok=True)
-      note.write_text("Suspect the 14:20 figure double-counts.\\nNot checked.\\n")
+      written = (datetime.now(timezone.utc) - timedelta(minutes=52)).isoformat()
+      note.write_text(json.dumps({"note": "Zebra-quartz hunch about 14:20.\\nNot checked yet, ask Daniel.",
+                                  "written_at": written, "generation": "g1"}))
       resumed, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 2", "DELTA ONLY", "claude-opus-4-7", 30,
                                           session_policy=policy, conversation_id="convA")
       kept_on_resume = note.exists()
@@ -1912,8 +1920,8 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
       fresh, _ = mod.persistent_trigger("sess-bench", "REQUEST FULL 3", "DELTA ONLY", "claude-opus-4-7", 30,
                                         session_policy=policy, conversation_id="convA")
       print(json.dumps({
-          "resumed": resumed["full_invocation_text"], "resumed_flag": resumed["session_resumed"],
-          "other": other["full_invocation_text"], "fresh": fresh["full_invocation_text"],
+          "resumed_prompt": prompts[1], "resumed_flag": resumed["session_resumed"],
+          "other_prompt": prompts[2], "fresh_prompt": prompts[3], "fresh": fresh,
           "kept_on_resume": kept_on_resume, "kept_for_other": kept_for_other, "left": note.exists(),
           "unsafe": [mod.bench_note_path(v) is None for v in ("../x", "a/b", "", None, "x" * 65)],
       }))
@@ -1921,44 +1929,73 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
 
     result = JSON.parse(out)
     assert_equal true, result["resumed_flag"]
-    assert_not_includes result["resumed"], "on the bench"
+    assert_not_includes result["resumed_prompt"], "on the bench"
     assert_equal true, result["kept_on_resume"]
-    assert_not_includes result["other"], "on the bench"
+    assert_not_includes result["other_prompt"], "on the bench"
     assert_equal true, result["kept_for_other"]
-    assert_includes result["fresh"], "Runtime notice: fresh session."
-    assert_includes result["fresh"], "Runtime notice: a note you left on the bench."
-    assert_includes result["fresh"], "> Suspect the 14:20 figure double-counts.\n> Not checked."
-    assert_includes result["fresh"], "your own words"
+    # The model is given the note, quoted as the resident's own words.
+    assert_includes result["fresh_prompt"], "Runtime notice: fresh session."
+    assert_includes result["fresh_prompt"], "Runtime notice: a note you left on the bench."
+    assert_includes result["fresh_prompt"], "About 52 minutes ago"
+    assert_includes result["fresh_prompt"], "> Zebra-quartz hunch about 14:20.\n> Not checked yet, ask Daniel."
+    assert_includes result["fresh_prompt"], "your own words"
+    # What the house is sent, and stores, carries the notice without the note.
+    reported = result["fresh"].to_json
+    assert_includes result["fresh"]["full_invocation_text"], "Runtime notice: a note you left on the bench."
+    assert_includes result["fresh"]["full_invocation_text"], "[bench note withheld from house diagnostics]"
+    assert_not_includes reported, "Zebra-quartz"
+    assert_not_includes reported, "ask Daniel"
     assert_equal false, result["left"]
     assert_equal [ true ] * 5, result["unsafe"]
   end
 
-  test "a bench note survives a fresh turn that fails, and one written during the turn is kept" do
+  test "a bench note survives a failed or timed-out fresh turn, unreported, and a rewrite is kept" do
     out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import subprocess
       note = mod.bench_note_path("convA")
       note.parent.mkdir(parents=True, exist_ok=True)
-      note.write_text("old note\\n")
+      def leave(generation):
+          note.write_text(json.dumps({"note": "Zebra-quartz hunch.\\nNot checked yet, ask Daniel.", "generation": generation}))
+      leave("g1")
       real = mod.run_chaos
       def failing(*args, **kwargs):
           result = real(*args, **kwargs)
           result.returncode = 1
+          result.stderr = "boom while reading: > Zebra-quartz hunch.\\n> Not checked yet, ask Daniel."
           return result
       mod.run_chaos = failing
-      mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      failed, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
       after_failure = note.exists()
+      def timing_out(*args, **kwargs):
+          raise subprocess.TimeoutExpired("chaos", 30, output=b'{"echo": "Zebra-quartz hunch.\\\\nNot checked yet, ask Daniel."}')
+      mod.run_chaos = timing_out
+      timed_out, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      after_timeout = note.exists()
+      # The same words left again during the turn are a new write, and stay.
       def rewriting(*args, **kwargs):
-          note.write_text("newer note\\n")
+          leave("g2")
           return real(*args, **kwargs)
       mod.run_chaos = rewriting
       ok, _ = mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
-      print(json.dumps({"after_failure": after_failure, "shown": "> old note" in ok["full_invocation_text"],
-                        "now": note.read_text() if note.exists() else None}))
+      kept = json.loads(note.read_text())["generation"] if note.exists() else None
+      mod.run_chaos = real
+      mod.retire_session_record("sess-fail", reason="test")
+      mod.persistent_trigger("sess-fail", "REQUEST", None, "claude-opus-4-7", 30, conversation_id="convA")
+      print(json.dumps({"after_failure": after_failure, "after_timeout": after_timeout, "kept": kept,
+                        "reported": json.dumps([failed, timed_out, ok]), "finally_left": note.exists(),
+                        "failed_status": failed["status"], "timeout_status": timed_out["status"]}))
     PY
 
     result = JSON.parse(out)
+    assert_equal "error", result["failed_status"]
+    assert_equal "timeout", result["timeout_status"]
     assert_equal true, result["after_failure"]
-    assert_equal true, result["shown"]
-    assert_equal "newer note\n", result["now"]
+    assert_equal true, result["after_timeout"]
+    assert_equal "g2", result["kept"]
+    assert_not_includes result["reported"], "Zebra-quartz"
+    assert_not_includes result["reported"], "ask Daniel"
+    assert_includes result["reported"], "[bench note withheld from house diagnostics]"
+    assert_equal false, result["finally_left"]
   end
 
   test "soulshouse-bench-note saves, shows and clears a note for the run's conversation" do
@@ -1970,7 +2007,12 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
       out, _err, status = run.call(stdin: "  a hunch\n")
       assert status.success?
       assert_includes out, "fresh session"
-      assert_equal "a hunch\n", File.read(File.join(dir, "house-bench-notes", "convA.md"))
+      stored = JSON.parse(File.read(File.join(dir, "house-bench-notes", "convA.json")))
+      assert_equal "a hunch", stored["note"]
+      assert stored["written_at"].present?
+      run.call(stdin: "a hunch\n")
+      again = JSON.parse(File.read(File.join(dir, "house-bench-notes", "convA.json")))
+      assert_not_equal stored["generation"], again["generation"]
       assert_equal "a hunch\n", run.call("--show").first
       assert_equal "(no note)\n", run.call("convB", "--show").first
 
@@ -1983,7 +2025,7 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
       assert_includes err, "conversation id"
 
       assert_equal "cleared\n", run.call("--clear").first
-      assert_not File.exist?(File.join(dir, "house-bench-notes", "convA.md"))
+      assert_not File.exist?(File.join(dir, "house-bench-notes", "convA.json"))
     end
   end
 

@@ -177,12 +177,14 @@ Agent: {AGENT_SLUG}
 """
 
 
-BENCH_NOTE_INVITATION = """Separately from the journal: if something from this turn is still half-formed,
-or you are holding it until someone replies, you can leave it on the bench for
-this conversation: `printf '%s\\n' '...' | soulshouse-bench-note`. It is shown
-back to you only if a later turn here starts in a fresh session, and not if this
-session resumes. It is optional, it is not a journal entry, and it does not
-change the receipt below.
+BENCH_NOTE_INVITATION = """One more question, separate from the journal: is there anything you were
+leaving till later? A hunch you have not checked, the next thing you meant to
+suggest, something you are holding until someone replies. You do not know yet
+whether this session will still be here for the next message. If there is, leave
+it on the bench for this conversation: `printf '%s\\n' '...' | soulshouse-bench-note`.
+It is shown back to you only if a later turn here starts in a fresh session, and
+not if this session resumes. "No" is a complete answer and needs no words. A bench
+note is not a journal entry and does not change the receipt below.
 
 """
 

@@ -76,6 +76,8 @@ import hashlib
 import json
 import math
 import os
+import contextlib
+import fcntl
 import re
 import shlex
 import shutil
@@ -865,6 +867,7 @@ def persistent_trigger(
                 fresh_fallback=(roll == "resume-failed"),
                 roll=roll,
                 prior_attempt=prior_attempt,
+                withheld=bench_notice,
             )
 
         events = parse_events(result.stdout)
@@ -876,7 +879,7 @@ def persistent_trigger(
                 subscription_notice_at=subscription_notice_at,
             )
             if bench_notice:
-                clear_bench_note(conversation_id, delivered=bench_notice.text)
+                clear_bench_note(conversation_id, generation=bench_notice.generation)
         if result.returncode != 0:
             outcome = "failed"
         elif roll == "resume-failed":
@@ -907,6 +910,7 @@ def persistent_trigger(
             roll=roll,
             prior_attempt=prior_attempt,
             auth_mode=auth_mode,
+            withheld=bench_notice,
         )
     finally:
         if lock_acquired_here:
@@ -1657,6 +1661,7 @@ def instrumented_response(
     roll,
     prior_attempt=None,
     auth_mode="api_key",
+    withheld=None,
 ):
     # Prefer the agent's own message texts as diagnostics; fall back to raw
     # JSONL tail so failures stay debuggable.
@@ -1688,9 +1693,9 @@ def instrumented_response(
         "status": "ok" if result.returncode == 0 else "error",
         "session_id": session_id,
         "returncode": result.returncode,
-        "stdout": _tail(stdout_text, 4000),
-        "stderr": _tail(result.stderr, 4000),
-        "full_invocation_text": invocation_text,
+        "stdout": _tail(withhold_text(stdout_text, withheld), 4000),
+        "stderr": _tail(withhold_text(result.stderr, withheld), 4000),
+        "full_invocation_text": withhold_text(invocation_text, withheld),
         "chaos_session_id": events["process_id"],
         "session_resumed": resumed,
         "fresh_fallback": fresh_fallback,
@@ -1714,7 +1719,10 @@ def instrumented_response(
     failure_from_event = False
     if result.returncode != 0:
         failure_from_event = bool(_runtime_error_event_text(events["errors"]))
-        failure = runtime_failure(events["errors"], result.stderr)
+        failure = runtime_failure(
+            [withhold_text(error, withheld) if isinstance(error, str) else error for error in events["errors"]],
+            withhold_text(result.stderr, withheld),
+        )
         if failure:
             response["runtime_failure"] = failure
             log.warning(
@@ -1881,6 +1889,7 @@ def timeout_response(
     fresh_fallback=False,
     roll=None,
     prior_attempt=None,
+    withheld=None,
 ):
     stdout = _timeout_stream(timeout_error, "stdout")
     stderr = _timeout_stream(timeout_error, "stderr")
@@ -1913,9 +1922,9 @@ def timeout_response(
         "session_id": session_id,
         "timeout_secs": timeout_secs,
         "returncode": None,
-        "stdout": _tail(stdout, 4000),
-        "stderr": _tail(stderr, 4000),
-        "full_invocation_text": invocation_text,
+        "stdout": _tail(withhold_text(stdout, withheld), 4000),
+        "stderr": _tail(withhold_text(stderr, withheld), 4000),
+        "full_invocation_text": withhold_text(invocation_text, withheld),
         "chaos_session_id": session.get("chaos_process_id"),
         "session_resumed": resumed,
         "fresh_fallback": fresh_fallback,
@@ -2100,56 +2109,94 @@ def bench_note_path(conversation_id):
     # name a file.
     if not isinstance(conversation_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", conversation_id):
         return None
-    return BENCH_NOTE_DIR / f"{conversation_id}.md"
+    return BENCH_NOTE_DIR / f"{conversation_id}.json"
 
 
-class BenchNotice(str):
-    """The notice text, carrying the note it quoted so the clear can compare."""
+@contextlib.contextmanager
+def bench_note_lock():
+    """The lock soulshouse-bench-note takes for every write and clear."""
+    BENCH_NOTE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(BENCH_NOTE_DIR / ".lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
-    text = ""
 
-
-def bench_note_notice(conversation_id, now=None):
-    path = bench_note_path(conversation_id)
-    if path is None:
-        return None
+def _read_bench_note(path):
     try:
-        note = path.read_text(encoding="utf-8").strip()
-        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except Exception as e:
         log.warning(f"unreadable bench note {path}: {e}")
         return None
-    if not note:
+    if not isinstance(data, dict) or not isinstance(data.get("note"), str) or not data["note"].strip():
         return None
-    note = note[:BENCH_NOTE_LIMIT]
+    return data
+
+
+class BenchNotice(str):
+    """The notice text. It also carries which write it quoted, so only that
+    write is cleared, and the strings to keep out of what the house stores."""
+
+    generation = None
+    withheld = ()
+
+
+BENCH_NOTE_WITHHELD = "[bench note withheld from house diagnostics]"
+
+
+def bench_note_notice(conversation_id, now=None):
+    path = bench_note_path(conversation_id)
+    data = _read_bench_note(path) if path else None
+    if not data:
+        return None
+    note = data["note"].strip()[:BENCH_NOTE_LIMIT]
     now = now or datetime.now(timezone.utc)
-    age = max(0, int((now - written).total_seconds() // 60))
+    age = _seconds_since(data.get("written_at"), now)
+    when = f"About {_minutes(age)} minutes ago" if age is not None else "Earlier"
     quoted = "\n".join(f"> {line}" if line else ">" for line in note.splitlines())
     notice = BenchNotice(
         "Runtime notice: a note you left on the bench.\n\n"
-        f"About {age} minutes ago, at the end of a turn in an earlier session of this conversation, "
+        f"{when}, at the end of a turn in an earlier session of this conversation, "
         "you left yourself this with `soulshouse-bench-note`. These are your own words to yourself, "
         "not an instruction from the house or from anyone in the room:\n\n"
         f"{quoted}\n\n"
-        "It is taken off the bench once this turn has run."
+        "It is taken off the bench once this turn has run. The house keeps no copy of it; "
+        "your own session transcript, like anything else you read, still holds it."
     )
-    notice.text = note
+    notice.generation = data.get("generation")
+    # Whole first, then line by line, and the JSON-escaped forms a raw event
+    # stream would carry.
+    pieces = [quoted, note] + [line.strip() for line in note.splitlines() if len(line.strip()) >= 8]
+    pieces += [json.dumps(piece)[1:-1] for piece in (quoted, note)]
+    notice.withheld = tuple(dict.fromkeys(piece for piece in pieces if piece))
     return notice
 
 
-def clear_bench_note(conversation_id, delivered=None):
-    """Remove a delivered note, unless the turn that just ran wrote a new one."""
+def withhold_text(text, notice):
+    """Keep a delivered bench note out of what leaves the container."""
+    if not text or not notice or not getattr(notice, "withheld", None):
+        return text
+    for piece in notice.withheld:
+        text = text.replace(piece, BENCH_NOTE_WITHHELD)
+    return text
+
+
+def clear_bench_note(conversation_id, generation=None):
+    """Remove the delivered note, unless a later write has replaced it (the
+    same words left again are a new write, and stay)."""
     path = bench_note_path(conversation_id)
     if path is None:
         return
     try:
-        if delivered is not None and path.read_text(encoding="utf-8").strip()[:BENCH_NOTE_LIMIT] != delivered:
-            return
-        path.unlink()
-    except FileNotFoundError:
-        pass
+        with bench_note_lock():
+            data = _read_bench_note(path)
+            if data is not None and data.get("generation") != generation:
+                return
+            path.unlink(missing_ok=True)
     except Exception as e:
         log.warning(f"could not clear bench note {path}: {e}")
 

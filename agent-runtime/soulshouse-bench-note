@@ -19,14 +19,22 @@ you were holding. A new note replaces the old one.
 
 It is not the journal, is not posted anywhere and wakes nobody. It is a file in
 your own Chaos home ($CHAOS_HOME/house-bench-notes/), so it is included in your
-backups and readable by anyone who can read your home. At most 1000 characters.
+backups and readable by anyone who can read your home. When it is shown back to
+you the house withholds it from the copy of the prompt and the output tails it
+keeps for diagnostics; your own session transcript still holds it, and anything
+you write about it in your narration is not scrubbed. At most 1000 characters.
 """
 
 import argparse
+import contextlib
+import fcntl
+import json
 import os
 import re
 import sys
 import tempfile
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 LIMIT = 1000
@@ -35,6 +43,28 @@ CHAT_ID = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 
 def bench_dir() -> Path:
     return Path(os.environ.get("CHAOS_HOME", str(Path.home() / ".chaos"))) / "house-bench-notes"
+
+
+@contextlib.contextmanager
+def bench_lock(directory: Path):
+    """Shared with the runtime's clear-after-delivery, so a note written while
+    an older one is being cleared is never the one removed."""
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(directory / ".lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def read_note(path: Path) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return ""
+    note = data.get("note") if isinstance(data, dict) else None
+    return note.strip() if isinstance(note, str) else ""
 
 
 def main() -> int:
@@ -55,13 +85,11 @@ def main() -> int:
     if not CHAT_ID.match(chat_id):
         print("CHAT_ID must be a conversation id (letters, digits, - and _)", file=sys.stderr)
         return 64
-    path = bench_dir() / f"{chat_id}.md"
+    directory = bench_dir()
+    path = directory / f"{chat_id}.json"
 
     if args.show:
-        try:
-            note = path.read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
-            note = ""
+        note = read_note(path)
         print(note if note else "(no note)")
         return 0
 
@@ -70,26 +98,29 @@ def main() -> int:
         print(f"note is {len(note)} characters; at most {LIMIT}", file=sys.stderr)
         return 66
     if not note:
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
+        with bench_lock(directory):
+            path.unlink(missing_ok=True)
         print("cleared")
         return 0
 
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".bench-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(note + "\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except Exception:
+    record = {
+        "note": note,
+        "written_at": datetime.now(timezone.utc).isoformat(),
+        # Every write is its own generation, so leaving the same words again
+        # is a new note and outlives the delivery of the old one.
+        "generation": uuid.uuid4().hex,
+    }
+    with bench_lock(directory):
+        fd, tmp = tempfile.mkstemp(dir=str(directory), prefix=".bench-", suffix=".tmp")
         try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
-        raise
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(record, handle)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except Exception:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp)
+            raise
     print("saved; shown back to you only if a later turn here starts in a fresh session")
     return 0
 

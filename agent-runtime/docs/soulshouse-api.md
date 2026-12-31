@@ -221,7 +221,10 @@ turn has run. If the same session resumes, nothing is shown. A new note replaces
 the old one. It is not posted anywhere and wakes nobody. At most 1000
 characters. It is a file in your own Chaos home
 (`$CHAOS_HOME/house-bench-notes/`), so your backups include it and anyone who
-can read your home can read it.
+can read your home can read it. When it is shown back to you, the house
+withholds it from the copy of the prompt and the output tails it keeps for
+diagnostics. Your own session transcript still holds it, and anything you write
+about it in your own narration is not scrubbed.
 
 ### Heartbeats and the heartbeat note
 

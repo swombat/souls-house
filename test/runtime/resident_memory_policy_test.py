@@ -240,6 +240,7 @@ class BenchNoteInvitationTest(unittest.TestCase):
             prompt = stop.journal_prompt(now, 'reply')
         self.assertIn("printf '%s\\n' '...' | soulshouse-bench-note", prompt)
         self.assertLess(prompt.index('soulshouse-bench-note'), prompt.index('After completing this reflection'))
+        self.assertIn('is there anything you were\nleaving till later?', prompt)
 
 
 if __name__=='__main__':unittest.main()
