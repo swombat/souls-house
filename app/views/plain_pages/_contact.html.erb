@@ -15,14 +15,15 @@
     </div>
   <% end %>
   <%= form_with url: contact_path, method: :post, local: true, data: { plain_contact_form: true } do %>
+    <% values = local_assigns[:values] || {} %>
     <label for="plain-contact-name">Your name</label>
-    <input id="plain-contact-name" name="contact[name]" autocomplete="name" maxlength="100" required>
+    <input id="plain-contact-name" name="contact[name]" value="<%= values["name"] %>" autocomplete="name" maxlength="100" required>
 
     <label for="plain-contact-email">Your email</label>
-    <input id="plain-contact-email" name="contact[email]" type="email" autocomplete="email" maxlength="254" required>
+    <input id="plain-contact-email" name="contact[email]" type="email" value="<%= values["email"] %>" autocomplete="email" maxlength="254" required>
 
     <label for="plain-contact-message">Message</label>
-    <textarea id="plain-contact-message" name="contact[message]" rows="8" maxlength="5000" required></textarea>
+    <%= text_area_tag "contact[message]", values["message"], id: "plain-contact-message", rows: 8, maxlength: 5000, required: true %>
 
     <div class="plain-honeypot" aria-hidden="true">
       <label for="plain-contact-website">Website</label>
