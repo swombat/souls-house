@@ -37,9 +37,15 @@ import sys
 
 STALE_SECONDS = 120
 
-STARTED = re.compile(r'Started [A-Z]+ ".*?" for \S+ at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)')
-PROCESSING = re.compile(r"Processing by (\S+) as")
+# A record is recognised only where Rails writes it: at the start of the
+# line, after the request id that only a `Started` line carries. Anywhere
+# else in a line the same words are somebody's text (a conversation title
+# pasted from a log arrives inside a `Parameters:` line), and matching them
+# there would give a request another request's numbers.
+STARTED = re.compile(r'(?:\[[0-9a-f-]{36}\] )?Started [A-Z]+ ".*?" for \S+ at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)')
+PROCESSING = re.compile(r"Processing by (\S+) as ")
 COMPLETED = re.compile(r"Completed (\d+) .*? in (\d+)ms.*?\((\d+) quer")
+PARAMETERS = re.compile(r"  Parameters: ")
 
 
 class Summary:
@@ -55,13 +61,13 @@ class Summary:
         self._clock = None
 
     def feed(self, line):
-        if (match := STARTED.search(line)):
+        if (match := STARTED.match(line)):
             self._started(datetime.datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S"))
-        elif (match := PROCESSING.search(line)):
+        elif (match := PROCESSING.match(line)):
             self.seen += 1
             self._candidate = match.group(1) if self._in_flight == 0 else None
             self._in_flight += 1
-        elif (match := COMPLETED.search(line)):
+        elif (match := COMPLETED.match(line)):
             if self._candidate and self._in_flight == 1:
                 self.requests[self._candidate].append((int(match.group(2)), int(match.group(3)), match.group(1)))
                 self.kept += 1
@@ -69,7 +75,7 @@ class Summary:
             self._in_flight = max(0, self._in_flight - 1)
             if self._in_flight == 0:
                 self._idle_at = self._clock
-        elif self.param and self._candidate and "Parameters:" in line:
+        elif self.param and self._candidate and PARAMETERS.match(line):
             value = self.param.search(line)
             if value:
                 self._candidate = "%s [%s]" % (self._candidate.split(" [")[0], value.group(1))

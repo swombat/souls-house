@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import request_log_summary  # noqa: E402
 
 
-def started(request_id, at, path="/x"):
+def started(name, at, path="/x"):
+    # A request id shaped like Rails' own, made from the name so a failure is readable.
+    request_id = "00000000-0000-4000-8000-%012x" % (sum(name.encode()) % 16**12)
     return '[%s] Started GET "%s" for 192.0.2.1 at 2026-12-31 %s +0000' % (request_id, path, at)
 
 
@@ -64,6 +66,19 @@ class RequestLogSummaryTest(unittest.TestCase):
 
         self.assertEqual((2, 0), (summary.seen, summary.kept))
 
+    def test_a_request_is_left_out_when_another_has_started_before_it_completes(self):
+        # The second request has only its Started line when the first
+        # completes. The first is left out all the same: "alone in flight" is
+        # read strictly, and the second, which then runs alone, is counted.
+        summary = self.summary([
+            started("page", "01:00:00"), processing("ChatsController#show"),
+            started("poll", "01:00:00"),
+            completed(300, 44),
+            processing("PollsController#next"), completed(20, 6),
+        ])
+
+        self.assertEqual({"PollsController#next": [(20, 6, "200")]}, dict(summary.requests))
+
     def test_a_health_check_has_no_started_line_and_still_counts_as_in_flight(self):
         summary = self.summary([
             processing("Rails::HealthController#show"), completed(2, 0),
@@ -82,6 +97,32 @@ class RequestLogSummaryTest(unittest.TestCase):
 
         self.assertEqual(1, summary.resets)
         self.assertEqual([(22, 6, "200")], summary.requests["PollsController#next"])
+
+    def test_a_log_line_quoted_inside_a_parameter_is_not_a_record(self):
+        # Mira's counterexample: a title pasted from a log. Neither the
+        # quoted Completed line nor the quoted Processing line is the
+        # request's own, and the requests after it are still counted.
+        summary = self.summary([
+            started("a", "01:00:00"), processing("ChatsController#update"),
+            '  Parameters: {"title" => "' + completed(300, 44) + '"}',
+            '  Parameters: {"note" => "' + processing("PollsController#next") + ' ' + started("x", "01:00:00") + '"}',
+            completed(12, 7),
+            started("b", "01:00:01"), processing("PollsController#next"), completed(20, 6),
+        ])
+
+        self.assertEqual((2, 2), (summary.seen, summary.kept))
+        self.assertEqual([(12, 7, "200")], summary.requests["ChatsController#update"])
+        self.assertEqual([(20, 6, "200")], summary.requests["PollsController#next"])
+
+    def test_a_parameter_value_is_read_from_the_parameters_line_only(self):
+        summary = self.summary([
+            started("a", "01:00:00"), processing("EventsController#create"),
+            '  Parameters: {"type" => "sync.checkpoint", "body" => "Parameters: {\\"type\\" => \\"forged\\"}"}',
+            'Something else mentioning Parameters: {"type" => "forged"}',
+            completed(80, 7),
+        ], param="type")
+
+        self.assertEqual(["EventsController#create [sync.checkpoint]"], list(summary.requests))
 
     def test_a_parameter_can_split_an_action(self):
         summary = self.summary([
