@@ -780,6 +780,8 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     args = result.fetch("args")
     assert_includes args, "clamp=true"
     assert_includes args, "clamp_backend=antigravity"
+    # #1565: without a window Chaos never sends the compaction notice.
+    assert_includes args, "model_context_window=1048576"
     assert_nil result["gemini_key"]
     assert_nil result["google_key"]
     assert result.fetch("agy_home").end_with?("/state/antigravity")
