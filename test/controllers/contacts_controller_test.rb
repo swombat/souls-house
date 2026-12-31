@@ -141,14 +141,16 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a plain post that fails validation shows the errors, keeps what was typed, sets no-store, and still posts when fixed" do
-    tricky_message = "First line\nLiteral </textarea><script>alert(1)</script>\nThird line"
+    marker = "contact-draft-marker-validation-9f3a"
+    raw_name = "  Ada   Lovelace  "
+    tricky_message = "\n  First line (#{marker})\n  Literal </textarea><script>alert(1)</script>\n  Third line\n"
 
     with_forgery_protection do
       get contact_path
       first_token = plain_page.at_css("form[data-plain-contact-form] input[name='authenticity_token']")["value"]
 
       assert_no_emails do
-        post contact_path, params: contact_params(email: "not-an-address", message: tricky_message).merge(
+        post contact_path, params: contact_params(name: raw_name, email: "not-an-address", message: tricky_message).merge(
           authenticity_token: first_token, website: ""
         )
       end
@@ -156,11 +158,12 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_equal "no-store", response.headers["Cache-Control"]
       assert_nil session[:inertia_errors]
-      assert_not_includes response.headers["Set-Cookie"].to_s, "First"
+      assert_not_includes session.to_hash.inspect, marker
+      assert_not_includes flash.to_hash.inspect, marker
       assert_includes plain_page.at_css("[role=alert]").text.squish, "Email: Email is invalid"
 
       form = plain_page.at_css("form[data-plain-contact-form]")
-      assert_equal "Ada Lovelace", form.at_css("input[name='contact[name]']")["value"]
+      assert_equal raw_name, form.at_css("input[name='contact[name]']")["value"]
       assert_equal "not-an-address", form.at_css("input[name='contact[email]']")["value"]
       assert_equal tricky_message, form.at_css("textarea[name='contact[message]']").text
       assert_empty plain_page.css("script")
@@ -178,23 +181,27 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
         }
       end
       assert_redirected_to thanks_contact_path
-      assert_includes ActionMailer::Base.deliveries.last.text_part.body.to_s, tricky_message
+      assert_includes ActionMailer::Base.deliveries.last.text_part.body.to_s, tricky_message.strip
     end
   end
 
   test "a plain post whose mail delivery fails keeps what was typed and sets no-store" do
-    tricky_message = "Paragraph one\n</textarea><b>still inside textarea</b>\nParagraph two"
+    marker = "contact-draft-marker-smtp-7c2e"
+    raw_name = "  Ada   Lovelace  "
+    tricky_message = "\n  Paragraph one (#{marker})\n  </textarea><b>still inside textarea</b>\n  Paragraph two\n"
 
     ContactMailer.stub(:message_received, ->(**) { raise Net::SMTPServerBusy, "busy" }) do
-      post contact_path, params: contact_params(message: tricky_message)
+      post contact_path, params: contact_params(name: raw_name, message: tricky_message)
     end
 
     assert_response :unprocessable_entity
     assert_equal "no-store", response.headers["Cache-Control"]
+    assert_not_includes session.to_hash.inspect, marker
+    assert_not_includes flash.to_hash.inspect, marker
     assert_match "couldn't be sent", plain_page.at_css("[role=alert]").text.squish
 
     form = plain_page.at_css("form[data-plain-contact-form]")
-    assert_equal "Ada Lovelace", form.at_css("input[name='contact[name]']")["value"]
+    assert_equal raw_name, form.at_css("input[name='contact[name]']")["value"]
     assert_equal "ada@example.com", form.at_css("input[name='contact[email]']")["value"]
     assert_equal tricky_message, form.at_css("textarea[name='contact[message]']").text
     assert_empty plain_page.css("b")

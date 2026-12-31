@@ -17,7 +17,7 @@ class ContactsController < ApplicationController
   def show
     # The form again in plain HTML, posting here without JavaScript. Errors from
     # an Inertia post come back in the session; a plain post re-renders in-request.
-    render_contact(ContactMessage.new, errors: session[:inertia_errors].to_h, alert: flash[:alert])
+    render_contact(errors: session[:inertia_errors].to_h, alert: flash[:alert])
   end
 
   def create
@@ -25,11 +25,12 @@ class ContactsController < ApplicationController
     return redirect_to thanks_contact_path if params[HONEYPOT].present?
     return redirect_to contact_path, alert: "The contact form isn't set up yet." if recipient.blank?
 
-    contact = ContactMessage.new(contact_params)
+    submitted = contact_params
+    contact = ContactMessage.new(submitted)
     if contact.valid?
-      send_message(contact)
+      send_message(contact, submitted)
     else
-      render_invalid_contact(contact)
+      render_invalid_contact(contact, submitted)
     end
   end
 
@@ -41,7 +42,7 @@ class ContactsController < ApplicationController
 
   private
 
-  def send_message(contact)
+  def send_message(contact, submitted)
     ContactMailer.message_received(**contact.attributes.symbolize_keys, to: recipient).deliver_now
     redirect_to thanks_contact_path
   rescue StandardError => e
@@ -49,25 +50,25 @@ class ContactsController < ApplicationController
     alert = "Your message couldn't be sent just now. Please try again in a few minutes."
     return redirect_to contact_path, alert: alert if request.inertia?
 
-    render_plain_failure(contact, alert: alert)
+    render_plain_failure(submitted, alert: alert)
   end
 
-  def render_invalid_contact(contact)
+  def render_invalid_contact(contact, submitted)
     errors = contact.errors.to_hash(true).transform_values(&:to_sentence)
     return redirect_to contact_path, inertia: { errors: errors } if request.inertia?
 
-    render_plain_failure(contact, errors: errors)
+    render_plain_failure(submitted, errors: errors)
   end
 
-  def render_plain_failure(contact, errors: {}, alert: nil)
+  def render_plain_failure(values, errors: {}, alert: nil)
     response.headers["Cache-Control"] = "no-store"
-    render_contact(contact, errors: errors, alert: alert, status: :unprocessable_entity)
+    render_contact(values: values, errors: errors, alert: alert, status: :unprocessable_entity)
   end
 
-  def render_contact(contact, errors: {}, alert: nil, status: :ok)
+  def render_contact(values: {}, errors: {}, alert: nil, status: :ok)
     @link_preview = LinkPreview.for(:contact)
     available = recipient.present?
-    plain_page :contact, available: available, contact: contact, errors: errors, alert: alert
+    plain_page :contact, available: available, values: values.to_h.stringify_keys, errors: errors, alert: alert
     render inertia: "contact", props: { available: available }, status: status
   end
 
