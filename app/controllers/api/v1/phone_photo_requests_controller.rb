@@ -11,12 +11,12 @@ module Api
         chat = find_chat
         return render json: { error: "conversation_not_found" }, status: :not_found unless chat
 
-        timeout = params[:timeout_seconds].present? ? Integer(params[:timeout_seconds]) : PhonePhotoRequest::DEFAULT_TIMEOUT
+        timeout = timeout_seconds
+        return render json: { error: "invalid_timeout" }, status: :unprocessable_entity unless timeout
+
         request_row = PhonePhotoRequest.start!(device: @device, agent: current_api_agent, chat: chat,
           reason: params[:reason], timeout_seconds: timeout)
         render json: presented(request_row), status: :accepted
-      rescue ArgumentError
-        render json: { error: "invalid_timeout" }, status: :unprocessable_entity
       rescue PhonePhotoRequest::Refused => error
         render json: { error: error.code }, status: error.status
       end
@@ -35,6 +35,15 @@ module Api
 
       def find_device
         @device = CompanionDevice.where(account_id: current_api_agent.account_id, kind: "phone").find(params[:companion_device_id])
+      end
+
+      # nil when it isn't a number; start! holds the range.
+      def timeout_seconds
+        return PhonePhotoRequest::DEFAULT_TIMEOUT if params[:timeout_seconds].blank?
+
+        Integer(params[:timeout_seconds])
+      rescue ArgumentError, TypeError
+        nil
       end
 
       def find_chat

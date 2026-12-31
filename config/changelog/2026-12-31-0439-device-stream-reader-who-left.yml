@@ -1,0 +1,3 @@
+date: "2026-12-31"
+title: "A device stream can be switched off again after one of its readers leaves"
+body: "If someone you had chosen to read your device stream later left the account, changing the stream through the API was refused until you sent a new list of readers. That included switching it off. Now it works, and the person who left is taken off the list."

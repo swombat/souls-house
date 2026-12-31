@@ -912,6 +912,7 @@ page). Resident keys can edit notes but not delete them.
 - `POST /api/v1/device_streams` `{ "name": "Chest strap" }`: starts disabled.
 - `PATCH /api/v1/device_streams/:stream_key` with `reader_user_ids`,
   `reader_agent_ids` and/or `enabled`. A field you leave out keeps its value.
+  Any change also drops readers who have since left the account.
 - `POST /api/v1/device_streams/:stream_key/credential` → 201
   `{ "credential": { "token": "shd_...", "ingest_url": ".../api/v1/streams/<key>/samples" } }`.
   The token is shown only here, once. The stream must be enabled.

@@ -31,6 +31,32 @@ class Api::V1::DeviceStreamsControllerTest < ActionDispatch::IntegrationTest
     patch api_v1_device_stream_path(stream.stream_key), params: { enabled: false }, headers: @headers, as: :json
     assert_equal [ reader.id ], stream.reload.reader_agent_ids, "an omitted reader list is kept"
     assert_not stream.enabled?
+
+    stream.update!(enabled: true)
+    patch api_v1_device_stream_path(stream.stream_key), params: { reader_user_ids: [ users(:existing_user).to_param ] },
+      headers: @headers, as: :json
+    assert_equal [ [ users(:existing_user).id ], [ reader.id ], true ],
+      [ stream.reload.reader_user_ids, stream.reader_agent_ids, stream.enabled? ], "adding a person changes nothing else"
+    patch api_v1_device_stream_path(stream.stream_key), params: { reader_agent_ids: [] }, headers: @headers, as: :json
+    assert_equal [ [ users(:existing_user).id ], [] ], [ stream.reload.reader_user_ids, stream.reader_agent_ids ]
+  end
+
+  test "a reader who has left the account doesn't stop the subject switching the stream off, and is dropped" do
+    leaver = users(:existing_user)
+    stays = agents(:other_account_agent)
+    gone = Agent.create!(account: @account, name: "Gone soon", system_prompt: "test")
+    @stream.configure!(user_ids: [ leaver.id ], agent_ids: [ stays.id, gone.id ], enabled: true)
+    end_membership!(leaver, @account)
+    gone.destroy!
+
+    patch api_v1_device_stream_path(@stream.stream_key), params: { enabled: false }, headers: @headers, as: :json
+    assert_response :success
+    assert_not @stream.reload.enabled?
+    assert_empty @stream.reader_user_ids, "coming back to the account must not bring the reading back"
+    assert_equal [ stays.id ], @stream.reader_agent_ids
+    offered = response.parsed_body.dig("device_stream", "reader_options", "users").map { |user| user["id"] }
+    assert_includes offered, @subject.to_param
+    assert_not_includes offered, leaver.to_param
   end
 
   test "lists and reads only the subject's own streams in this account" do
@@ -63,6 +89,10 @@ class Api::V1::DeviceStreamsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers["Cache-Control"]
     assert_equal DeviceStreamCredential.authenticate(token), @stream.device_stream_credentials.last
 
+    samples = { schema: "rr.v1", session_id: SecureRandom.uuid, sequence: 0, observed_at: Time.current.iso8601, rr_ms: [ 800 ] }
+    post response.parsed_body.dig("credential", "ingest_url"), params: samples, as: :json, headers: { "Authorization" => "Bearer #{token}" }
+    assert_response :created, "the device can use what it was given"
+
     get api_v1_device_stream_path(@stream.stream_key), headers: @headers
     assert_no_match(/shd_[0-9a-f]{64}/, response.body)
     credential_id = response.parsed_body.dig("device_stream", "credentials", 0, "id")
@@ -78,6 +108,12 @@ class Api::V1::DeviceStreamsControllerTest < ActionDispatch::IntegrationTest
 
     delete erase_session_api_v1_device_stream_path(@stream.stream_key, "not-a-uuid"), headers: @headers
     assert_response :unprocessable_entity
+
+    get api_v1_device_stream_path(@stream.stream_key), headers: @headers
+    detail = response.parsed_body["device_stream"]
+    assert detail["credentials"].sole["revoked_at"]
+    assert_equal({ session_id => true, samples[:session_id] => false },
+      detail["sessions"].to_h { |session| [ session["session_id"], session["erased_at"].present? ] })
 
     delete api_v1_device_stream_path(@stream.stream_key), headers: @headers
     assert_response :no_content

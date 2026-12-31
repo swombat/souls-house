@@ -58,11 +58,12 @@ module Api
       # Readers and ingestion. Each of reader_user_ids, reader_agent_ids and
       # enabled is optional; one left out keeps its current value.
       def update
-        user_ids = params.key?(:reader_user_ids) ? decode_ids(User, params[:reader_user_ids]) : @stream.reader_user_ids
-        agent_ids = params.key?(:reader_agent_ids) ? decode_ids(Agent, params[:reader_agent_ids]) : @stream.reader_agent_ids
-        enabled = params.key?(:enabled) ? ActiveModel::Type::Boolean.new.cast(params[:enabled]) == true : @stream.enabled?
+        changes = {}
+        changes[:user_ids] = decode_ids(User, params[:reader_user_ids]) if params.key?(:reader_user_ids)
+        changes[:agent_ids] = decode_ids(Agent, params[:reader_agent_ids]) if params.key?(:reader_agent_ids)
+        changes[:enabled] = ActiveModel::Type::Boolean.new.cast(params[:enabled]) == true if params.key?(:enabled)
 
-        @stream.configure!(user_ids:, agent_ids:, enabled:)
+        @stream.configure!(**changes)
         render json: { device_stream: detail_json(@stream.reload) }
       end
 

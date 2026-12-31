@@ -39,6 +39,12 @@ module Api
         assert_response :not_found
       end
 
+      test "a message carries at most ten stones" do
+        post @path, params: { content: "Too many", stone_revision_ids: [ @revision.to_param ] * 11 }, headers: @headers, as: :json
+        assert_response :unprocessable_entity
+        assert_match(/at most 10/, response.parsed_body["errors"].sole)
+      end
+
     end
   end
 end

@@ -44,11 +44,17 @@ class DeviceStream < ApplicationRecord
   end
 
   # All append, revoke, erase and permission mutations serialize on this row.
-  def configure!(user_ids:, agent_ids:, enabled:)
+  # nil keeps the current value, read under the lock. A chosen reader who has
+  # since left the account is dropped, not refused: otherwise the subject
+  # could not switch the stream off. Naming anyone else outside it is refused.
+  def configure!(user_ids: nil, agent_ids: nil, enabled: nil)
     with_lock do
       raise Rejected.new("Stream erased", :gone) if erased_at?
       users = account.memberships.where.not(confirmed_at: nil).pluck(:user_id)
       agents = account.agents.pluck(:id)
+      user_ids = (user_ids || reader_user_ids) - (reader_user_ids - users)
+      agent_ids = (agent_ids || reader_agent_ids) - (reader_agent_ids - agents)
+      enabled = enabled? if enabled.nil?
       raise Rejected, "Readers must belong to this account" unless
         (user_ids - users).empty? && (agent_ids - agents).empty?
       update!(reader_user_ids: user_ids.uniq, reader_agent_ids: agent_ids.uniq, enabled: enabled)

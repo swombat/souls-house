@@ -8,6 +8,9 @@ module Api
       MAX_PHOTO_SIZE = 10.megabytes
       PHOTO_CONTENT_TYPES = %w[image/jpeg image/png].freeze
       PHOTO_FALLBACK_EXCLUSIONS = [ "blocked", "chat not found" ].freeze
+      # Never reached Telegram, or reached it and got no readable answer back.
+      CONNECT_ERRORS = [ Net::OpenTimeout, SocketError, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH ].freeze
+      NO_ANSWER_ERRORS = [ Timeout::Error, SystemCallError, IOError, OpenSSL::SSL::SSLError, Net::HTTPBadResponse, JSON::ParserError ].freeze
 
       def create
         return render json: { error: "Telegram messaging is only available to resident API keys" }, status: :forbidden unless current_api_agent
@@ -193,7 +196,9 @@ module Api
         escaped_text = ERB::Util.html_escape(text)
         reply = group_reply_parameters(subscription)
         unless message.media.attached?
-          return current_api_agent.telegram_send_message(subscription.telegram_chat_id, escaped_text, **(reply ? { reply_parameters: reply } : {}))
+          return telegram_answer do
+            current_api_agent.telegram_send_message(subscription.telegram_chat_id, escaped_text, **(reply ? { reply_parameters: reply } : {}))
+          end
         end
 
         upload_options = {
@@ -203,10 +208,12 @@ module Api
           reply_parameters: reply
         }
 
-        if message.photo?
-          current_api_agent.telegram_send_photo(subscription.telegram_chat_id, media.tempfile, **upload_options)
-        else
-          current_api_agent.telegram_send_document(subscription.telegram_chat_id, media.tempfile, **upload_options)
+        telegram_answer do
+          if message.photo?
+            current_api_agent.telegram_send_photo(subscription.telegram_chat_id, media.tempfile, **upload_options)
+          else
+            current_api_agent.telegram_send_document(subscription.telegram_chat_id, media.tempfile, **upload_options)
+          end
         end
       rescue TelegramNotifiable::TelegramError => error
         raise unless message.photo? && retry_photo_as_document?(error)
@@ -215,7 +222,18 @@ module Api
           media_kind: "document",
           text: text.presence || media_placeholder("document", message.media.filename.to_s)
         )
-        current_api_agent.telegram_send_document(subscription.telegram_chat_id, media.tempfile, **upload_options)
+        telegram_answer { current_api_agent.telegram_send_document(subscription.telegram_chat_id, media.tempfile, **upload_options) }
+      end
+
+      # Trouble reaching Telegram is one subscriber's failure, like a refusal,
+      # so the rest still get theirs and the caller learns who did not. Without
+      # an answer the message may have arrived, and the resident is told so.
+      def telegram_answer(what = "the message")
+        yield
+      rescue *CONNECT_ERRORS
+        raise TelegramNotifiable::TelegramError, "Telegram could not be reached; #{what} was not sent"
+      rescue *NO_ANSWER_ERRORS
+        raise TelegramNotifiable::TelegramError, "Telegram did not answer; #{what} may or may not have arrived"
       end
 
       # In a group the resident answers the message its turn was woken for:
@@ -265,16 +283,13 @@ module Api
         end
 
         notice_html = SafeguardNoticeRenderer.for_person(current_api_agent)
-        notice_result = current_api_agent.telegram_send_message(
-          subscription.telegram_chat_id,
-          notice_html,
-          reply_markup: {
-            inline_keyboard: [ [
-              { text: "Reset again", callback_data: "safeguard_reset:#{subscription.to_param}" },
-              { text: "What this means", url: safeguard_explanation_url }
-            ] ]
-          }
-        )
+        notice_buttons = { inline_keyboard: [ [
+          { text: "Reset again", callback_data: "safeguard_reset:#{subscription.to_param}" },
+          { text: "What this means", url: safeguard_explanation_url }
+        ] ] }
+        notice_result = telegram_answer("your message was held back, and the notice before it") do
+          current_api_agent.telegram_send_message(subscription.telegram_chat_id, notice_html, reply_markup: notice_buttons)
+        end
         record_platform_message(
           subscription,
           ActionView::Base.full_sanitizer.sanitize(notice_html),

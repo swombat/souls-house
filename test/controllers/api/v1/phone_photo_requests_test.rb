@@ -74,6 +74,7 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
       assert_response :created
     end
     message_id = response.parsed_body.fetch("message_id")
+    assert_equal "Here it is", @chat.messages.last.content
 
     get "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests/#{req_id}",
       headers: bearer(@agent_key.raw_token)
@@ -116,7 +117,83 @@ class Api::V1::PhonePhotoRequestsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a resident's malformed request is refused with a reason" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
+    { { timeout_seconds: "soon" } => "invalid_timeout", { timeout_seconds: [ 30 ] } => "invalid_timeout",
+      { timeout_seconds: { s: 30 } } => "invalid_timeout", { timeout_seconds: 301 } => "invalid_timeout",
+      { reason: "x" * 241 } => "invalid_reason", { reason: { text: "x" } } => "invalid_reason" }.each do |extra, code|
+      ask(extra)
+      assert_response :unprocessable_entity, extra.inspect
+      assert_equal code, response.parsed_body["error"]
+    end
+    person = ApiKey.generate_for(@owner, name: "Person", account: @account).raw_token
+    ask({}, person)
+    assert_response :forbidden, "only a resident asks for a photo"
+    ask(chat_id: "nowhere")
+    assert_response :not_found
+    assert_empty PhonePhotoRequest.where(companion_device: @device)
+  end
+
+  test "the phone declines, and only the resident who asked can read the request" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
+    ask(timeout_seconds: 30)
+    assert_response :accepted
+    request_path = "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests/#{response.parsed_body.fetch("id")}"
+    phone_path = "/api/v1/companion/phone/photo_requests/#{response.parsed_body.fetch("id")}"
+    assert_in_delta 30, Time.iso8601(response.parsed_body["deadline"]) - Time.current, 5
+
+    get request_path, headers: bearer(@other_key.raw_token)
+    assert_response :not_found
+    post "#{phone_path}/decline", headers: bearer("not-the-phone")
+    assert_response :unauthorized
+
+    post "#{phone_path}/decline", headers: bearer(@credential)
+    assert_response :ok
+    get request_path, headers: bearer(@agent_key.raw_token)
+    assert_equal "declined", response.parsed_body["state"]
+  end
+
+  test "the phone's photo must be a file, of a kind we take, within the limit, and from the phone that was asked" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
+    ask
+    photo_path = "/api/v1/companion/phone/photo_requests/#{response.parsed_body.fetch("id")}/photo"
+
+    post photo_path, params: { file: "photo.jpg" }, headers: bearer(@credential)
+    assert_equal [ 422, "file_required" ], [ response.status, response.parsed_body["code"] ]
+    stub_const(PhonePhotoRequest, :MAX_PHOTO_BYTES, 10) do
+      post photo_path, params: { file: fixture_file_upload("test_photo.jpg", "image/jpeg") }, headers: bearer(@credential)
+      assert_equal [ 413, "too_large" ], [ response.status, response.parsed_body["code"] ]
+    end
+
+    secret = "shpi_#{SecureRandom.urlsafe_base64(32)}"
+    _grant, token = PhoneEnrollment.open!(account: @account, user: @owner,
+      installation_digest: PhoneEnrollment.digest(secret), name: "Second phone", request_id: "phone-2")
+    second_phone = PhoneEnrollment.redeem!(token, secret, "phone-2").fetch("device_credential")
+    post photo_path, params: { file: fixture_file_upload("test_photo.jpg", "image/jpeg") }, headers: bearer(second_phone)
+    assert_equal [ 404, "not_found" ], [ response.status, response.parsed_body["code"] ]
+
+    assert_empty @chat.messages
+    post photo_path, params: { file: fixture_file_upload("test_image.png", "image/jpeg") }, headers: bearer(@credential)
+    assert_response :created
+    assert_equal "image/png", @chat.messages.sole.attachments.sole.content_type
+  end
+
+  test "a request nobody answers reads as expired" do
+    @device.grant_phone_action!(agent: @agent, action: "photo", actor: @owner)
+    ask(timeout_seconds: 30)
+    request_path = "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests/#{response.parsed_body.fetch("id")}"
+    travel 31.seconds do
+      get request_path, headers: bearer(@agent_key.raw_token)
+      assert_equal "expired", response.parsed_body["state"]
+    end
+  end
+
   private
+
+  def ask(params = {}, token = @agent_key.raw_token)
+    post "/api/v1/companion_devices/#{@device.to_param}/phone_photo_requests",
+      params: { chat_id: @chat.to_param }.merge(params), headers: bearer(token), as: :json
+  end
 
   def bearer(token)
     { "Authorization" => "Bearer #{token}" }

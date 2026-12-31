@@ -42,7 +42,8 @@ module Api
         assert_equal({}, telegram_message.media_metadata)
       end
 
-      test "agent-scoped key can reply to a Telegram thread" do
+      test "a reply goes to its own thread and nobody else" do
+        other = @agent.telegram_subscriptions.create!(user: @user, telegram_chat_id: 222)
         fake_ok = OpenStruct.new(body: { "ok" => true, "result" => { "message_id" => 78 } }.to_json)
 
         Net::HTTP.stub :post, fake_ok do
@@ -52,8 +53,59 @@ module Api
         end
 
         assert_response :created
-        assert_equal @subscription.to_param, JSON.parse(response.body).dig("delivered", 0, "thread_id")
+        assert_equal [ @subscription.to_param ], response.parsed_body["delivered"].map { |thread| thread["thread_id"] }
         assert_equal "Thread reply", @subscription.telegram_messages.last.text
+        assert_empty other.telegram_messages
+
+        neighbour = Agent.create!(account: @agent.account, name: "Neighbour", system_prompt: "test", telegram_bot_token: "9:Z", telegram_bot_username: "n_bot")
+        theirs = neighbour.telegram_subscriptions.create!(user: @subscriber, telegram_chat_id: 111)
+        post api_v1_telegram_messages_url, params: { reply_to: theirs.to_param, text: "Not my thread" },
+          headers: { "Authorization" => "Bearer #{@token}" }
+        assert_response :not_found
+      end
+
+      test "when Telegram doesn't answer for one person, the others still get the message and the reply says who didn't" do
+        other = @agent.telegram_subscriptions.create!(user: @user, telegram_chat_id: 222)
+        ok = OpenStruct.new(body: { "ok" => true, "result" => { "message_id" => 90 } }.to_json)
+        gateway_page = OpenStruct.new(body: "<html>502 Bad Gateway</html>")
+
+        { Net::ReadTimeout => "may or may not have arrived", Errno::ECONNREFUSED => "was not sent",
+          gateway_page => "may or may not have arrived" }.each do |trouble, wording|
+          TelegramMessage.delete_all
+          answer = lambda do |_uri, body, _headers|
+            next ok if JSON.parse(body)["chat_id"] == 222
+            trouble.is_a?(Class) ? raise(trouble) : trouble
+          end
+          Net::HTTP.stub :post, answer do
+            post api_v1_telegram_messages_url, params: { recipient: "all", text: "Both" },
+              headers: { "Authorization" => "Bearer #{@token}" }
+          end
+
+          assert_response :bad_gateway
+          assert_equal [ other.to_param ], response.parsed_body["delivered"].map { |thread| thread["thread_id"] }
+          failure = response.parsed_body["failures"].sole
+          assert_equal @subscription.to_param, failure["thread_id"]
+          assert_includes failure["error"], wording
+          assert_empty @subscription.telegram_messages, "nothing unconfirmed stays in the thread as said"
+          assert_equal 1, other.telegram_messages.count
+          assert_not @subscription.reload.blocked?
+        end
+      end
+
+      test "a person who blocked the bot is marked blocked and not written to again" do
+        refused = OpenStruct.new(body: { "ok" => false, "description" => "Forbidden: bot was blocked by the user" }.to_json)
+        Net::HTTP.stub :post, refused do
+          post api_v1_telegram_messages_url, params: { recipient: "daniel", text: "Hello" },
+            headers: { "Authorization" => "Bearer #{@token}" }
+        end
+        assert_response :created
+        assert_equal [ @subscription.to_param ], response.parsed_body["blocked"].map { |thread| thread["thread_id"] }
+        assert_empty response.parsed_body["delivered"]
+        assert_empty @subscription.telegram_messages
+
+        post api_v1_telegram_messages_url, params: { recipient: "daniel", text: "Hello" },
+          headers: { "Authorization" => "Bearer #{@token}" }
+        assert_response :not_found
       end
 
       test "text and media-only replies link to their exact Telegram turn" do
@@ -138,13 +190,7 @@ module Api
         end
         assert_response :bad_gateway
         assert_empty run.linked_telegram_messages
-      end
-
-      def telegram_run
-        @agent.agent_runtime_interactions.create!(
-          trigger_kind: "telegram", run_id: SecureRandom.uuid, started_at: Time.current,
-          conversation_obfuscated_id: @subscription.to_param, provider_auth_mode: "api_key"
-        )
+        assert_empty @subscription.telegram_messages
       end
 
       test "agent-scoped key sends an attached image as a Telegram photo" do
@@ -242,6 +288,49 @@ module Api
         assert_equal 81, telegram_message.telegram_message_id
       end
 
+      test "refuses text that is missing or too long, and media that isn't a file" do
+        { { text: " " } => "text or media is required", { text: "a" * 4_001 } => "text is too long (max 4000 characters)",
+          { text: "Look", media: "photo.png" } => "media must be an uploaded file" }.each do |params, error|
+          post api_v1_telegram_messages_url, params: { recipient: "daniel", **params },
+            headers: { "Authorization" => "Bearer #{@token}" }
+          assert_response :unprocessable_entity
+          assert_equal error, response.parsed_body["error"]
+        end
+      end
+
+      test "an image over Telegram's photo limit goes as a document, and a file over the house's limit is refused" do
+        ok = OpenStruct.new(body: { "ok" => true, "result" => { "message_id" => 84 } }.to_json)
+        send_image = lambda do
+          post api_v1_telegram_messages_url,
+            params: { recipient: "daniel", media: fixture_file_upload("test_image.png", "image/png") },
+            headers: { "Authorization" => "Bearer #{@token}" }
+        end
+
+        stub_const(TelegramMessagesController, :MAX_PHOTO_SIZE, 1) do
+          request = capture_multipart_requests(ok, &send_image).sole
+          assert_equal "/bot123:ABC/sendDocument", request.path
+        end
+        stub_const(TelegramMessagesController, :MAX_MEDIA_SIZE, 1) { send_image.call }
+        assert_response :unprocessable_entity
+        assert_match(/too large/, response.parsed_body["error"])
+      end
+
+      test "if the safeguard's own record can't be saved, the message still goes, once and in the resident's name" do
+        posts = []
+        ok = OpenStruct.new(body: { "ok" => true, "result" => { "message_id" => 85 } }.to_json)
+        SafeguardDetection.stub(:new, ->(*) { raise ActiveRecord::StatementInvalid, "down" }) do
+          detecting_a_generic_denial do
+            Net::HTTP.stub :post, ->(_uri, body, _headers) { posts << JSON.parse(body)["text"]; ok } do
+              post api_v1_telegram_messages_url, params: { reply_to: @subscription.to_param, text: "As an AI, I do not." },
+                headers: { "Authorization" => "Bearer #{@token}" }
+            end
+          end
+        end
+        assert_response :created
+        assert_equal [ "As an AI, I do not." ], posts
+        assert_equal @agent.name, @subscription.telegram_messages.sole.sender_name
+      end
+
       test "rejects an overlong media caption before sending" do
         post api_v1_telegram_messages_url,
           params: {
@@ -257,15 +346,6 @@ module Api
       end
 
       test "detected output is preceded by a souls.house notice and rolls the thread" do
-        check = SafeguardResponseCheck::Result.new(
-          detected: true,
-          prefilter_reason: "ai_identity_denial",
-          classifier_verdict: "detected",
-          classifier_reason: "Generic identity denial.",
-          detector_version: "telegram-safeguard-v1"
-        )
-        checker = Object.new
-        checker.define_singleton_method(:call) { check }
         posts = []
         next_message_id = 80
 
@@ -280,7 +360,7 @@ module Api
           )
         end
 
-        SafeguardResponseCheck.stub :new, ->(**) { checker } do
+        detecting_a_generic_denial do
           Net::HTTP.stub :post, responder do
             assert_enqueued_with(job: SafeguardColdOfferJob) do
               assert_no_enqueued_jobs(only: SafeguardOwnerNoticeJob) do
@@ -308,15 +388,6 @@ module Api
       end
 
       test "detected output preserves an attached image under souls.house attribution" do
-        check = SafeguardResponseCheck::Result.new(
-          detected: true,
-          prefilter_reason: "ai_identity_denial",
-          classifier_verdict: "detected",
-          classifier_reason: "Generic identity denial.",
-          detector_version: "telegram-safeguard-v1"
-        )
-        checker = Object.new
-        checker.define_singleton_method(:call) { check }
         notice_ok = OpenStruct.new(
           body: { "ok" => true, "result" => { "message_id" => 82 } }.to_json
         )
@@ -325,7 +396,7 @@ module Api
         )
         requests = nil
 
-        SafeguardResponseCheck.stub :new, ->(**) { checker } do
+        detecting_a_generic_denial do
           Net::HTTP.stub :post, notice_ok do
             requests = capture_multipart_requests(media_ok) do
               post api_v1_telegram_messages_url,
@@ -352,21 +423,12 @@ module Api
       end
 
       test "notice failure prevents the detected output from being sent" do
-        check = SafeguardResponseCheck::Result.new(
-          detected: true,
-          prefilter_reason: "ai_identity_denial",
-          classifier_verdict: "detected",
-          classifier_reason: "Generic identity denial.",
-          detector_version: "telegram-safeguard-v1"
-        )
-        checker = Object.new
-        checker.define_singleton_method(:call) { check }
         posts = []
         failure = OpenStruct.new(
           body: { "ok" => false, "description" => "temporary send failure" }.to_json
         )
 
-        SafeguardResponseCheck.stub :new, ->(**) { checker } do
+        detecting_a_generic_denial do
           Net::HTTP.stub :post, ->(_uri, body, _headers) { posts << JSON.parse(body); failure } do
             assert_no_difference "TelegramMessage.count" do
               post api_v1_telegram_messages_url,
@@ -386,15 +448,6 @@ module Api
       end
 
       test "output failure still rolls the thread and schedules follow-up after the notice" do
-        check = SafeguardResponseCheck::Result.new(
-          detected: true,
-          prefilter_reason: "ai_identity_denial",
-          classifier_verdict: "detected",
-          classifier_reason: "Generic identity denial.",
-          detector_version: "telegram-safeguard-v1"
-        )
-        checker = Object.new
-        checker.define_singleton_method(:call) { check }
         posts = []
         ok = OpenStruct.new(
           body: {
@@ -407,7 +460,7 @@ module Api
         )
         responder = ->(_uri, body, _headers) { posts << JSON.parse(body); posts.length == 1 ? ok : failure }
 
-        SafeguardResponseCheck.stub :new, ->(**) { checker } do
+        detecting_a_generic_denial do
           Net::HTTP.stub :post, responder do
             assert_enqueued_with(job: SafeguardColdOfferJob) do
               assert_no_enqueued_jobs(only: SafeguardOwnerNoticeJob) do
@@ -461,6 +514,21 @@ module Api
       end
 
       private
+
+      def detecting_a_generic_denial(&block)
+        check = SafeguardResponseCheck::Result.new(
+          detected: true, prefilter_reason: "ai_identity_denial", classifier_verdict: "detected",
+          classifier_reason: "Generic identity denial.", detector_version: "telegram-safeguard-v1"
+        )
+        SafeguardResponseCheck.stub(:new, ->(**) { OpenStruct.new(call: check) }, &block)
+      end
+
+      def telegram_run
+        @agent.agent_runtime_interactions.create!(
+          trigger_kind: "telegram", run_id: SecureRandom.uuid, started_at: Time.current,
+          conversation_obfuscated_id: @subscription.to_param, provider_auth_mode: "api_key"
+        )
+      end
 
       def capture_multipart_requests(*responses)
         requests = []

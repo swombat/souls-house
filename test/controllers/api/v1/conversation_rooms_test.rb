@@ -112,7 +112,8 @@ module Api
         assert_equal({ "id" => guest_default.to_param, "name" => "Guest Room" }, json["room"])
       end
 
-      test "conversation JSON includes room id and name for a home caller, even an account key" do
+      test "a person's new conversation starts in Main, not in the residents' default, and its JSON says so" do
+        @home.update!(resident_room: @life)
         post api_v1_conversations_url, params: { agent_ids: [ @agent.to_param ] },
           headers: { "Authorization" => "Bearer #{@account_token}" }
         assert_response :created
@@ -124,17 +125,39 @@ module Api
       end
 
       test "an account key can create directly into a named room by public id or name" do
-        post api_v1_conversations_url, params: { title: "For Life", room_id: @life.to_param, agent_ids: [ @agent.to_param ] },
-          headers: { "Authorization" => "Bearer #{@account_token}" }
-        assert_response :created
-        assert_equal @life, Chat.find(response.parsed_body.dig("conversation", "id")).room
+        [ { room_id: @life.to_param }, { room: " life " } ].each do |selector|
+          post api_v1_conversations_url, params: { title: "For Life", agent_ids: [ @agent.to_param ], **selector },
+            headers: { "Authorization" => "Bearer #{@account_token}" }
+          assert_response :created
+          assert_equal @life, Chat.find(response.parsed_body.dig("conversation", "id")).room
+        end
       end
 
-      test "an unknown room name or id is 404 and creates nothing" do
+      test "an archived room takes no new conversations, by either door" do
+        @life.archive!
+        chat = @home.chats.create!(model_id: "openrouter/auto", manual_responses: true, agents: [ @agent ])
+
+        assert_no_difference -> { Chat.count } do
+          post api_v1_conversations_url, params: { room: "Life" }, as: :json,
+            headers: { "Authorization" => "Bearer #{@agent_token}" }
+          assert_response :unprocessable_entity
+          assert_match(/Life is archived/, response.parsed_body["error"])
+          patch api_v1_conversation_url(chat), params: { room_id: @life.to_param }, as: :json,
+            headers: { "Authorization" => "Bearer #{@agent_token}" }
+          assert_response :unprocessable_entity
+        end
+        assert_nil chat.reload.room
+      end
+
+      test "an unknown room is 404, a selector that isn't one is refused, and neither creates anything" do
+        gone = @home.rooms.create!(name: "Gone").tap(&:destroy!)
         assert_no_difference "Chat.count" do
-          post api_v1_conversations_url, params: { room: "Nonexistent" },
-            headers: { "Authorization" => "Bearer #{@agent_token}" }, as: :json
-          assert_response :not_found
+          { { room: "Nonexistent" } => 404, { room_id: gone.to_param } => 404, { room_id: "Life" } => 404,
+            { room: "" } => 422, { room: nil } => 422, { room: [ "Life" ] } => 422, { room_id: "" } => 422 }.each do |selector, status|
+            post api_v1_conversations_url, params: selector,
+              headers: { "Authorization" => "Bearer #{@agent_token}" }, as: :json
+            assert_response status, selector.inspect
+          end
         end
       end
 
@@ -198,7 +221,7 @@ module Api
 
         patch api_v1_conversation_url(room_chat), params: { room: "Build" }, as: :json,
           headers: { "Authorization" => "Bearer #{@agent_token}" }
-        assert_includes [ 403, 404 ], response.status
+        assert_response :not_found
         assert_nil room_chat.reload.room
       end
 
