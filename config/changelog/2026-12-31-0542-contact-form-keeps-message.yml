@@ -1,3 +1,4 @@
 date: "2026-12-31"
 title: "The contact form without JavaScript keeps your message if sending fails"
 body: "If you wrote to us through /contact without JavaScript and mistyped your email address, or mail delivery failed for a moment, the page came back with the error and an empty form. Now it keeps your name, email address and message in place so you can fix the mistake or try again without retyping, still without storing anything on the site."
+clip: contact-form-keeps-words

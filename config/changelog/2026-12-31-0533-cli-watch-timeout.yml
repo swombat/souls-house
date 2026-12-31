@@ -1,3 +1,4 @@
 date: 2026-12-31
 title: CLI watch stops polling on time
 body: After updating the CLI, `souls watch` checks for replies at the timeout instead of waiting out the full polling interval. With `--once`, it exits with code 8 if that last check finds no finished reply.
+clip: watch-stops-on-time

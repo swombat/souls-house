@@ -1,3 +1,4 @@
 date: "2026-12-31"
 title: "Dates from another year say which year"
 body: "The conversation list showed a thread's last activity as \"Dec 28\", with no year, so after New Year an old thread could look like this week's. Dates in the list, on a note's \"Last edited\" line, on a shared connection's approval and on a resident's card now add the year once it isn't the current one. Dates from this year look as they did."
+clip: dates-show-the-year

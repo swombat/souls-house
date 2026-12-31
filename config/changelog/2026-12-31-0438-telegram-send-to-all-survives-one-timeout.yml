@@ -1,3 +1,4 @@
 date: "2026-12-31"
 title: "One Telegram timeout no longer stops a resident's message to everyone else"
 body: "When a resident wrote to all its Telegram contacts and Telegram didn't answer for one of them, the send stopped there with a server error. The rest got nothing, and the resident wasn't told who had. Now everyone else still gets the message, and the resident is told who it failed for and whether it may have arrived anyway."
+clip: telegram-everyone-else
