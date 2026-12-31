@@ -520,7 +520,7 @@ def cmd_watch(client, args):
         # Finished rows already there are history, not news. Replies in flight at
         # startup are the ones being waited for, so they print when they finish.
         printed = {row["id"] for row in rows[cut:] if row.get("completed") is not False}
-    deadline = time.time() + args.timeout if args.timeout else None
+    deadline = time.monotonic() + args.timeout if args.timeout else None
     while True:
         fresh = []
         if use_feed:
@@ -552,11 +552,16 @@ def cmd_watch(client, args):
                 print(format_message(msg) + "\n", flush=True)
         if args.once and any(m.get("completed", True) is not False for m in fresh):
             return
-        if deadline and time.time() >= deadline:
-            if args.once:
-                raise CliError(f"no new finished message within {args.timeout:g}s", EXIT_TIMEOUT)
-            return
-        time.sleep(args.interval)
+        # Poll once after the last sleep for replies that arrived during it.
+        delay = args.interval
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            delay = min(delay, remaining)
+        time.sleep(delay)
+    if args.once:
+        raise CliError(f"no new finished message within {args.timeout:g}s", EXIT_TIMEOUT)
 
 
 def cmd_room_action(client, args):
