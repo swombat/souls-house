@@ -1,6 +1,8 @@
 // Formatting and small maths for the site dashboard. Kept free of Svelte so
 // it can be tested directly.
 
+import { yearUnlessCurrent } from '$lib/utils';
+
 export function formatCount(value) {
   if (value === null || value === undefined) return '—';
   return new Intl.NumberFormat('en-GB').format(value);
@@ -80,8 +82,12 @@ export function linePoints(values, width, height, { min = 0, max = null, pad = 2
   return segments;
 }
 
-export function shortDate(iso) {
-  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+// Charts that run across a new year name the year on the days that aren't in
+// the current one. Days are UTC dates, so the year is read in UTC too.
+export function shortDate(iso, now = new Date()) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  const year = date.getUTCFullYear() === now.getUTCFullYear() ? {} : { year: 'numeric' };
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...year, timeZone: 'UTC' });
 }
 
 export function lastValue(values) {
@@ -91,9 +97,16 @@ export function lastValue(values) {
   return null;
 }
 
-export function shortDateTime(iso) {
+export function shortDateTime(iso, now = new Date()) {
   if (!iso) return '?';
-  return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const date = new Date(iso);
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...yearUnlessCurrent(date, now),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 // "3h ago", "2d ago": how long before `nowIso` (the dashboard's own clock,

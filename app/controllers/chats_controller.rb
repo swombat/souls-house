@@ -338,7 +338,7 @@ class ChatsController < ApplicationController
         name: @chat.active_whiteboard.name,
         content: @chat.active_whiteboard.content,
         revision: @chat.active_whiteboard.revision,
-        last_edited_at: @chat.active_whiteboard.last_edited_at&.strftime("%b %d at %l:%M %p"),
+        last_edited_at: @chat.active_whiteboard.last_edited_label,
         editor_name: @chat.active_whiteboard.editor_name
       }
     end

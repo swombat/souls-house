@@ -29,6 +29,23 @@ export function formatDateTime(dateString, dateOnly = false) {
   });
 }
 
+// One rule for every date the house shows without a time of year to anchor it:
+// no year while it is this year, the year once it isn't. Spread it into the
+// options of toLocaleDateString / toLocaleString.
+export function yearUnlessCurrent(date, now = new Date()) {
+  return date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
+}
+
+// When something began, in the reader's own clock: the time alone today,
+// with the day before it otherwise, and the year when it isn't this one.
+export function sinceLabel(iso, now = new Date()) {
+  if (!iso) return '';
+  const since = new Date(iso);
+  const time = since.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (since.toDateString() === now.toDateString()) return time;
+  return `${since.toLocaleDateString([], { day: 'numeric', month: 'short', ...yearUnlessCurrent(since, now) })} ${time}`;
+}
+
 export function formatDate(value) {
   if (!value) return '';
 
@@ -47,7 +64,7 @@ export function formatDate(value) {
     return date.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
-      year: date.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
+      ...yearUnlessCurrent(date, today),
     });
   }
 }
