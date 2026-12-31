@@ -70,9 +70,12 @@ describe('dates across a new year', () => {
     expect(shortDate('2027-01-01', newYearsDay)).toBe('1 Jan');
   });
 
-  it('shortDateTime does the same', () => {
-    expect(shortDateTime('2026-12-28T12:00:00Z', newYearsEve)).not.toMatch(/2026/);
-    expect(shortDateTime('2026-12-28T12:00:00Z', newYearsDay)).toMatch(/28 Dec 2026/);
+  // Date-times are shown in the reader's own clock, so this test builds its
+  // clocks and its sample locally; the chart days above stay in UTC.
+  it("shortDateTime does the same, in the reader's calendar", () => {
+    const sample = new Date(2026, 11, 28, 12).toISOString();
+    expect(shortDateTime(sample, new Date(2026, 11, 31, 12))).not.toMatch(/2026/);
+    expect(shortDateTime(sample, new Date(2027, 0, 1, 12))).toMatch(/28 Dec 2026/);
     expect(shortDateTime(null)).toBe('?');
   });
 });
