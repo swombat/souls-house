@@ -52,6 +52,7 @@ class AgentRuntimeRedirectGuardTest < ActiveSupport::TestCase
     "soulshouse-quiet-reason" => { args: %w[c1], stdin: "busy elsewhere",
                                    env: { "SOULSHOUSE_RUNTIME_CHAT_ID" => "c1", "SOULSHOUSE_RUNTIME_RUN_ID" => "r1" } },
     "soulshouse-heartbeat-note" => { args: [], stdin: "next time" },
+    "soulshouse-quiet-wake" => { args: %w[off] },
     "soulshouse-usage" => { args: [] },
     "soulshouse-send-telegram" => { args: %w[alice hello] },
     "soulshouse-telegram-history" => { args: %w[t1 --out /dev/null] },

@@ -25,7 +25,7 @@
 module QuietWake
 
   TRIGGER_KIND = "quiet_note".freeze
-  REQUESTED_BY = "souls.house quiet wake".freeze
+  REQUESTED_BY = "house quiet wake".freeze
   LEAD_MINUTES = 5
   # Below this an idle limit leaves no quiet spell worth the name.
   MINIMUM_IDLE_MINUTES = 15
@@ -65,62 +65,86 @@ module QuietWake
   # when the sitting is no longer due or the conversation has moved on.
   def deliver(source, now: Time.current)
     agent, chat = source.agent, source.chat
-    return unless due?(source, now) && chat&.respondable? && chat.agent_seated_for_request?(agent.id, source.started_at)
-    return unless source.session_id == ResidentFallback::Lane.session_id(agent, chat, fallback: false)
-    return if agent.trigger_bearer_token.blank? || agent.offline?
-    # A resident on its own VM is reached through its runner, which this turn
-    # does not travel by yet, and its runtime cannot be asked what it knows.
-    return if Agents::RemoteRuntime.remote?(agent)
-    # The model this conversation would run on now. The wake resumes a
-    # sitting, so it goes only when that is still the model the sitting ran
-    # on; a changed or unavailable selection is left for the next real turn.
-    # A paid model runs for a person's own turns only.
-    selection = Agents::ModelSelection.for(agent, chat: chat)
-    return unless selection.ok? && !selection.paid?
-    return unless selection.provider == source.provider && selection.model == source.model
-    return if Agents::AllowanceBrake.check(agent, model_id: selection.model_id, essential: false, notify: false).braked?
+    return unless sitting_current?(source, agent, chat, now) && reachable?(agent)
 
-    # Without the conversation's freshness generation the runtime reads 0 and
-    # treats any room that has ever had a fresh start as due another.
-    generation = ResidentFallback::Lane.freshness_generation(agent, chat)
+    selection = resumable_selection(source, agent, chat) or return
     endpoint_url = Agents::Endpoint.url_for(agent)
-    request = prompt(agent: agent, chat: chat, source: source)
     recorded = nil
     result = Agents::Sandbox.new(agent).with_runtime do
       # Asked of the runtime that is running now, not of what was deployed.
       next unless runtime_supports?(endpoint_url)
 
-      AgentRuntimeInteraction.record_trigger!(
-        agent: agent, chat: nil, trigger_kind: TRIGGER_KIND, conversation_id: chat.to_param,
-        requested_by: REQUESTED_BY, session_id: source.session_id, endpoint_url: endpoint_url,
-        request_text: request, provider_auth_mode: source.provider_auth_mode,
-        provider: source.provider, model: source.model,
-        admission_chat: chat, admission: -> { admit!(source, agent, chat) }
-      ) do |interaction|
-        recorded = interaction
-        # No activity reporter: what the resident says here is not narrated
-        # to the house.
-        ChaosTriggerClient.new(endpoint_url, agent.trigger_bearer_token).request_response(
-          interaction: interaction, conversation_id: chat.to_param, requested_by: REQUESTED_BY,
-          session_id: source.session_id, trigger_kind: TRIGGER_KIND, request: request,
-          persistent_session: true, session_policy: agent.runtime_session_policy,
-          provider: source.provider, model: source.model, reasoning_effort: selection.reasoning_effort,
-          trigger_payload: (generation.positive? ? { runtime_session_generation: generation } : nil),
-          auth_mode: source.provider_auth_mode, runtime_timeout_secs: agent.runtime_timeout_secs
-        )
-      end
+      send_wake(source, selection, endpoint_url) { |interaction| recorded = interaction }
     end
     result && recorded
   rescue NoLongerDue
     nil
   end
 
+  # Still the newest turn of a sitting on this resident's own lane, in a room
+  # it has sat in since before that turn began.
+  def sitting_current?(source, agent, chat, now)
+    due?(source, now) && chat&.respondable? && chat.agent_seated_for_request?(agent.id, source.started_at) &&
+      source.session_id == ResidentFallback::Lane.session_id(agent, chat, fallback: false)
+  end
+
+  # A resident on its own VM is reached through its runner, which this turn
+  # does not travel by yet, and its runtime cannot be asked what it knows.
+  def reachable?(agent)
+    agent.trigger_bearer_token.present? && !agent.offline? && !Agents::RemoteRuntime.remote?(agent)
+  end
+
+  # The model this conversation would run on now, or nil when the wake should
+  # not go. The wake resumes a sitting, so it goes only when that is still the
+  # model the sitting ran on; a changed or unavailable selection is left for
+  # the next real turn. A paid model runs for a person's own turns only.
+  def resumable_selection(source, agent, chat)
+    selection = Agents::ModelSelection.for(agent, chat: chat)
+    return unless selection.ok? && !selection.paid?
+    return unless selection.provider == source.provider && selection.model == source.model
+    return if Agents::AllowanceBrake.check(agent, model_id: selection.model_id, essential: false, notify: false).braked?
+
+    selection
+  end
+
+  def send_wake(source, selection, endpoint_url)
+    agent, chat = source.agent, source.chat
+    request = prompt(agent: agent, chat: chat, source: source)
+    sitting = { session_id: source.session_id, provider: source.provider, model: source.model }
+    AgentRuntimeInteraction.record_trigger!(
+      agent: agent, chat: nil, trigger_kind: TRIGGER_KIND, conversation_id: chat.to_param, requested_by: REQUESTED_BY,
+      endpoint_url: endpoint_url, request_text: request, provider_auth_mode: source.provider_auth_mode,
+      admission: -> { admit!(source, agent, chat) }, **sitting
+    ) do |interaction|
+      yield interaction
+      # No activity reporter: what the resident says here is not narrated
+      # to the house.
+      ChaosTriggerClient.new(endpoint_url, agent.trigger_bearer_token).request_response(
+        interaction: interaction, conversation_id: chat.to_param, requested_by: REQUESTED_BY,
+        trigger_kind: TRIGGER_KIND, request: request, persistent_session: true,
+        session_policy: agent.runtime_session_policy, reasoning_effort: selection.reasoning_effort,
+        trigger_payload: generation_payload(agent, chat), auth_mode: source.provider_auth_mode,
+        runtime_timeout_secs: agent.runtime_timeout_secs, **sitting
+      )
+    end
+  end
+
+  # Without the conversation's freshness generation the runtime reads 0 and
+  # treats any room that has ever had a fresh start as due another.
+  def generation_payload(agent, chat)
+    generation = ResidentFallback::Lane.freshness_generation(agent, chat)
+    { runtime_session_generation: generation } if generation.positive?
+  end
+
   # Raised inside record_trigger!, under the room and resident locks, when
   # readying the runtime took long enough for the sitting to stop being due.
   class NoLongerDue < StandardError; end
 
+  # Called by record_trigger! inside its transaction, before it takes the
+  # resident's lock: room first, then resident, the order a real turn uses.
   def admit!(source, agent, chat)
-    chat.reload
+    chat.lock!(PendingWake::DECISION_LOCK)
+    agent.lock!(PendingWake::DECISION_LOCK)
     # Seated since before the sitting's turn began: a seat removed and given
     # again is a new seat, and does not inherit the old one's wake (Mira).
     still = due?(source) && chat.respondable? && chat.agent_seated_for_request?(agent.id, source.started_at) &&
@@ -149,7 +173,7 @@ module QuietWake
     lines = [
       "It's been quiet here for #{minutes} minutes. Want to leave yourself a note for next time? Nothing is fine.",
       "",
-      "This is souls.house, not a person, about the conversation \"#{chat.title_or_default}\" (#{chat.to_param}). " \
+      "This is #{Setting.instance.site_name}, not a person, about the conversation \"#{chat.title_or_default}\" (#{chat.to_param}). " \
         "Nobody is waiting on this turn and nothing from it is posted in the room.",
       "",
       "- Someone may pick this conversation up again, or not. Either way this session stays available for about another " \

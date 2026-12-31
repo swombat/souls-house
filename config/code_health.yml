@@ -4,16 +4,16 @@
 # commit. Lower it with `scripts/code-health update`. docs/code-health.md
 # says what each measure is and why.
 rubocop_metrics:
-  files: 1214
+  files: 1219
   offenders:
     Metrics/AbcSize: 716
     Metrics/BlockNesting: 3
     Metrics/ClassLength: 35
-    Metrics/CyclomaticComplexity: 468
+    Metrics/CyclomaticComplexity: 467
     Metrics/MethodLength: 210
     Metrics/ModuleLength: 4
     Metrics/ParameterLists: 81
-    Metrics/PerceivedComplexity: 471
+    Metrics/PerceivedComplexity: 470
 duplication:
   settings:
     paths:
@@ -22,8 +22,8 @@ duplication:
     format: ruby
     min_tokens: 40
     min_lines: 5
-  files: 1197
-  lines: 123542
+  files: 1202
+  lines: 123959
   duplicated_lines: 1272
 structure:
   services_files: 214
