@@ -24,6 +24,8 @@
     hostingLocation = null,
     canManageAllowanceBrake = false,
     allowanceBrakeStatus = null,
+    // { on, switched_off_at }: the resident's own switch (Agent::QuietWake).
+    quietWake = null,
   } = $props();
 
   const ADVANCED_FIELDS = [
@@ -228,6 +230,22 @@
             The context budget applies where the runtime can measure per-request context (API-key and OpenAI/xAI
             subscription runs). Claude and Gemini subscription runs are bounded by the idle and age limits.
           </p>
+          {#if quietWake}
+            <p class="text-xs text-muted-foreground" data-testid="quiet-wake-status">
+              Five minutes before the idle limit, the resident is asked once whether it wants to leave itself a note for
+              its next session in that conversation. The note stays in the resident's home. The switch is the resident's
+              own:
+              {#if quietWake.on}
+                it is on.
+              {:else}
+                the resident switched it off on {new Date(quietWake.switched_off_at).toLocaleDateString(undefined, {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}.
+              {/if}
+            </p>
+          {/if}
         </div>
 
         {#if !runtimeManaged}

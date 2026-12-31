@@ -119,6 +119,28 @@ class MemoryPolicyTest(unittest.TestCase):
         for kwargs in [dict(active=True),dict(assistant='no shape'),dict(assistant='')]:
             self.assertEqual(self.run_stop(**kwargs),(0,'',[False]))
 
+    def test_quiet_wake_has_no_journal_prompt_behind_it(self):
+        # One turn, not two (Chris, YmKzLj): with or without a memory policy.
+        for enabled in [True, False]:
+            self.config['enabled']=enabled;self.write()
+            with patch.dict(os.environ,{'SOULSHOUSE_QUIET_WAKE':'1'}):
+                self.assertEqual(self.run_stop(assistant='A hunch about the cache, not checked.'),(0,'',[False]))
+            with patch.dict(os.environ,{'SOULSHOUSE_QUIET_WAKE':''}):
+                self.assertEqual(self.run_stop()[0],2)
+
+    def test_quiet_wake_flag_reaches_only_its_own_run(self):
+        captures=[]
+        def fake_run(args,**kwargs):
+            captures.append(dict(kwargs['env']).get('SOULSHOUSE_QUIET_WAKE'))
+            return subprocess.CompletedProcess(args,0,'','')
+        with patch.object(shim.subprocess,'run',side_effect=fake_run), patch.dict(os.environ,{'SOULSHOUSE_QUIET_WAKE':'stale'}):
+            shim._activity_context.reporter=None
+            shim._activity_context.quiet_wake=True
+            shim.run_chaos('test',5,'prompt',True,resume_id='prior')
+            shim._activity_context.quiet_wake=False
+            shim.run_chaos('test',5,'prompt',True,resume_id='prior')
+        self.assertEqual(captures,['1',None])
+
     def test_narrative_v2_is_chosen_by_name_and_v1_keeps_its_words(self):
         # The no-policy default and narrative-v2 share one paragraph.
         self.assertEqual(stop.NARRATIVE_INVITATION, policy.NARRATIVE_INVITATION)

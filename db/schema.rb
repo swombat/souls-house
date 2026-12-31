@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -669,6 +669,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_060000) do
     t.datetime "home_storage_requested_at"
     t.jsonb "paid_model_ids", default: [], null: false
     t.boolean "account_admin", default: false, null: false
+    t.datetime "quiet_wake_off_at"
     t.index ["account_id", "active"], name: "index_agents_on_account_id_and_active"
     t.index ["account_id", "name"], name: "index_agents_on_account_id_and_name", unique: true
     t.index ["account_id", "paused"], name: "index_agents_on_account_id_and_paused"

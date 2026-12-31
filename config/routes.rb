@@ -576,6 +576,7 @@ Rails.application.routes.draw do
       end
       # The key's own person: profile, settings, avatar and accounts. Human keys only.
       resource :plan_offer, only: %i[show update]
+      resource :quiet_wake, only: %i[show update]
       resource :me, only: %i[show update], controller: "me" do
         resource :avatar, only: %i[update destroy], controller: "me/avatars"
       end
