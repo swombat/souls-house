@@ -479,12 +479,12 @@ class Message < ApplicationRecord
   alias_method :deletable_by?, :owned_by?
 
   def editable
-    editable_by?(Current.user)
+    owned_by_viewer?
   end
 
   # Edit/delete offered only because the viewer is a site admin, not the author.
   def controls_admin_only
-    role == "user" && Current.user.present? && user_id != Current.user.id && Current.user.site_admin
+    role == "user" && Current.user.present? && user_id != Current.user.id && Current.site_admin?
   end
 
   # A human edit or discard, serialized against this message's wake (#94 B,
@@ -511,10 +511,16 @@ class Message < ApplicationRecord
   end
 
   def deletable
-    deletable_by?(Current.user)
+    owned_by_viewer?
   end
 
   private
+
+  # owned_by?(Current.user), which a page asks twice of every message on it,
+  # with the site-admin half answered once a request.
+  def owned_by_viewer?
+    role == "user" && (user_id == Current.user&.id || Current.site_admin?)
+  end
 
   def human_message_in_group_chat?
     role == "user" && user_id.present? && chat.manual_responses?

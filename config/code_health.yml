@@ -4,7 +4,7 @@
 # commit. Lower it with `scripts/code-health update`. docs/code-health.md
 # says what each measure is and why.
 rubocop_metrics:
-  files: 1213
+  files: 1214
   offenders:
     Metrics/AbcSize: 716
     Metrics/BlockNesting: 3
@@ -22,8 +22,8 @@ duplication:
     format: ruby
     min_tokens: 40
     min_lines: 5
-  files: 1196
-  lines: 123189
-  duplicated_lines: 1280
+  files: 1197
+  lines: 123542
+  duplicated_lines: 1272
 structure:
   services_files: 214

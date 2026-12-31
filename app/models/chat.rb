@@ -491,9 +491,17 @@ class Chat < ApplicationRecord
   # Returns paginated messages for display
   # Uses cursor-based pagination with before_id for efficient loading of older messages
   # Returns the most recent N messages that are older than before_id, in ascending order for display
+  #
+  # The page shows more of each message than a transcript does (the speaker's
+  # avatar, the run, stones, handoffs, embeds, voice), so it adds those to
+  # Message.for_transcript. A page costs the same number of queries however
+  # many messages and speakers are on it
+  # (test/controllers/chat_message_list_queries_test.rb); what a message prints
+  # from another table belongs in one of these two lists.
   def messages_page(before_id: nil, limit: 30)
-    scope = messages.kept.includes(:user, :agent, :runtime_interaction, :rhythm_occurrence, stone_revisions: :stone,
-      handoffs: :recipient_agent, message_tweet_embeds: :tweet_embed)
+    scope = messages.kept.for_transcript
+      .includes(:runtime_interaction, :paid_fallback_interaction, { user: { profile: { avatar_attachment: :blob } } },
+        stone_revisions: :stone, handoffs: :recipient_agent, message_tweet_embeds: :tweet_embed)
       .with_attached_attachments.with_attached_audio_recording.with_attached_voice_audio
     scope = scope.where("messages.id < ?", Message.decode_id(before_id)) if before_id.present?
     # Use reorder to replace the association ordering,
@@ -527,32 +535,24 @@ class Chat < ApplicationRecord
   def participants_json
     return [] unless manual_responses?
 
-    participants = []
-
-    # Add agents with their icons and colours
-    agents.each do |agent|
-      participants << {
-        type: "agent",
-        id: agent.to_param,
-        name: agent.name,
-        icon: agent.icon,
-        colour: agent.colour,
-        avatar_url: agent.avatar_url
+    residents = agents.with_attached_avatar.map do |agent|
+      { type: "agent", id: agent.to_param, name: agent.name, icon: agent.icon, colour: agent.colour, avatar_url: agent.avatar_url }
+    end
+    people = people_who_wrote.map do |user|
+      {
+        type: "human", name: user.full_name.presence || user.email_address.split("@").first,
+        avatar_url: user.avatar_url, colour: user.chat_colour
       }
     end
+    residents + people
+  end
 
-    # Add unique human participants from messages
-    messages.kept.unscope(:order).where.not(user_id: nil).distinct.pluck(:user_id).each do |user_id|
-      user = User.find(user_id)
-      participants << {
-        type: "human",
-        name: user.full_name.presence || user.email_address.split("@").first,
-        avatar_url: user.avatar_url,
-        colour: user.chat_colour
-      }
-    end
-
-    participants
+  # The people with a message here, in the order the database gives them,
+  # each with their profile and avatar read together and not a person at a
+  # time (test/controllers/chat_message_list_queries_test.rb).
+  def people_who_wrote
+    user_ids = messages.kept.unscope(:order).where.not(user_id: nil).distinct.pluck(:user_id)
+    User.where(id: user_ids).includes(profile: { avatar_attachment: :blob }).index_by(&:id).values_at(*user_ids)
   end
 
   # Group chat functionality
