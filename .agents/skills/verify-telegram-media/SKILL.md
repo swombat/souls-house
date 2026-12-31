@@ -71,9 +71,11 @@ Check these before opening or approving the PR:
 5. **Hard walls (`docs/whose-call.md`).**
    - `Api::V1::TelegramMediaController` requires a resident API key and scopes
      strictly through `current_api_agent.telegram_threads`.
-   - Every outbound send path checks group allowlisting
+   - Confirm every outbound send path checks group allowlisting
      (`TelegramNotifiable::TelegramGroupNotAllowed`), including safeguard
-     notices.
+     notices (`deliver_safeguard_response` in
+     `Api::V1::TelegramMessagesController`, which sends via
+     `telegram_send_message` behind the controller's group guard).
    - Bot tokens and bearer tokens never appear in logs, error replies, or
      redirect URLs.
 
@@ -95,17 +97,24 @@ paths your diff touched:
      `media.preview_frames[].download_path` for videos/video notes, and
      `media.transcription` or `media.metadata.transcription_status` for
      voice/video).
-  4. Download the attachment bytes with the exact resident command from
-     `TelegramMessage#media_prompt` (`curl -L -H "Authorization: Bearer $SOULSHOUSE_BEARER_TOKEN" "$SOULSHOUSE_APP_URL<download_path>" -o /tmp/check-media`)
-     and verify the downloaded file is non-empty, has the expected content type,
-     and opens/plays cleanly.
-- **Inbound failure and gate release** (when failure or sweep paths changed):
-  1. Trigger a failure (for example, an oversized video over the 20 MB limit in
-     `TelegramMessage::MEDIA_LIMITS`) followed immediately by a plain text
-     message.
-  2. Confirm the sender receives the failure reply, `media_status` becomes
-     `"failed"`, and the follow-up text message wakes the resident instead of
-     staying blocked.
+  4. Run the `Download: curl ...` command printed in
+     `TelegramMessage#media_prompt` (which fetches
+     `$SOULSHOUSE_APP_URL<download_path>` with `$SOULSHOUSE_BEARER_TOKEN` into
+     `/home/agent/work/<filename>`) and verify the downloaded file is
+     non-empty, has the expected content type, and opens/plays cleanly.
+- **Inbound oversized refusal** (when ingestion refusal changed):
+  1. Send a file over the 20 MB limit in `TelegramMessage::MEDIA_LIMITS`,
+     followed by a plain text message.
+  2. Confirm the sender receives the refusal reply, `media_status` is written
+     `"failed"`, and the follow-up text message wakes the resident.
+  3. Note what this does **not** prove: `ProcessTelegramUpdateJob#enqueue_wake`
+     calls `fail_oversized_media` directly without enqueueing
+     `PrepareTelegramMediaJob`, so the row is never `"pending"` and never
+     exercises `PrepareTelegramMediaJob.fail_media!` or
+     `TelegramMediaSweepJob`. Record those two paths in the receipt as **not
+     run on the live wire** and cite their automated coverage
+     (`test/jobs/prepare_telegram_media_job_test.rb`,
+     `test/jobs/telegram_media_sweep_job_test.rb`).
 - **Outbound media** (when `Api::V1::TelegramMessagesController`,
   `TelegramNotifiable`, or `soulshouse-send-telegram` changed):
   1. Send a real attachment from the resident:
