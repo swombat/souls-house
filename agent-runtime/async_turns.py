@@ -8,6 +8,7 @@ import fcntl
 from contextlib import contextmanager
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -21,8 +22,23 @@ class Conflict(Exception):
     pass
 
 
+class PreLaunchError(Exception):
+    """Execution failed strictly before any subprocess or external side effect started.
+
+    Carries only the exception class name (never str(exception)), so TurnStore can
+    record a finished 500 error and release the session reservation without
+    exposing prompts or credentials.
+    """
+
+    def __init__(self, exc_type_name):
+        if not isinstance(exc_type_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", exc_type_name):
+            exc_type_name = "Exception"
+        super().__init__(exc_type_name)
+        self.exc_type_name = exc_type_name
+
+
 class TurnStore:
-    def __init__(self, directory, execute):
+    def __init__(self, directory, execute, logger=None):
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.owner = open(directory / "owner.lock", "a")
@@ -33,6 +49,7 @@ class TurnStore:
             raise
         self.path = directory / "turns.sqlite3"
         self.execute = execute
+        self.log = logger or logging.getLogger("async_turns")
         self.lock = threading.RLock()
         self.cancellations = {}
         with self.connect() as db:
@@ -120,9 +137,35 @@ class TurnStore:
         try:
             result = self.execute(payload, cancel)
             state = "cancelled" if cancel.is_set() else "finished"
-        except Exception:
+        except PreLaunchError as error:
+            self.log.error(
+                "turn %s failed before subprocess start: %s",
+                turn_id, error.exc_type_name,
+            )
+            if cancel.is_set():
+                state = "cancelled"
+                result = {"status": 409, "body": {"status": "cancelled"}}
+            else:
+                state = "finished"
+                result = {
+                    "status": 500,
+                    "body": {
+                        "status": "error",
+                        "returncode": 1,
+                        "error": f"pre_exec_error: {error.exc_type_name}",
+                        "runtime_failure": {
+                            "code": "pre_exec_error",
+                            "message": f"Turn failed before Chaos started ({error.exc_type_name})",
+                        },
+                    },
+                }
+        except Exception as error:
             # Do not expose prompts/credentials from exception strings; an
             # exception is not proof that subprocesses or side effects stopped.
+            self.log.error(
+                "turn %s failed with unhandled %s; marking unknown",
+                turn_id, type(error).__name__,
+            )
             state, result = "unknown", None
         finally:
             stopped.set()

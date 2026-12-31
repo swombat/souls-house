@@ -76,13 +76,48 @@ class TurnStoreTest(unittest.TestCase):
 
     def test_exception_does_not_claim_execution_stopped(self):
         self.store.execute = lambda *args: (_ for _ in ()).throw(RuntimeError("private"))
-        self.store.submit(self.turn, self.payload)
-        for _ in range(100):
-            if self.store.status(self.turn)["state"] == "unknown":
-                break
-            time.sleep(.01)
+        with self.assertLogs("async_turns", level="ERROR") as captured:
+            self.store.submit(self.turn, self.payload)
+            for _ in range(100):
+                if self.store.status(self.turn)["state"] == "unknown":
+                    break
+                time.sleep(.01)
         self.assertEqual("unknown", self.store.status(self.turn)["state"])
         self.assertNotIn("private", str(self.store.status(self.turn)))
+        logged = "\n".join(captured.output)
+        self.assertIn(self.turn, logged)
+        self.assertIn("RuntimeError", logged)
+        self.assertNotIn("private", logged)
+
+    def test_pre_launch_error_finishes_with_error_and_releases_session(self):
+        self.store.execute = lambda *args: (_ for _ in ()).throw(module.PreLaunchError("ValueError"))
+        with self.assertLogs("async_turns", level="ERROR") as captured:
+            self.store.submit(self.turn, self.payload)
+            for _ in range(100):
+                if self.store.status(self.turn)["state"] == "finished":
+                    break
+                time.sleep(.01)
+        status = self.store.status(self.turn)
+        self.assertEqual("finished", status["state"])
+        self.assertEqual(500, status["result"]["status"])
+        self.assertEqual("error", status["result"]["body"]["status"])
+        self.assertEqual(1, status["result"]["body"]["returncode"])
+        self.assertEqual(
+            {"code": "pre_exec_error", "message": "Turn failed before Chaos started (ValueError)"},
+            status["result"]["body"]["runtime_failure"],
+        )
+        logged = "\n".join(captured.output)
+        self.assertIn(self.turn, logged)
+        self.assertIn("ValueError", logged)
+        # Because no subprocess started, the session reservation is released.
+        self.store.execute = lambda *args: {"status": 200, "body": {"status": "ok"}}
+        second = str(uuid.uuid4())
+        self.assertIn(self.store.submit(second, self.payload)["state"], ("accepted", "running", "finished"))
+
+    def test_pre_launch_error_sanitizes_malformed_class_name(self):
+        err = module.PreLaunchError("ValueError: secret-token-123")
+        self.assertEqual("Exception", err.exc_type_name)
+        self.assertNotIn("secret-token-123", str(err))
 
 
 if __name__ == "__main__":
