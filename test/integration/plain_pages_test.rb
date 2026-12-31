@@ -107,7 +107,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     text = plain.text.squish
     assert_includes text, "idle for more than #{defaults.fetch('session_idle_timeout_minutes')} minutes"
     assert_includes text, "began more than #{defaults.fetch('session_max_age_minutes') / 60} hours ago"
-    assert_includes text, "larger than #{ActiveSupport::NumberHelper.number_to_delimited(defaults.fetch('session_context_budget_tokens'))} tokens"
+    assert_includes text, "last turn was more than #{ActiveSupport::NumberHelper.number_to_delimited(defaults.fetch('session_context_budget_tokens'))} tokens"
     assert_includes text, "the last #{ExternalAgentResponseRequest::TRANSCRIPT_MESSAGE_LIMIT}, or fewer"
     logic = Rails.root.join("app/frontend/lib/context-page.js").read
     assert_includes logic, "idleMinutes: #{defaults.fetch('session_idle_timeout_minutes')}, maxAgeMinutes: #{defaults.fetch('session_max_age_minutes')}, contextBudgetTokens: 300_000"

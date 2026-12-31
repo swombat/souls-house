@@ -77,6 +77,11 @@
     <div class="ml-auto max-w-[85%] rounded-lg border px-3 py-2 text-muted-foreground">
       {#if compacted}
         Summary: "They agreed to meet at the library at six."
+        {#if lookedBack}
+          <br /><span class="text-foreground" data-testid="filling-looked-back"
+            >The resident read back through the conversation and found the first message. The side door is in view
+            again.</span>
+        {/if}
       {:else}
         …a long afternoon of work, files and tool results…
       {/if}
@@ -87,14 +92,18 @@
     class="relative h-10 overflow-hidden rounded-md bg-muted"
     role="img"
     aria-label="Session size: {thousands(tokens)} tokens">
-    <div class="flex h-full transition-all duration-500 motion-reduce:transition-none" style:width={pct(tokens)}>
-      <div class="h-full bg-teal-600" style:flex="0 0 {(IDENTITY / tokens) * 100}%" title="Identity"></div>
+    <div class="flex h-full">
+      <div class="h-full shrink-0 bg-teal-600" style:width={pct(IDENTITY)} title="Identity"></div>
       {#if compacted}
-        <div class="h-full bg-violet-500" style:flex="0 0 {(SUMMARY / tokens) * 100}%" title="Summary"></div>
-        <div class="h-full flex-1 bg-slate-400" title="Recent messages"></div>
+        <div class="h-full shrink-0 bg-violet-500" style:width={pct(SUMMARY)} title="Summary"></div>
+        <div class="h-full shrink-0 bg-slate-400" style:width={pct(RECENT)} title="Recent messages"></div>
       {:else}
-        <div class="h-full w-1.5 bg-amber-400" title="The side door"></div>
-        <div class="h-full flex-1 bg-slate-400" title="Conversation, files and tool results"></div>
+        <div class="h-full w-1.5 shrink-0 bg-amber-400" title="The side door"></div>
+        <div
+          class="h-full shrink-0 bg-slate-400 transition-[width] duration-500 motion-reduce:transition-none"
+          style:width={pct(tokens - IDENTITY)}
+          title="Conversation, files and tool results">
+        </div>
       {/if}
     </div>
     {#each [[limits.warnAt, 'notice'], [limits.limit, 'compacts'], [limits.deferralCeiling, 'furthest']] as [at, label] (label)}

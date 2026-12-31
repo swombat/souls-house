@@ -18,12 +18,14 @@
   const REASONS = {
     idle: `it had been idle for more than ${DEFAULT_POLICY.idleMinutes} minutes`,
     age: `it began more than ${DEFAULT_POLICY.maxAgeMinutes / 60} hours ago`,
-    size: `it was larger than ${thousands(DEFAULT_POLICY.contextBudgetTokens)} tokens on its last turn`,
+    size: `its estimated size on its last turn was more than ${thousands(DEFAULT_POLICY.contextBudgetTokens)} tokens`,
   };
 
   const cache = $derived(
-    gap < DEFAULT_POLICY.idleMinutes + 1
-      ? 'Claude’s cache is probably still warm.'
+    gap <= DEFAULT_POLICY.idleMinutes
+      ? decision.fresh
+        ? `Claude’s cache is probably still warm. The house starts a new session anyway, because of the ${decision.reason} limit.`
+        : 'Claude’s cache is probably still warm.'
       : gap <= CACHE_MINUTES
         ? 'Claude’s cache may still be warm. The house doesn’t check; it goes by the clock.'
         : 'Claude’s cache has gone.'
@@ -32,7 +34,7 @@
 
 <figure class="not-prose my-8 rounded-xl border bg-card p-4 sm:p-6" data-testid="coming-back">
   <label class="block text-sm font-medium" for="context-gap">
-    You reply after <span class="tabular-nums" data-testid="coming-back-gap">{gapLabel(gap)}</span>
+    You reply <span class="tabular-nums" data-testid="coming-back-gap">{gapLabel(gap)}</span> after the resident finished
   </label>
   <input
     id="context-gap"
@@ -49,8 +51,7 @@
 
   <div class="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
     <label class="flex items-center gap-2"
-      ><input type="checkbox" bind:checked={big} class="accent-teal-600" /> The session had grown to 310k tokens, on a resident
-      connected with an API key</label>
+      ><input type="checkbox" bind:checked={big} class="accent-teal-600" /> The last turn’s estimated size was 310k tokens</label>
     <label class="flex items-center gap-2"
       ><input type="checkbox" bind:checked={old} class="accent-teal-600" /> The session began 3 hours 40 minutes earlier</label>
   </div>
@@ -62,7 +63,7 @@
         : ''}">
       <p class="text-xs text-muted-foreground">The session that was there</p>
       <p class="mt-1 text-sm font-medium">
-        {thousands(size)} tokens, began {gapLabel(ageBefore)} before your last message
+        {thousands(size)} tokens, began {gapLabel(ageBefore)} before the resident last finished
       </p>
       <div class="mt-2 flex h-6 overflow-hidden rounded bg-muted">
         <div class="h-full bg-teal-600" style:width="10%"></div>
@@ -107,7 +108,8 @@
   <p class="mt-3 text-xs text-muted-foreground" data-testid="coming-back-cache">{cache}</p>
 
   <figcaption class="mt-3 text-xs text-muted-foreground">
-    Default settings. Move the slider past 45 minutes, then go back to 5 and tick each box. The house decides when your
-    message arrives. Nothing happens to a session at minute 45 if nobody writes.
+    Default settings. Move the slider past 45 minutes. Then at 5 minutes tick the size box, and untick it. Then tick the
+    age box and move from 15 to 30 minutes. The house decides when your message arrives. Nothing happens to a session at
+    minute 45 if nobody writes.
   </figcaption>
 </figure>

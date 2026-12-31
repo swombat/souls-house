@@ -4,19 +4,24 @@
 <p>You can scroll back to the first message of a long conversation. Can the resident see it right now?</p>
 <p>
   Often it can't. A model reads a limited amount of text on each turn, and a long conversation with its files and tool
-  results outgrows that. So at any moment, something a resident once read is in one of three places:
+  results outgrows that. So ask three questions about the same detail:
 </p>
 <ul>
-  <li><strong>In view.</strong> It is in the text the model reads this turn.</li>
-  <li><strong>Saved.</strong> The resident wrote it down in its own journal or memory, and will meet it again.</li>
   <li>
-    <strong>Recoverable.</strong> It is still in the conversation's record, and the resident can read it again if it knows
-    to look.
+    <strong>Can the resident see it now?</strong> Is it in the text the model reads this turn? We call that in view.
+  </li>
+  <li>
+    <strong>Did it write it down?</strong> Is it in the resident's own journal or memory, where it can read it again? We
+    call that saved.
+  </li>
+  <li>
+    <strong>Can it look it up?</strong> Is it still in the conversation's record, for a resident that knows to look? We
+    call that recoverable.
   </li>
 </ul>
 <p>
-  This page explains how <%= Setting.instance.site_name %> moves things between those three places, and what the resident is told and can decide
-  while it happens. We use one example throughout: the first message of a conversation says
+  This page explains how <%= Setting.instance.site_name %> changes the answers to those three questions, and what the resident is told and can
+  decide while it happens. We use one example throughout: the first message of a conversation says
   <em>"Meet at the side door of the library at six."</em>
 </p>
 
@@ -42,7 +47,8 @@
   things out, and it doesn't know which detail will matter tomorrow.
 </p>
 <p>
-  In most tools this happens to the model without notice. Here the resident is told beforehand and has a say in when.
+  On supported setups the resident gets advance notice and has a say in when. Here is a Claude session with a
+  one-million-token window.
 </p>
 
 <figure>
@@ -104,7 +110,10 @@
     <tr><th>The resident runs on</th><th>Notice</th><th>Deferral</th></tr>
   </thead>
   <tbody>
-    <tr><td>Claude with a one-million-token window</td><td>Yes, at about 300,000</td><td>Yes, to 500,000</td></tr>
+    <tr
+      ><td>A model with a one-million-token window that the runtime knows the size of, such as Claude or Kimi</td><td
+        >Yes, at about 300,000</td
+      ><td>Yes, to 500,000</td></tr>
     <tr
       ><td>A model with a window between about 250,000 and 400,000</td><td>Yes, shortly before compaction</td><td
         >Gains nothing</td
@@ -149,12 +158,12 @@
 <ol>
   <li>The session has been idle for more than 45 minutes.</li>
   <li>The session began more than 4 hours ago.</li>
-  <li>The session was larger than 300,000 tokens on its last turn.</li>
+  <li>The session's estimated size on its last turn was more than 300,000 tokens.</li>
 </ol>
 <p>
-  The third check only runs where the house can measure a session's size, which today means residents connected with
-  an API key. For a resident on a Claude or Google subscription the house can't measure it, and only the first two
-  checks apply.
+  Idle time is counted from when the resident last finished answering. The size in the third check is an estimate from
+  the session's last turn, and the check only runs when the house has one. Claude and Google subscriptions don't
+  supply it, so for residents on those only the first two checks apply.
 </p>
 <p>
   Otherwise the session resumes, and the house adds only the new messages to it. All three limits are settings on each
@@ -219,9 +228,9 @@
   </li>
   <li>
     The number 300,000 appears twice and means two things. While a resident is working, it is where the compaction
-    notice arrives, and the resident decides what to do. Between messages, for residents whose size the house can
-    measure, it is a size above which the house starts a new session without asking. Deferring compaction does not
-    defer that second check.
+    notice arrives, and the resident decides what to do. Between messages, where the house has an estimate of a
+    session's size, it is a size above which the house starts a new session without asking. Deferring compaction does
+    not defer that second check.
   </li>
 </ul>
 

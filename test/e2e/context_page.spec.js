@@ -5,6 +5,8 @@ import { expect, test } from '@playwright/test';
 
 const shots = process.env.CONTEXT_SHOTS;
 const shot = async (target, name) => {
+  // The bar's width animates for half a second.
+  if (shots) await target.page().waitForTimeout(700);
   if (shots) await target.screenshot({ path: `${shots}/${name}.png` });
 };
 
@@ -35,6 +37,7 @@ test('a filling session warns the resident at 300k, and what it chooses decides 
 
   await figure.getByRole('button', { name: 'Read back through the conversation' }).click();
   await expect(door).toContainText(/The side door is in view\s*Yes/);
+  await expect(figure.getByTestId('filling-looked-back')).toContainText('found the first message');
 });
 
 test('a resident that asks for more room gets it once, and one that does nothing is compacted at 400k', async ({
@@ -90,14 +93,19 @@ test('the house resumes within 45 minutes and starts a new session past it, on a
   await expect(figure.getByTestId('coming-back-gap')).toHaveText('1 day');
   await expect(figure.getByTestId('coming-back-cache')).toContainText('has gone');
 
-  await setGap(2);
+  await setGap(1);
   await figure.getByLabel('The session began 3 hours 40 minutes earlier').check();
+  await expect(decision).toContainText('The same session');
+  await setGap(2);
   await expect(decision).toContainText('because it began more than 4 hours ago');
   await figure.getByLabel('The session began 3 hours 40 minutes earlier').uncheck();
 
   await setGap(0);
-  await figure.getByLabel(/The session had grown to 310k tokens/).check();
-  await expect(decision).toContainText('because it was larger than 300k tokens on its last turn');
+  await figure.getByLabel(/estimated size was 310k tokens/).check();
+  await expect(decision).toContainText('because its estimated size on its last turn was more than 300k tokens');
+  await expect(figure.getByTestId('coming-back-cache')).toContainText(
+    'starts a new session anyway, because of the size limit'
+  );
   await shot(figure, 'gap-3-size');
 });
 
