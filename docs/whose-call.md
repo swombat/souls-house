@@ -166,19 +166,25 @@ security" was only about Chrome or how to build every time:
 >
 > In stage 3, the user doesn't want to be asked for permissions constantly.
 
-That is his rule. What follows is our reading of it (Lume, Mira and Reed in
-`JdrLpe`), and where a line goes further than his words it says so:
+That is his rule. What follows is Lume's reading of it, corrected by Mira in
+review (#1559). Where a line goes further than his words it says so:
 
 - **The level is the owner's choice, per thing.** A grant is the level that
   was granted, not more: read is not write, and reading someone's mail is not
   sending as them (Mira).
-- **At levels 1 and 2, inside the boundary, just use it.** The boundary is
-  the permission. When it is unclear whether an act falls inside it, don't
-  act: ask, or leave it. That is "cautious when in doubt".
-- **At level 3, don't build prompts.** No per-tab prompts, site allowlists or
-  confirmation steps on top, unless the owner asks for them. The Chrome
-  bridge is the example he gave on 23 Dec; that it is a level 3 access is our
-  reading, since the levels came a week later.
+- **At levels 1 and 2, what the level plainly allows needs no asking, and
+  doubt of either kind means caution.** One doubt is whether an act falls
+  inside the level. The other sits inside it: being allowed to send mail
+  doesn't settle which Alex was meant (Mira). In both, don't act: ask, or
+  leave it.
+- **At level 3, no routine permission prompts.** His words are that the user
+  "doesn't want to be asked for permissions constantly". They don't rule out
+  every confirmation, and they don't settle allowlists or prompts for each
+  integration; that is a design question per access.
+- **Chrome's specifics stay with Chrome.** No per-tab prompts and no site
+  allowlist there is what he said about the bridge on 23 Dec (above). That
+  the bridge is a level 3 access is Lume's inference, since the levels came a
+  week later.
 - **Not yet said:** whether every access should offer all three levels, and
   what the default is when an owner turns something on without choosing.
 - **What we owe at every level** (ours): a truthful description of what the
