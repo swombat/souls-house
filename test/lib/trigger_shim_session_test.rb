@@ -2063,6 +2063,160 @@ class TriggerShimSessionTest < ActiveSupport::TestCase
     assert_equal "QUIET QUESTION", result["prompts"][1].lines.first.strip
   end
 
+  test "nothing the resident or its tools wrote leaves a quiet turn, on any way out" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import subprocess
+      policy = {"idle_timeout_secs": 45 * 60}
+      real = mod.run_chaos
+      real_events = mod.parse_events
+      said = []
+      def events(stdout):
+          parsed = real_events(stdout)
+          if said:
+              parsed["agent_messages"] = list(said)
+              parsed["errors"] = ["CANARY-ERR provider said something"]
+          return parsed
+      mod.parse_events = events
+      def first_turn():
+          mod.run_chaos = real
+          said[:] = []
+          mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      def wake():
+          body, status = mod.persistent_trigger("sess-q", "QUIET QUESTION CANARY-PROMPT", None, "claude-opus-4-7", 30,
+                                                session_policy=policy, conversation_id="convA", quiet_wake=True,
+                                                memory_notice="CANARY-MEMORY recalled line")
+          return {"body": body, "status": status}
+      results = {}
+
+      first_turn()
+      def noisy(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.stderr = "CANARY-STDERR tool wrote this"
+          return result
+      mod.run_chaos = noisy
+      said[:] = ["CANARY-SAID thinking aloud", "nothing"]
+      results["nothing"] = wake()
+      said[:] = ["CANARY-SAID thinking aloud", "CANARY-NOTE the hunch"]
+      results["kept"] = wake()
+
+      def timing_out(*args, **kwargs):
+          raise subprocess.TimeoutExpired(["chaos"], 30, output="CANARY-STDOUT half a reply", stderr="CANARY-STDERR half an error")
+      mod.run_chaos = timing_out
+      results["timeout"] = wake()
+      results["timeout_mapped"] = mod.session_record_path("sess-q").exists()
+
+      first_turn()
+      def refusing(*args, **kwargs):
+          raise mod.PreExecRefusal("imported_home_invalid", "CANARY-REFUSAL /home/agent/private-path")
+      mod.run_chaos = refusing
+      results["refused"] = wake()
+
+      first_turn()
+      def failing(*args, **kwargs):
+          result = real(*args, **kwargs)
+          result.returncode = 1
+          result.stderr = "CANARY-STDERR crash text"
+          return result
+      mod.run_chaos = failing
+      said[:] = ["CANARY-SAID before the crash"]
+      results["failed"] = wake()
+      print(json.dumps(results))
+    PY
+
+    result = JSON.parse(out)
+    assert_not_includes out, "CANARY"
+    assert_equal({ "outcome" => "nothing" }, result.dig("nothing", "body", "quiet_wake"))
+    assert_equal({ "outcome" => "kept" }, result.dig("kept", "body", "quiet_wake"))
+    assert_equal({ "outcome" => "failed" }, result.dig("timeout", "body", "quiet_wake"))
+    assert_equal "timeout", result.dig("timeout", "body", "status")
+    assert_equal 504, result.dig("timeout", "status")
+    # A resume that timed out may be half-written: that mapping is retired, as for any turn.
+    assert_equal false, result["timeout_mapped"]
+    assert_equal({ "outcome" => "failed" }, result.dig("refused", "body", "quiet_wake"))
+    assert_equal({ "code" => "imported_home_invalid", "message" => "withheld: quiet wake" }, result.dig("refused", "body", "runtime_failure"))
+    assert_equal({ "outcome" => "skipped", "reason" => "resume-failed" }, result.dig("failed", "body", "quiet_wake"))
+    %w[nothing kept timeout refused failed].each do |path|
+      body = result.dig(path, "body")
+      assert_equal "", body["stderr"], path
+      assert_equal "[quiet wake: the house's question; see request_text]", body["full_invocation_text"], path
+      assert_empty body.keys - %w[session_id quiet_wake stdout stderr full_invocation_text status returncode timeout_secs
+        chaos_session_id session_resumed fresh_fallback session_roll_reason error_kind usage telemetry runtime_failure], path
+    end
+    # The numbers the house measures the wake by still arrive.
+    assert_equal "claude-opus-4-7", result.dig("kept", "body", "telemetry", "runtime", "model")
+    assert_kind_of Integer, result.dig("kept", "body", "telemetry", "prompt", "selected_prompt_bytes")
+  end
+
+  test "the runtime says on its health check that it knows the quiet wake" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      print(json.dumps(mod.health()))
+    PY
+    assert_includes JSON.parse(out)["capabilities"], "quiet_note"
+  end
+
+  test "a quiet wake reads the session's real size from Chaos when the shim has none" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      import sqlite3
+      policy = {"idle_timeout_secs": 45 * 60}
+      mod.persistent_trigger("sess-q", "REQUEST FULL", None, "claude-opus-4-7", 30, session_policy=policy, conversation_id="convA")
+      path = mod.session_record_path("sess-q")
+      record = json.loads(path.read_text())
+      record["last_context_tokens"] = None
+      path.write_text(json.dumps(record))
+      pid = record["chaos_process_id"]
+      absent = mod.chaos_context_tokens(pid)
+      db = sqlite3.connect(str(mod.CHAOS_HOME / "journal.sqlite"))
+      db.execute("CREATE TABLE journal_entries (process_id TEXT, seq INTEGER, recorded_at INTEGER, item_type TEXT, payload_json TEXT, PRIMARY KEY (process_id, seq))")
+      def count(seq, total, process=pid):
+          event = {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"total_tokens": total}}}}
+          db.execute("INSERT INTO journal_entries VALUES (?, ?, 0, 'event_msg', ?)", (process, seq, json.dumps(event)))
+      count(1, 290000)
+      count(2, 120000)
+      count(9, 999999, process="someone-else")
+      db.execute("INSERT INTO journal_entries VALUES (?, 3, 0, 'event_msg', ?)", (pid, json.dumps({"payload": {"type": "agent_message"}})))
+      db.commit()
+      def wake():
+          return mod.persistent_trigger("sess-q", "QUIET QUESTION", None, "claude-opus-4-7", 30,
+                                        session_policy=policy, conversation_id="convA", quiet_wake=True)[0]["quiet_wake"]
+      roomy_size = mod.chaos_context_tokens(pid)
+      roomy = wake()
+      record = json.loads(path.read_text())
+      record["last_context_tokens"] = None
+      path.write_text(json.dumps(record))
+      count(4, mod.QUIET_WAKE_CONTEXT_CEILING + 5)
+      db.commit()
+      crowded = wake()
+      print(json.dumps({"absent": absent, "roomy_size": roomy_size, "roomy": roomy, "crowded": crowded}))
+    PY
+
+    result = JSON.parse(out)
+    assert_nil result["absent"], "no journal file is no answer, not an error"
+    assert_equal 120_000, result["roomy_size"], "the newest count for this session, not the largest or another session's"
+    assert_not_equal "skipped", result.dig("roomy", "outcome")
+    assert_equal({ "outcome" => "skipped", "reason" => "near-compaction" }, result["crowded"])
+  end
+
+  test "a bench belongs to a conversation only, and a delivered note is withheld line by line" do
+    out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
+      ids = [mod.bench_conversation_id(kind, "12345") for kind in ("conversation", "quiet_note", "telegram", "wake", None)]
+      note = chr(10).join(['ask "D" ' + chr(92) + ' soon', "no", "fine", "ab"])
+      mod.write_bench_note("convA", note)
+      notice = mod.bench_note_notice("convA")
+      raw = "he said: " + note.replace(chr(10), " / ")
+      escaped = json.dumps({"text": note})
+      print(json.dumps({"ids": ids, "raw": mod.withhold_text(raw, notice), "escaped": mod.withhold_text(escaped, notice)}))
+    PY
+
+    result = JSON.parse(out)
+    assert_equal [ "12345", "12345", nil, nil, nil ], result["ids"]
+    assert_not_includes result["raw"], "ask"
+    assert_not_includes result["raw"], "fine"
+    assert_includes result["raw"], "ab", "a two-letter line is too common a string to blank everywhere"
+    assert_not_includes result["escaped"], "ask"
+    assert_not_includes result["escaped"], "soon"
+    assert_not_includes result["escaped"], "fine"
+  end
+
   test "a quiet wake never retires, restarts or crowds a session" do
     out = run_shim_python(<<~PY, fake_chaos: :echo_resumed_pid)
       from datetime import datetime, timedelta, timezone

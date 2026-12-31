@@ -162,8 +162,13 @@ class AgentRuntimeInteraction < ApplicationRecord
   end
   scope :waking, -> { working.where(Arel.sql(waking_phase_sql)) }
 
-  def self.record_trigger!(agent:, chat:, trigger_kind:, conversation_id:, requested_by:, session_id:, endpoint_url:, request_text:, last_included_message_id: nil, shown_message_ids: [], provider_auth_mode: "api_key", provider: nil, model: nil, wake_source_kinds: [], requested_at: nil)
+  def self.record_trigger!(agent:, chat:, trigger_kind:, conversation_id:, requested_by:, session_id:, endpoint_url:, request_text:, last_included_message_id: nil, shown_message_ids: [], provider_auth_mode: "api_key", provider: nil, model: nil, wake_source_kinds: [], requested_at: nil, admission_chat: nil, admission: nil)
     interaction = transaction do
+      # A turn the house starts on its own (the quiet wake) is admitted under
+      # the same two locks as a conversation turn, room first: a turn that
+      # started, a seat that changed or a switch the resident threw while the
+      # runtime was being readied is seen here, not before.
+      admission_chat&.lock!(PendingWake::DECISION_LOCK)
       # Legacy conversation transport still admits under the same room lock as
       # live reservations and seat removal; never hold it across the network.
       if trigger_kind == "conversation" && requested_at
@@ -178,6 +183,7 @@ class AgentRuntimeInteraction < ApplicationRecord
           raise Agent::RuntimeAvailability::Unavailable, "Resident is restarting with new credentials"
         end
         raise Agent::RuntimeAvailability::HeldForBackup.new(agent) if Backup::VmResident.held?(agent)
+        admission&.call
         create!(
           agent: agent,
           chat: chat,

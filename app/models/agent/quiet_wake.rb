@@ -14,7 +14,11 @@ module Agent::QuietWake
     answer = answer.to_s
     raise ArgumentError, "answer must be on or off" unless answer.in?(ANSWERS)
 
-    update!(quiet_wake_off_at: (answer == "off" ? (quiet_wake_off_at || Time.current) : nil))
+    # Under the lock a wake is admitted under (AgentRuntimeInteraction.record_trigger!):
+    # "off" either lands before a wake is reserved, and stops it, or after.
+    with_lock(PendingWake::DECISION_LOCK) do
+      update!(quiet_wake_off_at: (answer == "off" ? (quiet_wake_off_at || Time.current) : nil))
+    end
   end
 
   def quiet_wake_status

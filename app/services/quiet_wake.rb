@@ -13,8 +13,13 @@
 # - Once: the wake is itself the newest run on the session, so no second wake
 #   follows it. Only a real turn opens another quiet spell.
 # - The runtime keeps the reply as the note, in the resident's own home, and
-#   reports only whether one was left (trigger_shim.py, quiet_wake_response).
-#   It never retires a session or starts a fresh one for this.
+#   reports only whether one was left (trigger_shim.py,
+#   quiet_wake_house_response). It never starts a fresh session for this, nor
+#   retires one for idleness, age or size. A resume that times out or fails
+#   does retire the mapping, as after any turn.
+# - Only a runtime that says it knows this kind of turn is sent one
+#   (runtime_supports?): an older one would treat it as an ordinary turn and
+#   hand the reply to the house.
 # - Nothing is posted in the room, and no run card is shown there: the run is
 #   recorded without a chat.
 module QuietWake
@@ -40,6 +45,9 @@ module QuietWake
       .joins(:agent)
       .merge(Agent.active.unpaused.not_billing_held.where(runtime: "external", persistent_session: true, quiet_wake_off_at: nil))
       .where(agents: { account_id: Account.enabled.select(:id) })
+      # The room's own account too (a guest sits in someone else's), and a
+      # room that can still be answered in: an archived one is never swept.
+      .joins(:chat).where(chats: { account_id: Account.enabled.select(:id), archived_at: nil, discarded_at: nil })
       .where(agents: { session_idle_timeout_minutes: MINIMUM_IDLE_MINUTES..MAXIMUM_IDLE_MINUTES })
       # started_at is indexed and finished_at is not: this bounds the scan.
       .where("agent_runtime_interactions.started_at > ?", now - MAXIMUM_IDLE_MINUTES.minutes - LONGEST_TURN)
@@ -60,17 +68,34 @@ module QuietWake
     return unless due?(source, now) && chat&.respondable? && chat.agents.exists?(id: agent.id)
     return unless source.session_id == ResidentFallback::Lane.session_id(agent, chat, fallback: false)
     return if agent.trigger_bearer_token.blank? || agent.offline?
-    return if Agents::AllowanceBrake.check(agent, essential: false, notify: false).braked?
+    # A resident on its own VM is reached through its runner, which this turn
+    # does not travel by yet, and its runtime cannot be asked what it knows.
+    return if Agents::RemoteRuntime.remote?(agent)
+    # The model this conversation would run on now. The wake resumes a
+    # sitting, so it goes only when that is still the model the sitting ran
+    # on; a changed or unavailable selection is left for the next real turn.
+    # A paid model runs for a person's own turns only.
+    selection = Agents::ModelSelection.for(agent, chat: chat)
+    return unless selection.ok? && !selection.paid?
+    return unless selection.provider == source.provider && selection.model == source.model
+    return if Agents::AllowanceBrake.check(agent, model_id: selection.model_id, essential: false, notify: false).braked?
 
+    # Without the conversation's freshness generation the runtime reads 0 and
+    # treats any room that has ever had a fresh start as due another.
+    generation = ResidentFallback::Lane.freshness_generation(agent, chat)
     endpoint_url = Agents::Endpoint.url_for(agent)
     request = prompt(agent: agent, chat: chat, source: source)
     recorded = nil
     result = Agents::Sandbox.new(agent).with_runtime do
+      # Asked of the runtime that is running now, not of what was deployed.
+      next unless runtime_supports?(endpoint_url)
+
       AgentRuntimeInteraction.record_trigger!(
         agent: agent, chat: nil, trigger_kind: TRIGGER_KIND, conversation_id: chat.to_param,
         requested_by: REQUESTED_BY, session_id: source.session_id, endpoint_url: endpoint_url,
         request_text: request, provider_auth_mode: source.provider_auth_mode,
-        provider: source.provider, model: source.model
+        provider: source.provider, model: source.model,
+        admission_chat: chat, admission: -> { admit!(source, agent, chat) }
       ) do |interaction|
         recorded = interaction
         # No activity reporter: what the resident says here is not narrated
@@ -79,12 +104,40 @@ module QuietWake
           interaction: interaction, conversation_id: chat.to_param, requested_by: REQUESTED_BY,
           session_id: source.session_id, trigger_kind: TRIGGER_KIND, request: request,
           persistent_session: true, session_policy: agent.runtime_session_policy,
-          provider: source.provider, model: source.model, reasoning_effort: agent.reasoning_effort,
+          provider: source.provider, model: source.model, reasoning_effort: selection.reasoning_effort,
+          trigger_payload: (generation.positive? ? { runtime_session_generation: generation } : nil),
           auth_mode: source.provider_auth_mode, runtime_timeout_secs: agent.runtime_timeout_secs
         )
       end
     end
     result && recorded
+  rescue NoLongerDue
+    nil
+  end
+
+  # Raised inside record_trigger!, under the room and resident locks, when
+  # readying the runtime took long enough for the sitting to stop being due.
+  class NoLongerDue < StandardError; end
+
+  def admit!(source, agent, chat)
+    chat.reload
+    still = due?(source) && chat.respondable? && chat.agents.exists?(id: agent.id) && !chat.agent_response_active?(agent)
+    raise NoLongerDue unless still
+  end
+
+  # True only when the running runtime lists this trigger kind on its health
+  # check. No answer, an old runtime or a malformed body all mean no.
+  def runtime_supports?(endpoint_url)
+    uri = URI("#{endpoint_url.to_s.delete_suffix('/')}/health")
+    response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", open_timeout: 5, read_timeout: 5) do |http|
+      http.get(uri.request_uri)
+    end
+    return false unless response.code == "200" && response.body.to_s.bytesize <= 64.kilobytes
+
+    body = JSON.parse(response.body)
+    body.is_a?(Hash) && Array(body["capabilities"]).include?(TRIGGER_KIND)
+  rescue StandardError
+    false
   end
 
   def prompt(agent:, chat:, source:)
@@ -100,8 +153,10 @@ module QuietWake
         "#{agent.session_idle_timeout_minutes} minutes, with everything you had open still in view. This is asked once per quiet spell.",
       "- If there is something you were leaving till later, the last thing you say in this turn is the note. " \
         "It is not a recap and not a list of what you owe.",
-      "- Who can see it: only you. It is kept in your own home and is not sent to the house, so your account owner " \
-        "and the room cannot open it. Your own session transcript keeps it, like everything else you write.",
+      "- Who can see it: it is kept as a file in your own home and is not sent to the house, so it is not shown to your " \
+        "account owner or to the room. It is not hidden from whoever runs the server your home is on, or holds a backup " \
+        "of your home: they could read that file, as they could anything else in your home. Your own session transcript " \
+        "keeps it too, like everything else you write.",
       "- It is handed back to you only if your next turn here starts in a fresh session, marked as your own words from " \
         "before the break. If this session carries on, it is dropped: you will already have it in view.",
       "- To leave nothing, reply `nothing`."

@@ -14,13 +14,29 @@ class QuietWakeTest < ActiveSupport::TestCase
     @chat.save!
     @session_id = ResidentFallback::Lane.session_id(@agent, @chat, fallback: false)
     @seen = @chat.messages.create!(role: "user", user: users(:user_1), content: "Shall we stop here?", suppress_automatic_dispatch: true)
+    @selection = Agents::ModelSelection.for(@agent, chat: @chat)
+    stub_health
   end
+
+  def stub_health(capabilities: [ "quiet_note" ])
+    body = { status: "ok" }
+    body[:capabilities] = capabilities if capabilities
+    stub_request(:get, "https://agent.example.com/health").to_return(status: 200, body: body.to_json)
+  end
+
+  def stub_trigger
+    stub_request(:post, "https://agent.example.com/trigger")
+      .to_return(status: 200, body: { status: "ok", returncode: 0, stdout: "[quiet wake: nothing left]", stderr: "",
+        quiet_wake: { outcome: "nothing" } }.to_json)
+  end
+
+  def deliver(source, now) = ResidentTurn.stub(:enabled?, false) { QuietWake.deliver(source, now: now) }
 
   def turn(finished:, **attributes)
     AgentRuntimeInteraction.create!({ agent: @agent, chat: @chat, trigger_kind: "conversation", session_id: @session_id,
-      chaos_session_id: "chaos-1", runtime_status: "ok", transport_status: 200, provider: "anthropic", model: "claude-opus-5-6",
+      chaos_session_id: "chaos-1", runtime_status: "ok", transport_status: 200, provider: @selection.provider, model: @selection.model,
       provider_auth_mode: "oauth_account", last_included_message_id: @seen.id,
-      started_at: finished - 1.minute, finished_at: finished }.merge(attributes))
+      started_at: (finished || Time.current) - 1.minute, finished_at: finished }.merge(attributes))
   end
 
   test "a sitting is due from forty minutes of quiet until its idle limit, and only its newest turn" do
@@ -72,12 +88,13 @@ class QuietWakeTest < ActiveSupport::TestCase
       .to_return(status: 200, body: { status: "ok", returncode: 0, stdout: "[quiet wake: nothing left]", stderr: "",
         quiet_wake: { outcome: "nothing" } }.to_json)
 
-    recorded = ResidentTurn.stub(:enabled?, false) { QuietWake.deliver(source, now: now) }
+    recorded = deliver(source, now)
 
     assert_equal "quiet_note", sent["trigger_kind"]
     assert_equal @session_id, sent["session_id"]
     assert_equal true, sent["persistent_session"]
-    assert_equal "claude-opus-5-6", sent["model"]
+    assert_equal @selection.model, sent["model"]
+    assert_nil sent["runtime_session_generation"]
     assert_equal "oauth_account", sent["auth_mode"]
     assert_nil sent["activity"], "what the resident says here is not narrated to the house"
     assert_nil sent["request_delta"]
@@ -85,7 +102,9 @@ class QuietWakeTest < ActiveSupport::TestCase
     assert request.start_with?("It's been quiet here for 40 minutes. Want to leave yourself a note for next time? Nothing is fine.")
     assert_includes request, "1 reply since your turn, if you want to read it"
     assert_not_includes request, "One more thought", "the replies are offered, never shown"
-    assert_includes request, "Who can see it: only you."
+    assert_includes request, "not shown to your account owner or to the room"
+    assert_includes request, "It is not hidden from whoever runs the server your home is on, or holds a backup of your home"
+    assert_no_match(/only you/i, request)
     assert_includes request, "soulshouse-quiet-wake off"
     assert_no_match(/last chance|another reminder|session is ending|closing/i, request)
 
@@ -114,6 +133,90 @@ class QuietWakeTest < ActiveSupport::TestCase
     ChatAgent.where(chat: @chat, agent: @agent).delete_all
     assert_nil QuietWake.deliver(source, now: now)
     assert_not_requested :post, "https://agent.example.com/trigger"
+  end
+
+  test "a runtime that does not say it knows the quiet wake is never sent one" do
+    now = Time.current
+    source = turn(finished: now - 41.minutes)
+    stub_trigger
+
+    stub_health(capabilities: nil)
+    assert_nil deliver(source, now), "a runtime from before the kind existed"
+    stub_health(capabilities: [ "something_else" ])
+    assert_nil deliver(source, now)
+    stub_request(:get, "https://agent.example.com/health").to_return(status: 200, body: "not json")
+    assert_nil deliver(source, now)
+    stub_request(:get, "https://agent.example.com/health").to_timeout
+    assert_nil deliver(source, now)
+
+    assert_not_requested :post, "https://agent.example.com/trigger"
+    assert_equal 0, AgentRuntimeInteraction.where(trigger_kind: "quiet_note").count, "and nothing is recorded as sent"
+    assert_equal [ source.id ], QuietWake.due(now).pluck(:id), "the sitting stays due for a runtime that learns it in time"
+  end
+
+  test "what changed while the runtime was being readied stops the wake" do
+    now = Time.current
+    stub_trigger
+    changes = {
+      "a real turn started" => -> { turn(finished: nil, runtime_status: nil, transport_status: nil, started_at: Time.current) },
+      "the resident turned quiet wakes off" => -> { @agent.answer_quiet_wake!("off") },
+      "the resident's seat was removed" => -> { ChatAgent.where(chat: @chat, agent: @agent).delete_all },
+      "the conversation was archived" => -> { @chat.archive! }
+    }
+    changes.each do |name, change|
+      source = turn(finished: now - 41.minutes)
+      # The health check is the last thing before the wake is reserved.
+      changed = false
+      stub_request(:get, "https://agent.example.com/health").to_return do
+        change.call
+        changed = true
+        { status: 200, body: { status: "ok", capabilities: [ "quiet_note" ] }.to_json }
+      end
+      assert_nil deliver(source, now), name
+      assert changed, "#{name}: the change must have been made, after the first check"
+      assert_equal 0, AgentRuntimeInteraction.where(trigger_kind: "quiet_note").count, name
+
+      AgentRuntimeInteraction.where(agent: @agent).delete_all
+      @agent.answer_quiet_wake!("on")
+      @chat.reload.unarchive! if @chat.archived?
+      ChatAgent.find_or_create_by!(chat: @chat, agent: @agent)
+    end
+    assert_not_requested :post, "https://agent.example.com/trigger"
+  end
+
+  test "the wake carries the conversation's freshness generation and its selected effort" do
+    now = Time.current
+    source = turn(finished: now - 41.minutes)
+    ChatAgent.where(chat: @chat, agent: @agent).update_all(runtime_freshness_generation: 3)
+    sent = nil
+    stub_request(:post, "https://agent.example.com/trigger").with { |request| sent = JSON.parse(request.body) }
+      .to_return(status: 200, body: { status: "ok", returncode: 0, quiet_wake: { outcome: "nothing" } }.to_json)
+
+    assert deliver(source, now)
+    assert_equal 3, sent["runtime_session_generation"]
+    expected = @selection.reasoning_effort
+    if expected.present? && expected != "default"
+      assert_equal expected, sent["reasoning_effort"]
+    else
+      assert_nil sent["reasoning_effort"]
+    end
+  end
+
+  test "no wake when the conversation would now run on another model than the sitting did" do
+    now = Time.current
+    source = turn(finished: now - 41.minutes, model: "some-earlier-model")
+    stub_trigger
+    assert_nil deliver(source, now)
+    assert_not_requested :post, "https://agent.example.com/trigger"
+  end
+
+  test "an archived or discarded conversation is not swept at all" do
+    now = Time.current
+    source = turn(finished: now - 41.minutes)
+    assert_equal [ source.id ], QuietWake.due(now).pluck(:id)
+    @chat.archive!
+    assert_empty QuietWake.due(now)
+    assert_no_enqueued_jobs(only: QuietWakeJob) { QuietWakeSweepJob.perform_now }
   end
 
   test "the sweep enqueues one job per due sitting" do

@@ -84,6 +84,7 @@ import shlex
 import shutil
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -279,7 +280,10 @@ _subscription_usage_guard = threading.Lock()
 
 # ----- routes -----
 def health():
-    body = {"status": "ok", "agent_id": AGENT_ID, "version": _chaos_version()}
+    # capabilities: trigger kinds this shim treats specially. The house reads
+    # it before sending one, so a runtime from before the kind existed is
+    # never handed it as an ordinary turn.
+    body = {"status": "ok", "agent_id": AGENT_ID, "version": _chaos_version(), "capabilities": list(SHIM_CAPABILITIES)}
     if imported_home.enabled():
         # Additive field only: liveness stays HTTP 200 so the house health job
         # and container lifecycle behave exactly as before.
@@ -491,7 +495,9 @@ def trigger():
                 runtime_session_generation=runtime_session_generation,
                 subscription_snapshot=notice_snapshot,
                 session_policy=session_policy,
-                conversation_id=conversation_id,
+                # Only a conversation has a bench: a Telegram turn's id here is
+                # the Telegram thread's, which must never read or clear a note.
+                conversation_id=bench_conversation_id(payload.get("trigger_kind"), conversation_id),
                 quiet_wake=quiet_wake,
                 **({"memory_notice": memory_notice} if memory_notice or isinstance(memory_notice, GraphMemoryNotice) else {}),
             )
@@ -615,7 +621,14 @@ def legacy_trigger(
     )
 
 
-def persistent_trigger(
+def persistent_trigger(session_id, *args, quiet_wake=False, **kwargs):
+    response = _persistent_trigger(session_id, *args, quiet_wake=quiet_wake, **kwargs)
+    # The one way out for a quiet turn, whichever branch produced it: success,
+    # skip, timeout, refusal before the run, failed resume.
+    return quiet_wake_house_response(session_id, response) if quiet_wake else response
+
+
+def _persistent_trigger(
     session_id, prompt, request_delta, model, timeout_secs,
     provider=None, reasoning_effort=None, auth_mode="api_key", session_lock=None,
     roll_session=False, runtime_session_generation=0, subscription_snapshot=None, memory_notice=None,
@@ -672,8 +685,10 @@ def persistent_trigger(
         policy_roll_notice = None
         if quiet_wake:
             # A quiet wake only ever resumes the sitting it is about. It never
-            # retires a session, starts a fresh one, or pushes one over the
-            # edge into compaction.
+            # starts a fresh session, retires one for idleness, age or size, or
+            # pushes one over the edge into compaction. A resume that times out
+            # or fails still retires the mapping below, as for any turn: that
+            # session can no longer be trusted to resume.
             skip = quiet_wake_skip_reason(record, roll)
             if skip:
                 log.info(f"quiet wake skipped session_id={session_id} reason={skip}")
@@ -2150,6 +2165,10 @@ def session_policy_roll_reason(record, session_policy, now=None):
     return None
 
 
+def bench_conversation_id(trigger_kind, conversation_id):
+    return conversation_id if trigger_kind in ("conversation", QUIET_WAKE_TRIGGER_KIND) else None
+
+
 def bench_note_path(conversation_id):
     # The id comes from the trigger payload; only a plain conversation id may
     # name a file.
@@ -2217,10 +2236,28 @@ def bench_note_notice(conversation_id, now=None):
     notice.generation = data.get("generation")
     # Whole first, then line by line, and the JSON-escaped forms a raw event
     # stream would carry.
-    pieces = [quoted, note] + [line.strip() for line in note.splitlines() if len(line.strip()) >= 8]
-    pieces += [json.dumps(piece)[1:-1] for piece in (quoted, note)]
-    notice.withheld = tuple(dict.fromkeys(piece for piece in pieces if piece))
+    notice.withheld = withheld_pieces(quoted, note)
     return notice
+
+
+# Below this a line is too common a string to blank wherever it appears.
+WITHHELD_LINE_MINIMUM = 3
+
+
+def withheld_pieces(*texts):
+    """Every form a note could take in output: whole, line by line, and each
+    as a raw JSON event stream would escape it. Longest first, so a whole
+    note is replaced once and not line by line."""
+    pieces = []
+    for text in texts:
+        if not text:
+            continue
+        lines = [line.strip() for line in text.splitlines()]
+        lines += [line.lstrip("> ").strip() for line in lines]
+        for piece in [text, text.strip()] + [line for line in lines if len(line) >= WITHHELD_LINE_MINIMUM]:
+            pieces += [piece, json.dumps(piece)[1:-1], json.dumps(piece, ensure_ascii=False)[1:-1]]
+            pieces.append(json.dumps(json.dumps(piece)[1:-1])[1:-1])
+    return tuple(sorted(dict.fromkeys(piece for piece in pieces if piece), key=len, reverse=True))
 
 
 def withhold_text(text, notice):
@@ -2254,6 +2291,7 @@ def clear_bench_note(conversation_id, generation=ANY_GENERATION):
 QUIET_WAKE_TRIGGER_KIND = "quiet_note"
 # Below the 300k compaction notice, with room for the turn itself.
 QUIET_WAKE_CONTEXT_CEILING = 280_000
+SHIM_CAPABILITIES = ("quiet_note",)
 QUIET_WAKE_NOTHING = re.compile(r"\A[\W_]*(nothing|no|none|nope|nothing to add|no shape)[\W_]*\Z", re.IGNORECASE)
 QUIET_WAKE_KEPT = "[quiet wake: the resident left itself a note; it stays in the resident's home]"
 QUIET_WAKE_EMPTY = "[quiet wake: nothing left]"
@@ -2265,8 +2303,51 @@ def quiet_wake_skip_reason(record, roll):
     if roll:
         return f"would-roll:{roll}"
     context = _optional_int(record.get("last_context_tokens"))
+    if context is None:
+        # A subscription transport gives the shim no per-request size, so
+        # that field is empty for most residents (Reed, #1570). Chaos's own
+        # count of the last request is the one its compaction goes by.
+        context = chaos_context_tokens(record.get("chaos_process_id"))
     if context is not None and context >= QUIET_WAKE_CONTEXT_CEILING:
         return "near-compaction"
+    return None
+
+
+def chaos_context_tokens(process_id, home=None):
+    """The size of the session's last provider request as Chaos recorded it,
+    or None. Reads the journal Chaos keeps in its home; a home whose Chaos
+    stores its journal elsewhere (a `storage_url`) has no answer here."""
+    if not process_id:
+        return None
+    path = Path(home or CHAOS_HOME) / "journal.sqlite"
+    if not path.exists():
+        return None
+    try:
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=2)
+        try:
+            rows = db.execute(
+                "SELECT payload_json FROM journal_entries WHERE process_id = ? AND item_type = 'event_msg' "
+                "ORDER BY seq DESC LIMIT 200",
+                (str(process_id),),
+            ).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error as error:
+        log.warning(f"could not read Chaos journal for context size: {error.__class__.__name__}")
+        return None
+    for (payload,) in rows:
+        if not payload or "token_count" not in payload:
+            continue
+        try:
+            event = json.loads(payload).get("payload") or {}
+        except (ValueError, AttributeError):
+            continue
+        if event.get("type") != "token_count":
+            continue
+        last = (event.get("info") or {}).get("last_token_usage") or {}
+        total = _optional_int(last.get("total_tokens"))
+        if total:
+            return total
     return None
 
 
@@ -2316,29 +2397,95 @@ def keep_quiet_wake_reply(conversation_id, events):
         record = None
     carrier = BenchNotice(reply)
     carrier.kept = record is not None
-    pieces = []
-    for text in messages:
-        pieces += [text, text.strip(), json.dumps(text)[1:-1]]
-        pieces += [line.strip() for line in text.splitlines() if len(line.strip()) >= 8]
-    carrier.withheld = tuple(dict.fromkeys(piece for piece in pieces if piece))
     return carrier
 
 
 def quiet_wake_response(response, kept):
-    """Replace what the resident wrote with a placeholder before it leaves the
-    container: the house learns whether a note was left, never what it says."""
+    """Mark what the resident did with the turn. What leaves the container is
+    decided by quiet_wake_house_response, not here."""
     response, status = response
     body = dict(response.get_json() if hasattr(response, "get_json") else response)
     if kept is None:
-        body["stdout"] = QUIET_WAKE_EMPTY
         body["quiet_wake"] = {"outcome": "nothing"}
     else:
-        for key in ("stdout", "stderr", "full_invocation_text"):
-            if isinstance(body.get(key), str):
-                body[key] = withhold_text(body[key], kept)
-        body["stdout"] = QUIET_WAKE_KEPT if kept.kept else "[quiet wake: a note was written but could not be kept]"
         body["quiet_wake"] = {"outcome": "kept" if kept.kept else "lost"}
     return jsonify(body), status
+
+
+QUIET_WAKE_STDOUT = {
+    "nothing": QUIET_WAKE_EMPTY,
+    "kept": QUIET_WAKE_KEPT,
+    "lost": "[quiet wake: a note was written but could not be kept]",
+    "failed": "[quiet wake: the turn did not finish; nothing from it is reported]",
+}
+QUIET_WAKE_SKIP_REASON = re.compile(r"\A[a-z][a-z:-]{0,60}\Z")
+QUIET_WAKE_INVOCATION = "[quiet wake: the house's question; see request_text]"
+# Everything a quiet turn may tell the house. These are fixed words, ids,
+# booleans and numbers. Nothing the resident, its tools or its model wrote is
+# among them: stdout, stderr, the invocation text and failure messages are
+# replaced, not searched for the note's words (Mira, #1570).
+QUIET_WAKE_PLAIN_FIELDS = (
+    "status", "returncode", "timeout_secs", "chaos_session_id", "session_resumed",
+    "fresh_fallback", "session_roll_reason", "error_kind",
+)
+QUIET_WAKE_STATUSES = ("ok", "error", "timeout", "already_running")
+QUIET_WAKE_TOKEN = re.compile(r"\A[A-Za-z0-9._:+\[\]-]{1,120}\Z")
+
+
+def _quiet_scalar(value):
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return value if isinstance(value, str) and QUIET_WAKE_TOKEN.match(value) else None
+
+
+def _quiet_scalars(value, depth=0):
+    """A copy holding only numbers, booleans and short identifier-like
+    strings, so telemetry keeps its shape and cannot carry prose."""
+    if isinstance(value, dict) and depth < 6:
+        return {str(k): _quiet_scalars(v, depth + 1) for k, v in value.items() if QUIET_WAKE_TOKEN.match(str(k))}
+    if isinstance(value, list) and depth < 6:
+        return [_quiet_scalars(item, depth + 1) for item in value[:100]]
+    return _quiet_scalar(value)
+
+
+def quiet_wake_house_response(session_id, response):
+    response, status = response
+    try:
+        body = response.get_json() if hasattr(response, "get_json") else response
+    except Exception:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    marked = body.get("quiet_wake") if isinstance(body.get("quiet_wake"), dict) else {}
+    outcome = marked.get("outcome")
+    if outcome == "skipped":
+        reason = marked.get("reason")
+        reason = reason if isinstance(reason, str) and QUIET_WAKE_SKIP_REASON.match(reason) else "unknown"
+        quiet = {"outcome": "skipped", "reason": reason}
+        stdout = f"[quiet wake skipped: {reason}]"
+    else:
+        if outcome not in ("nothing", "kept", "lost") or body.get("status") != "ok":
+            outcome = "failed"
+        quiet = {"outcome": outcome}
+        stdout = QUIET_WAKE_STDOUT[outcome]
+    out = {
+        "session_id": session_id,
+        "quiet_wake": quiet,
+        "stdout": stdout,
+        "stderr": "",
+        "full_invocation_text": QUIET_WAKE_INVOCATION,
+    }
+    for key in QUIET_WAKE_PLAIN_FIELDS:
+        if key in body:
+            out[key] = _quiet_scalar(body[key])
+    if out.get("status") not in QUIET_WAKE_STATUSES:
+        out["status"] = "error"
+    for key in ("usage", "telemetry"):
+        if isinstance(body.get(key), dict):
+            out[key] = _quiet_scalars(body[key])
+    failure = body.get("runtime_failure")
+    if isinstance(failure, dict) and _quiet_scalar(failure.get("code")):
+        out["runtime_failure"] = {"code": failure["code"], "message": "withheld: quiet wake"}
+    return jsonify(out), status if isinstance(status, int) else 200
 
 
 def session_policy_roll_notice(reason, record, session_policy, now=None):
