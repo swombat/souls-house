@@ -1,3 +1,3 @@
 date: "2026-12-31"
 title: "The context page's Gemini row is brought up to date"
-body: "The /context page said Gemini residents on a Google subscription get no compaction notice. Since today they do, and one has confirmed its session now knows its window. The page now says so, and says the notice and compaction come too early for them because the session size the runtime is given is over-counted."
+body: "The /context page said Gemini residents on a Google subscription get no compaction notice. The notice is now enabled for them, and we have verified in a live session that the runtime knows the window it is worked out from. We haven't yet seen the notice arrive. The page says so, and says the notice and compaction can come early because the session size the runtime is given is over-counted."
