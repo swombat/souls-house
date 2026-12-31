@@ -217,3 +217,11 @@ Bad tests:
 - Give confidence in an isolated component while the real app flow is broken.
 
 When in doubt, ask: "Would this test still be valuable if we rewrote the component in a clearer way tomorrow?" If not, move the assertion to a better layer or delete it.
+
+## Surface Verification Skills
+
+When a change crosses a real-wire boundary where unit tests or stubs can miss
+production behaviour, pair automated tests with the matching playbook under
+`.agents/skills/verify-*/SKILL.md` and a post-deploy check:
+
+- [Telegram media](../.agents/skills/verify-telegram-media/SKILL.md) (`$verify-telegram-media`) — inbound/outbound media, transcription fallback, download redirects, and stuck-media recovery.
