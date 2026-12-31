@@ -9,6 +9,7 @@
   import NewChatRoomPicker from './NewChatRoomPicker.svelte';
   import { accountChatsPath } from '@/routes';
   import { NewConversationDraft } from '$lib/new-conversation-draft';
+  import { roomName } from '$lib/rooms';
   import { holdForRecording } from '$lib/recording-guard';
   import { withTranscript } from '$lib/voice-note-recovery';
   import { armVoiceStart, disarmVoiceStart } from '$lib/voice-mode-start';
@@ -45,6 +46,17 @@
   const roomId = $derived(
     $page.props.current_room === 'all' || archivedHere ? 'main' : $page.props.current_room || 'main'
   );
+  const hasRooms = $derived(($page.props.rooms || []).length > 0);
+
+  // This page opened without a room in its URL (the Chats link, a bookmark):
+  // write the room it opened in there, so its own refreshes stay in that room
+  // when another tab opens a different one.
+  $effect(() => {
+    const url = new URL($page.url, window.location.origin);
+    if (!hasRooms || !$page.props.current_room || url.searchParams.has('room')) return;
+    url.searchParams.set('room', $page.props.current_room);
+    router.replace({ url: url.pathname + url.search + url.hash, preserveState: true, preserveScroll: true });
+  });
   let textareaRef = $state(null);
   const placeholder =
     Math.random() < 0.1
@@ -126,7 +138,7 @@
     if (pendingAudioSignedId) formData.append('audio_signed_id', pendingAudioSignedId);
     selectedFiles.forEach((file) => formData.append('files[]', file));
     selectedAgentIds.forEach((agentId) => formData.append('agent_ids[]', agentId));
-    if (($page.props.rooms || []).length) formData.append('room_id', roomId === 'main' ? '' : roomId);
+    if (hasRooms) formData.append('room_id', roomId === 'main' ? '' : roomId);
 
     router.post(accountChatsPath(account.id), formData, {
       headers: userId ? { 'X-Draft-User': userId } : {},
@@ -196,6 +208,13 @@
     {#if archivedHere}
       <p class="px-4 py-2 text-sm text-muted-foreground" data-testid="archived-room-note">
         {archivedHere.name} is archived. A conversation started here begins in {$page.props.main_room_name || 'Main'}.
+      </p>
+    {:else if hasRooms}
+      <!-- A phone has no sidebar to show the room, and All chats is not a place. -->
+      <p class="truncate px-4 pt-2 text-sm text-muted-foreground md:hidden" data-testid="new-chat-destination">
+        New conversation in
+        <span class="font-semibold text-foreground"
+          >{roomName(roomId, $page.props.rooms, $page.props.main_room_name)}</span>
       </p>
     {/if}
     {#if error}
