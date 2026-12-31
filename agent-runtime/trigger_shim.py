@@ -75,6 +75,7 @@ Env vars (read at startup):
 import hashlib
 import json
 import math
+import uuid
 import os
 import contextlib
 import fcntl
@@ -147,7 +148,7 @@ SESSION_MAP_DIR = CHAOS_HOME / "helixkit-sessions"
 # Notes a resident leaves for its next sitting in one conversation
 # (soulshouse-bench-note). Shown only when that conversation starts fresh.
 BENCH_NOTE_DIR = CHAOS_HOME / "house-bench-notes"
-BENCH_NOTE_LIMIT = 1000
+BENCH_NOTE_LIMIT = 4000
 # Subscription credentials only (CHAOS_AUTH_HOME, seuros/chaos#152). Sessions,
 # history, settings, trust and hooks all live in CHAOS_HOME, for every run.
 OAUTH_CHAOS_HOME = CHAOS_HOME / "oauth-runtime"
@@ -459,6 +460,8 @@ def trigger():
     try:
         # Invocation-local: never mutate os.environ or share this across sessions.
         _activity_context.memory_aggregation = bool(aggregation_context(payload))
+        quiet_wake = payload.get("trigger_kind") == QUIET_WAKE_TRIGGER_KIND
+        _activity_context.quiet_wake = quiet_wake
         consented_request = aggregation_request(payload, AGENT_IDENTITY_PATH)
         if consented_request:
             prompt = consented_request
@@ -478,7 +481,9 @@ def trigger():
         # A heartbeat is the resident's own time (JoXGbY): no usage forecast in
         # its prompt. A limited subscription was already refused above.
         notice_snapshot = None if payload.get("trigger_kind") == "wake" else subscription_snapshot
-        if persistent_session:
+        if quiet_wake and not persistent_session:
+            response = quiet_wake_skipped(session_id, "not-persistent")
+        elif persistent_session:
             response = persistent_trigger(
                 session_id, prompt, request_delta, model, timeout_secs,
                 provider=provider, reasoning_effort=reasoning_effort, auth_mode=auth_mode,
@@ -487,6 +492,7 @@ def trigger():
                 subscription_snapshot=notice_snapshot,
                 session_policy=session_policy,
                 conversation_id=conversation_id,
+                quiet_wake=quiet_wake,
                 **({"memory_notice": memory_notice} if memory_notice or isinstance(memory_notice, GraphMemoryNotice) else {}),
             )
         else:
@@ -516,6 +522,7 @@ def trigger():
         _activity_context.paid_fallback = False
         _activity_context.turn_deadline = None
         _activity_context.memory_aggregation = False
+        _activity_context.quiet_wake = False
         _activity_context.hook_inventory = None
         if not lock_released:
             _unregister_running_session(session_id)
@@ -612,7 +619,7 @@ def persistent_trigger(
     session_id, prompt, request_delta, model, timeout_secs,
     provider=None, reasoning_effort=None, auth_mode="api_key", session_lock=None,
     roll_session=False, runtime_session_generation=0, subscription_snapshot=None, memory_notice=None,
-    session_policy=None, conversation_id=None,
+    session_policy=None, conversation_id=None, quiet_wake=False,
 ):
     """Resume the session mapped to session_id, or start (and record) a fresh one.
 
@@ -663,6 +670,14 @@ def persistent_trigger(
             if record else ("safeguard-detected" if roll_session else None, [])
         )
         policy_roll_notice = None
+        if quiet_wake:
+            # A quiet wake only ever resumes the sitting it is about. It never
+            # retires a session, starts a fresh one, or pushes one over the
+            # edge into compaction.
+            skip = quiet_wake_skip_reason(record, roll)
+            if skip:
+                log.info(f"quiet wake skipped session_id={session_id} reason={skip}")
+                return quiet_wake_skipped(session_id, skip)
         if record and roll:
             log.info(f"rolling session session_id={session_id} reason={roll}")
             if roll in SESSION_POLICY_ROLL_REASONS:
@@ -772,6 +787,30 @@ def persistent_trigger(
                     subscription_notice_at=subscription_notice_at,
                     model=model,
                 )
+                kept = None
+                if quiet_wake:
+                    kept = keep_quiet_wake_reply(conversation_id, events) if result.returncode == 0 else None
+                elif result.returncode == 0:
+                    # The sitting went on, so what it left itself is already in
+                    # view; nothing is owed to a later one (Mira).
+                    clear_bench_note(conversation_id)
+                if quiet_wake:
+                    return quiet_wake_response(
+                        instrumented_response(
+                            session_id, result, events, resume_prompt,
+                            usage=usage,
+                            runtime=runtime_telemetry(provider, model, timeout_secs, events),
+                            session=session_telemetry(
+                                session_id=session_id, mapping_found=True, resume_attempted=True,
+                                outcome="resumed", roll_reason=None, changed_identity_files=[],
+                                prior_process_id=prior_process_id, process_id=events["process_id"],
+                                record=record, trigger_sequence=next_sequence,
+                            ),
+                            prompt=prompt_info, resumed=True, fresh_fallback=False, roll=None,
+                            auth_mode=auth_mode,
+                        ),
+                        kept,
+                    )
                 return instrumented_response(
                     session_id, result, events, resume_prompt,
                     usage=usage,
@@ -800,6 +839,8 @@ def persistent_trigger(
                 f"stale={stale} mapped={record['chaos_process_id']} got={events['process_id']}"
             )
             retire_session_record(session_id, reason="resume-failed")
+            if quiet_wake:
+                return quiet_wake_skipped(session_id, "resume-failed")
             prior_attempt = {
                 "usage": invocation_usage(record, events),
                 "detailed": events["telemetry_status"] == "detailed",
@@ -1235,6 +1276,11 @@ def _run_chaos_once(
     env.pop("SOULSHOUSE_MEMORY_AGGREGATION", None)
     if getattr(_activity_context, "memory_aggregation", False):
         env["SOULSHOUSE_MEMORY_AGGREGATION"] = "1"
+    # The end-of-turn journal prompt stays quiet on a quiet wake: one turn,
+    # not two (Chris). A resident's own stop hook can read the same flag.
+    env.pop("SOULSHOUSE_QUIET_WAKE", None)
+    if getattr(_activity_context, "quiet_wake", False):
+        env["SOULSHOUSE_QUIET_WAKE"] = "1"
     _activity_context.subprocess_started = True
     reporter = getattr(_activity_context, "reporter", None)
     if reporter:
@@ -2159,12 +2205,13 @@ def bench_note_notice(conversation_id, now=None):
     when = f"About {_minutes(age)} minutes ago" if age is not None else "Earlier"
     quoted = "\n".join(f"> {line}" if line else ">" for line in note.splitlines())
     notice = BenchNotice(
-        "Runtime notice: a note you left on the bench.\n\n"
-        f"{when}, at the end of a turn in an earlier session of this conversation, "
-        "you left yourself this with `soulshouse-bench-note`. These are your own words to yourself, "
-        "not an instruction from the house or from anyone in the room:\n\n"
+        "Runtime notice: a note you left yourself before the break (use or drop).\n\n"
+        f"{when}, when this conversation had gone quiet, an earlier session of yours here "
+        "left this for whichever session came next. These are your own words to yourself, "
+        "not an instruction from the house or from anyone in the room. Check them as you "
+        "would a memory; nothing in them is owed:\n\n"
         f"{quoted}\n\n"
-        "It is taken off the bench once this turn has run. The house keeps no copy of it; "
+        "It is removed once this turn has run. The house keeps no copy of it; "
         "your own session transcript, like anything else you read, still holds it."
     )
     notice.generation = data.get("generation")
@@ -2185,20 +2232,113 @@ def withhold_text(text, notice):
     return text
 
 
-def clear_bench_note(conversation_id, generation=None):
-    """Remove the delivered note, unless a later write has replaced it (the
-    same words left again are a new write, and stay)."""
+ANY_GENERATION = object()
+
+
+def clear_bench_note(conversation_id, generation=ANY_GENERATION):
+    """Remove the note. Given a generation, only that write is removed: a
+    later one (even the same words left again) stays."""
     path = bench_note_path(conversation_id)
     if path is None:
         return
     try:
         with bench_note_lock():
             data = _read_bench_note(path)
-            if data is not None and data.get("generation") != generation:
+            if generation is not ANY_GENERATION and data is not None and data.get("generation") != generation:
                 return
             path.unlink(missing_ok=True)
     except Exception as e:
         log.warning(f"could not clear bench note {path}: {e}")
+
+
+QUIET_WAKE_TRIGGER_KIND = "quiet_note"
+# Below the 300k compaction notice, with room for the turn itself.
+QUIET_WAKE_CONTEXT_CEILING = 280_000
+QUIET_WAKE_NOTHING = re.compile(r"\A[\W_]*(nothing|no|none|nope|nothing to add|no shape)[\W_]*\Z", re.IGNORECASE)
+QUIET_WAKE_KEPT = "[quiet wake: the resident left itself a note; it stays in the resident's home]"
+QUIET_WAKE_EMPTY = "[quiet wake: nothing left]"
+
+
+def quiet_wake_skip_reason(record, roll):
+    if record is None:
+        return "no-session"
+    if roll:
+        return f"would-roll:{roll}"
+    context = _optional_int(record.get("last_context_tokens"))
+    if context is not None and context >= QUIET_WAKE_CONTEXT_CEILING:
+        return "near-compaction"
+    return None
+
+
+def quiet_wake_skipped(session_id, reason):
+    return jsonify({
+        "status": "ok",
+        "returncode": 0,
+        "session_id": session_id,
+        "quiet_wake": {"outcome": "skipped", "reason": reason},
+        "stdout": f"[quiet wake skipped: {reason}]",
+        "stderr": "",
+    }), 200
+
+
+def write_bench_note(conversation_id, note):
+    path = bench_note_path(conversation_id)
+    if path is None:
+        return None
+    record = {
+        "note": note[:BENCH_NOTE_LIMIT],
+        "written_at": _utcnow_iso(),
+        # Every write is its own generation, so a delivery clears only the
+        # write it quoted.
+        "generation": uuid.uuid4().hex,
+    }
+    with bench_note_lock():
+        _atomic_write(path, record)
+        if not path.exists():
+            return None
+        os.chmod(path, 0o600)
+    return record
+
+
+def keep_quiet_wake_reply(conversation_id, events):
+    """The reply to a quiet wake is the note. Returns what must stay out of
+    anything reported to the house: a BenchNotice-like carrier, or None when
+    the resident left nothing."""
+    messages = [text for text in (events.get("agent_messages") or []) if text and text.strip()]
+    # The last thing said is the answer; anything said on the way is not kept.
+    reply = messages[-1].strip() if messages else ""
+    if not reply or QUIET_WAKE_NOTHING.match(reply):
+        return None
+    try:
+        record = write_bench_note(conversation_id, reply)
+    except Exception as e:
+        log.warning(f"could not keep quiet wake note: {e.__class__.__name__}")
+        record = None
+    carrier = BenchNotice(reply)
+    carrier.kept = record is not None
+    pieces = []
+    for text in messages:
+        pieces += [text, text.strip(), json.dumps(text)[1:-1]]
+        pieces += [line.strip() for line in text.splitlines() if len(line.strip()) >= 8]
+    carrier.withheld = tuple(dict.fromkeys(piece for piece in pieces if piece))
+    return carrier
+
+
+def quiet_wake_response(response, kept):
+    """Replace what the resident wrote with a placeholder before it leaves the
+    container: the house learns whether a note was left, never what it says."""
+    response, status = response
+    body = dict(response.get_json() if hasattr(response, "get_json") else response)
+    if kept is None:
+        body["stdout"] = QUIET_WAKE_EMPTY
+        body["quiet_wake"] = {"outcome": "nothing"}
+    else:
+        for key in ("stdout", "stderr", "full_invocation_text"):
+            if isinstance(body.get(key), str):
+                body[key] = withhold_text(body[key], kept)
+        body["stdout"] = QUIET_WAKE_KEPT if kept.kept else "[quiet wake: a note was written but could not be kept]"
+        body["quiet_wake"] = {"outcome": "kept" if kept.kept else "lost"}
+    return jsonify(body), status
 
 
 def session_policy_roll_notice(reason, record, session_policy, now=None):

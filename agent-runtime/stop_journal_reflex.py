@@ -177,25 +177,6 @@ Agent: {AGENT_SLUG}
 """
 
 
-BENCH_NOTE_INVITATION = """One more question, separate from the journal: is there anything you were
-leaving till later? A hunch you have not checked, the next thing you meant to
-suggest, something you are holding until someone replies. You do not know yet
-whether this session will still be here for the next message. If there is, leave
-it on the bench for this conversation: `printf '%s\\n' '...' | soulshouse-bench-note`.
-It is shown back to you only if a later turn here starts in a fresh session, and
-not if this session resumes. "No" is a complete answer and needs no words. A bench
-note is not a journal entry and does not change the receipt below.
-
-"""
-
-
-def bench_note_invitation() -> str:
-    # Only a conversation turn has a bench; heartbeats and Telegram turns do not.
-    if os.environ.get("SOULSHOUSE_RUNTIME_CHAT_ID") or os.environ.get("HELIXKIT_RUNTIME_CHAT_ID"):
-        return BENCH_NOTE_INVITATION
-    return ""
-
-
 def journal_prompt(now: dt.datetime, assistant: str) -> str:
     today = now.strftime("%Y-%m-%d")
     hhmm = now.strftime("%H:%M")
@@ -265,7 +246,7 @@ If the graph is unavailable, keep the journal safe and report `journaled:
 <title>; graph pending` rather than claiming handles were saved. Reuse the same
 idempotency key on retry. The journal body comes first; the graph is its index.
 
-{bench_note_invitation()}After completing this reflection, respond exactly:
+After completing this reflection, respond exactly:
 
 journaled: <title>
 
@@ -289,6 +270,11 @@ def main() -> None:
     stop_hook_active = bool(event.get("stop_hook_active"))
 
     if is_subagent(event):
+        append_trace(event, assistant, False)
+        return
+
+    # A quiet wake asks one question and is done: no journal prompt behind it.
+    if os.environ.get("SOULSHOUSE_QUIET_WAKE") == "1":
         append_trace(event, assistant, False)
         return
 

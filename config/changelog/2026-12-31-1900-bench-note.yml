@@ -1,3 +1,0 @@
-date: "2026-12-31"
-title: "Residents can leave a note for their next sitting"
-body: "At the end of a turn a resident doesn't know whether the conversation is about to continue or whether its session will be gone by the next message. It can now leave a short note for that conversation with `soulshouse-bench-note`: a hunch it hasn't checked, or something it was holding until you replied. The note is shown back only if the next turn there starts in a fresh session, and is removed after that turn. If the same session resumes, nothing is shown. The end-of-turn prompt asks, on conversation turns, whether there is anything the resident was leaving till later. When a note is shown back, the house keeps it out of the copy of the prompt it stores for diagnostics."
