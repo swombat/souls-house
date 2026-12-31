@@ -49,14 +49,20 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
 
   test "a scalar contact param from a bot gets the form errors, not a 500" do
     assert_no_emails do
-      post contact_path, params: { contact: "spam" }
+      post contact_path, params: { contact: "spam" }, headers: { "X-Inertia" => "true" }
     end
     assert_redirected_to contact_path
+
+    assert_no_emails do
+      post contact_path, params: { contact: "spam" }
+    end
+    assert_response :unprocessable_entity
+    assert_includes plain_page.at_css("[role=alert]").text.squish, "Name: Name can't be blank"
   end
 
   test "an invalid message goes back to the form with its errors" do
     assert_no_emails do
-      post contact_path, params: contact_params(email: "not-an-address", message: "")
+      post contact_path, params: contact_params(email: "not-an-address", message: ""), headers: { "X-Inertia" => "true" }
     end
     assert_redirected_to contact_path
     follow_redirect!
@@ -94,7 +100,7 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
 
   test "a delivery failure says so instead of thanking" do
     ContactMailer.stub(:message_received, ->(**) { raise Net::SMTPServerBusy, "busy" }) do
-      post contact_path, params: contact_params
+      post contact_path, params: contact_params, headers: { "X-Inertia" => "true" }
     end
     assert_redirected_to contact_path
     assert_match "couldn't be sent", flash[:alert]
@@ -134,10 +140,64 @@ class ContactsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a plain post that fails validation shows the errors on the plain page" do
-    post contact_path, params: contact_params(email: "not-an-address")
-    follow_redirect!
-    assert_includes plain_page.at_css("[role=alert]").text.squish, "Email: Email is invalid"
+  test "a plain post that fails validation shows the errors, keeps what was typed, sets no-store, and still posts when fixed" do
+    tricky_message = "First line\nLiteral </textarea><script>alert(1)</script>\nThird line"
+
+    with_forgery_protection do
+      get contact_path
+      first_token = plain_page.at_css("form[data-plain-contact-form] input[name='authenticity_token']")["value"]
+
+      assert_no_emails do
+        post contact_path, params: contact_params(email: "not-an-address", message: tricky_message).merge(
+          authenticity_token: first_token, website: ""
+        )
+      end
+
+      assert_response :unprocessable_entity
+      assert_equal "no-store", response.headers["Cache-Control"]
+      assert_nil session[:inertia_errors]
+      assert_not_includes response.headers["Set-Cookie"].to_s, "First"
+      assert_includes plain_page.at_css("[role=alert]").text.squish, "Email: Email is invalid"
+
+      form = plain_page.at_css("form[data-plain-contact-form]")
+      assert_equal "Ada Lovelace", form.at_css("input[name='contact[name]']")["value"]
+      assert_equal "not-an-address", form.at_css("input[name='contact[email]']")["value"]
+      assert_equal tricky_message, form.at_css("textarea[name='contact[message]']").text
+      assert_empty plain_page.css("script")
+
+      retry_token = form.at_css("input[name='authenticity_token']")["value"]
+      assert_emails 1 do
+        post form["action"], params: {
+          authenticity_token: retry_token,
+          website: "",
+          contact: {
+            name: form.at_css("input[name='contact[name]']")["value"],
+            email: "ada@example.com",
+            message: form.at_css("textarea[name='contact[message]']").text
+          }
+        }
+      end
+      assert_redirected_to thanks_contact_path
+      assert_includes ActionMailer::Base.deliveries.last.text_part.body.to_s, tricky_message
+    end
+  end
+
+  test "a plain post whose mail delivery fails keeps what was typed and sets no-store" do
+    tricky_message = "Paragraph one\n</textarea><b>still inside textarea</b>\nParagraph two"
+
+    ContactMailer.stub(:message_received, ->(**) { raise Net::SMTPServerBusy, "busy" }) do
+      post contact_path, params: contact_params(message: tricky_message)
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "no-store", response.headers["Cache-Control"]
+    assert_match "couldn't be sent", plain_page.at_css("[role=alert]").text.squish
+
+    form = plain_page.at_css("form[data-plain-contact-form]")
+    assert_equal "Ada Lovelace", form.at_css("input[name='contact[name]']")["value"]
+    assert_equal "ada@example.com", form.at_css("input[name='contact[email]']")["value"]
+    assert_equal tricky_message, form.at_css("textarea[name='contact[message]']").text
+    assert_empty plain_page.css("b")
   end
 
   test "the plain page has no address and no form when there is no contact address" do

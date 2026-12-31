@@ -15,11 +15,9 @@ class ContactsController < ApplicationController
     with: -> { redirect_to contact_path, alert: "Too many messages from here. Try again later." }
 
   def show
-    @link_preview = LinkPreview.for(:contact)
     # The form again in plain HTML, posting here without JavaScript. Errors from
-    # a plain post come back the way Inertia's do, in the session.
-    plain_page :contact, available: recipient.present?, errors: session[:inertia_errors].to_h, alert: flash[:alert]
-    render inertia: "contact", props: { available: recipient.present? }
+    # an Inertia post come back in the session; a plain post re-renders in-request.
+    render_contact(ContactMessage.new, errors: session[:inertia_errors].to_h, alert: flash[:alert])
   end
 
   def create
@@ -31,7 +29,7 @@ class ContactsController < ApplicationController
     if contact.valid?
       send_message(contact)
     else
-      redirect_to contact_path, inertia: { errors: contact.errors.to_hash(true).transform_values(&:to_sentence) }
+      render_invalid_contact(contact)
     end
   end
 
@@ -48,7 +46,29 @@ class ContactsController < ApplicationController
     redirect_to thanks_contact_path
   rescue StandardError => e
     Rails.error.report(e, context: { controller: "contacts" })
-    redirect_to contact_path, alert: "Your message couldn't be sent just now. Please try again in a few minutes."
+    alert = "Your message couldn't be sent just now. Please try again in a few minutes."
+    return redirect_to contact_path, alert: alert if request.inertia?
+
+    render_plain_failure(contact, alert: alert)
+  end
+
+  def render_invalid_contact(contact)
+    errors = contact.errors.to_hash(true).transform_values(&:to_sentence)
+    return redirect_to contact_path, inertia: { errors: errors } if request.inertia?
+
+    render_plain_failure(contact, errors: errors)
+  end
+
+  def render_plain_failure(contact, errors: {}, alert: nil)
+    response.headers["Cache-Control"] = "no-store"
+    render_contact(contact, errors: errors, alert: alert, status: :unprocessable_entity)
+  end
+
+  def render_contact(contact, errors: {}, alert: nil, status: :ok)
+    @link_preview = LinkPreview.for(:contact)
+    available = recipient.present?
+    plain_page :contact, available: available, contact: contact, errors: errors, alert: alert
+    render inertia: "contact", props: { available: available }, status: status
   end
 
   # A scalar `contact=...` from a bot gets the validation errors, not a 500.
