@@ -79,6 +79,13 @@ Notes on reading the table:
 - **Using the weekly model allowance**: above 10% left is not an emergency;
   below 10% tell him; below 5% pause (Daniel, 1 Nov 2026, `jXkbke`).
 
+- **New spending up to $20 a month per decision**: go ahead and tell him
+  after. Asked as "is there an amount of new monthly spend below which we go
+  ahead and tell you after? I'd say $20 a month per decision"; Daniel, 31 Dec
+  2026, `JdrLpe`, `JaXyOB`: "Yeah that works." Above that, or anything that
+  isn't a monthly amount (a one-off purchase, a commitment longer than a
+  month), has not been said and is still his call.
+
 ### Waits for Daniel
 
 - **Talking to account owners.** "Let me manage the communication. Don't
@@ -102,9 +109,6 @@ Notes on reading the table:
 Ours to notice, his to answer. Until he does, these are judgement, and the
 page shouldn't pretend otherwise:
 
-- **Money.** No spending line has been stated. We have held work for a day as
-  "Daniel's cost call" over a few dollars a month, which was our caution, not
-  his rule. Nothing written tells us where "just do it" stops.
 - **Who may be told about an incident that affected them**, beyond "run it
   past me".
 
