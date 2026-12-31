@@ -251,4 +251,17 @@ class SubagentTurnFloorTest(unittest.TestCase):
         self.assertFalse(stop.is_subagent({'session_id': 's', 'agent_depth': 0}))
 
 
+
+
+class QuietWakeBeforeTurnTest(unittest.TestCase):
+    def test_the_before_turn_hook_adds_nothing_on_a_quiet_wake(self):
+        import subprocess as sp, sys as _sys
+        from pathlib import Path as _Path
+        script = _Path(__file__).resolve().parents[2] / 'agent-runtime' / 'memory_before_turn.py'
+        env = dict(os.environ, SOULSHOUSE_QUIET_WAKE='1')
+        done = sp.run([_sys.executable, str(script)], input='{"prompt": "It has been quiet"}', capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout.strip(), '')
+
+
 if __name__=='__main__':unittest.main()

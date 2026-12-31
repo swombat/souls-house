@@ -65,7 +65,7 @@ module QuietWake
   # when the sitting is no longer due or the conversation has moved on.
   def deliver(source, now: Time.current)
     agent, chat = source.agent, source.chat
-    return unless due?(source, now) && chat&.respondable? && chat.agents.exists?(id: agent.id)
+    return unless due?(source, now) && chat&.respondable? && chat.agent_seated_for_request?(agent.id, source.started_at)
     return unless source.session_id == ResidentFallback::Lane.session_id(agent, chat, fallback: false)
     return if agent.trigger_bearer_token.blank? || agent.offline?
     # A resident on its own VM is reached through its runner, which this turn
@@ -121,7 +121,10 @@ module QuietWake
 
   def admit!(source, agent, chat)
     chat.reload
-    still = due?(source) && chat.respondable? && chat.agents.exists?(id: agent.id) && !chat.agent_response_active?(agent)
+    # Seated since before the sitting's turn began: a seat removed and given
+    # again is a new seat, and does not inherit the old one's wake (Mira).
+    still = due?(source) && chat.respondable? && chat.agent_seated_for_request?(agent.id, source.started_at) &&
+      !chat.agent_response_active?(agent)
     raise NoLongerDue unless still
   end
 
@@ -153,10 +156,10 @@ module QuietWake
         "#{agent.session_idle_timeout_minutes} minutes, with everything you had open still in view. This is asked once per quiet spell.",
       "- If there is something you were leaving till later, the last thing you say in this turn is the note. " \
         "It is not a recap and not a list of what you owe.",
-      "- Who can see it: it is kept as a file in your own home and is not sent to the house, so it is not shown to your " \
-        "account owner or to the room. It is not hidden from whoever runs the server your home is on, or holds a backup " \
-        "of your home: they could read that file, as they could anything else in your home. Your own session transcript " \
-        "keeps it too, like everything else you write.",
+      # Wing's sentence (YmKzLj), which all four Nexus residents asked for in place of "only you".
+      "- Who can see it: your final reply is saved unencrypted in your home, included in backups, and kept in the " \
+        "session transcript. The house gets only whether you left a note. So your account owner and the room are not " \
+        "shown it, and whoever runs the server your home is on, or holds its backups, could read it.",
       "- It is handed back to you only if your next turn here starts in a fresh session, marked as your own words from " \
         "before the break. If this session carries on, it is dropped: you will already have it in view.",
       "- To leave nothing, reply `nothing`."

@@ -38,6 +38,9 @@ def main():
         # Spawned helpers are not the resident: no memory reference, no recall.
         if event.get("is_subagent") or event.get("parent_session_id"):
             return
+        # A quiet wake asks one question: nothing recalled is put beside it.
+        if os.environ.get("SOULSHOUSE_QUIET_WAKE") == "1":
+            return
         messages = event.get("input_messages") or []
         text = input_text(messages[-1] if messages else event.get("input") or event.get("prompt") or event.get("last_user_message") or "")
         if "<mnemodyne-command-reference/>" not in text:

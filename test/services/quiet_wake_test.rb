@@ -12,6 +12,8 @@ class QuietWakeTest < ActiveSupport::TestCase
     @chat = @agent.account.chats.new(model_id: "openrouter/auto", title: "Reading together", manual_responses: true)
     @chat.agent_ids = [ @agent.id ]
     @chat.save!
+    # Seated well before the sitting whose quiet is being measured.
+    ChatAgent.where(chat: @chat, agent: @agent).update_all(created_at: 1.day.ago)
     @session_id = ResidentFallback::Lane.session_id(@agent, @chat, fallback: false)
     @seen = @chat.messages.create!(role: "user", user: users(:user_1), content: "Shall we stop here?", suppress_automatic_dispatch: true)
     @selection = Agents::ModelSelection.for(@agent, chat: @chat)
@@ -102,8 +104,9 @@ class QuietWakeTest < ActiveSupport::TestCase
     assert request.start_with?("It's been quiet here for 40 minutes. Want to leave yourself a note for next time? Nothing is fine.")
     assert_includes request, "1 reply since your turn, if you want to read it"
     assert_not_includes request, "One more thought", "the replies are offered, never shown"
-    assert_includes request, "not shown to your account owner or to the room"
-    assert_includes request, "It is not hidden from whoever runs the server your home is on, or holds a backup of your home"
+    assert_includes request, "your final reply is saved unencrypted in your home, included in backups, and kept in the session transcript. " \
+      "The house gets only whether you left a note."
+    assert_includes request, "whoever runs the server your home is on, or holds its backups, could read it"
     assert_no_match(/only you/i, request)
     assert_includes request, "soulshouse-quiet-wake off"
     assert_no_match(/last chance|another reminder|session is ending|closing/i, request)
@@ -161,6 +164,10 @@ class QuietWakeTest < ActiveSupport::TestCase
       "a real turn started" => -> { turn(finished: nil, runtime_status: nil, transport_status: nil, started_at: Time.current) },
       "the resident turned quiet wakes off" => -> { @agent.answer_quiet_wake!("off") },
       "the resident's seat was removed" => -> { ChatAgent.where(chat: @chat, agent: @agent).delete_all },
+      "the resident's seat was removed and given again" => -> {
+        ChatAgent.where(chat: @chat, agent: @agent).delete_all
+        ChatAgent.create!(chat: @chat, agent: @agent)
+      },
       "the conversation was archived" => -> { @chat.archive! }
     }
     changes.each do |name, change|
@@ -179,7 +186,8 @@ class QuietWakeTest < ActiveSupport::TestCase
       AgentRuntimeInteraction.where(agent: @agent).delete_all
       @agent.answer_quiet_wake!("on")
       @chat.reload.unarchive! if @chat.archived?
-      ChatAgent.find_or_create_by!(chat: @chat, agent: @agent)
+      ChatAgent.where(chat: @chat, agent: @agent).delete_all
+      ChatAgent.create!(chat: @chat, agent: @agent, created_at: 1.day.ago)
     end
     assert_not_requested :post, "https://agent.example.com/trigger"
   end

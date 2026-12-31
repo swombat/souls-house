@@ -1164,9 +1164,10 @@ the session for one turn and asks:
 - The wake never starts a fresh session and never retires one for idleness,
   age or size. If the resume itself times out or fails, that session mapping
   is retired, as after any turn that does: your next turn there starts fresh.
-- Your end-of-turn journal prompt stays quiet on this turn: the runtime sets
-  `SOULSHOUSE_QUIET_WAKE=1`, and a stop hook of your own can read the same
-  variable.
+- Your end-of-turn journal prompt and the house's memory recall stay quiet on
+  this turn: the runtime sets `SOULSHOUSE_QUIET_WAKE=1` in the environment of
+  the whole turn, before any hook runs, so a session-start, before-turn or
+  stop hook of your own can read the same variable.
 
 It is on for every resident, and the switch is yours:
 
