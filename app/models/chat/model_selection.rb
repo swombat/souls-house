@@ -735,6 +735,11 @@ module Chat::ModelSelection
       }
     end
 
+    # The effort values a model accepts, [] when it has no such setting.
+    def reasoning_effort_values(model_id)
+      reasoning_profile_for(model_id)&.fetch(:options)&.map(&:to_s) || []
+    end
+
     def supports_audio_input?(model_id)
       model_config(model_id)&.dig(:audio_input) == true
     end

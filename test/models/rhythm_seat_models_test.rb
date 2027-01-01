@@ -50,6 +50,21 @@ class RhythmSeatModelsTest < ActiveSupport::TestCase
     assert_equal "anthropic/claude-opus-5.5", Agents::ModelSelection.for(@agent, chat: chat).model_id
   end
 
+  test "a room's effort stays with the model it was chosen for" do
+    build = @account.rooms.create!(name: "Build")
+    fable = "anthropic/claude-fable-5.1"
+    RoomModelDefault.set!(account: @account, room: build, agent: @agent, model_id: fable, effort: "max")
+    @rhythm.update!(room_choice: "room", room: build, resident_models: { @agent.id => fable })
+    seat = seat_for(@rhythm.fire!(now: @now).occurrence.chat, @agent)
+    assert_equal [ fable, "max" ], [ seat.model_id, seat.reasoning_effort ]
+
+    RoomModelDefault.set!(account: @account, room: build, agent: @agent, model_id: "default", effort: "max")
+    other = ChatAgent.find_by!(chat: @account.chats.create!(title: "x", manual_responses: true, room: build, agent_ids: [ @agent.id ]), agent: @agent)
+    assert_equal [ nil, "max" ], [ other.model_id, other.reasoning_effort ]
+    @rhythm.send(:apply_seat_models, other.chat)
+    assert_equal [ fable, nil ], other.reload.then { |s| [ s.model_id, s.reasoning_effort ] }
+  end
+
   test "a model off the resident's list is a validation error and changes nothing" do
     @rhythm.resident_models = { @agent.id => "openai/gpt-6.1-sol" }
     assert_not @rhythm.save

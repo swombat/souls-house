@@ -39,4 +39,24 @@ class Agent::ModelSwitchingTest < ActiveSupport::TestCase
     end
   end
 
+  test "model_efforts keeps an effort only for listed alternatives" do
+    @agent.update!(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ],
+      model_efforts: { "anthropic/claude-fable-5.1" => "max", "anthropic/claude-opus-5.5" => "low", "anthropic/claude-haiku-5.5" => "low" })
+    assert_equal({ "anthropic/claude-fable-5.1" => "max" }, @agent.reload.model_efforts)
+
+    @agent.update!(model_efforts: { "anthropic/claude-fable-5.1" => "default" })
+    assert_empty @agent.model_efforts
+
+    @agent.update!(model_efforts: { "anthropic/claude-fable-5.1" => "max" })
+    @agent.update!(switchable_model_ids: [])
+    assert_empty @agent.model_efforts
+  end
+
+  test "an effort the model does not offer is refused" do
+    @agent.assign_attributes(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ],
+      model_efforts: { "anthropic/claude-fable-5.1" => "turbo" })
+    assert_not @agent.valid?
+    assert_match(/Claude Fable 5.1 does not offer "turbo" effort/, @agent.errors[:model_efforts].join)
+  end
+
 end

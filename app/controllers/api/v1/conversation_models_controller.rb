@@ -3,7 +3,10 @@ module Api
     # The model a resident runs on in one conversation.
     #
     # GET  /api/v1/conversations/:conversation_id/model[?agent_id=]
-    # POST /api/v1/conversations/:conversation_id/model  { model_id, agent_id? }
+    # POST /api/v1/conversations/:conversation_id/model  { model_id, effort?, agent_id? }
+    #
+    # effort is one of the chosen model's (choices[].efforts); without it the
+    # resident's usual effort on that model applies.
     #
     # A resident token reads and changes only its own seat, and changes it only
     # when the account allows (agents.resident_may_switch_model). A person's
@@ -32,7 +35,7 @@ module Api
           return render json: { error: "Provide model_id (a model id from choices, or \"default\")" }, status: :unprocessable_entity
         end
 
-        changed = seat.select_model!(params[:model_id], by: current_api_agent || current_api_user)
+        changed = seat.select_model!(params[:model_id], effort: params[:effort], by: current_api_agent || current_api_user)
         render json: {
           changed: changed,
           applies_from: "your next turn in this conversation",

@@ -162,6 +162,58 @@ test('resident models render inline in each active room row, showing overrides, 
   expect(screen.getAllByTestId('room-models')).toHaveLength(2);
 });
 
+test('a room can set an effort and leave the model to the resident', async () => {
+  const efforts = {
+    label: 'Reasoning effort',
+    default: 'medium',
+    options: [
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+    ],
+  };
+  const mira = {
+    id: 'miraId',
+    name: 'Mira',
+    default_label: 'GPT-6 Astra',
+    choices: [
+      { model_id: 'openai/gpt-6-astra', label: 'GPT-6 Astra', usual_effort: 'medium', effort_options: efforts },
+      { model_id: 'openai/gpt-6.1-sol', label: 'GPT-6.1 Sol', usual_effort: 'high', effort_options: efforts },
+    ],
+  };
+  const sent = (model_id, effort) =>
+    expect(router.patch).toHaveBeenLastCalledWith(
+      '/accounts/first/room_model_default',
+      { room_id: 'main', agent_id: 'miraId', model_id, effort },
+      expect.anything()
+    );
+  const open = async () => {
+    await fireEvent.keyDown(screen.getByLabelText("Mira's model in Main"), { key: 'Enter' });
+    await screen.findByRole('menu');
+  };
+  const view = render(Rooms, { ...props, model_residents: [mira] });
+  await open();
+  expect(screen.getByRole('menuitemradio', { name: 'Usual (Medium)' })).toHaveAttribute('aria-checked', 'true');
+  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+  sent('default', 'high');
+
+  await view.rerender({
+    room_model_defaults: [
+      {
+        room_id: 'main',
+        agent_id: 'miraId',
+        model_id: null,
+        reasoning_effort: 'high',
+        label: 'GPT-6 Astra',
+        problem: null,
+      },
+    ],
+  });
+  expect(screen.getByLabelText("Mira's model in Main")).toHaveTextContent('Default · High');
+  await open();
+  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT-6.1 Sol' }));
+  sent('openai/gpt-6.1-sol', undefined);
+});
+
 test('models by room are hidden when no resident has a model list', () => {
   render(Rooms, { ...props, model_residents: [] });
   expect(screen.queryByTestId('room-models')).not.toBeInTheDocument();

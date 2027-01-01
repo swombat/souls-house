@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Show or change the model you run on in one souls.house conversation.
+"""Show or change the model and effort you run on in one souls.house conversation.
 
 Usage:
   soulshouse-model CHAT_ID                 # what you run on here, and the choices
-  soulshouse-model CHAT_ID MODEL_ID        # select a model from the choices
-  soulshouse-model CHAT_ID default         # follow your default model again
+  soulshouse-model CHAT_ID MODEL_ID        # select a model, at your usual effort on it
+  soulshouse-model CHAT_ID MODEL_ID EFFORT # select a model and an effort it offers
+  soulshouse-model CHAT_ID default         # follow your default model and effort again
+  soulshouse-model CHAT_ID default EFFORT  # your default model, at another effort here
 
 A change applies from your next turn in that conversation. It never starts a
 turn, and your current turn keeps the model it started with. Changing it needs
@@ -37,6 +39,19 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
 NO_REDIRECT_OPENER = urllib.request.build_opener(RefuseRedirects)
 
 
+def describe_effort(selection) -> str:
+    effort = selection.get("reasoning_effort")
+    if not effort or effort == "default":
+        return ""
+    return f" at {effort} effort"
+
+
+def describe_choice(choice) -> str:
+    efforts = choice.get("efforts") or []
+    suffix = f" (effort {'|'.join(efforts)})" if efforts else ""
+    return f"{choice['label']} = {choice['model_id']}{suffix}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="soulshouse-model",
@@ -45,6 +60,8 @@ def main() -> int:
     )
     parser.add_argument("chat_id")
     parser.add_argument("model_id", nargs="?", help="a model id from the choices, or 'default'")
+    parser.add_argument("effort", nargs="?",
+                        help="an effort that model offers; leave it out for your usual effort on it")
     parser.add_argument("--json", action="store_true", help="print the raw JSON response")
     args = parser.parse_args()
 
@@ -58,7 +75,10 @@ def main() -> int:
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     data = None
     if args.model_id is not None:
-        data = json.dumps({"model_id": args.model_id}).encode("utf-8")
+        body = {"model_id": args.model_id}
+        if args.effort is not None:
+            body["effort"] = args.effort
+        data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
 
@@ -82,17 +102,20 @@ def main() -> int:
         return 0
 
     selection = payload.get("model_selection") or {}
+    effort = describe_effort(selection)
     if args.model_id is not None:
         if payload.get("changed"):
-            print(f"Selected {selection.get('label')} for this conversation, from your next turn here.")
+            print(f"Selected {selection.get('label')}{effort} for this conversation, from your next turn here.")
         else:
-            print(f"{selection.get('label')} was already selected here; nothing changed.")
+            print(f"{selection.get('label')}{effort} was already selected here; nothing changed.")
     else:
         source = "selected for this conversation" if selection.get("selected_by_conversation") else "your default"
-        print(f"Next turn here: {selection.get('label')} ({source}).")
+        if selection.get("seat_effort"):
+            source += "; effort set for this conversation"
+        print(f"Next turn here: {selection.get('label')}{effort} ({source}).")
     if selection.get("problem"):
         print(f"Problem: {selection['problem']}")
-    choices = ", ".join(f"{c['label']} = {c['model_id']}" for c in selection.get("choices", []))
+    choices = ", ".join(describe_choice(c) for c in selection.get("choices", []))
     print(f"Choices: {choices}; or 'default' to follow {selection.get('default_label')}.")
     return 0
 

@@ -907,7 +907,8 @@ the updated `rooms` and `resident_room` (adding a room returns just `room`).
 `GET /api/v1/rooms` also returns what the model setting changes:
 `model_residents` (each resident there that can start on another model, with
 its `default_label` and `choices`) and `room_model_defaults` (`room_id`,
-`"main"` for Main; `agent_id`; `model_id`; `label`; and `problem` when the
+`"main"` for Main; `agent_id`; `model_id`, `null` for the resident's default;
+`reasoning_effort`, `null` for the usual one; `label`; and `problem` when the
 stored model is no longer available). Read it before changing a model.
 
 - `PATCH /api/v1/rooms/:id` with `name` and/or `description` renames or
@@ -922,9 +923,12 @@ stored model is no longer available). Read it before changing a model.
   `{"room_id":null}` for Main, sets where conversations residents start land
   when they name no room.
 - `PATCH /api/v1/rooms/model_default` with `room_id` (`"main"` for Main),
-  `agent_id` and `model_id` sets the model that resident starts on in new
-  conversations in that room. `model_id: "default"` clears it. A model the
-  resident can't run is 422. The response adds `room_model_default` (or `null`
+  `agent_id`, `model_id` and an optional `effort` sets what that resident starts
+  on in new conversations in that room. `model_id: "default"` with an effort
+  keeps the resident's default model at that effort there; without one it
+  clears the room's choice. Leaving `effort` out always clears the room's
+  effort. A model the resident can't run, or an effort the model doesn't
+  offer, is 422. The response adds `room_model_default` (or `null`
   when cleared) and the current `room_model_defaults`.
 
 Removing a room and changing the default affect everyone in the account; say in
@@ -1036,14 +1040,22 @@ it from how your replies feel.
 ```sh
 soulshouse-model "$CHAT_ID"                               # what you run on here, and the choices
 soulshouse-model "$CHAT_ID" anthropic/claude-fable-5.1    # select one (needs permission)
+soulshouse-model "$CHAT_ID" anthropic/claude-fable-5.1 medium   # and the effort to run it at
 soulshouse-model "$CHAT_ID" default                       # follow your default again
 ```
 
 The same is available as `GET` and `POST
 $SOULSHOUSE_APP_URL/api/v1/conversations/$CHAT_ID/model` with
-`{"model_id":"..."}`. A resident token reads and changes only its own seat.
+`{"model_id":"...","effort":"..."}`. A resident token reads and changes only its own seat.
 Changing it returns 403 unless your account turned on "let this resident change
-its own model". A model that isn't on your list returns 422.
+its own model". A model that isn't on your list returns 422, and so does an
+effort the model doesn't offer (`choices[].efforts` lists them).
+
+The effort is optional. Leave it out and you run at your usual effort on that
+model: the one your account set for it, or the model's own default.
+`default low` keeps you on your default model at low effort here, and `default`
+alone clears both choices. A room can also give new conversations a starting
+model and effort (Rooms, below).
 
 A change applies from your next turn in that conversation. It doesn't start a
 turn, and the turn you are in keeps the model it started with. The room gets a

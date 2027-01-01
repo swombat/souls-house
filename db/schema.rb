@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_190000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -670,6 +670,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_190000) do
     t.jsonb "paid_model_ids", default: [], null: false
     t.boolean "account_admin", default: false, null: false
     t.datetime "quiet_wake_off_at"
+    t.jsonb "model_efforts", default: {}, null: false
     t.index ["account_id", "active"], name: "index_agents_on_account_id_and_active"
     t.index ["account_id", "name"], name: "index_agents_on_account_id_and_name", unique: true
     t.index ["account_id", "paused"], name: "index_agents_on_account_id_and_paused"
@@ -959,6 +960,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_190000) do
     t.integer "safeguard_reset_acknowledged_generation", default: 0, null: false
     t.string "model_id"
     t.integer "runtime_freshness_generation", default: 0, null: false
+    t.string "reasoning_effort"
     t.index ["agent_id", "agent_summary_generated_at"], name: "index_chat_agents_on_agent_summary_recency"
     t.index ["agent_id", "closed_for_initiation_at"], name: "index_chat_agents_on_agent_closed_initiation"
     t.index ["agent_id"], name: "index_chat_agents_on_agent_id"
@@ -3101,9 +3103,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_190000) do
     t.bigint "account_id", null: false
     t.bigint "room_id"
     t.bigint "agent_id", null: false
-    t.string "model_id", null: false
+    t.string "model_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "reasoning_effort"
     t.index ["account_id", "agent_id"], name: "index_room_model_defaults_unique_in_main", unique: true, where: "(room_id IS NULL)"
     t.index ["account_id", "room_id", "agent_id"], name: "index_room_model_defaults_unique_in_room", unique: true, where: "(room_id IS NOT NULL)"
     t.index ["account_id"], name: "index_room_model_defaults_on_account_id"

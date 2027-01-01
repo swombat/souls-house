@@ -90,16 +90,18 @@ module Api
         render json: directory
       end
 
-      # The model a resident starts on in new conversations in a room
-      # (room_id "main" or null for Main). model_id "default", empty, or the
-      # resident's own model clears the room's choice.
+      # The model and effort a resident starts on in new conversations in a
+      # room (room_id "main" or null for Main). model_id "default", empty, or
+      # the resident's own model leaves the model to the resident; without an
+      # effort as well, that clears the room's choice.
       def model_default
         room_id = params[:room_id].presence
         room = room_id.nil? || room_id == "main" ? nil : Room.resolve_for(@account, room_id)
         agent = @account.agents.find(Agent.decode_id(params[:agent_id].to_s) || 0)
-        record = RoomModelDefault.set!(account: @account, room: room, agent: agent, model_id: params[:model_id])
+        record = RoomModelDefault.set!(account: @account, room: room, agent: agent,
+          model_id: params[:model_id], effort: params[:effort])
         audit_room_action(:update_room_model_default, room || @account,
-          room: room&.name || @account.main_room_label, agent: agent.name, model_id: record&.model_id)
+          room: room&.name || @account.main_room_label, agent: agent.name, model_id: record&.model_id, effort: record&.reasoning_effort)
         render json: directory.merge(room_model_default: record&.as_json, room_model_defaults: room_model_defaults_json)
       end
 

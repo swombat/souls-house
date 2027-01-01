@@ -14,8 +14,9 @@ class ChatAgent < ApplicationRecord
   # A private conversation's residents are chosen when it is made; nobody
   # is seated later, so its audience can't grow (eKmnrJ).
   validate :private_chat_seats_open, on: :create
-  # A new seat starts on the room's model for this resident, if it has one.
-  before_create :seed_model_from_room
+  # A new seat starts on the room's model and effort for this resident, if it
+  # has them.
+  before_create :seed_from_room
 
   # A second seat ends a quiet rhythm run's solitude (Chat::QuietRhythmRun).
   after_create_commit -> { chat.announce_listing_change }
@@ -43,24 +44,32 @@ class ChatAgent < ApplicationRecord
   # Select the model this resident runs on in this conversation. nil (or
   # "default") follows the resident's default. Applies from the next turn; a
   # running turn keeps the model it started with. Returns false when nothing
-  # changed. Raises ModelNotAllowed for a model the resident may not use.
+  # changed. Raises ModelNotAllowed for a model the resident may not use, or
+  # an effort the model does not offer.
+  #
+  # The effort is chosen with the model, and every choice states both:
+  # choosing a model without an effort returns to the resident's usual effort
+  # on it, so low on Sol is never carried over to Astra. With "default" the
+  # effort applies to whatever the resident's default model is.
   class ModelNotAllowed < StandardError; end
 
-  def select_model!(requested, by:)
-    requested = requested.to_s.strip
-    requested = nil if requested.blank? || requested == "default"
+  def select_model!(requested, by:, effort: nil)
+    requested = Agent.stated_choice(requested)
     # A paid model spends the owner's key: only a person may choose one
     # (jNyPne), never a resident for itself.
-    if requested && (problem = agent.model_selection_problem(requested, paid: by.is_a?(User)))
-      raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
-    end
+    refuse_choice!(requested, agent.model_selection_problem(requested, paid: by.is_a?(User))) if requested
+
+    effort = Agent.stated_choice(effort)
+    runs_on = requested || agent.model_id
+    refuse_choice!(runs_on, Agent.effort_problem(runs_on, effort)) if effort
 
     with_lock do
-      previous = model_id
-      next false if previous == requested
+      previous = { model_id: model_id, effort: reasoning_effort }
+      selected = { model_id: requested, effort: effort }
+      next false if previous == selected
 
-      update!(model_id: requested)
-      ConversationModelEvent.changed!(seat: self, from_model_id: previous, to_model_id: requested, by: by)
+      update!(model_id: requested, reasoning_effort: effort)
+      ConversationModelEvent.changed!(seat: self, from: previous, to: selected, by: by)
       true
     end
   end
@@ -71,15 +80,19 @@ class ChatAgent < ApplicationRecord
 
   private
 
+  def refuse_choice!(id, problem)
+    raise ModelNotAllowed, "#{Agent.label_for_model(id)} #{problem}" if problem
+  end
+
   def reattach_bookmark
     AgentBookmark.where(agent_id: agent_id, chat_id: chat_id, chat_agent_id: nil).update_all(chat_agent_id: id)
   end
 
-  def seed_model_from_room
-    return if model_id.present? || chat.nil? || agent.nil?
+  def seed_from_room
+    return if model_id.present? || reasoning_effort.present? || chat.nil? || agent.nil?
     return unless agent.account_id == chat.account_id
 
-    self.model_id = RoomModelDefault.model_for(account_id: chat.account_id, room_id: chat.room_id, agent: agent)
+    assign_attributes(RoomModelDefault.seat_attributes_for(account_id: chat.account_id, room_id: chat.room_id, agent: agent))
   end
 
   # A seat needs a resident hosted in the room's account, or a guest there.

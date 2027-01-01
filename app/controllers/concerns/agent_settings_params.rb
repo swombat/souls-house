@@ -18,7 +18,7 @@ module AgentSettingsParams
       :session_context_budget_tokens, :turn_timeout_minutes, :subagents_enabled, :plan_offer_enabled,
       :resident_may_switch_model, :allowance_brake_threshold_percent, :scheduled_wakes_essential,
       :account_admin,
-      subagent_models: [], switchable_model_ids: []
+      subagent_models: [], switchable_model_ids: [], model_efforts: {}
     )
 
     permitted.delete(:telegram_bot_token) if permitted[:telegram_bot_token].blank?

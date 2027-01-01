@@ -32,7 +32,9 @@ module Agent::Predecessor
         )
       end
 
-      update!(model_id: to_model)
+      # An effort chosen for the model while it was an alternative comes with
+      # it; the old default's belongs to the old model.
+      update!(model_id: to_model, reasoning_effort: model_efforts[to_model] || reasoning_effort)
 
       predecessor
     end

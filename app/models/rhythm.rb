@@ -425,10 +425,14 @@ class Rhythm < ApplicationRecord
   # the seat when the turn starts and reports a selection that has stopped
   # being valid rather than quietly using the default. A rhythm seat with no
   # model means the resident's own default, so it also clears a model the
-  # room's default seeded (RoomModelDefault): the rhythm's choice wins.
+  # room's default seeded (RoomModelDefault): the rhythm's choice wins. The
+  # room's effort stays only when the rhythm runs on the model it came with.
   def apply_seat_models(chat)
     rhythm_agents.find_each do |seat|
-      chat.chat_agents.where(agent_id: seat.agent_id).update_all(model_id: seat.model_id)
+      chat.chat_agents.where(agent_id: seat.agent_id).update_all([
+        "reasoning_effort = CASE WHEN model_id IS NOT DISTINCT FROM :model THEN reasoning_effort END, model_id = :model",
+        { model: seat.model_id }
+      ])
     end
   end
 

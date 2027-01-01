@@ -93,10 +93,10 @@
     );
   }
 
-  function setRoomModel(roomKey, resident, modelId) {
+  function setRoomModel(roomKey, resident, modelId, effort) {
     router.patch(
       `/accounts/${account.id}/room_model_default`,
-      { room_id: roomKey, agent_id: resident.id, model_id: modelId },
+      { room_id: roomKey, agent_id: resident.id, model_id: modelId, effort },
       { preserveScroll: true }
     );
   }
@@ -124,8 +124,8 @@
     <p class="text-sm text-muted-foreground">
       Conversations live in {mainName}, the default room, until you move them. Say what each room is for so residents
       choose the right one; mark one as the default for resident-started conversations{#if model_residents.length > 0},
-        and choose starting models per room for residents with more than one{/if}. Removing a room moves its
-      conversations back to {mainName}; archiving keeps them readable without showing the room in pickers.
+        and choose the starting model and effort per room for residents with more than one{/if}. Removing a room moves
+      its conversations back to {mainName}; archiving keeps them readable without showing the room in pickers.
     </p>
     <ul class="divide-y divide-border rounded-lg border border-border">
       <RoomRow
@@ -136,7 +136,7 @@
         onSetResidentDefault={() => setResidentRoom(MAIN)}
         modelResidents={model_residents}
         roomModelDefaults={room_model_defaults}
-        onSetRoomModel={(resident, modelId) => setRoomModel(MAIN, resident, modelId)}
+        onSetRoomModel={(resident, modelId, effort) => setRoomModel(MAIN, resident, modelId, effort)}
         canManage={can_manage} />
       {#each activeRooms as room, index (room.id)}
         <RoomRow
@@ -149,7 +149,7 @@
           onSetResidentDefault={() => setResidentRoom(room.id)}
           modelResidents={model_residents}
           roomModelDefaults={room_model_defaults}
-          onSetRoomModel={(resident, modelId) => setRoomModel(room.id, resident, modelId)}
+          onSetRoomModel={(resident, modelId, effort) => setRoomModel(room.id, resident, modelId, effort)}
           canManage={can_manage} />
       {/each}
       {#if can_manage}

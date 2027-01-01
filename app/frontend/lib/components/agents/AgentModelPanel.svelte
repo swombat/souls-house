@@ -33,6 +33,18 @@
     effortOptions.find((option) => option.value === $form.agent.reasoning_effort) || effortOptions[0]
   );
 
+  // Each model keeps its own effort through a change of default: what was last
+  // shown for it here, else what it had as an additional model. Otherwise
+  // making Fable (max) the default would quietly run it at Opus's low.
+  const shownEfforts = {};
+
+  function chooseModel(id) {
+    shownEfforts[selectedModel] = $form.agent.reasoning_effort;
+    selectedModel = id;
+    const own = shownEfforts[id] ?? $form.agent.model_efforts?.[id];
+    if (own) $form.agent.reasoning_effort = own;
+  }
+
   $effect(() => {
     if (!reasoning || !effortOptions.some((option) => option.value === $form.agent.reasoning_effort)) {
       $form.agent.reasoning_effort = 'default';
@@ -52,7 +64,7 @@
           : 'Choose which AI model powers this resident'}
       </p>
     </div>
-    <AgentModelSelect {groupedModels} bind:value={selectedModel} />
+    <AgentModelSelect {groupedModels} bind:value={() => selectedModel, chooseModel} />
     <HouseAllowance {selectedModel} allowance={houseAllowance} />
     {#if $form.errors?.model_id}<p class="text-sm text-destructive">{$form.errors.model_id}</p>{/if}
   </div>

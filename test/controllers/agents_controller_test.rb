@@ -797,6 +797,14 @@ class AgentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "openrouter:deepseek/deepseek-v4-pro-0813" ], @agent.subagent_models
   end
 
+  test "update sets and clears the effort of an alternative model" do
+    @agent.update!(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ])
+    [ { "anthropic/claude-fable-5.1" => "max" }, {} ].each do |efforts|
+      patch account_agent_path(@account, @agent), params: { agent: { model_efforts: efforts } }, as: :json
+      assert_equal efforts, @agent.reload.model_efforts
+    end
+  end
+
   test "update clears the sub-agent allowlist when the form sends an empty list" do
     @account.update!(granted_plan: "colleagues")
     @agent.update!(subagents_enabled: true, subagent_models: [ "openrouter:deepseek/deepseek-v4-pro-0813" ])

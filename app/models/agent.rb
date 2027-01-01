@@ -352,7 +352,7 @@ class Agent < ApplicationRecord
                        :allowance_brake_threshold_percent, :scheduled_wakes_essential, :allowance_brake_status,
                        :session_context_budget_tokens, :turn_timeout_minutes,
                        :subagents_enabled?, :subagent_models, :plan_offer_enabled?, :quiet_wake_status,
-                       :switchable_model_ids, :resident_may_switch_model?, :account_admin?,
+                       :switchable_model_ids, :model_efforts, :resident_may_switch_model?, :account_admin?,
                   except: SENSITIVE_JSON_ATTRIBUTES do |hash, options|
     # Keep credentials out even if a caller supplies runtime serialization options
     # that would otherwise override the configured `except` list.

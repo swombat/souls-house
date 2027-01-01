@@ -210,6 +210,7 @@
       plan_offer_enabled: agent.plan_offer_enabled || false,
       subagent_models: agent.subagent_models || [],
       switchable_model_ids: agent.switchable_model_ids || [],
+      model_efforts: agent.model_efforts || {},
       resident_may_switch_model: agent.resident_may_switch_model || false,
       account_admin: adminBaseline,
     },

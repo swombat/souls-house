@@ -148,7 +148,8 @@ module Agents
       # nil: the seat follows the resident's default, as "Use resident
       # default" leaves it, so a later change of default is followed too.
       ChatAgent.transaction do
-        moved = ChatAgent.where(id: seat.id, model_id: pinned).update_all(model_id: successor)
+        moved = ChatAgent.where(id: seat.id, model_id: pinned)
+          .update_all(model_id: successor, reasoning_effort: effort_on(successor, seat.reasoning_effort))
         next unless moved == 1
 
         rhythm = repair_rhythm_seat(pinned, successor)
@@ -162,6 +163,13 @@ module Agents
     end
 
     private
+
+    # The conversation's own effort goes with the pin to a successor that
+    # offers it. On the default model it would be someone's choice for another
+    # model, so it is dropped.
+    def effort_on(successor, effort)
+      effort if successor && effort && Agent.effort_problem(successor, effort).nil?
+    end
 
     def off_list?(model_id)
       model_id != @agent.model_id && !@agent.switchable_model_ids.include?(model_id)
