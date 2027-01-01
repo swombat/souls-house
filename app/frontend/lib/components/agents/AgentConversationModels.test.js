@@ -35,7 +35,7 @@ test('folds away, then offers same-provider models once each, without the defaul
   expect(boxes.map((box) => box.closest('label').textContent.trim())).toEqual(['GPT-6 Astra', 'GPT-6 Luna']);
   expect(screen.getByRole('checkbox', { name: 'GPT-6 Astra' })).toBeChecked();
   expect(screen.getByText(/GPT-6.1 Sol stays the default/)).toBeInTheDocument();
-  expect(screen.getByText('Let Lume change its own model in a conversation')).toBeInTheDocument();
+  expect(screen.getByText('Let Lume change its own model and effort in a conversation')).toBeInTheDocument();
 });
 
 test('checking and unchecking updates switchable_model_ids', async () => {
@@ -46,6 +46,33 @@ test('checking and unchecking updates switchable_model_ids', async () => {
   expect(get(form).agent.switchable_model_ids).toEqual(['openai/gpt-6-luna']);
   await fireEvent.click(screen.getByRole('checkbox', { name: 'GPT-6 Luna' }));
   expect(get(form).agent.switchable_model_ids).toEqual([]);
+});
+
+test('a ticked model with an effort setting has its own effort, and the default is not stored', async () => {
+  const reasoning = {
+    label: 'Reasoning effort',
+    default: 'medium',
+    options: [
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+    ],
+  };
+  const models = { OpenAI: groupedModels.OpenAI.map((model) => ({ ...model, reasoning })) };
+  const form = formFor({ name: 'Lume', switchable_model_ids: ['openai/gpt-6-astra'], model_efforts: {} });
+  render(AgentConversationModels, {
+    form,
+    groupedModels: models,
+    defaultModelId: 'openai/gpt-6.1-sol',
+    agentName: 'Lume',
+  });
+  await fireEvent.click(screen.getByRole('button', { name: /Additional available models/ }));
+  const effort = screen.getByRole('combobox', { name: 'Reasoning effort on GPT-6 Astra' });
+  expect(screen.getAllByRole('combobox')).toHaveLength(1);
+  expect(effort).toHaveDisplayValue('Reasoning effort: default (Medium)');
+  await fireEvent.change(effort, { target: { value: 'high' } });
+  expect(get(form).agent.model_efforts).toEqual({ 'openai/gpt-6-astra': 'high' });
+  await fireEvent.change(effort, { target: { value: 'default' } });
+  expect(get(form).agent.model_efforts).toEqual({});
 });
 
 test('a house default offers no conversation models', async () => {

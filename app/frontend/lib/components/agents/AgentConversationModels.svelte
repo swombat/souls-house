@@ -66,11 +66,23 @@
   const atLimit = $derived(maxSwitchableModels != null && selectedCount >= maxSwitchableModels);
   // Folded away by default; open when something here needs attention.
   let open = $state(
-    Boolean($form.errors?.switchable_model_ids) ||
+    Boolean($form.errors?.switchable_model_ids || $form.errors?.model_efforts) ||
       ($form.agent.switchable_model_ids || []).some(
         (id) => id !== defaultModelId && !candidates.some((m) => m.model_id === id)
       )
   );
+
+  // Each ticked model's own effort. "default" is the model's profile default
+  // and isn't stored; the server drops the effort of a model taken off the list.
+  const effortFor = (id) => $form.agent.model_efforts?.[id] || 'default';
+
+  function setEffort(id, value) {
+    const { [id]: _previous, ...rest } = $form.agent.model_efforts || {};
+    $form.agent.model_efforts = value === 'default' ? rest : { ...rest, [id]: value };
+  }
+
+  const defaultEffortLabel = (reasoning) =>
+    reasoning.options.find((option) => option.value === reasoning.default)?.label || reasoning.default;
 
   function toggle(id, checked) {
     const current = $form.agent.switchable_model_ids || [];
@@ -100,8 +112,8 @@
     <div id="additional-models" class="mt-4 space-y-4">
       <p class="text-sm text-muted-foreground">
         Ticking a model here lets the people in a conversation switch {agentName} to it from {agentName}'s button in the
-        room, for that conversation only. {defaultLabel} stays the default everywhere else, and switching keeps the conversation's
-        session.
+        room, for that conversation only. The effort beside a ticked model is what {agentName} runs at on it, unless a conversation
+        chooses another. {defaultLabel} stays the default everywhere else, and switching keeps the conversation's session.
       </p>
 
       {#if defaultIsHouse}
@@ -125,18 +137,33 @@
           <div class="grid gap-2 sm:grid-cols-2">
             {#each candidates as model (model.model_id)}
               {@const checked = ($form.agent.switchable_model_ids || []).includes(model.model_id)}
-              <label
-                class="flex items-center gap-2 text-sm {atLimit && !checked
-                  ? 'cursor-not-allowed opacity-50'
-                  : 'cursor-pointer'}">
-                <input
-                  type="checkbox"
-                  class="size-4 accent-primary"
-                  {checked}
-                  disabled={atLimit && !checked}
-                  onchange={(event) => toggle(model.model_id, event.currentTarget.checked)} />
-                <span>{model.label}</span>
-              </label>
+              <div class="space-y-1">
+                <label
+                  class="flex items-center gap-2 text-sm {atLimit && !checked
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'cursor-pointer'}">
+                  <input
+                    type="checkbox"
+                    class="size-4 accent-primary"
+                    {checked}
+                    disabled={atLimit && !checked}
+                    onchange={(event) => toggle(model.model_id, event.currentTarget.checked)} />
+                  <span>{model.label}</span>
+                </label>
+                {#if checked && model.reasoning?.options?.length > 1}
+                  <select
+                    class="ml-6 h-8 rounded-md border border-input bg-background pl-2 pr-8 text-xs"
+                    aria-label="{model.reasoning.label} on {model.label}"
+                    value={effortFor(model.model_id)}
+                    onchange={(event) => setEffort(model.model_id, event.currentTarget.value)}>
+                    <option value="default"
+                      >{model.reasoning.label}: default ({defaultEffortLabel(model.reasoning)})</option>
+                    {#each model.reasoning.options as option (option.value)}
+                      <option value={option.value}>{model.reasoning.label}: {option.label}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
             {/each}
           </div>
         </fieldset>
@@ -161,12 +188,17 @@
       {#if $form.errors?.switchable_model_ids}
         <p class="text-sm text-destructive">{$form.errors.switchable_model_ids}</p>
       {/if}
+      {#if $form.errors?.model_efforts}
+        <p class="text-sm text-destructive">{$form.errors.model_efforts}</p>
+      {/if}
 
       <div class="flex items-center justify-between gap-6 rounded border bg-muted/30 p-4">
         <div class="space-y-1">
-          <Label for="resident_may_switch_model">Let {agentName} change its own model in a conversation</Label>
+          <Label for="resident_may_switch_model"
+            >Let {agentName} change its own model and effort in a conversation</Label>
           <p class="text-sm text-muted-foreground">
-            It picks from the same list. The change applies from its next turn and never starts one.
+            It picks a model from the same list, and any effort that model offers. The change applies from its next turn
+            and never starts one.
           </p>
         </div>
         <Switch

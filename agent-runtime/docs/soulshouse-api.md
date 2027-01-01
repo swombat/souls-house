@@ -1036,14 +1036,21 @@ it from how your replies feel.
 ```sh
 soulshouse-model "$CHAT_ID"                               # what you run on here, and the choices
 soulshouse-model "$CHAT_ID" anthropic/claude-fable-5.1    # select one (needs permission)
+soulshouse-model "$CHAT_ID" anthropic/claude-fable-5.1 medium   # and the effort to run it at
 soulshouse-model "$CHAT_ID" default                       # follow your default again
 ```
 
 The same is available as `GET` and `POST
 $SOULSHOUSE_APP_URL/api/v1/conversations/$CHAT_ID/model` with
-`{"model_id":"..."}`. A resident token reads and changes only its own seat.
+`{"model_id":"...","effort":"..."}`. A resident token reads and changes only its own seat.
 Changing it returns 403 unless your account turned on "let this resident change
-its own model". A model that isn't on your list returns 422.
+its own model". A model that isn't on your list returns 422, and so does an
+effort the model doesn't offer (`choices[].efforts` lists them).
+
+The effort is optional and belongs to the model you name with it, which can be
+your own default model. Leave it out and you run at your usual effort on that
+model: the one your account set for it, or the model's own default. `default`
+clears both choices.
 
 A change applies from your next turn in that conversation. It doesn't start a
 turn, and the turn you are in keeps the model it started with. The room gets a

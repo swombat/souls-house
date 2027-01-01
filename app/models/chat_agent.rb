@@ -43,10 +43,16 @@ class ChatAgent < ApplicationRecord
   # Select the model this resident runs on in this conversation. nil (or
   # "default") follows the resident's default. Applies from the next turn; a
   # running turn keeps the model it started with. Returns false when nothing
-  # changed. Raises ModelNotAllowed for a model the resident may not use.
+  # changed. Raises ModelNotAllowed for a model the resident may not use, or
+  # an effort the model does not offer.
+  #
+  # The effort belongs to the selected model, so choosing one needs a model id
+  # (the resident's own default model is one), and choosing a model without an
+  # effort returns to the resident's usual effort on it: low on Sol is never
+  # carried over to Astra.
   class ModelNotAllowed < StandardError; end
 
-  def select_model!(requested, by:)
+  def select_model!(requested, by:, effort: nil)
     requested = requested.to_s.strip
     requested = nil if requested.blank? || requested == "default"
     # A paid model spends the owner's key: only a person may choose one
@@ -55,12 +61,22 @@ class ChatAgent < ApplicationRecord
       raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
     end
 
-    with_lock do
-      previous = model_id
-      next false if previous == requested
+    effort = effort.to_s.strip
+    effort = nil if effort.blank? || effort == "default"
+    if effort
+      raise ModelNotAllowed, "Choose a model id together with the effort" unless requested
+      if (problem = Agent.effort_problem(requested, effort))
+        raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
+      end
+    end
 
-      update!(model_id: requested)
-      ConversationModelEvent.changed!(seat: self, from_model_id: previous, to_model_id: requested, by: by)
+    with_lock do
+      previous = { model_id: model_id, effort: reasoning_effort }
+      selected = { model_id: requested, effort: effort }
+      next false if previous == selected
+
+      update!(model_id: requested, reasoning_effort: effort)
+      ConversationModelEvent.changed!(seat: self, from: previous, to: selected, by: by)
       true
     end
   end

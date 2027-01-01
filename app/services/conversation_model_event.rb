@@ -4,11 +4,20 @@
 # what and when without any separate bookkeeping column.
 class ConversationModelEvent
 
-  def self.changed!(seat:, from_model_id:, to_model_id:, by:)
+  # from and to are { model_id:, effort: }, nil meaning the resident's usual.
+  # The efforts are named whenever they differ or the conversation chose one,
+  # so a change of effort alone on the same model still says what changed.
+  def self.changed!(seat:, from:, to:, by:)
     agent = seat.agent
-    describe = ->(id) { id ? Agent.label_for_model(id) : "its default, #{agent.model_label}," }
-    content = "#{agent.name} will run on #{describe.(to_model_id)} in this conversation from its next turn, " \
-      "instead of #{describe.(from_model_id).delete_suffix(',')}. Changed by #{actor_label(by)}."
+    to_model_id = to[:model_id]
+    before, after = [ from, to ].map { |choice| effort_label(agent, choice) }
+    name_efforts = before != after || from[:effort] || to[:effort]
+    describe = ->(choice, effort) {
+      at = " at #{effort} effort" if name_efforts && effort
+      choice[:model_id] ? "#{Agent.label_for_model(choice[:model_id])}#{at}" : "its default, #{agent.model_label}#{at},"
+    }
+    content = "#{agent.name} will run on #{describe.(to, after)} in this conversation from its next turn, " \
+      "instead of #{describe.(from, before).delete_suffix(',')}. Changed by #{actor_label(by)}."
     if ResidentFallback::Selection.paid_model?(to_model_id)
       base = ResidentFallback::Selection.base_id(to_model_id)
       content += " It is billed to the account's OpenRouter key at API rates " \
@@ -52,6 +61,16 @@ class ConversationModelEvent
     content += " The rhythm \"#{rhythm.title}\" will use the default from now on too." if rhythm
     content += " Choose another from #{agent.name}'s button to change it."
     seat.chat.messages.create!(role: "system", content: content)
+  end
+
+  # The effort a choice comes to, with the provider's default named, or nil
+  # for a model without the setting.
+  def self.effort_label(agent, choice)
+    id = choice[:model_id] || agent.model_id
+    effort = choice[:effort] || agent.usual_effort_for(id)
+    return effort unless effort.blank? || effort == "default"
+
+    Chat.reasoning_effort_config(ResidentFallback::Selection.base_id(id))&.fetch(:default)&.to_s
   end
 
   def self.actor_label(by)

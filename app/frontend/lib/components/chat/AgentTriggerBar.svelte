@@ -99,7 +99,9 @@
   }
 
   function showsModelControl(selection) {
-    return Boolean(selection && (selection.choices?.length > 1 || selection.selected_by_conversation));
+    return Boolean(
+      selection && (selection.choices?.length > 1 || selection.selected_by_conversation || selection.seat_effort)
+    );
   }
 
   // The model of the turn running now, from its runtime row. Never the
@@ -109,7 +111,7 @@
     return row?.model_label || null;
   }
 
-  async function selectModel(agent, modelId) {
+  async function selectModel(agent, modelId, effort) {
     if (savingModelFor) return;
     savingModelFor = agent.id;
     try {
@@ -117,7 +119,7 @@
         method: 'PATCH',
         credentials: 'same-origin',
         headers: csrfHeaders(),
-        body: JSON.stringify({ agent_id: agent.id, model_id: modelId }),
+        body: JSON.stringify({ agent_id: agent.id, model_id: modelId, effort }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.model_selection) {
@@ -243,7 +245,7 @@
               running={activeAgentIds.has(agent.id)}
               runningLabel={runningModelLabel(agent)}
               saving={savingModelFor === agent.id}
-              onselect={(modelId) => selectModel(agent, modelId)} />
+              onselect={(modelId, effort) => selectModel(agent, modelId, effort)} />
           {/if}
         </div>
       {/each}

@@ -50,6 +50,82 @@ class Agents::ModelSelectionTest < ActiveSupport::TestCase
     assert_equal selected.reasoning_effort, selected.as_json[:reasoning_effort]
   end
 
+  test "a selected model runs at the effort set for it on the resident, until the conversation chooses one" do
+    @agent.update!(reasoning_effort: "low", model_efforts: { "anthropic/claude-fable-5.1" => "max" })
+    seat(@room_a).select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
+    assert_equal "max", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+    assert_equal "low", Agents::ModelSelection.for(@agent, chat: @room_b).reasoning_effort
+
+    assert seat(@room_a).select_model!("anthropic/claude-fable-5.1", effort: "medium", by: users(:user_1))
+    selection = Agents::ModelSelection.for(@agent, chat: @room_a)
+    assert_equal "medium", selection.reasoning_effort
+    assert_equal "max", selection.as_json[:usual_effort]
+    assert_includes selection.prompt_section, "reasoning effort medium"
+    assert_includes selection.prompt_section, "your usual effort on Claude Fable 5.1 is max"
+  end
+
+  # Mira's case (JOonaJ): same model, and the chosen effort happens to be one
+  # nobody would notice was missing from the notice.
+  test "the same model at another effort is a change the notice names, and default undoes it" do
+    room_seat = seat(@room_a)
+    assert room_seat.select_model!("anthropic/claude-opus-5.5", effort: "medium", by: users(:user_1))
+    assert_not room_seat.select_model!("anthropic/claude-opus-5.5", effort: "medium", by: users(:user_1))
+
+    selection = Agents::ModelSelection.for(@agent, chat: @room_a)
+    assert_equal "medium", selection.reasoning_effort
+    assert_not selection.selected_by_conversation
+    assert_includes selection.prompt_section, "This conversation chose that effort; your usual effort on Claude Opus 5.5 is high."
+    assert_includes @room_a.messages.where(role: "system").last.content,
+      "will run on Claude Opus 5.5 at medium effort in this conversation from its next turn, " \
+      "instead of its default, Claude Opus 5.5 at high effort."
+
+    assert room_seat.select_model!("default", by: users(:user_1))
+    assert_equal "high", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+    assert_nil room_seat.reload.reasoning_effort
+    assert_includes @room_a.messages.where(role: "system").last.content, "will run on its default, Claude Opus 5.5 at high effort,"
+  end
+
+  test "an effort chosen for the default model shows even when there is nothing to switch to" do
+    @agent.update!(switchable_model_ids: [])
+    seat(@room_a).select_model!("anthropic/claude-opus-5.5", effort: "low", by: @agent)
+    assert_includes Agents::ModelSelection.for(@agent, chat: @room_a).prompt_section, "reasoning effort low"
+  end
+
+  test "an effort never follows the conversation to another model" do
+    room_seat = seat(@room_a)
+    room_seat.select_model!("anthropic/claude-opus-5.5", effort: "low", by: users(:user_1))
+    room_seat.select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
+
+    assert_nil room_seat.reload.reasoning_effort
+    assert_equal "high", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+  end
+
+  test "an effort needs a model that offers it" do
+    { [ "anthropic/claude-fable-5.1", "turbo" ] => /does not offer "turbo" effort; choose low, medium, high, xhigh or max/,
+      [ "default", "low" ] => /Choose a model id together with the effort/ }.each do |(model, effort), message|
+      error = assert_raises(ChatAgent::ModelNotAllowed) { seat(@room_a).select_model!(model, effort: effort, by: users(:user_1)) }
+      assert_match message, error.message
+    end
+    assert_nil seat(@room_a).reload.model_id
+  end
+
+  test "a stored effort the model no longer offers gives way to the usual one" do
+    seat(@room_a).update_columns(model_id: "anthropic/claude-opus-5.5", reasoning_effort: "retired")
+    selection = Agents::ModelSelection.for(@agent, chat: @room_a)
+    assert_equal "high", selection.reasoning_effort
+    assert_nil selection.seat_effort
+  end
+
+  test "Kimi Code runs at the conversation's effort and the one set for an alternative" do
+    @agent.update!(model_id: "kimi-code/k3", reasoning_effort: "high", switchable_model_ids: [ "kimi-code/k3.1-pro" ],
+      model_efforts: { "kimi-code/k3.1-pro" => "low" })
+    assert_equal "high", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+    seat(@room_a).select_model!("kimi-code/k3.1-pro", by: users(:user_1))
+    assert_equal "low", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+    seat(@room_a).select_model!("kimi-code/k3", effort: "max", by: users(:user_1))
+    assert_equal "max", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+  end
+
   test "a selection applies to its own room only" do
     seat(@room_a).select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
 

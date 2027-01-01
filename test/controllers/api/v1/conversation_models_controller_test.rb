@@ -54,6 +54,20 @@ module Api
         assert_nil ChatAgent.find_by!(chat: @chat, agent: @other).model_id
       end
 
+      test "permitted resident chooses an effort with the model, and an unsupported one is refused" do
+        @agent.update!(resident_may_switch_model: true)
+
+        post api_v1_conversation_model_url(@chat), params: { model_id: "anthropic/claude-fable-5.1", effort: "max" }, as: :json, headers: auth(@agent_token)
+        assert_response :success
+        selection = JSON.parse(response.body)["model_selection"]
+        assert_equal [ "max", "max" ], selection.values_at("reasoning_effort", "seat_effort")
+        assert_includes selection["choices"].last["efforts"], "xhigh"
+
+        post api_v1_conversation_model_url(@chat), params: { model_id: "anthropic/claude-fable-5.1", effort: "turbo" }, as: :json, headers: auth(@agent_token)
+        assert_response :unprocessable_entity
+        assert_equal "max", seat.reasoning_effort
+      end
+
       test "resident token ignores agent_id and cannot switch another resident" do
         @agent.update!(resident_may_switch_model: true)
         @other.update!(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ])

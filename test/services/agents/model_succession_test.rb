@@ -55,6 +55,22 @@ class Agents::ModelSuccessionTest < ActiveSupport::TestCase
     assert_equal 1, house_lines.size
   end
 
+  test "the conversation's effort goes to a successor that offers it, and is dropped otherwise" do
+    { "max" => "max", "ultra" => nil }.each do |chosen, kept|
+      chat = conversation
+      seat(chat).update_columns(model_id: "anthropic/claude-fable-5", reasoning_effort: chosen)
+      Agents::ModelSuccession.repair!(@agent, chat: chat)
+      assert_equal "anthropic/claude-fable-5.2", seat(chat).model_id
+      assert_equal kept.inspect, seat(chat).reasoning_effort.inspect
+    end
+
+    @agent.update!(switchable_model_ids: [])
+    seat.update_columns(model_id: "anthropic/claude-sonnet-5", reasoning_effort: "max")
+    Agents::ModelSuccession.repair!(@agent, chat: @chat)
+    assert_nil seat.model_id
+    assert_nil seat.reasoning_effort, "a choice made for another model never lands on the default"
+  end
+
   test "no successor on the list falls back to the default, once, with one house line" do
     @agent.update!(switchable_model_ids: [])
     pin!("anthropic/claude-sonnet-5")

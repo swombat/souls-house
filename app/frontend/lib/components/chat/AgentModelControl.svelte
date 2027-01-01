@@ -22,14 +22,19 @@
   const currentValue = $derived(
     selection.seat_model_id ?? (selection.selected_by_conversation ? selection.model_id : DEFAULT_VALUE)
   );
-  const triggerText = $derived(running ? `Next: ${nextLabel}` : nextLabel);
+  // A chosen effort is named on the button; the usual one is in the menu.
+  const effortSuffix = $derived(selection.seat_effort ? ` · ${effortLabel(selection.seat_effort)}` : '');
+  const triggerText = $derived(`${running ? 'Next: ' : ''}${nextLabel}${effortSuffix}`);
   // Phones get the label without the family prefix ("Opus 5.5", "Sol 6.1").
-  const shortTriggerText = $derived(running ? `Next: ${shortModelLabel(nextLabel)}` : shortModelLabel(nextLabel));
-  const effortText = $derived(
-    selection.reasoning_effort && selection.reasoning_effort !== 'default'
-      ? `Reasoning effort: ${selection.reasoning_effort}${selection.selected_by_conversation ? ` (${nextLabel}'s default)` : ''}`
-      : null
-  );
+  const shortTriggerText = $derived(`${running ? 'Next: ' : ''}${shortModelLabel(nextLabel)}${effortSuffix}`);
+  // Effort belongs to the model it was chosen with, so choosing one sends the
+  // model too. Without a choice here the resident's usual effort applies: the
+  // one on its settings page for this model, or the model's own default.
+  const effortOptions = $derived(selection.effort_options?.options || []);
+  const effortLabel = (value) => {
+    const effort = !value || value === 'default' ? selection.effort_options?.default : value;
+    return effortOptions.find((option) => option.value === effort)?.label || effort;
+  };
 
   const triggerTitle = $derived.by(() => {
     if (selection.problem) return `${selection.problem}. Choose another model or use ${agent.name}'s default.`;
@@ -38,10 +43,19 @@
       return `${now}; ${nextLabel} selected for the next turn`;
     }
     if (selection.selected_by_conversation) {
-      return `${nextLabel} selected in this conversation. ${agent.name}'s default is ${selection.default_label}.`;
+      const at = selection.seat_effort ? ` at ${effortLabel(selection.seat_effort)} effort` : '';
+      return `${nextLabel}${at} selected in this conversation. ${agent.name}'s default is ${selection.default_label}.`;
+    }
+    if (selection.seat_effort) {
+      return `${agent.name} uses its default, ${selection.default_label}, at ${effortLabel(selection.seat_effort)} effort in this conversation.`;
     }
     return `${agent.name} uses its default, ${selection.default_label}. Choose a model for this conversation.`;
   });
+
+  function chooseEffort(value) {
+    if (saving) return;
+    onselect?.(selection.model_id, value);
+  }
 
   function choose(value) {
     // The server treats a repeat selection as a no-op, so don't second-guess
@@ -74,9 +88,6 @@
     <DropdownMenu.Label class="text-xs font-normal text-muted-foreground">
       {agent.name}'s model in this conversation
     </DropdownMenu.Label>
-    {#if effortText && !selection.problem}
-      <p class="px-2 pb-1.5 text-xs text-muted-foreground" data-testid="model-effort">{effortText}</p>
-    {/if}
     {#if running}
       <p class="px-2 pb-1.5 text-xs text-muted-foreground">
         {runningLabel ? `Running now on ${runningLabel}.` : 'A turn is running now.'} A change applies from the next turn.
@@ -112,5 +123,23 @@
         {/each}
       {/if}
     </DropdownMenu.RadioGroup>
+    {#if effortOptions.length > 1 && !selection.problem}
+      <DropdownMenu.Separator />
+      <DropdownMenu.Label class="text-xs font-normal text-muted-foreground">
+        {selection.effort_options.label} on {nextLabel}
+      </DropdownMenu.Label>
+      <DropdownMenu.RadioGroup
+        value={selection.seat_effort ?? DEFAULT_VALUE}
+        onValueChange={chooseEffort}
+        class="grid grid-cols-2"
+        data-testid="model-effort">
+        <DropdownMenu.RadioItem value={DEFAULT_VALUE} class="col-span-2 text-sm">
+          Usual ({effortLabel(selection.usual_effort)})
+        </DropdownMenu.RadioItem>
+        {#each effortOptions as option (option.value)}
+          <DropdownMenu.RadioItem value={option.value} class="text-sm">{option.label}</DropdownMenu.RadioItem>
+        {/each}
+      </DropdownMenu.RadioGroup>
+    {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>

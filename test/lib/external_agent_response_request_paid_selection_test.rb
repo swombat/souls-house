@@ -59,7 +59,7 @@ class ExternalAgentResponseRequestPaidSelectionTest < ActiveSupport::TestCase
     assert_equal({ model_id: PAID_KIMI, label: "Kimi K3.1 Pro (paid per use)", paid: true,
       rate: "$2 in / $10 out per M tokens" }, kimi)
     assert_not_includes @agent.model_choices.map { |choice| choice[:model_id] }, PAID_KIMI, "rooms, rhythms, the default"
-    assert_includes Agents::ModelSelection.for(@agent, chat: @chat).as_json[:choices], kimi
+    assert_includes Agents::ModelSelection.for(@agent, chat: @chat).as_json[:choices], kimi.merge(efforts: %w[none high])
 
     @policy.update!(paid_selection_enabled: false)
     assert_not_includes @agent.reload.model_choices(paid: true).map { |choice| choice[:model_id] }, PAID_KIMI
@@ -72,7 +72,7 @@ class ExternalAgentResponseRequestPaidSelectionTest < ActiveSupport::TestCase
 
     assert @seat.select_model!(PAID_KIMI, by: @owner)
     line = @chat.messages.where(role: "system").last.content
-    assert_includes line, "will run on Kimi K3.1 Pro (paid per use) in this conversation"
+    assert_includes line, "will run on Kimi K3.1 Pro (paid per use) at high effort in this conversation"
     assert_includes line, "billed to the account's OpenRouter key at API rates ($2 in / $10 out per M tokens), not the subscription"
   end
 

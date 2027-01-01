@@ -13,6 +13,11 @@ module Agents
 
     attr_reader :agent, :chat, :model_id, :provider, :model, :reasoning_effort, :problem, :selected_by_conversation
 
+    # The effort a person or the resident chose for this conversation, or nil
+    # when it runs at the resident's usual effort for the model. One the model
+    # has since stopped offering is not used.
+    attr_reader :seat_effort
+
     # seats: the conversation's seats by resident id, when the caller has
     # already read them for a list of residents. Without it the seat is read
     # here, which is what a turn wants: the seat as it is now.
@@ -27,6 +32,7 @@ module Agents
       selected = seat&.model_id.presence
       @selected_by_conversation = selected.present? && selected != agent.model_id
       @model_id = selected || agent.model_id
+      @seat_effort = seat&.reasoning_effort.presence if selected && Agent.effort_problem(selected, seat&.reasoning_effort).nil?
       @problem = agent.model_selection_problem(@model_id, paid: true) if @selected_by_conversation
       resolve! unless @problem
     end
@@ -61,15 +67,18 @@ module Agents
     # What the resident is told at the top of a conversation trigger, so it
     # never has to infer its own model.
     def prompt_section
-      return unless agent.model_switching_available? || selected_by_conversation
+      return unless agent.model_switching_available? || selected_by_conversation || seat_effort
 
       lines = [ "## Your model in this conversation", "" ]
       lines << "You are running on #{label} (`#{model}`) for this turn#{effort_clause}."
       lines << if selected_by_conversation
         "This conversation selected it; your default model is #{default_label}."
+      elsif seat_effort
+        "This is your default model."
       else
         "This is your default model; this conversation has not selected another."
       end
+      lines << "This conversation chose that effort; your usual effort on #{label} is #{usual_effort_label}." if seat_effort
       lines << "Models this conversation can select for you: #{agent.model_choices.map { |choice| choice[:label] }.join(', ')}."
       lines << switch_instructions
       lines << "A model change keeps your Chaos session: what came before is still in your context, written by whichever model was running then."
@@ -86,13 +95,23 @@ module Agents
         # nil follows the default, whatever it becomes; a model id pins one.
         seat_model_id: seat&.model_id,
         reasoning_effort: reasoning_effort,
+        # nil runs at the usual effort; a value is this conversation's own.
+        seat_effort: seat_effort,
+        usual_effort: agent.usual_effort_for(model_id),
+        effort_options: Chat.reasoning_effort_config(base_model_id),
         problem: problem && "#{label} #{problem}",
         paid: paid?,
-        choices: agent.model_choices(paid: true)
+        choices: choices_with_efforts
       }
     end
 
     private
+
+    def choices_with_efforts
+      agent.model_choices(paid: true).map do |choice|
+        choice.merge(efforts: Chat.reasoning_effort_values(ResidentFallback::Selection.base_id(choice[:model_id])))
+      end
+    end
 
     def resolve!
       return resolve_paid! if paid?
@@ -113,27 +132,32 @@ module Agents
     def resolve_paid!
       @provider = "house"
       @model = model_id
-      config = Chat.reasoning_effort_config(ResidentFallback::Selection.base_id(model_id))
-      @reasoning_effort = config ? config[:default].to_s : "default"
+      @reasoning_effort = seat_effort || agent.usual_effort_for(model_id)
     end
 
-    # The resident's configured effort belongs to its default model. A model
-    # selected for a conversation runs at that model's own profile default
-    # (agreed in pJWRRj): low effort on Sol is not carried over to Astra.
+    def base_model_id = ResidentFallback::Selection.base_id(model_id)
+
+    # This conversation's effort, then the resident's own for the model (its
+    # default model's effort, or the one set beside an alternative), then the
+    # model's profile default (Agent#usual_effort_for). An effort never moves
+    # between models (pJWRRj): low on Sol is not carried over to Astra.
     def resolved_effort
+      effort = seat_effort || agent.usual_effort_for(model_id)
       if model_id.to_s.start_with?("kimi-code/")
         config = Chat.reasoning_effort_config(model_id)
-        effort = selected_by_conversation ? config[:default] : agent.reasoning_effort
-        effort = config[:default] if effort.blank? || effort == "default"
+        effort = config[:default].to_s if effort.blank? || effort == "default"
         unless config[:options].any? { |option| option[:value] == effort }
           raise ArgumentError, "Kimi Code requires one of #{config[:options].map { |option| option[:value] }.join(', ')}"
         end
-        return effort
       end
-      return agent.reasoning_effort unless selected_by_conversation
+      effort
+    end
 
-      config = Chat.reasoning_effort_config(model_id)
-      config ? config[:default].to_s : "default"
+    def usual_effort_label
+      usual = agent.usual_effort_for(model_id)
+      return usual unless usual.blank? || usual == "default"
+
+      "the provider's default (#{Chat.reasoning_effort_config(base_model_id)[:default]})"
     end
 
     def effort_clause
@@ -146,7 +170,7 @@ module Agents
       return unless chat
 
       if agent.resident_may_switch_model?
-        "You may change it yourself: `soulshouse-model #{chat.to_param} <model_id>` (or `default`). It applies from your next turn in this conversation and does not start one."
+        "You may change it yourself: `soulshouse-model #{chat.to_param} <model_id> [effort]` (or `default`). It applies from your next turn in this conversation and does not start one."
       else
         "People in the conversation can change it from your button in the room; you cannot change it yourself."
       end
