@@ -44,7 +44,7 @@ class SessionsController < ApplicationController
   end
 
   def redirect_for_incomplete_user
-    message = @user.confirmed? ? "Please complete your account setup first." : "Please confirm your email address first."
+    message = @user.confirmed? ? "You haven't chosen a password yet. Enter your email here and we'll send you a new link." : "Please confirm your email address first."
     redirect_to signup_path, alert: message
   end
 

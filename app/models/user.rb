@@ -120,13 +120,7 @@ class User < ApplicationRecord
       was_new_user = !user.persisted?
 
       if user.persisted?
-        unless user.confirmed?
-          if (invitation = user.memberships.pending_invitations.order(:id).last)
-            invitation.resend_invitation!
-          else
-            user.find_or_create_membership!.resend_confirmation!
-          end
-        end
+        user.resend_setup_link! unless user.set_up?
       else
         # New user - validate email first, then create
         user.valid?
@@ -141,6 +135,22 @@ class User < ApplicationRecord
       # Add a method to track if this was a new user
       user.define_singleton_method(:was_new_record?) { was_new_user }
       user
+    end
+  end
+
+  # Confirmed and able to log in. Between the two, a person has confirmed their
+  # email but not chosen a password, and still needs a link (#1583).
+  def set_up?
+    confirmed? && password_digest?
+  end
+
+  def resend_setup_link!
+    if (confirmed = memberships.confirmed.order(:id).last)
+      confirmed.resend_confirmation!
+    elsif (invitation = memberships.pending_invitations.order(:id).last)
+      invitation.resend_invitation!
+    else
+      find_or_create_membership!.resend_confirmation!
     end
   end
 
