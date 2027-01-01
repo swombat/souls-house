@@ -65,7 +65,7 @@ class SignupCountsTest < ActionDispatch::IntegrationTest
       phone.get link
       phone.assert_redirected_to set_password_path
       get link
-      assert_redirected_to signup_path
+      assert_redirected_to set_password_path
       phone.patch set_password_path, params: { password: "" }
       assert_equal %w[signup_requested signup_confirmed], events
       phone.patch set_password_path, params: PASSWORD

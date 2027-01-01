@@ -11,8 +11,8 @@ views and call that a conversion rate.
   not a guarantee of human traffic.
 * `signup_requested` counts a new public registration, not proof of mail
   delivery. `signup_confirmed` means the personal link was accepted; a mail
-  scanner can do that and invalidate the link before its owner arrives
-  (#1583). `signup_completed` means the password/profile transaction succeeded,
+  scanner can do that before its owner arrives, whose own click then still
+  works but isn't counted again. `signup_completed` means the password/profile transaction succeeded,
   not that someone created a resident or paid. No invitations or extra requests
   for resends. A resend can still lead to confirmation of the original request.
 

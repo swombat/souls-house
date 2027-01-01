@@ -172,6 +172,70 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     assert user.confirmed?
   end
 
+  # A mail scanner opens the link, or the person closes the tab too early (#1583).
+  test "the confirmation link keeps working until a password is chosen, then stops" do
+    user = User.create!(email_address: "scanned@example.com")
+    link = email_confirmation_path(token: user.personal_membership.confirmation_token_for_url)
+
+    open_session { |scanner| scanner.get link }
+    confirmed_at = user.personal_membership.reload.confirmed_at
+    assert confirmed_at
+
+    get link
+    assert_redirected_to set_password_path
+    assert_equal confirmed_at, user.personal_membership.reload.confirmed_at
+    patch set_password_path, params: { password: "newpassword123", password_confirmation: "newpassword123" }
+    assert user.reload.password_digest?
+
+    open_session do |later|
+      later.get link
+      later.assert_redirected_to signup_path
+    end
+  end
+
+  test "the confirmation link still expires after a day without a password" do
+    user = User.create!(email_address: "slow@example.com")
+    link = email_confirmation_path(token: user.personal_membership.confirmation_token_for_url)
+    get link
+    travel 25.hours
+
+    get link
+    assert_redirected_to signup_path
+  end
+
+  test "signing up again after confirming without a password sends a new link that works" do
+    user = User.create!(email_address: "halfway@example.com")
+    user.personal_membership.confirm!
+
+    post login_path, params: { email_address: user.email_address, password: "anything" }
+    assert_redirected_to signup_path
+    assert_match(/haven't chosen a password/, flash[:alert])
+
+    assert_emails 1 do
+      perform_enqueued_jobs { post signup_path, params: { email_address: user.email_address } }
+    end
+    assert_redirected_to check_email_path
+    mail = ActionMailer::Base.deliveries.last
+    assert_equal [ user.email_address ], mail.to
+    get mail.text_part.decoded[%r{https?://\S+/email-confirmation\S+}]
+    assert_redirected_to set_password_path
+  end
+
+  test "an invited person who confirmed without a password gets back to the inviting account" do
+    user = User.find_or_invite("invited-halfway@example.com")
+    team = accounts(:team)
+    invitation = team.memberships.create!(user:, invited_by: users(:admin), role: :member)
+    invitation.confirm!
+
+    assert_no_difference -> { Membership.count } do
+      post signup_path, params: { email_address: user.email_address }
+    end
+    assert_redirected_to check_email_path
+    get email_confirmation_path(token: invitation.reload.confirmation_token_for_url)
+    patch set_password_path, params: { password: "newpassword123", password_confirmation: "newpassword123" }
+    assert_redirected_to account_chats_path(team)
+  end
+
   test "should handle invalid confirmation token" do
     get email_confirmation_path(token: "invalid_token")
     assert_redirected_to signup_path

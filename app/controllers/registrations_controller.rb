@@ -50,7 +50,7 @@ class RegistrationsController < ApplicationController
   def register_user
     user = User.register!(normalized_email)
 
-    if user.confirmed?
+    if user.set_up?
       session.delete(:pending_confirmation_email)
       return redirect_for_existing_user
     end

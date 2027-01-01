@@ -165,7 +165,6 @@ class MembershipTest < ActiveSupport::TestCase
     )
 
     assert_nil membership.confirmation_token
-    assert_nil membership.confirmation_token_for_url
     assert_nil membership.confirmation_sent_at
     assert membership.confirmed?
   end

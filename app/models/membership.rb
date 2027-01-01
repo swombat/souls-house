@@ -195,6 +195,13 @@ class Membership < ApplicationRecord
     end
   end
 
+  # The link works until there is a password, not only until the first visit: a
+  # mail scanner may open it before its owner does, and someone may close the
+  # tab before choosing one (#1583). It still expires after 24 hours.
+  def confirmation_link_open?
+    super || !user.password_digest?
+  end
+
   # Instance Methods
   def owner?
     role == "owner"
