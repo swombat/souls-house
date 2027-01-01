@@ -512,8 +512,10 @@ class Reporter:
     def _text(value):
         return str(value).encode()[:4096].decode("utf-8", errors="ignore")
 
-    def run(self, args, prompt, env, timeout):
-        self.begin_attempt()
+    def run(self, args, prompt, env, timeout, *, continuation=False):
+        # A selected clip continues the same attempt, not a fallback.
+        if not continuation:
+            self.begin_attempt()
         reader_attempt_id = self.attempt_id
         env = env.copy()
         env["SOULSHOUSE_RUNTIME_RUN_ID"] = self.run_id

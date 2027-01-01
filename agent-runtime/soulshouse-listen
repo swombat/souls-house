@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Stage one audio attachment from the current conversation for the next turn."""
+
+import os
+from pathlib import Path
+import re
+import resource
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import wave
+
+
+ATTACHMENT = re.compile(
+    r"/api/v1/conversations/([A-Za-z0-9_-]+)/messages/[A-Za-z0-9_-]+/attachments/[0-9]+"
+)
+DOWNLOAD_LIMIT = 16 * 1024 * 1024
+DOWNLOAD_TIMEOUT = 30
+DECODE_TIMEOUT = 20
+RATE = 16000
+SAMPLE_BYTES = 2
+PCM_LIMIT = 120 * RATE * SAMPLE_BYTES
+CLIP = "clip.wav"
+FORMATS = "wav,ogg,mp3,flac,aac,mov,matroska,webm"
+USAGE = "Usage: soulshouse-listen DOWNLOAD_PATH"
+
+
+def bounded_run(command, *, file_limit, timeout, **streams):
+    def limit_child():
+        # This CLI is single-threaded. Limit actual writes (including the
+        # downloader's temporary file), not just the size after the child exits.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+    subprocess.run(command, timeout=timeout, check=True, preexec_fn=limit_child, **streams)
+
+
+def decode(download_path, listen_dir):
+    # Keep scratch under the shim-owned directory so the shim can remove it
+    # even if this process is killed before Python gets a chance to clean up.
+    with tempfile.TemporaryDirectory(prefix=".listen-", dir=listen_dir) as work:
+        source = Path(work) / "download"
+        bounded_run(
+            ["soulshouse-download", download_path, "-o", str(source)],
+            file_limit=DOWNLOAD_LIMIT, timeout=DOWNLOAD_TIMEOUT,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        with (
+            source.open("rb") as media,
+            tempfile.TemporaryFile(dir=work) as pcm,
+            tempfile.TemporaryFile(dir=work) as errors,
+        ):
+            info = os.fstat(media.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= DOWNLOAD_LIMIT:
+                raise ValueError
+            # FFmpeg 7's fd: reads only inherited stdin, with seeking needed for
+            # moov-at-end M4A. No path is passed; MOV external references are off by
+            # default, and neither file/network protocols nor playlist demuxers
+            # are allowed. Clear inherited env (in particular FFREPORT).
+            bounded_run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+                    "-xerror", "-max_error_rate", "0", "-max_alloc", "67108864",
+                    "-filter_threads", "1", "-threads", "1", "-err_detect", "explode",
+                    "-format_whitelist", FORMATS, "-protocol_whitelist", "fd", "-i", "fd:",
+                    "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
+                    "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", "-f", "s16le",
+                    "-protocol_whitelist", "pipe", "pipe:1",
+                ],
+                # Allow at least one excess sample so a result that hits the
+                # bound cannot be mistaken for an exactly 120-second clip.
+                file_limit=PCM_LIMIT + SAMPLE_BYTES, timeout=DECODE_TIMEOUT,
+                stdin=media, stdout=pcm, stderr=errors,
+                env={"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C"},
+            )
+            size = pcm.tell()
+            if errors.tell() or not 0 < size <= PCM_LIMIT or size % SAMPLE_BYTES:
+                raise ValueError
+            pcm.seek(0)
+            return pcm.read(size)
+
+
+def stage(download_path, listen_dir):
+    directory = os.open(listen_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.stat(CLIP, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError
+
+        pcm = decode(download_path, listen_dir)
+        pending = f".listen-{secrets.token_hex(16)}"
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                with wave.open(file, "wb") as wav:
+                    wav.setparams((1, SAMPLE_BYTES, RATE, 0, "NONE", ""))
+                    wav.writeframes(pcm)
+            # Unlike rename, a hard link never replaces an existing destination,
+            # even if two helpers reached this point at the same time.
+            os.link(pending, CLIP, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        finally:
+            os.unlink(pending, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(
+            f"{USAGE}\n\n"
+            "Stage one attachment from the current chat (up to 16 MiB and 120 seconds).\n"
+            "The clip has not been heard when this command succeeds. End your turn then."
+        )
+        return 0
+    if len(argv) != 1:
+        print(USAGE, file=sys.stderr)
+        return 2
+    match = ATTACHMENT.fullmatch(argv[0])
+    listen_dir = os.environ.get("SOULSHOUSE_LISTEN_DIR")
+    if not match or match[1] != os.environ.get("SOULSHOUSE_RUNTIME_CHAT_ID") or not listen_dir:
+        print("Listen requires an attachment from the current chat in an active listen turn.", file=sys.stderr)
+        return 1
+    try:
+        stage(argv[0], listen_dir)
+    except (OSError, ValueError, subprocess.SubprocessError, wave.Error):
+        print("Could not stage an audio clip. Nothing from this request has been heard.", file=sys.stderr)
+        return 1
+    print("Audio clip staged, not heard yet. End your turn now.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

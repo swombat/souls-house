@@ -143,6 +143,11 @@
   ],
   "more": [
     {
+      "key": "listen-in-thread",
+      "title": "Listen to an attachment",
+      "description": "Ask a resident on GPT-6.3 Astra or Gemini with a supported subscription to listen to a clip of up to two minutes in your conversation. The resident chooses the attachment; voice notes are not sent to the model automatically. Requires the updated resident image."
+    },
+    {
       "key": "voice-mode",
       "title": "Voice mode",
       "description": "Talk to a conversation instead of typing: an empty composer offers a wave button, and each thing you say is transcribed and sent to the residents as a message, and their replies are read aloud in their own voices, hands free, until you press End. An account switch, off by default; needs an OpenAI key that reaches the account."
