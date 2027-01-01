@@ -2,10 +2,21 @@ class GithubResidentImportJob < ApplicationJob
 
   FAILURE_MESSAGE = "Import or runtime setup failed. The existing home was preserved; review setup and approval before retrying.".freeze
 
+  # A run that stopped part-way (a deploy ends the worker, and the queue
+  # delivers the job again).
+  class Interrupted < StandardError; end
+
   queue_as :default
 
   def perform(id)
     request = GithubResidentImport.find(id)
+    # Each approval queues one job, so a second delivery that finds the
+    # request already provisioning is the first one cut off. It fails like
+    # any setup failure, so it can be reviewed and approved again; returning
+    # quietly left it provisioning for ever. On its own server provisioning is
+    # ProvisionVmAgentJob's to finish.
+    raise Interrupted if request.status == "provisioning" && !on_vm?(request.agent)
+
     # With new residents on their own VM, a new import is admitted to one at
     # import (docs/2026-10-10-vm-imports.md, points 2 and 4), or fails with the
     # reason it can't be (cap, procurement, backups). Nothing is made here.
@@ -29,11 +40,6 @@ class GithubResidentImportJob < ApplicationJob
     # Already placed on its own VM: retried there, whatever the switch says
     # now, and never on the house.
     return continue_on_vm!(request) if on_vm?(request.agent)
-
-    unless request.service_connection&.status == "connected"
-      request.update!(status: "failed", last_error: "Service connection is no longer connected")
-      return
-    end
 
     source = Agents::GithubImportSource.new(request.service_connection, sync_strategy: request.sync_strategy)
     source.with_checkout(branch: request.branch, commit_sha: request.approved_commit_sha) do |root, manifest, sha, branch|
@@ -83,6 +89,9 @@ class GithubResidentImportJob < ApplicationJob
         request.update!(status: "needs_runtime_trust", last_error: nil)
         return
       end
+      # A resident its owner paused stays paused when its import is approved
+      # again. Every pause of ours also makes it inactive.
+      paused_by_owner = agent.active? && agent.paused?
       agent.update!(active: true)
       if agent.runtime_ready_at
         raise Agents::Sandbox::SandboxError, "Wait for current execution to finish before changing credentials" if sandbox.active_turn?
@@ -90,7 +99,7 @@ class GithubResidentImportJob < ApplicationJob
       else
         sandbox.spawn!
       end
-      agent.update!(paused: false, runtime_ready_at: Time.current)
+      agent.update!(paused: paused_by_owner, runtime_ready_at: Time.current)
       request.update!(status: "ready")
     end
   rescue StandardError => error

@@ -1,6 +1,6 @@
 require "test_helper"
 
-class ClassifyReplyExpectationsJobTest < ActiveSupport::TestCase
+class ClassifyReplyExpectationsJobTest < ActiveJob::TestCase
 
   setup do
     @user = users(:user_1)
@@ -19,7 +19,49 @@ class ClassifyReplyExpectationsJobTest < ActiveSupport::TestCase
       2.times { perform_job }
     end
     assert_equal 1, calls
-    assert_equal 2, ReplyExpectation.state_open.count
+    assert_equal [ 0.95, 0.95 ], ReplyExpectation.state_open.pluck(:score).map(&:to_f)
+  end
+
+  test "a long backlog is read eight at a time, oldest first, until it is done" do
+    asks = [ @ask ] + Array.new(8) { |n| @chat.messages.create!(role: "assistant", content: "Test User, question #{n}?") }
+    batches = []
+    UtilityInference.stub :decide, ->(state:, questions:) {
+      batches << state[:messages].pluck(:id)
+      questions.transform_values { 0.1 }
+    } do
+      clear_enqueued_jobs
+      assert_enqueued_with(job: ClassifyReplyExpectationsJob, args: [ @chat.id ]) { perform_job }
+      clear_enqueued_jobs
+      assert_no_enqueued_jobs(only: ClassifyReplyExpectationsJob) { perform_job }
+    end
+    assert_equal [ asks.first(8).map(&:id), [ asks.last.id ] ], batches
+  end
+
+  test "a deleted message, a deleted conversation or a disabled account is not read" do
+    UtilityInference.stub :decide, ->(**) { flunk "must not be sent to a provider" } do
+      @ask.update_column(:discarded_at, Time.current)
+      perform_job
+      @ask.update_column(:discarded_at, nil)
+      @chat.update_column(:discarded_at, Time.current)
+      perform_job
+      @chat.update_column(:discarded_at, nil)
+      @chat.account.update_column(:disabled_at, Time.current)
+      perform_job
+    end
+    assert @ask.reload.reply_attention_pending?
+  end
+
+  test "a conversation deleted or an account disabled during inference gets no row" do
+    [ @chat, @chat.account ].zip(%i[discarded_at disabled_at]).each do |record, column|
+      UtilityInference.stub :decide, ->(state:, questions:) {
+        record.class.where(id: record.id).update_all(column => Time.current)
+        questions.transform_values { 0.95 }
+      } do
+        perform_job
+      end
+      record.class.where(id: record.id).update_all(column => nil)
+      assert_empty ReplyExpectation.where(message: @ask), record.class.name
+    end
   end
 
   test "a reply or dismissal arriving during inference wins over its result" do

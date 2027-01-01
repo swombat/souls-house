@@ -1399,6 +1399,16 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
     end
   end
 
+  test "an import job delivered twice leaves one whose server is being made alone" do
+    with_house do
+      request = approved_import
+      run_import(request, reviewed_checkout)
+      GithubResidentImportJob.perform_now(request.id)
+      assert_equal "provisioning", request.reload.status
+      assert_nil request.last_error
+    end
+  end
+
   test "an import whose approval changed while waiting is not started" do
     with_house do
       request, agent = github_import_seeded!
@@ -1535,6 +1545,24 @@ class ProvisionVmAgentJobTest < ActiveJob::TestCase
       assert_no_enqueued_jobs(only: ProvisionVmAgentJob) { VmBirthSweepJob.perform_now }
       run_job(agent)
       assert_equal 2, starts.call, "no second refresh after settlement"
+    end
+  end
+
+  test "approved again when ready, a resident its owner paused stays paused" do
+    with_house do
+      request, agent = github_import_ready!
+      placement = agent.placement
+      agent.update!(paused: true)
+      request.update!(status: "pending_review")
+      approve_fixture(request)
+      run_import(request, reviewed_checkout)
+      answer_trust(placement, "trusted")
+      run_job(agent)
+      answer_refresh(placement)
+      run_job(agent)
+      assert_equal "ready", request.reload.status
+      assert agent.reload.active?
+      assert agent.paused?
     end
   end
 

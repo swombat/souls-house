@@ -256,7 +256,8 @@ class ProvisionVmAgentJob < ApplicationJob
       end
       case Agents::RemoteRuntime.settle_refresh!(placement)
       when :done
-        agent.update_columns(active: true, paused: false, updated_at: Time.current)
+        # Its owner's pause stays; ours always makes it inactive too.
+        agent.update_columns(active: true, paused: agent.active? && agent.paused?, updated_at: Time.current)
         request.update!(status: "ready", last_error: nil)
         :done
       when :held

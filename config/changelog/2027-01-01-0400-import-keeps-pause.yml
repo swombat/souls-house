@@ -1,0 +1,3 @@
+date: "2027-01-01"
+title: "Approving a GitHub import again no longer wakes a paused resident"
+body: "If you paused a resident imported from GitHub and later approved its import again, for instance after changing its token, it was un-paused without being asked. Now it stays paused until you resume it. An import interrupted part-way, for instance by an update to the house, now says it failed so you can approve it again, instead of showing as in progress for good."

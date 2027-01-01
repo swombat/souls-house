@@ -27,7 +27,11 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
     assert request.agent.identity_seeded_at
     assert_nil request.agent.birth_committed_at
     assert_not request.agent.scheduled_wakes_enabled?
-    assert_equal [ request.service_connection_id ], request.agent.agent_service_accesses.pluck(:service_connection_id)
+    assert request.agent.trigger_bearer_token.present?, "it was given its own credentials"
+    access = request.agent.agent_service_accesses.sole
+    assert_equal request.service_connection_id, access.service_connection_id
+    assert access.enabled?
+    assert_not access.follows_default?
     calls.clear
     request.update!(status: "approved")
     Agents::GithubImportSource.stub(:new, source_stub(request)) do
@@ -47,6 +51,62 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
     end
     assert_equal "failed", request.reload.status
     assert_nil request.agent
+  end
+
+  test "a request that is not approved is left alone" do
+    request = import_request
+    Agents::GithubImportSource.stub(:new, ->(*) { flunk "must not fetch" }) do
+      GithubResidentImportJob.perform_now(request.id)
+      holder_named(request.name, request.account)
+      GithubResidentImportJob.perform_now(request.id)
+    end
+    assert_equal "pending_review", request.reload.status
+    assert_nil request.last_error
+  end
+
+  test "the approved commit is fetched, and any other home, commit or branch makes no resident" do
+    request = import_request(sync_strategy: "standard",
+      sync_configuration: { "auto_commit_paths" => [ "journals" ], "append_only_paths" => [], "allow_destructive_paths" => [] })
+    reviewed = [ { "identity_id" => request.portable_home_id }, request.commit_sha, request.branch ]
+    [ [ { "identity_id" => "another-home" }, *reviewed.drop(1) ],
+      [ reviewed[0], "b" * 40, reviewed[2] ],
+      [ *reviewed.take(2), "another-branch" ] ].each do |manifest, sha, branch|
+      approve_fixture(request)
+      asked = nil
+      source = Object.new
+      source.define_singleton_method(:with_checkout) do |**options, &block|
+        asked = options
+        block.call("/synthetic-home", manifest, sha, branch)
+      end
+      built = ->(connection, sync_strategy:) {
+        assert_equal [ request.service_connection, "standard" ], [ connection, sync_strategy ]
+        source
+      }
+      Agents::GithubImportSource.stub(:new, built) do
+        assert_no_difference "Agent.count" do
+          assert_raises(Agents::GithubImportSource::Error) { GithubResidentImportJob.perform_now(request.id) }
+        end
+      end
+      assert_equal({ branch: "main", commit_sha: request.approved_commit_sha }, asked)
+      assert_equal "failed", request.reload.status
+    end
+  end
+
+  test "a credential changed during the checkout stops the home being seeded" do
+    request = import_request
+    approve_fixture(request)
+    source = Object.new
+    source.define_singleton_method(:with_checkout) do |**, &block|
+      request.service_connection.update!(credential_fingerprint: "changed")
+      block.call("/synthetic-home", { "identity_id" => request.portable_home_id }, request.commit_sha, request.branch)
+    end
+    Agents::GithubImportSource.stub(:new, source) do
+      Agents::Volume.stub(:new, ->(*) { flunk "must not seed a home" }) do
+        assert_raises(Agent::RuntimeAvailability::Unavailable) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    assert_equal "failed", request.reload.status
+    assert_not request.agent.active?
   end
 
   test "switch turned on during the checkout refuses before a home is made" do
@@ -135,26 +195,77 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
   test "a resident already imported is retried even once its account pays" do
     request = import_request
     approve_fixture(request)
-    volume = Object.new
-    volume.define_singleton_method(:seed_from_directory!) { |_| }
-    sandbox = Object.new
-    sandbox.define_singleton_method(:spawn!) { }
-    sandbox.define_singleton_method(:recreate!) { }
-    sandbox.define_singleton_method(:active_turn?) { false }
-    sandbox.define_singleton_method(:imported_runtime_trusted?) { true }
-    run = lambda do
-      Agents::GithubImportSource.stub(:new, source_stub(request)) do
-        Agents::Volume.stub(:new, volume) do
-          Agents::Sandbox.stub(:new, sandbox) { GithubResidentImportJob.perform_now(request.id) }
-        end
-      end
-    end
-    run.call
-    assert_equal "ready", request.reload.status
+    import_on_house(request)
+    assert_equal "ready", request.status
     request.account.update!(billing_required: true)
     request.update!(status: "approved")
-    run.call
-    assert_equal "ready", request.reload.status
+    import_on_house(request)
+    assert_equal "ready", request.status
+  end
+
+  test "approved again, a resident its owner paused stays paused" do
+    request = import_request
+    approve_fixture(request)
+    import_on_house(request)
+    assert request.agent.active?
+    assert_not request.agent.paused?, "a first start leaves it awake"
+    request.agent.update!(paused: true)
+
+    request.update!(status: "approved")
+    import_on_house(request)
+
+    assert_equal "ready", request.status
+    assert request.agent.active?
+    assert request.agent.paused?
+  end
+
+  test "a run cut off part-way and delivered again fails, and can be approved and finished" do
+    request = import_request
+    approve_fixture(request)
+    # The worker is killed while the home is being seeded: no rescue runs.
+    killed = Object.new
+    killed.define_singleton_method(:seed_from_directory!) { |_| throw :killed }
+    catch(:killed) do
+      Agents::GithubImportSource.stub(:new, source_stub(request)) do
+        Agents::Volume.stub(:new, killed) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    assert_equal "provisioning", request.reload.status
+
+    Agents::GithubImportSource.stub(:new, ->(*) { flunk "must not carry on from an unknown point" }) do
+      assert_raises(GithubResidentImportJob::Interrupted) { GithubResidentImportJob.perform_now(request.id) }
+    end
+    assert_equal "failed", request.reload.status
+    assert_equal GithubResidentImportJob::FAILURE_MESSAGE, request.last_error
+    assert_not request.agent.active?
+
+    approve_fixture(request)
+    import_on_house(request)
+    assert_equal "ready", request.status
+    assert request.agent.active?
+    assert_not request.agent.paused?
+  end
+
+  test "approved again mid-turn or without trust, a running resident is not restarted and is stopped" do
+    request = import_request
+    approve_fixture(request)
+    import_on_house(request)
+
+    request.update!(status: "approved")
+    assert_raises(Agents::Sandbox::SandboxError) { import_on_house(request, active_turn: true, recreate: -> { flunk "mid-turn" }) }
+    assert_equal "failed", request.reload.status
+    assert_not request.agent.active?
+    assert request.agent.paused?
+
+    approve_fixture(request)
+    import_on_house(request)
+    assert request.agent.active?
+
+    request.update!(status: "approved")
+    import_on_house(request, trusted: false, recreate: -> { flunk "untrusted" })
+    assert_equal "needs_runtime_trust", request.status
+    assert_not request.agent.active?
+    assert request.agent.paused?
   end
 
   test "seed failures preserve record and never make resident available" do
@@ -216,16 +327,8 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
   # A first import of the home, left waiting for runtime trust, as Reed's was
   # (JroAMY, 23 Nov).
   def import_until_trust(request)
-    volume = Object.new
-    volume.define_singleton_method(:seed_from_directory!) { |_| }
-    sandbox = Object.new
-    sandbox.define_singleton_method(:imported_runtime_trusted?) { false }
-    Agents::GithubImportSource.stub(:new, source_stub(request)) do
-      Agents::Volume.stub(:new, volume) do
-        Agents::Sandbox.stub(:new, sandbox) { GithubResidentImportJob.perform_now(request.id) }
-      end
-    end
-    assert_equal "needs_runtime_trust", request.reload.status
+    import_on_house(request, trusted: false)
+    assert_equal "needs_runtime_trust", request.status
     request.agent
   end
 
@@ -411,6 +514,23 @@ class GithubResidentImportJobTest < ActiveSupport::TestCase
   end
 
   private
+
+  # One whole run on the house: a trusted runtime that seeds and starts.
+  def import_on_house(request, trusted: true, active_turn: false, recreate: -> { })
+    volume = Object.new
+    volume.define_singleton_method(:seed_from_directory!) { |_| }
+    sandbox = Object.new
+    sandbox.define_singleton_method(:spawn!) { }
+    sandbox.define_singleton_method(:recreate!) { recreate.call }
+    sandbox.define_singleton_method(:active_turn?) { active_turn }
+    sandbox.define_singleton_method(:imported_runtime_trusted?) { trusted }
+    Agents::GithubImportSource.stub(:new, source_stub(request)) do
+      Agents::Volume.stub(:new, volume) do
+        Agents::Sandbox.stub(:new, sandbox) { GithubResidentImportJob.perform_now(request.id) }
+      end
+    end
+    request.reload
+  end
 
   # A real unique violation from PostgreSQL, raised inside a savepoint so the
   # test's transaction survives it.

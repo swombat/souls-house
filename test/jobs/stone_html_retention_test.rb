@@ -11,9 +11,9 @@ class StoneHtmlRetentionTest < ActiveSupport::TestCase
     assert_equal "Retained original HTML", blob.download
   end
 
-  test "ordinary unattached uploads can still be purged" do
-    blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new("Unsent upload"),
-      filename: "note.txt", content_type: "text/plain")
+  test "ordinary unattached uploads can still be purged, HTML files included" do
+    blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new("<p>Unsent upload</p>"),
+      filename: "note.html", content_type: "text/html")
     ActiveStorage::PurgeJob.perform_now(blob)
     assert_not ActiveStorage::Blob.exists?(blob.id)
   end
