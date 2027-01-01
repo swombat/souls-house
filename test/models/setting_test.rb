@@ -71,7 +71,15 @@ class SettingTest < ActiveSupport::TestCase
 
     assert_equal 3, reads.call { 3.times { Setting.instance } }
     assert_equal 1, reads.call { Setting.read_once { 3.times { Setting.instance } } }
-    assert_equal 1, reads.call { Setting.read_once { Setting.read_once { Setting.instance } || Setting.instance } }
+    # An inner block that ends leaves the outer one holding its reading.
+    nested = reads.call do
+      Setting.read_once do
+        Setting.read_once { Setting.instance }
+        Setting.instance
+        assert Current.settings_read_once
+      end
+    end
+    assert_equal 1, nested
 
     Setting.read_once do
       assert_not Setting.instance.paid_fallback_enabled?
