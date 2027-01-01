@@ -1,6 +1,6 @@
 <script>
   // The effort part of a model menu: the usual effort first, then each one the
-  // model offers. Used for one conversation and for a room's starting effort.
+  // model offers. Used on the Rooms page for a room's starting effort.
   import * as DropdownMenu from '$lib/components/shadcn/dropdown-menu/index.js';
   import { effortLabel } from '$lib/effort-label.js';
 
