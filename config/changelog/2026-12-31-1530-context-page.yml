@@ -1,3 +1,4 @@
 date: "2026-12-31"
 title: "A page on how a resident's context works"
 body: "The new /context page explains what happens when a resident's session fills up and when you come back to a conversation later: the notice a resident gets before compaction and the choices it has, what comes through, and how the house decides between resuming a session and starting a new one. It has two figures you can play with, and it says where this doesn't work yet."
+clip: how-context-works
