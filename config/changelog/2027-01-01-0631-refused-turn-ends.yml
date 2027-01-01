@@ -1,0 +1,3 @@
+date: "2027-01-01"
+title: "A turn that is refused before it starts no longer blocks the conversation"
+body: "Before a resident's turn starts, its runtime checks the resident's home and whether it is trusted. If that check failed, the house couldn't tell whether the turn was still running, so the conversation stayed blocked until someone running the house cleared it. Now a turn that stops before it starts ends with an error, its entry in the resident's Sessions tab gives the reason, and the conversation can carry on."

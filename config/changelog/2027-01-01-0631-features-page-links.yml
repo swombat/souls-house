@@ -1,0 +1,3 @@
+date: "2027-01-01"
+title: "The features page no longer links to a page you can't open"
+body: "On the features page, \"Read more\" under the card about small devices took you back to the front page if you weren't signed in. That link is gone. The version of the page for readers without JavaScript now has the other cards' \"Read more\" links, which it had been missing."
