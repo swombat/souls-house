@@ -66,19 +66,17 @@ class RoomModelDefault < ApplicationRecord
   # changing only its effort never unpins it (Mira, #1579); "default" does.
   # Returns the record, or nil when cleared.
   def self.set!(account:, room:, agent:, model_id:, effort: nil)
-    model_id = model_id.to_s.strip
-    existing = find_by(account: account, room: room, agent: agent)
-    model_id = nil if model_id.blank? || model_id == "default" || (model_id == agent.model_id && model_id != existing&.model_id)
-    effort = effort.to_s.strip
-    effort = nil if effort.blank? || effort == "default"
-    if model_id.nil? && effort.nil?
-      existing&.destroy!
-      return nil
+    record = find_or_initialize_by(account: account, room: room, agent: agent)
+    model_id = Agent.stated_choice(model_id)
+    model_id = nil if model_id == agent.model_id && model_id != record.model_id
+    effort = Agent.stated_choice(effort)
+    if model_id || effort
+      record.update!(model_id: model_id, reasoning_effort: effort)
+      record
+    else
+      record.destroy! if record.persisted?
+      nil
     end
-
-    record = existing || new(account: account, room: room, agent: agent)
-    record.update!(model_id: model_id, reasoning_effort: effort)
-    record
   end
 
   # The model this row comes to, with the resident's default filled in.

@@ -94,6 +94,13 @@ module Agent::ModelSwitching
       Chat.model_config(id.to_s)&.dig(:label) || id.to_s
     end
 
+    # A model or effort as people and residents send it: nil when it is blank
+    # or "default", which both leave the choice to the resident.
+    def stated_choice(value)
+      value = value.to_s.strip
+      value unless value.empty? || value == "default"
+    end
+
     # Why a model cannot run at an effort, or nil.
     def effort_problem(id, effort)
       values = Chat.reasoning_effort_values(ResidentFallback::Selection.base_id(id))

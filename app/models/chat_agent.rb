@@ -54,20 +54,14 @@ class ChatAgent < ApplicationRecord
   class ModelNotAllowed < StandardError; end
 
   def select_model!(requested, by:, effort: nil)
-    requested = requested.to_s.strip
-    requested = nil if requested.blank? || requested == "default"
+    requested = Agent.stated_choice(requested)
     # A paid model spends the owner's key: only a person may choose one
     # (jNyPne), never a resident for itself.
-    if requested && (problem = agent.model_selection_problem(requested, paid: by.is_a?(User)))
-      raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
-    end
+    refuse_choice!(requested, agent.model_selection_problem(requested, paid: by.is_a?(User))) if requested
 
-    effort = effort.to_s.strip
-    effort = nil if effort.blank? || effort == "default"
+    effort = Agent.stated_choice(effort)
     runs_on = requested || agent.model_id
-    if effort && (problem = Agent.effort_problem(runs_on, effort))
-      raise ModelNotAllowed, "#{Agent.label_for_model(runs_on)} #{problem}"
-    end
+    refuse_choice!(runs_on, Agent.effort_problem(runs_on, effort)) if effort
 
     with_lock do
       previous = { model_id: model_id, effort: reasoning_effort }
@@ -85,6 +79,10 @@ class ChatAgent < ApplicationRecord
   end
 
   private
+
+  def refuse_choice!(id, problem)
+    raise ModelNotAllowed, "#{Agent.label_for_model(id)} #{problem}" if problem
+  end
 
   def reattach_bookmark
     AgentBookmark.where(agent_id: agent_id, chat_id: chat_id, chat_agent_id: nil).update_all(chat_agent_id: id)

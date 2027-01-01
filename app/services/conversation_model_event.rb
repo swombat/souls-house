@@ -12,15 +12,9 @@ class ConversationModelEvent
     to_model_id = to[:model_id]
     before, after = [ from, to ].map { |choice| effort_label(agent, choice) }
     name_efforts = before != after || from[:effort] || to[:effort]
-    describe = ->(choice, effort) {
-      # A chosen effort and the usual one can be the same value; the words say
-      # which, so going from one to the other never repeats the last line
-      # (Message refuses a repeat, which would undo the change; Mira, #1579).
-      at = choice[:effort] ? " at #{effort} effort" : " at the usual #{effort} effort" if name_efforts && effort
-      choice[:model_id] ? "#{Agent.label_for_model(choice[:model_id])}#{at}" : "its default, #{agent.model_label}#{at},"
-    }
-    content = "#{agent.name} will run on #{describe.(to, after)} in this conversation from its next turn, " \
-      "instead of #{describe.(from, before).delete_suffix(',')}. Changed by #{actor_label(by)}."
+    before = after = nil unless name_efforts
+    content = "#{agent.name} will run on #{describe(agent, to, after)} in this conversation from its next turn, " \
+      "instead of #{describe(agent, from, before).delete_suffix(',')}. Changed by #{actor_label(by)}."
     if ResidentFallback::Selection.paid_model?(to_model_id)
       base = ResidentFallback::Selection.base_id(to_model_id)
       content += " It is billed to the account's OpenRouter key at API rates " \
@@ -64,6 +58,15 @@ class ConversationModelEvent
     content += " The rhythm \"#{rhythm.title}\" will use the default from now on too." if rhythm
     content += " Choose another from #{agent.name}'s button to change it."
     seat.chat.messages.create!(role: "system", content: content)
+  end
+
+  # One side of a change, with its effort when that is worth naming. A chosen
+  # effort and the usual one can be the same value; the words say which, so
+  # going from one to the other never repeats the last line (Message refuses a
+  # repeat, which would undo the change; Mira, #1579).
+  def self.describe(agent, choice, effort)
+    at = choice[:effort] ? " at #{effort} effort" : " at the usual #{effort} effort" if effort
+    choice[:model_id] ? "#{Agent.label_for_model(choice[:model_id])}#{at}" : "its default, #{agent.model_label}#{at},"
   end
 
   # The effort a choice comes to, with the provider's default named, or nil
