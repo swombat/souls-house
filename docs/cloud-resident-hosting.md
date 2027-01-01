@@ -280,6 +280,16 @@ job again. Neither sends a second create for an uncertain purchase.
 `bin/rails vm:spares` prints the state; with `RELEASE=<cpo-id>` and
 `REQUESTED_BY=<site admin email>` it deletes one spare.
 
+Debian installs security updates on a spare but never reboots it, and there is
+no runner for `KernelReboot` to ask. `EmptyServerRebootJob` reboots every
+running server with nobody on it on Sundays
+(`CloudProcurementOperation.with_empty_server`: spares, and a server whose
+resident was brought back to the house). It holds the purchase's row lock, the
+one a move takes, until Hetzner has accepted the reboot. Don't put
+`Automatic-Reboot` in a spare's user_data instead: a server keeps its user_data
+through a rebuild, so cloud-init could switch it on for the resident who moves
+in, and reboot them mid-turn (not tested).
+
 Nothing in this section puts a resident on a spare. That is the move, a
 separate step.
 

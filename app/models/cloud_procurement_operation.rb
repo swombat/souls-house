@@ -86,6 +86,15 @@ class CloudProcurementOperation < ApplicationRecord
 
   scope :unresolved, -> { where(state: UNRESOLVED_STATES) }
   scope :spares, -> { where(purpose: "spare") }
+  # A bought server with nobody on it: a spare, one a move set aside, or one
+  # whose resident was brought back to the house. No placement names it and
+  # no open move is using it.
+  scope :with_empty_server, -> {
+    where(state: "provisioned").where.not(provider_server_id: nil)
+      .where.not(provider_server_id: AgentPlacement.where.not(provider_server_id: nil).select(:provider_server_id))
+      .where.not(id: VmServerMove.open.select(:source_operation_id))
+      .where.not(id: VmServerMove.open.select(:target_operation_id))
+  }
 
   def unresolved? = UNRESOLVED_STATES.include?(state)
   def spare? = purpose == "spare"

@@ -53,6 +53,12 @@ production:
     queue: default
     schedule: every minute
 
+  # Servers with nobody on them start the kernels they installed (#1556).
+  empty_server_reboot:
+    class: EmptyServerRebootJob
+    queue: default
+    schedule: every sunday at 5:20am
+
   # Whether Hetzner can sell CX/CAX again (Site Admin → Hetzner availability).
   hetzner_availability_check:
     class: HetznerAvailabilityCheckJob
