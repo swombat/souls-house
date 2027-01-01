@@ -553,35 +553,7 @@ const effortOptions = {
   ],
 };
 
-test('choosing an effort on the default keeps following the default, and the button names it', async () => {
-  const { fireEvent, waitFor } = await import('@testing-library/svelte');
-  const before = selection({ reasoning_effort: 'high', usual_effort: 'high', effort_options: effortOptions });
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-    ok: true,
-    json: async () => ({ model_selection: { ...before, reasoning_effort: 'low', seat_effort: 'low' } }),
-  });
-  try {
-    render(AgentTriggerBar, {
-      accountId: 'account',
-      chatId: 'chat',
-      agents: [{ id: 'one', name: 'One', model_selection: before }],
-    });
-    expect(modelTrigger('One')).not.toHaveTextContent('High');
-    await openModelMenu('One');
-    expect(screen.getByRole('menuitemradio', { name: 'Usual (High)' })).toHaveAttribute('aria-checked', 'true');
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Low' }));
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-      agent_id: 'one',
-      model_id: 'default',
-      effort: 'low',
-    });
-    await waitFor(() => expect(modelTrigger('One')).toHaveTextContent('GPT-6.1 Sol · Low'));
-  } finally {
-    fetchMock.mockRestore();
-  }
-});
-
-test('a usual effort left to the provider is named in the menu', async () => {
+test('the menu offers models only, and the button names an effort the conversation has', async () => {
   render(AgentTriggerBar, {
     accountId: 'account',
     chatId: 'chat',
@@ -589,12 +561,19 @@ test('a usual effort left to the provider is named in the menu', async () => {
       {
         id: 'one',
         name: 'One',
-        model_selection: selection({ usual_effort: 'default', effort_options: effortOptions }),
+        model_selection: selection({
+          reasoning_effort: 'low',
+          seat_effort: 'low',
+          usual_effort: 'high',
+          effort_options: effortOptions,
+        }),
       },
     ],
   });
+  expect(modelTrigger('One')).toHaveTextContent('GPT-6.1 Sol · Low');
   await openModelMenu('One');
-  expect(screen.getByRole('menuitemradio', { name: 'Usual (Medium)' })).toBeInTheDocument();
+  expect(screen.queryByTestId('model-effort')).not.toBeInTheDocument();
+  expect(screen.queryByRole('menuitemradio', { name: /Usual|Low|Medium|High/ })).not.toBeInTheDocument();
 });
 
 test('a refused selection shows the server error', async () => {

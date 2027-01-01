@@ -111,7 +111,7 @@
     return row?.model_label || null;
   }
 
-  async function selectModel(agent, modelId, effort) {
+  async function selectModel(agent, modelId) {
     if (savingModelFor) return;
     savingModelFor = agent.id;
     try {
@@ -119,7 +119,7 @@
         method: 'PATCH',
         credentials: 'same-origin',
         headers: csrfHeaders(),
-        body: JSON.stringify({ agent_id: agent.id, model_id: modelId, effort }),
+        body: JSON.stringify({ agent_id: agent.id, model_id: modelId }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.model_selection) {
@@ -245,7 +245,7 @@
               running={activeAgentIds.has(agent.id)}
               runningLabel={runningModelLabel(agent)}
               saving={savingModelFor === agent.id}
-              onselect={(modelId, effort) => selectModel(agent, modelId, effort)} />
+              onselect={(modelId) => selectModel(agent, modelId)} />
           {/if}
         </div>
       {/each}

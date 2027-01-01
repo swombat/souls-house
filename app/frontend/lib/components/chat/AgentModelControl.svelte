@@ -5,7 +5,6 @@
   // relabelled.
   import * as DropdownMenu from '$lib/components/shadcn/dropdown-menu/index.js';
   import { CaretDown, Spinner, Warning } from 'phosphor-svelte';
-  import ModelEffortChoices from '$lib/components/chat/ModelEffortChoices.svelte';
   import { effortLabel } from '$lib/effort-label.js';
   import { shortModelLabel } from '$lib/short-model-label.js';
 
@@ -24,7 +23,8 @@
   const currentValue = $derived(
     selection.seat_model_id ?? (selection.selected_by_conversation ? selection.model_id : DEFAULT_VALUE)
   );
-  // A chosen effort is named on the button; the usual one is in the menu.
+  // An effort set by the room or by the resident is named on the button. It is
+  // not a choice in this menu (Daniel, JyDBVM): defaults live in settings.
   const seatEffort = $derived(selection.seat_effort && effortLabel(selection.effort_options, selection.seat_effort));
   const effortSuffix = $derived(seatEffort ? ` · ${seatEffort}` : '');
   const triggerText = $derived(`${running ? 'Next: ' : ''}${nextLabel}${effortSuffix}`);
@@ -45,13 +45,6 @@
     }
     return `${agent.name} uses its default, ${selection.default_label}. Choose a model for this conversation.`;
   });
-
-  // Every choice states both, so an effort goes with the model choice it is
-  // being made for, and choosing a model returns to the usual effort on it.
-  function chooseEffort(value) {
-    if (saving) return;
-    onselect?.(currentValue, value);
-  }
 
   function choose(value) {
     // The server treats a repeat selection as a no-op, so don't second-guess
@@ -119,13 +112,5 @@
         {/each}
       {/if}
     </DropdownMenu.RadioGroup>
-    {#if !selection.problem}
-      <ModelEffortChoices
-        config={selection.effort_options}
-        modelLabel={nextLabel}
-        effort={selection.seat_effort}
-        usual={selection.usual_effort}
-        onselect={chooseEffort} />
-    {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>
