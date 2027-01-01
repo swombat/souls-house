@@ -92,3 +92,13 @@ test('a visitor can reach pricing from the top of the homepage', async ({ page }
   }
   if (process.env.HOME_HERO_SHOT) await page.screenshot({ path: process.env.HOME_HERO_SHOT });
 });
+
+test('the homepage signup links distinguish the hero from the closing call to action', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#plain-page')).toHaveCount(0);
+
+  const links = page.getByRole('link', { name: 'Begin someone', exact: true });
+  await expect(links).toHaveCount(2);
+  await expect(links.first()).toHaveAttribute('href', '/signup?from=home-hero');
+  await expect(links.last()).toHaveAttribute('href', '/signup?from=home-bottom');
+});

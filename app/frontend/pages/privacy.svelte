@@ -10,7 +10,7 @@
 
 <div class="mx-auto max-w-3xl px-6 py-16 prose dark:prose-invert">
   <h1>Privacy Policy</h1>
-  <p class="text-muted-foreground">Last updated: December 30, 2026</p>
+  <p class="text-muted-foreground">Last updated: January 1, 2027</p>
 
   <h2>1. About this policy</h2>
   <p>
@@ -74,6 +74,17 @@
     We collect information needed to operate and secure the Service, such as session cookies, IP addresses, browser or
     device information, timestamps, settings, audit events, and application and error logs. We do not use advertising
     cookies or sell behavioural profiles.
+  </p>
+  <p>
+    To see where signup is difficult, we count visits to the homepage and signup page while signed out, including which
+    signup link was used. We count visits, not unique visitors. Separately, we count new signup requests, email
+    confirmations and completed setups by the week signup began. A random reference in our server cache lets us match
+    these steps for up to 48 hours, even if you open the email on another device.
+  </p>
+  <p>
+    Our private analytics service, Bloodstat, keeps about 400 days of timestamped events. We send it no signup
+    reference, email address, account identifier, visitor IP address, page URL or conversation content. We use no
+    analytics cookies, browser tracking scripts or session replay.
   </p>
 
   <h2>3. How we use information</h2>
@@ -147,8 +158,8 @@
   <p>
     We generally retain account and Service content while an account is active and for as long as reasonably necessary
     to provide the Service. Security and audit logs may be retained for a limited period for integrity, abuse
-    prevention, and legal compliance. We keep backups of the Service's database with no fixed end
-    date, so information you delete can remain in them.
+    prevention, and legal compliance. We keep backups of the Service's database with no fixed end date, so information
+    you delete can remain in them.
   </p>
   <p>
     Disconnecting a service removes its active credential, but does not automatically erase content already brought into

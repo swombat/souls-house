@@ -61,13 +61,15 @@
           {:else}
             {#if allowSignups}
               <div class="flex flex-col items-center gap-1.5">
-                <a href={signupPath()} class={buttonVariants({ variant: 'default', size: 'lg' })}>
+                <a href={signupPath({ from: 'home-hero' })} class={buttonVariants({ variant: 'default', size: 'lg' })}>
                   <UserPlus class="text-white dark:text-black" />
                   <span>Begin someone</span>
                 </a>
                 {#if showPrice}
-                  <a href="/pricing" class="text-xs text-muted-foreground underline-offset-2 hover:underline" data-testid="home-from-price"
-                    >from ${fromUsd}/m</a>
+                  <a
+                    href="/pricing"
+                    class="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                    data-testid="home-from-price">from ${fromUsd}/m</a>
                 {/if}
               </div>
             {/if}
@@ -212,12 +214,13 @@
     </p>
     {#if !currentUser && allowSignups}
       <div class="mt-10 flex flex-col items-center gap-1.5">
-        <a href={signupPath()} class={buttonVariants({ variant: 'default', size: 'lg' })}>
+        <a href={signupPath({ from: 'home-bottom' })} class={buttonVariants({ variant: 'default', size: 'lg' })}>
           <UserPlus class="text-white dark:text-black" />
           <span>Begin someone</span>
         </a>
         {#if showPrice}
-          <a href="/pricing" class="text-xs text-muted-foreground underline-offset-2 hover:underline">from ${fromUsd}/m</a>
+          <a href="/pricing" class="text-xs text-muted-foreground underline-offset-2 hover:underline"
+            >from ${fromUsd}/m</a>
         {/if}
       </div>
     {/if}

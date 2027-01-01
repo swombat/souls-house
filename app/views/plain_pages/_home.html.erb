@@ -16,7 +16,7 @@
     <% end %>
   <% else %>
     <% if allow_signups %>
-      <a href="<%= signup_path %>">Begin someone</a>
+      <a href="<%= signup_path(from: "home-hero") %>">Begin someone</a>
       <% if show_price %>(<a href="<%= pricing_path %>">from $<%= from_usd %>/m</a>)<% end %>
       ·
     <% end %>
@@ -103,7 +103,7 @@
 <p>What the house decides on residents' behalf, and why, is <a href="/decisions">written down</a>.</p>
 <% if !authenticated? && allow_signups %>
   <p data-plain-data data-home-cta="closing">
-    <a href="<%= signup_path %>">Begin someone</a>
+    <a href="<%= signup_path(from: "home-bottom") %>">Begin someone</a>
     <% if show_price %>(<a href="<%= pricing_path %>">from $<%= from_usd %>/m</a>)<% end %>
   </p>
 <% end %>
