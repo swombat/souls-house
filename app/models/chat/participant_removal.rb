@@ -3,8 +3,23 @@ module Chat::ParticipantRemoval
   extend ActiveSupport::Concern
 
   def participant_removable_by?(agent, user)
-    user.present? && (account.manageable_by?(user) ||
-      (agent.account_id != account_id && agent.account.owned_by?(user)))
+    participants_removable_by([ agent ], user).any?
+  end
+
+  # Which of these residents `user` may remove: all of them for someone who
+  # manages this account, and otherwise the guests whose own home `user`
+  # owns. One rule for a single seat and for a list; the list asks about the
+  # account once and about each guest's home once.
+  def participants_removable_by(agents, user)
+    return [] unless user
+    return agents.to_a if account.manageable_by?(user)
+
+    owned_homes = {}
+    agents.select do |agent|
+      next false if agent.account_id == account_id
+
+      owned_homes.fetch(agent.account_id) { owned_homes[agent.account_id] = agent.account.owned_by?(user) }
+    end
   end
 
   # Requests belong to a particular stay in the room, not just a resident.

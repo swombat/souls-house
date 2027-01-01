@@ -42,6 +42,9 @@ module Agent::RuntimeAvailability
   # again; the owner's own pause and every other stop reason are separate.
   def billing_held?
     return false if new_record?
+    # A list that preloaded the entitlement already has the answer; anything
+    # else asks the database now, so a hold is never read from a stale row.
+    return resident_entitlement&.state == "held" if association(:resident_entitlement).loaded?
 
     ResidentEntitlement.where(agent_id: id, state: "held").exists?
   end

@@ -13,13 +13,17 @@ module Agents
 
     attr_reader :agent, :chat, :model_id, :provider, :model, :reasoning_effort, :problem, :selected_by_conversation
 
-    def self.for(agent, chat: nil)
-      new(agent, chat: chat)
+    # seats: the conversation's seats by resident id, when the caller has
+    # already read them for a list of residents. Without it the seat is read
+    # here, which is what a turn wants: the seat as it is now.
+    def self.for(agent, chat: nil, seats: nil)
+      new(agent, chat: chat, seats: seats)
     end
 
-    def initialize(agent, chat: nil)
+    def initialize(agent, chat: nil, seats: nil)
       @agent = agent
       @chat = chat
+      @seat = seats[agent.id] if seats
       selected = seat&.model_id.presence
       @selected_by_conversation = selected.present? && selected != agent.model_id
       @model_id = selected || agent.model_id

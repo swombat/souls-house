@@ -60,4 +60,34 @@ class SettingTest < ActiveSupport::TestCase
     assert_not setting.voice_mode_enabled_for?(nil)
   end
 
+  test "read_once gives a page one reading of the settings, and only inside its block" do
+    Setting.instance
+    reads = lambda do |&block|
+      count = 0
+      counter = ->(*, payload) { count += 1 if payload[:sql].include?('FROM "settings"') }
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { Setting.uncached(&block) }
+      count
+    end
+
+    assert_equal 3, reads.call { 3.times { Setting.instance } }
+    assert_equal 1, reads.call { Setting.read_once { 3.times { Setting.instance } } }
+    assert_equal 1, reads.call { Setting.read_once { Setting.read_once { Setting.instance } || Setting.instance } }
+
+    Setting.read_once do
+      assert_not Setting.instance.paid_fallback_enabled?
+      Setting.update_all(paid_fallback_enabled: true)
+      assert_not Setting.instance.paid_fallback_enabled?, "the page keeps the reading it started with"
+    end
+    assert Setting.instance.paid_fallback_enabled?, "and the next reader sees the settings as they are"
+
+    Setting.read_once do
+      Setting.instance
+      Setting.first.update!(paid_fallback_enabled: false)
+      assert_not Setting.instance.paid_fallback_enabled?, "a save inside the block is read back"
+    end
+
+    assert_raises(RuntimeError) { Setting.read_once { raise "a page that failed" } }
+    assert_nil Current.settings_read_once
+  end
+
 end

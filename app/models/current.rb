@@ -6,6 +6,7 @@ class Current < ActiveSupport::CurrentAttributes
   attribute :api_agent
   attribute :api_user
   attribute :site_admin_answer
+  attribute :settings_read_once
 
   # User can come from either session (web) or api_user (API)
   def user

@@ -16,6 +16,20 @@ class BillingHoldTest < ActiveSupport::TestCase
       state: "active", tier: "conversation")
   end
 
+  test "a list that preloaded the entitlement and a single resident give the same answer" do
+    listed = -> { Agent.for_conversation_list.find(@agent.id) }
+    assert_not listed.call.billing_held?
+    assert_not @agent.billing_held?
+
+    fall_asleep!
+    assert listed.call.billing_held?
+    # A resident loaded before the hold, with nothing preloaded, asks now.
+    assert @agent.billing_held?
+
+    @entitlement.destroy!
+    assert_not listed.call.billing_held?
+  end
+
   def fall_asleep!(at: Time.current)
     @entitlement.update!(state: "held", held_at: at)
   end
