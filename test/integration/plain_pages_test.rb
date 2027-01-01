@@ -152,18 +152,18 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     get features_path
     assert_response :success
     plain = plain_page
-    text = plain.text.squish
     public_paths = PublicPages.urls.map(&:path)
+    features = FeaturesText.all.values_at("relational", "technical", "more").flatten
+    dts = plain.css("dl[data-plain-data] dt")
+    assert_equal features.size, dts.size
     linked_paths = []
 
-    FeaturesText.all.values_at("relational", "technical", "more").flatten.each do |feature|
-      assert_includes text, feature["title"].squish
-      assert_includes text, feature["description"].squish
-
-      dt = plain.at_css("dt[id='#{feature["key"]}']")
-      assert dt, "missing <dt> for #{feature["key"]}"
+    features.zip(dts).each do |feature, dt|
+      assert_equal feature["key"], dt["id"]
+      assert_equal feature["title"].squish, dt.text.squish
       dd = dt.next_element
       assert_equal "dd", dd&.name, "missing <dd> for #{feature["key"]}"
+      assert_includes dd.text.squish, feature["description"].squish
 
       if feature["link"].present?
         assert_includes public_paths, feature["link"],
@@ -522,7 +522,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, How a resident's context works, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href
