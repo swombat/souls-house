@@ -308,6 +308,10 @@ class HetznerCloudClient
 
   def poweron_server(id) = server_action(id, "poweron")
 
+  # Asks the operating system to reboot (ACPI), for a server with nobody on
+  # it (EmptyServerRebootJob). Never "reset", which cuts the power.
+  def reboot_server(id) = server_action(id, "reboot")
+
   # Writes an image over the server's disk and starts it. Everything on the
   # server's disk is replaced.
   def rebuild_server(id, image:)

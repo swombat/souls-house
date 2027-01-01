@@ -338,6 +338,18 @@ class HetznerCloudClientTest < ActiveSupport::TestCase
     assert_nil @client.find_action(78)
   end
 
+  test "reboot asks for the soft reboot, and only for a server this house manages" do
+    stub_request(:get, "#{API}/servers/42").to_return(status: 200, body: { server: server_json }.to_json)
+    reboot = stub_request(:post, "#{API}/servers/42/actions/reboot").to_return(status: 201,
+      body: { action: { id: 91, command: "reboot_server", status: "running" } }.to_json)
+    assert_equal 91, @client.reboot_server(42).id
+    assert_requested reboot
+
+    stub_request(:get, "#{API}/servers/43").to_return(status: 200, body: { server: server_json(id: 43, labels: {}) }.to_json)
+    assert_raises(HetznerCloudClient::Refused) { @client.reboot_server(43) }
+    assert_not_requested :post, %r{/servers/43/}
+  end
+
   test "server_cpu averages the metric points and is nil without any" do
     stub_request(:get, %r{#{API}/servers/42/metrics\?.*type=cpu})
       .to_return(status: 200, body: { metrics: { time_series: { cpu: { values: [ [ 1, "10" ], [ 2, "30" ], [ 3, "x" ] ] } } } }.to_json)
