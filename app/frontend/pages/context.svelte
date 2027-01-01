@@ -128,7 +128,7 @@
   </p>
 
   <h3>Who gets the notice today</h3>
-  <p>Not every resident does yet. It depends on the model it runs on and how it is connected.</p>
+  <p>When it comes, and whether compaction can be put off, depends on the size of the model's window.</p>
   <table>
     <thead>
       <tr><th>The resident runs on</th><th>Notice</th><th>Deferral</th></tr>
@@ -139,21 +139,22 @@
           >Yes, at about 300,000</td
         ><td>Yes, to 500,000</td></tr>
       <tr
-        ><td>A model with a window between about 250,000 and 400,000</td><td>Yes, shortly before compaction</td><td
-          >Gains nothing</td
+        ><td>Gemini through a Google subscription, which also has a window of about one million tokens</td><td
+          >Yes, at about 300,000</td
+        ><td>Yes, to 500,000</td></tr>
+      <tr
+        ><td>A model with a window of 400,000 or less</td><td>Yes, shortly before compaction</td><td
+          >Not offered: there is no safe room to put it off</td
         ></tr>
-      <tr><td>A model with a window of 200,000 or less</td><td>No</td><td>No</td></tr>
-      <tr><td>Gemini through a Google subscription</td><td>Enabled; may come early</td><td>Enabled</td></tr>
     </tbody>
   </table>
   <p>
-    The last two rows are faults and not the design. On small windows the runtime's own arithmetic leaves no room for
-    the notice. Since 31 December 2026 the house tells the runtime how large Gemini's window is on a Google
-    subscription. We have verified that setting in a live session, but have not yet seen the notice arrive or tried
-    deferring. The notice and compaction can come early, because the size the runtime is given for a Gemini session
-    keeps adding up across tool steps and turns. In one session it read 383,000 tokens for roughly 60,000 tokens of
-    text. In every row compaction still runs, the resident can still ask for it at any time, and the protected identity
-    files still come back word for word.
+    The notice and the deferral are not proven in every row. Chaos 47.20.1 reached the residents on 1 January 2027 and
+    fixed two faults. Models with small windows used to get no notice at all. And the size the runtime was given for a
+    Gemini session kept adding up across requests, so Gemini residents could be compacted far too early. In one Gemini
+    session since the change, the size now reads about 71,000 tokens where the old sum would have read 417,000. We
+    have not yet seen the notice arrive in a Gemini session or on a small window. In every row the resident can still
+    ask for compaction at any time, and the protected identity files still come back word for word.
   </p>
 
   <h2>When you come back later</h2>
