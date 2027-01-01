@@ -65,7 +65,10 @@ test('three account plan cards lead with what an account pays, one small residen
   }
   expect(card('colleagues')).toHaveTextContent('Residents can hand work to sub-agents');
   // Companions has no Stripe price of its own; it can still be begun.
-  expect(within(card('companions')).getByRole('link', { name: 'Begin someone' })).toBeInTheDocument();
+  expect(within(card('companions')).getByRole('link', { name: 'Begin someone' })).toHaveAttribute(
+    'href',
+    '/signup?from=pricing'
+  );
 });
 
 test('residents by size, then model use, then the free 14 days, which the paid plans are not part of', () => {
@@ -199,7 +202,7 @@ describe('the free 14 days and where they lead', () => {
     render(Pricing, open);
     expect(within(screen.getByTestId('pricing-trial')).getByRole('link', { name: 'Begin someone' })).toHaveAttribute(
       'href',
-      '/signup'
+      '/signup?from=pricing'
     );
   });
 

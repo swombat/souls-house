@@ -9,9 +9,11 @@ class RegistrationsController < ApplicationController
   before_action :load_pending_user, only: [ :set_password, :update_password ]
 
   def new
+    returning = session[:inertia_errors].present? || flash[:alert].present?
     render inertia: "registrations/new", props: {
       free_trial_offered: Billing::Trial.site_offered?
     }
+    SignupCounts.page(request, "signup_arrival") if response.ok? && !authenticated? && !returning
   end
 
   def create
@@ -54,6 +56,7 @@ class RegistrationsController < ApplicationController
     end
 
     session[:pending_confirmation_email] = user.email_address
+    SignupCounts.new(user).requested if user.was_new_record? && !authenticated?
     redirect_with_confirmation_sent(user.was_new_record?)
     true
   rescue ActiveRecord::RecordInvalid => e
@@ -81,6 +84,7 @@ class RegistrationsController < ApplicationController
   def confirm_account_and_redirect
     membership = Membership.confirm_by_token!(params[:token])
     user = membership.user
+    SignupCounts.new(user).confirmed unless membership.invitation?
     session.delete(:pending_confirmation_email)
 
     if user.password_digest?
@@ -132,6 +136,7 @@ class RegistrationsController < ApplicationController
       end
     end
 
+    SignupCounts.new(@user).completed unless session[:pending_invitation_account_id]
     session.delete(:pending_password_user_id)
     session.delete(:pending_confirmation_email)
     invited_account = @user.confirmed_accounts.find_by(id: session.delete(:pending_invitation_account_id))

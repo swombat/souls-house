@@ -56,7 +56,7 @@ describe('planAction', () => {
   });
 
   it('sends a signed-out visitor to signup, or to sign in when signups are closed', () => {
-    expect(planAction({ plan: partners, billingOpen: true, allowSignups: true }).href).toBe('/signup');
+    expect(planAction({ plan: partners, billingOpen: true, allowSignups: true }).href).toBe('/signup?from=pricing');
     expect(planAction({ plan: partners, billingOpen: true, allowSignups: false }).href).toBe('/login');
   });
 
@@ -166,7 +166,7 @@ describe('trialShown and trialAction', () => {
     expect(trialAction({ user: null, allowSignups: true })).toEqual({
       kind: 'link',
       label: 'Begin someone',
-      href: '/signup',
+      href: '/signup?from=pricing',
     });
     expect(trialAction({ user: null, allowSignups: false })).toEqual({
       kind: 'link',

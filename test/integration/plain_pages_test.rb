@@ -186,6 +186,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
 
   test "home plain copy renders hero and closing calls to action for visitors, native app, and signed-in users" do
     from_usd = Billing.usd(Billing::AccountPlan.all.map(&:from_usd).min)
+    hero_signup = signup_path(from: "home-hero")
+    closing_signup = signup_path(from: "home-bottom")
     Setting.instance.update!(allow_signups: true)
 
     get root_path
@@ -193,18 +195,18 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     plain = plain_page
     hero = plain.at_css("[data-home-cta='hero']")
     closing = plain.at_css("[data-home-cta='closing']")
-    assert_equal "Begin someone", hero.at_css("a[href='#{signup_path}']")&.text&.squish
+    assert_equal "Begin someone", hero.at_css("a[href='#{hero_signup}']")&.text&.squish
     assert_equal "from $#{from_usd}/m", hero.at_css("a[href='#{pricing_path}']")&.text&.squish
     assert_equal "Log in", hero.at_css("a[href='#{login_path}']")&.text&.squish
-    assert_equal "Begin someone", closing.at_css("a[href='#{signup_path}']")&.text&.squish
+    assert_equal "Begin someone", closing.at_css("a[href='#{closing_signup}']")&.text&.squish
     assert_equal "from $#{from_usd}/m", closing.at_css("a[href='#{pricing_path}']")&.text&.squish
 
     get root_path, headers: { "User-Agent" => "Mozilla/5.0 SoulsHouseApp/ios" }
     assert_response :success
     native_plain = plain_page
-    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='hero'] a[href='#{signup_path}']")&.text&.squish
+    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='hero'] a[href='#{hero_signup}']")&.text&.squish
     assert_equal "Log in", native_plain.at_css("[data-home-cta='hero'] a[href='#{login_path}']")&.text&.squish
-    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='closing'] a[href='#{signup_path}']")&.text&.squish
+    assert_equal "Begin someone", native_plain.at_css("[data-home-cta='closing'] a[href='#{closing_signup}']")&.text&.squish
     assert_nil native_plain.at_css("a[href='#{pricing_path}']")
     assert_not_includes native_plain.text, "from $#{from_usd}/m"
 
@@ -213,7 +215,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_response :success
     closed_plain = plain_page
     assert_equal "Log in", closed_plain.at_css("[data-home-cta='hero'] a[href='#{login_path}']")&.text&.squish
-    assert_nil closed_plain.at_css("[data-home-cta='hero'] a[href='#{signup_path}']")
+    assert_nil closed_plain.at_css("[data-home-cta='hero'] a[href^='#{signup_path}']")
     assert_nil closed_plain.at_css("[data-home-cta='hero'] a[href='#{pricing_path}']")
     assert_nil closed_plain.at_css("[data-home-cta='closing']")
     Setting.instance.update!(allow_signups: true)
@@ -224,7 +226,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_response :success
     signed_in_hero = plain_page.at_css("[data-home-cta='hero']")
     assert_equal "Your residents", signed_in_hero.at_css("a[href='#{account_agents_path(user.default_account)}']")&.text&.squish
-    assert_nil signed_in_hero.at_css("a[href='#{signup_path}']")
+    assert_nil signed_in_hero.at_css("a[href^='#{signup_path}']")
     assert_nil signed_in_hero.at_css("a[href='#{login_path}']")
     assert_nil plain_page.at_css("[data-home-cta='closing']")
 
@@ -240,7 +242,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
     assert_response :success
     solo_hero = plain_page.at_css("[data-home-cta='hero']")
     assert_equal "Your accounts", solo_hero.at_css("a[href='#{no_account_path}']")&.text&.squish
-    assert_nil solo_hero.at_css("a[href='#{signup_path}']")
+    assert_nil solo_hero.at_css("a[href^='#{signup_path}']")
     assert_nil solo_hero.at_css("a[href='#{login_path}']")
     assert_nil plain_page.at_css("[data-home-cta='closing']")
   end
@@ -443,8 +445,8 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       assert_includes trial_text, "With no card added, it goes to sleep on day #{Billing::Trial::DAYS}. Nothing is deleted."
       assert_includes trial_text,
         "Partners and Colleagues are not part of them: their $29.99 or $59.99 a month needs a card."
-      assert trial.at_css("a[href='/signup']"), "signed-out trial action should link to /signup"
-      assert plain.at_css("article[data-plan='companions'] a[href='/signup']")
+      assert trial.at_css("a[href='/signup?from=pricing']"), "signed-out trial action should link to signup from pricing"
+      assert plain.at_css("article[data-plan='companions'] a[href='/signup?from=pricing']")
 
       Setting.instance.update!(free_trial_enabled: false)
       get pricing_path

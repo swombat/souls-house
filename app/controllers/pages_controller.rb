@@ -1,6 +1,9 @@
 class PagesController < ApplicationController
 
   allow_unauthenticated_access
+  after_action only: :home do
+    SignupCounts.page(request, "home_view") if response.ok? && !authenticated?
+  end
   # No pricing inside the phone app (NativeApp).
   refuse_in_native_app only: :pricing
 
@@ -283,7 +286,7 @@ class PagesController < ApplicationController
 
   def pricing_signed_out_action
     if shared_site_settings[:allow_signups]
-      { kind: :link, label: "Begin someone", href: "/signup" }
+      { kind: :link, label: "Begin someone", href: signup_path(from: "pricing") }
     else
       { kind: :link, label: "Sign in", href: "/login" }
     end

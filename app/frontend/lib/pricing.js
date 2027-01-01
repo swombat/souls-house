@@ -94,7 +94,7 @@ export function planAction({ plan, billingOpen, user, account, isAccountAdmin, a
     return { kind: 'note', label: "The account's owner chooses its plan, on the Billing tab." };
   }
 
-  if (allowSignups) return { kind: 'link', label: 'Begin someone', href: '/signup' };
+  if (allowSignups) return { kind: 'link', label: 'Begin someone', href: '/signup?from=pricing' };
   return { kind: 'link', label: 'Sign in', href: '/login' };
 }
 
