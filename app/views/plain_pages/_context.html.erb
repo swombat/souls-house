@@ -130,24 +130,27 @@
   tools to read back through its own session from before the compaction.
 </p>
 
-<h3>Who gets the notice today</h3>
-<p>When it comes, and whether compaction can be put off, depends on the size of the model's window.</p>
+<h3>When the notice is due</h3>
+<p>
+  With the house's standard settings, these are the points at which the runtime tries to warn the resident. A large
+  step or a large incoming message can still take the session straight to compaction.
+</p>
 <table>
   <thead>
-    <tr><th>The resident runs on</th><th>Notice</th><th>Deferral</th></tr>
+    <tr><th>The resident runs on</th><th>Notice due</th><th>Deferral available</th></tr>
   </thead>
   <tbody>
     <tr
       ><td>A model with a one-million-token window that the runtime knows the size of, such as Claude or Kimi</td><td
-        >Yes, at about 300,000</td
+        >At about 300,000</td
       ><td>Yes, to 500,000</td></tr>
     <tr
       ><td>Gemini through a Google subscription, which also has a window of about one million tokens</td><td
-        >Yes, at about 300,000</td
+        >At about 300,000</td
       ><td>Yes, to 500,000</td></tr>
     <tr
-      ><td>A model with a window of 400,000 or less</td><td>Yes, shortly before compaction</td><td
-        >Not offered: there is no safe room to put it off</td
+      ><td>A model with a window of 400,000 or less</td><td>Shortly before compaction</td><td
+        >No: there is no safe room to put it off</td
       ></tr>
   </tbody>
 </table>
