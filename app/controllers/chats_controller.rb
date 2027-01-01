@@ -7,6 +7,7 @@ class ChatsController < ApplicationController
   require_feature_enabled :chats
   before_action :set_chat, except: [ :index, :create, :new, :search ]
   before_action :require_available_agents, only: [ :index, :new ]
+  around_action :read_settings_once, only: [ :index, :new, :show ]
 
   def index
     select_room_from_params
@@ -297,29 +298,56 @@ class ChatsController < ApplicationController
     agents_json(scope, as: as)
   end
 
+  # Each resident is built from rows read for the whole list: the preloads of
+  # Agent.for_conversation_list, this conversation's seats, and one answer
+  # about who the viewer may remove. A list costs the same number of queries
+  # however many residents are on it (chat_resident_list_queries_test).
   def agents_json(agents, as: nil)
-    records = agents.to_a
+    records = agents.for_conversation_list.to_a
     guest_ids = records.filter_map { |agent| agent.id if agent.account_id != current_account.id }
     guest_invites = guest_ids.any? ? current_account.guest_memberships.where(agent_id: guest_ids).pluck(:agent_id, :invite_to_new_conversations).to_h : {}
+    removable_ids = removable_agent_ids(records)
     # One page asks for the room's residents and for the addable ones, and the
     # same resident appears in both; build each one once per request.
     @agents_json_memo ||= {}
 
     records.map do |agent|
       @agents_json_memo[[ agent.id, as ]] ||= begin
-        json = as.present? ? agent.as_json(as: as) : agent.as_json
-        subscription = Agents::ProviderSubscriptionPresentation.call(agent)
-        json = json.merge("provider_subscription" => subscription) if subscription
-        # Which model this resident will run on here next, and what it may choose.
-        json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat).as_json) if @chat&.persisted?
         guest = agent.account_id != current_account.id
-        json["guest"] = guest
-        json["invite_to_new_conversations"] = guest ? guest_invites.fetch(agent.id, false) : true
-        json["can_remove_from_chat"] = @chat&.persisted? &&
-          @chat.agents.exists?(agent.id) && @chat.participant_removable_by?(agent, Current.user)
-        json
+        agent_list_json(agent, as: as).merge(
+          "guest" => guest,
+          "invite_to_new_conversations" => guest ? guest_invites.fetch(agent.id, false) : true,
+          "can_remove_from_chat" => @chat&.persisted? && removable_ids.include?(agent.id)
+        )
       end
     end
+  end
+
+  def agent_list_json(agent, as:)
+    json = as.present? ? agent.as_json(as: as) : agent.as_json
+    subscription = Agents::ProviderSubscriptionPresentation.call(agent)
+    json = json.merge("provider_subscription" => subscription) if subscription
+    # Which model this resident will run on here next, and what it may choose.
+    json = json.merge("model_selection" => Agents::ModelSelection.for(agent, chat: @chat, seats: chat_seats).as_json) if @chat&.persisted?
+    json
+  end
+
+  # This conversation's seats by resident id, read once a request.
+  def chat_seats
+    @chat_seats ||= @chat&.persisted? ? @chat.chat_agents.index_by(&:agent_id) : {}
+  end
+
+  # Only a seated resident can be removed, and who may remove one is
+  # Chat#participants_removable_by.
+  def removable_agent_ids(agents)
+    seated = agents.select { |agent| chat_seats.key?(agent.id) }
+    return Set.new if seated.empty?
+
+    @chat.participants_removable_by(seated, Current.user).to_set(&:id)
+  end
+
+  def read_settings_once(&)
+    Setting.read_once(&)
   end
 
   def runtime_interactions_for_timeline

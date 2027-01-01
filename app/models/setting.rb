@@ -25,6 +25,8 @@ class Setting < ApplicationRecord
   after_save :refresh_tweet_streams, if: :tweet_stream_changed?
   after_save :refresh_glossaries, if: :saved_change_to_site_name?
   after_save :invalidate_voice_mode, if: :voice_scope_changed?
+  # A page that saves the settings reads them again (Setting.read_once).
+  after_save { Current.settings_read_once&.delete(:row) }
 
   validates :max_accounts, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :voice_embedding_profile, inclusion: { in: FieldVoiceprints::Profiles::RECIPES.keys }
@@ -140,7 +142,27 @@ class Setting < ApplicationRecord
   end
 
   def self.instance
-    first_or_create!(site_name: ENV.fetch("SOULSHOUSE_SITE_NAME", "souls.house"))
+    held = Current.settings_read_once
+    return first_or_create!(site_name: ENV.fetch("SOULSHOUSE_SITE_NAME", "souls.house")) unless held
+
+    held[:row] ||= first_or_create!(site_name: ENV.fetch("SOULSHOUSE_SITE_NAME", "souls.house"))
+  end
+
+  # Inside the block, `Setting.instance` is the row as first read there. For
+  # building a page, which asks the house's settings once for each thing it
+  # shows (sixteen times to open a conversation, and once more for each
+  # resident listed). A save made inside the block is seen; a change made by
+  # another request is not, until the block ends. Not for anything that
+  # decides whether work may start: that reads the settings as they are now.
+  def self.read_once
+    return yield if Current.settings_read_once
+
+    begin
+      Current.settings_read_once = {}
+      yield
+    ensure
+      Current.settings_read_once = nil
+    end
   end
 
   # Read the same singleton row in web and worker, without provisioning it

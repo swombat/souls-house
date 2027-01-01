@@ -9,11 +9,11 @@ rubocop_metrics:
     Metrics/AbcSize: 716
     Metrics/BlockNesting: 3
     Metrics/ClassLength: 35
-    Metrics/CyclomaticComplexity: 467
+    Metrics/CyclomaticComplexity: 466
     Metrics/MethodLength: 210
     Metrics/ModuleLength: 4
     Metrics/ParameterLists: 81
-    Metrics/PerceivedComplexity: 470
+    Metrics/PerceivedComplexity: 469
 duplication:
   settings:
     paths:
@@ -23,7 +23,7 @@ duplication:
     min_tokens: 40
     min_lines: 5
   files: 1202
-  lines: 123959
+  lines: 124048
   duplicated_lines: 1272
 structure:
   services_files: 214

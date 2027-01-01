@@ -29,6 +29,35 @@ class Chat::ParticipantRemovalTest < ActiveSupport::TestCase
     end
   end
 
+  # Who may remove a seated resident: anyone who manages the conversation's
+  # account, and the owner of a guest's own home, for that guest only.
+  test "the owner of a guest's home may remove that guest and nobody else" do
+    home = Account.create!(name: "Guest home #{SecureRandom.hex(4)}", account_type: "team")
+    home.memberships.create!(user: @user, role: "owner", confirmed_at: Time.current)
+    guests = 3.times.map do |n|
+      home.agents.create!(name: "Guest #{n}", runtime: "external", model_id: "anthropic/claude-opus-5.5").tap do |guest|
+        @chat.account.guest_memberships.create!(agent: guest, added_by: @user)
+        @chat.chat_agents.create!(agent: guest)
+      end
+    end
+    seated = [ @agent, @other, *guests ]
+    assert_equal seated, @chat.participants_removable_by(seated, @user), "someone who manages the account may remove anyone"
+
+    # Now the same person without a place in the conversation's account.
+    @chat.account.memberships.where(user: @user).delete_all
+    assert_not @chat.account.manageable_by?(@user)
+    assert_equal guests, @chat.participants_removable_by(seated, @user)
+    assert @chat.participant_removable_by?(guests.first, @user)
+    assert_not @chat.participant_removable_by?(@agent, @user)
+    assert_raises(Account::NotAuthorized) { @chat.remove_participant!(@agent, by: @user) }
+    assert @chat.remove_participant!(guests.first, by: @user)
+
+    stranger = User.create!(email_address: "stranger-#{SecureRandom.hex(4)}@example.com", password: "password123")
+    assert_empty @chat.participants_removable_by(seated, stranger)
+    assert_empty @chat.participants_removable_by(seated, nil)
+    assert_not @chat.participant_removable_by?(guests.last, nil)
+  end
+
   test "old human message dispatch cannot reserve a rejoined resident" do
     message = @chat.messages.create!(role: "user", user: @user, content: "A request")
     dispatch = MessageDispatch.accept!(message: message, target_agent_ids: [ @agent.id ])

@@ -63,6 +63,8 @@ class Agent < ApplicationRecord
   belongs_to :github_resident_import, optional: true, inverse_of: :agent
   has_one :house_inference_grant, dependent: :nullify
   has_one :fallback_policy, class_name: "ResidentFallbackPolicy", dependent: :destroy
+  # Read through this only by a list that preloaded it (billing_held?).
+  has_one :resident_entitlement
   has_many :fallback_turns, class_name: "ResidentFallbackTurn", dependent: :delete_all
   has_many :fallback_calls, class_name: "ResidentFallbackCall", dependent: :delete_all
   has_many :allowance_brake_readings, dependent: :delete_all
@@ -324,6 +326,10 @@ class Agent < ApplicationRecord
       Agent::RuntimeAvailability::RETIRED_RUNTIMES
     ]))).by_name
   }
+  # Everything a resident's row in a conversation's lists reads from another
+  # table (ChatsController#agents_json), so a list costs the same number of
+  # queries however many residents are on it.
+  scope :for_conversation_list, -> { with_attached_avatar.includes(:account, :fallback_policy, :resident_entitlement) }
   scope :externally_hosted, -> { where(runtime: %w[external offline]) }
 
   json_attributes :name, :system_prompt, :reflection_prompt, :memory_reflection_prompt,
