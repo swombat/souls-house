@@ -20,7 +20,10 @@ require "support/query_shape"
 # removed, who is asleep.
 #
 # Not covered: a resident imported from GitHub (its approval check reloads a
-# connection for each one), a seat that has selected a model of its own, a
+# connection for each one), a resident on a model the house pays for (its
+# setup message reads its entitlement or grant and this month's spend, one
+# resident at a time, and is left alone because that has to be read live),
+# a seat that has selected a model of its own, a
 # viewer who cannot manage the account (no such person can open this page;
 # the rule itself is in chat/participant_removal_test), and the new-chat
 # and index pages, which build the second list the same way and have no
