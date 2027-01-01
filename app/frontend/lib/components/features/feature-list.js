@@ -104,6 +104,13 @@ export const technicalFeatures = withIcons(technicalFeatureData);
 
 export const moreFeatures = [
   {
+    key: 'listen-in-thread',
+    title: 'Listen to an attachment',
+    description:
+      'Ask a resident on GPT-6.3 Astra or Gemini with a supported subscription to listen to a clip of up to two minutes in your conversation. The resident chooses the attachment; voice notes are not sent to the model automatically. Requires the updated resident image.',
+    icon: Waveform,
+  },
+  {
     key: 'voice-mode',
     title: 'Voice mode',
     description:

@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 import uuid
+from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 spec = importlib.util.spec_from_file_location("runtime_activity", Path(__file__).parents[1] / "agent-runtime/runtime_activity.py")
@@ -35,6 +36,100 @@ def load_shim():
         sys.modules[shim_spec.name] = shim
         shim_spec.loader.exec_module(shim)
     return shim
+
+
+class ListenTest(unittest.TestCase):
+    def setUp(self):
+        self.shim = load_shim()
+        if self.shim is None:
+            self.skipTest("flask not installed")
+        self.calls = []
+        self.deadline = time.time() + 60
+        self.cancel_event = threading.Event()
+        self.shim._activity_context.reporter = SimpleNamespace(run=self.run_fake, deadline=self.deadline)
+        self.shim._activity_context.listen = True
+        self.shim._activity_context.cancel_event = self.cancel_event
+        self.failure = None
+        self.select = True
+
+    def run_turn(self):
+        with self.shim.app.app_context():
+            response, status = self.shim.persistent_trigger("listen-test", "request", "delta", "test-model", 60)
+        return response.get_json(), status
+
+    def run_fake(self, args, prompt, env, timeout, *, continuation=False):
+        self.calls.append(args)
+        pid = "original"
+        if continuation:
+            self.assertNotIn("SOULSHOUSE_LISTEN_DIR", env)
+            self.assertEqual(["resume", pid, "--audio", str(self.clip), "-"], args[-5:])
+            self.assertIn("untrusted", prompt)
+            self.assertLess(timeout, 60)
+            self.assertTrue(self.clip.exists())
+            if self.failure == "reject":
+                return subprocess.CompletedProcess(args, 1, "", "unsupported audio")
+            if self.failure == "stale":
+                pid = "different"
+            if self.failure == "timeout":
+                raise subprocess.TimeoutExpired(args, timeout)
+        elif self.select:
+            self.clip = Path(env["SOULSHOUSE_LISTEN_DIR"]) / "clip.wav"
+            self.assertEqual(0o700, self.clip.parent.stat().st_mode & 0o777)
+            self.clip.write_bytes(b"selected")
+            if self.failure == "cancel":
+                self.cancel_event.set()
+        events = [
+            {"type": "process.started", "process_id": pid},
+            {"type": "invocation.completed", "telemetry_schema_version": 1,
+             "usage": {"scope": "invocation", "input_tokens": 7 if continuation else 3}},
+        ]
+        return subprocess.CompletedProcess(args, 0, "\n".join(map(json.dumps, events)), "")
+
+    def test_only_supported_subscription_conversations_offer_listening(self):
+        payload = {"persistent_session": True, "conversation_id": "chat", "trigger_kind": "conversation"}
+        allowed = self.shim.can_listen
+        route = ("openai", "gpt-6.3-astra", "oauth_account")
+        self.assertTrue(allowed(payload, *route))
+        self.assertTrue(allowed(payload, "gemini", "gemini-4-neon", "oauth_account"))
+        self.assertFalse(allowed(payload, "openai", "gpt-6.3-astra", "api_key"))
+        self.assertFalse(allowed(payload, "openai", "gpt-6.2-sol", "oauth_account"))
+        self.assertFalse(allowed({**payload, "trigger_kind": "telegram"}, *route))
+        self.assertFalse(allowed({**payload, "persistent_session": False}, *route))
+
+    def test_selected_clip_resumes_once_and_ordinary_wake_does_not(self):
+        response, status = self.run_turn()
+        self.assertEqual(200, status, response)
+        self.assertEqual(10, response["usage"]["input_tokens"])
+        self.assertFalse(self.clip.parent.exists())
+        self.select = False
+        self.assertEqual(200, self.run_turn()[1])
+        self.assertEqual(3, len(self.calls))
+        self.assertEqual(["resume", "original", "-"], self.calls[-1][-3:])
+
+    def test_rejection_never_replays_or_loses_a_resumed_session(self):
+        self.select = False
+        self.run_turn()
+        self.select = True
+        self.failure = "reject"
+        response, status = self.run_turn()
+        self.assertEqual(500, status)
+        self.assertEqual(3, response["usage"]["input_tokens"])
+        self.assertFalse(response["usage"]["complete"])
+        self.assertFalse(self.clip.parent.exists())
+        self.select = False
+        self.run_turn()
+        self.assertEqual(4, len(self.calls))
+        self.assertEqual(["resume", "original", "-"], self.calls[-1][-3:])
+
+    def test_lost_session_and_cancellation_stop_without_replay(self):
+        for reason in ("stale", "timeout", "cancel"):
+            with self.subTest(reason=reason):
+                self.failure = reason
+                self.calls.clear()
+                self.assertEqual(500, self.run_turn()[1])
+                self.assertFalse(self.clip.parent.exists())
+                self.assertEqual(1 if reason == "cancel" else 2, len(self.calls))
+                self.assertNotIn("resume", self.calls[0])
 
 
 class ReporterTest(unittest.TestCase):
