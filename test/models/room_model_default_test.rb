@@ -99,8 +99,18 @@ class RoomModelDefaultTest < ActiveSupport::TestCase
     seeded = new_chat(room: @build)
     assert_equal "anthropic/claude-fable-5.1", seat(seeded, @agent).model_id
 
+    # Editing only the effort, back to usual included, keeps the model named.
+    [ "default", "max" ].each do |effort|
+      RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "anthropic/claude-fable-5.1", effort: effort)
+      assert_equal "anthropic/claude-fable-5.1", RoomModelDefault.find_by!(room: @build, agent: @agent).model_id
+    end
+
     @agent.update!(model_id: "anthropic/claude-opus-5.5", switchable_model_ids: [ "anthropic/claude-fable-5.1" ])
-    assert_equal "anthropic/claude-fable-5.1", seat(new_chat(room: @build), @agent).model_id
+    seeded = seat(new_chat(room: @build), @agent)
+    assert_equal [ "anthropic/claude-fable-5.1", "max" ], [ seeded.model_id, seeded.reasoning_effort ]
+
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "default", effort: "max")
+    assert_nil RoomModelDefault.find_by!(room: @build, agent: @agent).model_id, "choosing Default still unpins"
   end
 
   # Daniel, jyyWaj: Mira on Astra everywhere, medium where things get built and

@@ -61,14 +61,16 @@ class RoomModelDefault < ApplicationRecord
 
   # Set the room default. nil, "default" or the resident's own default model
   # leaves the model to the resident; no effort (or "default") leaves it at the
-  # resident's usual one. With neither the row is cleared. Returns the record,
-  # or nil when cleared.
+  # resident's usual one. With neither the row is cleared. A model the room
+  # already names stays named even once it is the resident's default, so
+  # changing only its effort never unpins it (Mira, #1579); "default" does.
+  # Returns the record, or nil when cleared.
   def self.set!(account:, room:, agent:, model_id:, effort: nil)
     model_id = model_id.to_s.strip
-    model_id = nil if model_id.blank? || model_id == "default" || model_id == agent.model_id
+    existing = find_by(account: account, room: room, agent: agent)
+    model_id = nil if model_id.blank? || model_id == "default" || (model_id == agent.model_id && model_id != existing&.model_id)
     effort = effort.to_s.strip
     effort = nil if effort.blank? || effort == "default"
-    existing = find_by(account: account, room: room, agent: agent)
     if model_id.nil? && effort.nil?
       existing&.destroy!
       return nil
