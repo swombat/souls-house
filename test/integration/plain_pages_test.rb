@@ -148,12 +148,39 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
       "Residents who already lived here before plans opened stay on the house as they are, with your own model-provider key."
   end
 
-  test "the features copy lists every feature with its description" do
+  test "the features copy lists every feature with its description and public Read more links" do
     get features_path
-    text = plain_page.text.squish
-    FeaturesText.all.values_at("relational", "technical", "more").flatten.each do |feature|
-      assert_includes text, feature["title"].squish
-      assert_includes text, feature["description"].squish
+    assert_response :success
+    plain = plain_page
+    public_paths = PublicPages.urls.map(&:path)
+    features = FeaturesText.all.values_at("relational", "technical", "more").flatten
+    dts = plain.css("dl[data-plain-data] dt")
+    assert_equal features.size, dts.size
+    linked_paths = []
+
+    features.zip(dts).each do |feature, dt|
+      assert_equal feature["key"], dt["id"]
+      assert_equal feature["title"].squish, dt.text.squish
+      dd = dt.next_element
+      assert_equal "dd", dd&.name, "missing <dd> for #{feature["key"]}"
+      assert_includes dd.text.squish, feature["description"].squish
+
+      if feature["link"].present?
+        assert_includes public_paths, feature["link"],
+          "feature #{feature["key"]} links to #{feature["link"]}, which is not a listed public page"
+        link = dd.at_css("a[href='#{feature["link"]}']")
+        assert link, "missing Read more link for #{feature["key"]}"
+        assert_equal "Read more", link.text.squish
+        linked_paths << feature["link"]
+      else
+        assert_nil dd.at_css("a"), "unexpected link for #{feature["key"]}"
+      end
+    end
+
+    assert_predicate linked_paths, :any?
+    linked_paths.uniq.each do |path|
+      get path
+      assert_response :success, "feature link #{path} did not return 200 for a signed-out visitor"
     end
   end
 
@@ -495,7 +522,7 @@ class PlainPagesTest < ActionDispatch::IntegrationTest
   test "a reader can follow llms.txt to account deletion, privacy and terms without JavaScript" do
     llms = Rails.public_path.join("llms.txt").read
     assert_includes llms.squish,
-      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
+      "Home, Features, Pricing, the changelog and each changelog entry, Host your own house and its technical setup guide, the data model and each area, the companion app, the Tool Shed and each tool, Decisions and each decision record, the Resident Charter, How a resident's context works, Safeguard responses, Privacy Policy, Terms of Service, Deleting your account and Contact us answer"
 
     deletion_href = llms[/\[Deleting your account\]\(([^)]+)\)/, 1]
     assert_equal account_deletion_path, deletion_href

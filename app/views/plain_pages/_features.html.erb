@@ -12,7 +12,12 @@
   <dl data-plain-data>
     <% list.each do |feature| %>
       <dt id="<%= feature["key"] %>"><strong><%= feature["title"] %></strong></dt>
-      <dd><%= feature["description"] %></dd>
+      <dd>
+        <%= feature["description"] %>
+        <% if feature["link"].present? %>
+          <a href="<%= feature["link"] %>">Read more</a>
+        <% end %>
+      </dd>
     <% end %>
   </dl>
 <% end %>
