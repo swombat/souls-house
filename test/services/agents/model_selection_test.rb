@@ -74,15 +74,37 @@ class Agents::ModelSelectionTest < ActiveSupport::TestCase
     selection = Agents::ModelSelection.for(@agent, chat: @room_a)
     assert_equal "medium", selection.reasoning_effort
     assert_not selection.selected_by_conversation
-    assert_includes selection.prompt_section, "This conversation chose that effort; your usual effort on Claude Opus 5.5 is high."
+    assert_includes selection.prompt_section, "That effort is set for this conversation; your usual effort on Claude Opus 5.5 is high."
     assert_includes @room_a.messages.where(role: "system").last.content,
       "will run on Claude Opus 5.5 at medium effort in this conversation from its next turn, " \
-      "instead of its default, Claude Opus 5.5 at high effort."
+      "instead of its default, Claude Opus 5.5 at the usual high effort."
 
     assert room_seat.select_model!("default", by: users(:user_1))
     assert_equal "high", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
     assert_nil room_seat.reload.reasoning_effort
-    assert_includes @room_a.messages.where(role: "system").last.content, "will run on its default, Claude Opus 5.5 at high effort,"
+    assert_includes @room_a.messages.where(role: "system").last.content, "will run on its default, Claude Opus 5.5 at the usual high effort,"
+  end
+
+  # Mira, #1579: chosen high and usual high once read the same, the repeat was
+  # refused as a duplicate message, and the reset rolled back.
+  test "the usual effort chosen by name and then released is two changes with two lines" do
+    room_seat = seat(@room_a)
+    room_seat.select_model!("anthropic/claude-opus-5.5", by: users(:user_1))
+    assert room_seat.select_model!("anthropic/claude-opus-5.5", effort: "high", by: users(:user_1))
+    assert room_seat.select_model!("anthropic/claude-opus-5.5", by: users(:user_1))
+    assert room_seat.select_model!("anthropic/claude-opus-5.5", effort: "high", by: users(:user_1))
+    assert_equal "high", room_seat.reload.reasoning_effort
+  end
+
+  test "an effort with the default model follows the default, and gives way if the new one does not offer it" do
+    seat(@room_a).select_model!("default", effort: "max", by: users(:user_1))
+    assert_nil seat(@room_a).model_id
+    assert_equal "max", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+
+    @agent.update!(model_id: "anthropic/claude-fable-5.1", switchable_model_ids: [ "anthropic/claude-opus-5.5" ])
+    assert_equal "max", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
+    @agent.update!(model_id: "google/gemini-4-neon", switchable_model_ids: [], reasoning_effort: "medium")
+    assert_equal "medium", Agents::ModelSelection.for(@agent, chat: @room_a).reasoning_effort
   end
 
   test "an effort chosen for the default model shows even when there is nothing to switch to" do
@@ -101,10 +123,9 @@ class Agents::ModelSelectionTest < ActiveSupport::TestCase
   end
 
   test "an effort needs a model that offers it" do
-    { [ "anthropic/claude-fable-5.1", "turbo" ] => /does not offer "turbo" effort; choose low, medium, high, xhigh or max/,
-      [ "default", "low" ] => /Choose a model id together with the effort/ }.each do |(model, effort), message|
-      error = assert_raises(ChatAgent::ModelNotAllowed) { seat(@room_a).select_model!(model, effort: effort, by: users(:user_1)) }
-      assert_match message, error.message
+    { "anthropic/claude-fable-5.1" => "Claude Fable 5.1", "default" => "Claude Opus 5.5" }.each do |model, label|
+      error = assert_raises(ChatAgent::ModelNotAllowed) { seat(@room_a).select_model!(model, effort: "turbo", by: users(:user_1)) }
+      assert_equal "#{label} does not offer \"turbo\" effort; choose low, medium, high, xhigh or max", error.message
     end
     assert_nil seat(@room_a).reload.model_id
   end

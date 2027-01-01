@@ -6,6 +6,7 @@ Usage:
   soulshouse-model CHAT_ID MODEL_ID        # select a model, at your usual effort on it
   soulshouse-model CHAT_ID MODEL_ID EFFORT # select a model and an effort it offers
   soulshouse-model CHAT_ID default         # follow your default model and effort again
+  soulshouse-model CHAT_ID default EFFORT  # your default model, at another effort here
 
 A change applies from your next turn in that conversation. It never starts a
 turn, and your current turn keeps the model it started with. Changing it needs
@@ -42,8 +43,7 @@ def describe_effort(selection) -> str:
     effort = selection.get("reasoning_effort")
     if not effort or effort == "default":
         return ""
-    chosen = ", chosen for this conversation" if selection.get("seat_effort") else ""
-    return f" at {effort} effort{chosen}"
+    return f" at {effort} effort"
 
 
 def describe_choice(choice) -> str:
@@ -110,6 +110,8 @@ def main() -> int:
             print(f"{selection.get('label')}{effort} was already selected here; nothing changed.")
     else:
         source = "selected for this conversation" if selection.get("selected_by_conversation") else "your default"
+        if selection.get("seat_effort"):
+            source += "; effort set for this conversation"
         print(f"Next turn here: {selection.get('label')}{effort} ({source}).")
     if selection.get("problem"):
         print(f"Problem: {selection['problem']}")

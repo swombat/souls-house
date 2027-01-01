@@ -14,8 +14,9 @@ class ChatAgent < ApplicationRecord
   # A private conversation's residents are chosen when it is made; nobody
   # is seated later, so its audience can't grow (eKmnrJ).
   validate :private_chat_seats_open, on: :create
-  # A new seat starts on the room's model for this resident, if it has one.
-  before_create :seed_model_from_room
+  # A new seat starts on the room's model and effort for this resident, if it
+  # has them.
+  before_create :seed_from_room
 
   # A second seat ends a quiet rhythm run's solitude (Chat::QuietRhythmRun).
   after_create_commit -> { chat.announce_listing_change }
@@ -46,10 +47,10 @@ class ChatAgent < ApplicationRecord
   # changed. Raises ModelNotAllowed for a model the resident may not use, or
   # an effort the model does not offer.
   #
-  # The effort belongs to the selected model, so choosing one needs a model id
-  # (the resident's own default model is one), and choosing a model without an
-  # effort returns to the resident's usual effort on it: low on Sol is never
-  # carried over to Astra.
+  # The effort is chosen with the model, and every choice states both:
+  # choosing a model without an effort returns to the resident's usual effort
+  # on it, so low on Sol is never carried over to Astra. With "default" the
+  # effort applies to whatever the resident's default model is.
   class ModelNotAllowed < StandardError; end
 
   def select_model!(requested, by:, effort: nil)
@@ -63,11 +64,9 @@ class ChatAgent < ApplicationRecord
 
     effort = effort.to_s.strip
     effort = nil if effort.blank? || effort == "default"
-    if effort
-      raise ModelNotAllowed, "Choose a model id together with the effort" unless requested
-      if (problem = Agent.effort_problem(requested, effort))
-        raise ModelNotAllowed, "#{Agent.label_for_model(requested)} #{problem}"
-      end
+    runs_on = requested || agent.model_id
+    if effort && (problem = Agent.effort_problem(runs_on, effort))
+      raise ModelNotAllowed, "#{Agent.label_for_model(runs_on)} #{problem}"
     end
 
     with_lock do
@@ -91,11 +90,11 @@ class ChatAgent < ApplicationRecord
     AgentBookmark.where(agent_id: agent_id, chat_id: chat_id, chat_agent_id: nil).update_all(chat_agent_id: id)
   end
 
-  def seed_model_from_room
-    return if model_id.present? || chat.nil? || agent.nil?
+  def seed_from_room
+    return if model_id.present? || reasoning_effort.present? || chat.nil? || agent.nil?
     return unless agent.account_id == chat.account_id
 
-    self.model_id = RoomModelDefault.model_for(account_id: chat.account_id, room_id: chat.room_id, agent: agent)
+    assign_attributes(RoomModelDefault.seat_attributes_for(account_id: chat.account_id, room_id: chat.room_id, agent: agent))
   end
 
   # A seat needs a resident hosted in the room's account, or a guest there.

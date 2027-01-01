@@ -240,7 +240,8 @@ module Accounts::Portability
         "rooms" => rooms.map { |room| { "key" => @room_keys[room.id], "name" => room.name, "description" => room.description } },
         "room_model_defaults" => @account.room_model_defaults.filter_map do |default|
           next unless @resident_keys[default.agent_id]
-          { "room_key" => default.room_id && @room_keys[default.room_id], "resident_key" => @resident_keys[default.agent_id], "model_id" => default.model_id }
+          { "room_key" => default.room_id && @room_keys[default.room_id], "resident_key" => @resident_keys[default.agent_id], "model_id" => default.model_id,
+            "reasoning_effort" => default.reasoning_effort }
         end,
         "rhythms" => Rhythm.where(account: @account).includes(:rhythm_agents).order(:id).each_with_index.map do |rhythm, i|
           rhythm.attributes.slice(*%w[title append_date opening cadence time_of_day weekday month_day month timezone room_choice]).merge(

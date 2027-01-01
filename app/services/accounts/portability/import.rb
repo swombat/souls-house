@@ -212,12 +212,13 @@ module Accounts::Portability
         RoomModelDefault.transaction do
           default = RoomModelDefault.find_or_initialize_by(account: @account, agent: agent, room_id: room_id(doc["room_key"]))
           default.model_id = doc["model_id"]
+          default.reasoning_effort = doc["reasoning_effort"]
           default.save!
           note!("room_model_defaults", key, default.id)
         end
         clear_failure!("room_model_defaults", key)
       rescue ActiveRecord::RecordInvalid => error
-        fail!("room_model_defaults", key, "#{agent&.name}: #{doc["model_id"]}", error.record.errors.full_messages.to_sentence)
+        fail!("room_model_defaults", key, "#{agent&.name}: #{doc["model_id"] || doc["reasoning_effort"]}", error.record.errors.full_messages.to_sentence)
       end
     end
 

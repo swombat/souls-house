@@ -2,7 +2,7 @@
   import { router } from '@inertiajs/svelte';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { Input } from '$lib/components/shadcn/input/index.js';
-  import * as Select from '$lib/components/shadcn/select/index.js';
+  import RoomModelMenu from '$lib/components/accounts/RoomModelMenu.svelte';
   import { Archive, ArrowDown, ArrowUp, ArrowCounterClockwise, Check, PencilSimple, Trash, X } from 'phosphor-svelte';
   import { MAIN } from '$lib/rooms';
 
@@ -24,7 +24,6 @@
   } = $props();
   const archived = $derived(!!room.archived);
   const roomKey = $derived(main ? MAIN : room.id);
-  const DEFAULT_MODEL = 'default';
 
   let editing = $state(false);
   let name = $state('');
@@ -61,19 +60,6 @@
 
   function roomDefault(resident) {
     return roomModelDefaults.find((entry) => entry.room_id === roomKey && entry.agent_id === resident.id);
-  }
-
-  function modelValue(resident) {
-    return roomDefault(resident)?.model_id || DEFAULT_MODEL;
-  }
-
-  function triggerModelLabel(resident) {
-    const entry = roomDefault(resident);
-    return entry ? entry.label : 'Default';
-  }
-
-  function dotClass(resident) {
-    return resident.colour ? `text-${resident.colour}-600 dark:text-${resident.colour}-400` : 'text-muted-foreground';
   }
 </script>
 
@@ -205,37 +191,12 @@
           {#each modelResidents as resident (resident.id)}
             {@const entry = roomDefault(resident)}
             <div class="w-full min-w-0 sm:w-auto">
-              <Select.Root
-                type="single"
-                value={modelValue(resident)}
-                onValueChange={(value) => onSetRoomModel?.(resident, value)}
-                disabled={!canManage}>
-                <Select.Trigger
-                  class={`h-8 w-full max-w-full gap-1.5 px-2.5 text-xs sm:w-auto sm:max-w-[17rem] ${entry?.problem ? 'border-destructive' : ''}`}
-                  title={entry
-                    ? `${resident.name}: ${entry.label}`
-                    : `${resident.name}: ${resident.default_label} (default)`}
-                  aria-label={`${resident.name}'s model in ${room.name}`}>
-                  <span class="flex min-w-0 items-center gap-1.5">
-                    <span
-                      data-testid="room-model-dot"
-                      class={`inline-block size-2 shrink-0 rounded-full bg-current ${dotClass(resident)}`}
-                      aria-hidden="true"></span>
-                    <span class="shrink-0 text-muted-foreground">{resident.name}:</span>
-                    <span class={`min-w-0 truncate ${entry ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
-                      {triggerModelLabel(resident)}
-                    </span>
-                  </span>
-                </Select.Trigger>
-                <Select.Content sideOffset={4}>
-                  <Select.Item value={DEFAULT_MODEL} label={`${resident.default_label} (default)`}>
-                    {resident.default_label} (default)
-                  </Select.Item>
-                  {#each resident.choices.slice(1) as choice (choice.model_id)}
-                    <Select.Item value={choice.model_id} label={choice.label}>{choice.label}</Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
+              <RoomModelMenu
+                {resident}
+                roomName={room.name}
+                {entry}
+                disabled={!canManage}
+                onselect={(modelId, effort) => onSetRoomModel?.(resident, modelId, effort)} />
               {#if entry?.problem}
                 <p class="mt-1 text-xs text-destructive">{entry.problem}; new conversations use the default.</p>
               {/if}

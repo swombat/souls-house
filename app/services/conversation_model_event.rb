@@ -13,7 +13,10 @@ class ConversationModelEvent
     before, after = [ from, to ].map { |choice| effort_label(agent, choice) }
     name_efforts = before != after || from[:effort] || to[:effort]
     describe = ->(choice, effort) {
-      at = " at #{effort} effort" if name_efforts && effort
+      # A chosen effort and the usual one can be the same value; the words say
+      # which, so going from one to the other never repeats the last line
+      # (Message refuses a repeat, which would undo the change; Mira, #1579).
+      at = choice[:effort] ? " at #{effort} effort" : " at the usual #{effort} effort" if name_efforts && effort
       choice[:model_id] ? "#{Agent.label_for_model(choice[:model_id])}#{at}" : "its default, #{agent.model_label}#{at},"
     }
     content = "#{agent.name} will run on #{describe.(to, after)} in this conversation from its next turn, " \

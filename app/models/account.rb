@@ -328,7 +328,9 @@ class Account < ApplicationRecord
       (agent.active? && agent.model_switching_available?) || with_defaults.include?(agent.id)
     end.map do |agent|
       { id: agent.to_param, name: agent.name, colour: agent.colour, default_label: agent.model_label,
-        choices: agent.model_choices }
+        choices: agent.model_choices.map { |choice|
+          choice.merge(usual_effort: agent.usual_effort_for(choice[:model_id]), effort_options: Chat.reasoning_effort_config(choice[:model_id]))
+        } }
     end
   end
 

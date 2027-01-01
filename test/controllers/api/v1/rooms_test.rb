@@ -232,6 +232,12 @@ module Api
         assert_response :unprocessable_entity
 
         patch model_default_api_v1_rooms_url,
+          params: { room_id: build.to_param, agent_id: @agent.to_param, model_id: "default", effort: "max" },
+          headers: @agent_headers, as: :json
+        assert_response :success
+        assert_equal [ nil, "max" ], response.parsed_body["room_model_default"].values_at("model_id", "reasoning_effort")
+
+        patch model_default_api_v1_rooms_url,
           params: { room_id: build.to_param, agent_id: @agent.to_param, model_id: "default" },
           headers: @agent_headers, as: :json
         assert_response :success

@@ -653,6 +653,13 @@ class AgentTest < ActiveSupport::TestCase
     assert_equal 12_000, successor.thinking_budget
   end
 
+  test "upgrade_with_predecessor! brings the effort the new model had as an alternative" do
+    successor = @account.agents.create!(name: "Lume", model_id: "anthropic/claude-opus-5.5", reasoning_effort: "low",
+      switchable_model_ids: [ "anthropic/claude-fable-5.1" ], model_efforts: { "anthropic/claude-fable-5.1" => "max" })
+    successor.upgrade_with_predecessor!(to_model: "anthropic/claude-fable-5.1")
+    assert_equal "max", successor.reload.reasoning_effort
+  end
+
   test "upgrade_with_predecessor! creates predecessor with old model and copied prompts" do
     successor = @account.agents.create!(
       name: "Lume",

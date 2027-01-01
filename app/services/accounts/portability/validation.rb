@@ -31,7 +31,8 @@ module Accounts::Portability
         hash!(d, %w[resident_key model_id])
         ref!(d["room_key"], room_keys, nil_ok: true)
         ref!(d["resident_key"], keys)
-        string!(d["model_id"], 200)
+        string!(d["model_id"], 200, nil_ok: true)
+        string!(d["reasoning_effort"], 20, nil_ok: true)
       end
       unique!(list!(setup["rhythms"], 500).map do |rhythm|
         hash!(rhythm, %w[key title opening cadence time_of_day timezone room_choice resident_keys])

@@ -72,7 +72,7 @@ class ExternalAgentResponseRequestPaidSelectionTest < ActiveSupport::TestCase
 
     assert @seat.select_model!(PAID_KIMI, by: @owner)
     line = @chat.messages.where(role: "system").last.content
-    assert_includes line, "will run on Kimi K3.1 Pro (paid per use) at high effort in this conversation"
+    assert_includes line, "will run on Kimi K3.1 Pro (paid per use) at the usual high effort in this conversation"
     assert_includes line, "billed to the account's OpenRouter key at API rates ($2 in / $10 out per M tokens), not the subscription"
   end
 

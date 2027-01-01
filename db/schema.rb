@@ -3103,9 +3103,10 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_170000) do
     t.bigint "account_id", null: false
     t.bigint "room_id"
     t.bigint "agent_id", null: false
-    t.string "model_id", null: false
+    t.string "model_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "reasoning_effort"
     t.index ["account_id", "agent_id"], name: "index_room_model_defaults_unique_in_main", unique: true, where: "(room_id IS NULL)"
     t.index ["account_id", "room_id", "agent_id"], name: "index_room_model_defaults_unique_in_room", unique: true, where: "(room_id IS NOT NULL)"
     t.index ["account_id"], name: "index_room_model_defaults_on_account_id"

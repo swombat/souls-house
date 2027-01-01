@@ -7,6 +7,12 @@ const rooms = [
   { id: 'devRm', name: 'Dev', conversation_count: 30 },
 ];
 
+const efforts = {
+  label: 'Reasoning effort',
+  default: 'medium',
+  options: ['low', 'medium', 'high', 'xhigh', 'max'].map((value) => ({ value, label: value })),
+};
+
 const modelResidents = [
   {
     id: 'lume',
@@ -24,7 +30,7 @@ const modelResidents = [
     colour: 'violet',
     default_label: 'GPT-5.4',
     choices: [
-      { model_id: 'openai/gpt-5.4', label: 'GPT-5.4' },
+      { model_id: 'openai/gpt-5.4', label: 'GPT-5.4', usual_effort: 'medium', effort_options: efforts },
       { model_id: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini' },
     ],
   },
@@ -42,6 +48,7 @@ const modelResidents = [
 
 const roomModelDefaults = [
   { room_id: 'devRm', agent_id: 'lume', model_id: 'anthropic/fable', label: 'Claude Fable 5.1', problem: null },
+  { room_id: 'devRm', agent_id: 'mira', model_id: null, reasoning_effort: 'high', label: 'GPT-5.4', problem: null },
 ];
 
 test('rooms settings list Main first, mark the resident default on the row, and inline resident models', async ({
@@ -67,6 +74,7 @@ test('rooms settings list Main first, mark the resident default on the row, and 
   await expect(component.getByTestId('room-description')).toHaveText('home, family and anything personal');
   await expect(component.getByLabel("Lume's model in Dev")).toContainText('Claude Fable 5.1');
   await expect(component.getByLabel("Reed's model in Dev")).toContainText('Default');
+  await expect(component.getByLabel("Mira's model in Dev")).toContainText('Default · high');
   const dotColours = await rows
     .nth(1)
     .getByTestId('room-model-dot')
@@ -77,6 +85,12 @@ test('rooms settings list Main first, mark the resident default on the row, and 
     true
   );
   await page.screenshot({ path: 'tmp/rooms-settings.png', fullPage: true });
+
+  await component.getByLabel("Mira's model in Dev").click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitemradio', { name: 'high', exact: true })).toBeChecked();
+  await expect(menu.getByRole('menuitemradio', { name: 'Usual (medium)' })).toBeVisible();
+  await page.screenshot({ path: 'tmp/rooms-settings-effort.png', fullPage: true });
 });
 
 test('the switcher shows waiting counts inside the menu only', async ({ mount, page }) => {

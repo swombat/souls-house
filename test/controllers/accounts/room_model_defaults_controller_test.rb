@@ -27,6 +27,14 @@ class Accounts::RoomModelDefaultsControllerTest < ActionDispatch::IntegrationTes
     assert_not RoomModelDefault.exists?(room: @build)
   end
 
+  test "a manager sets a room's effort on the resident's own model" do
+    patch account_room_model_default_path(@account),
+      params: { room_id: @build.to_param, agent_id: @agent.to_param, model_id: "default", effort: "max" }
+    record = RoomModelDefault.find_by!(room: @build, agent: @agent)
+    assert_equal [ nil, "max" ], [ record.model_id, record.reasoning_effort ]
+    assert_match "Claude Opus 5.5 at max effort for new conversations", flash[:notice]
+  end
+
   test "a model off the resident's list is refused with the reason" do
     patch account_room_model_default_path(@account),
       params: { room_id: "main", agent_id: @agent.to_param, model_id: "anthropic/claude-haiku-5.5" }
@@ -41,7 +49,7 @@ class Accounts::RoomModelDefaultsControllerTest < ActionDispatch::IntegrationTes
     props = inertia_shared_props
     assert_equal [ @agent.to_param ], props.fetch("model_residents").map { |resident| resident["id"] }
     assert_equal [ { "room_id" => @build.to_param, "agent_id" => @agent.to_param, "model_id" => "anthropic/claude-fable-5.1",
-      "label" => "Claude Fable 5.1", "problem" => nil } ], props.fetch("room_model_defaults")
+      "reasoning_effort" => nil, "label" => "Claude Fable 5.1", "problem" => nil } ], props.fetch("room_model_defaults")
   end
 
   test "a resident whose only alternative was removed stays listed with the stale default to clear" do

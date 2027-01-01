@@ -13,8 +13,8 @@ module Agents
 
     attr_reader :agent, :chat, :model_id, :provider, :model, :reasoning_effort, :problem, :selected_by_conversation
 
-    # The effort a person or the resident chose for this conversation, or nil
-    # when it runs at the resident's usual effort for the model. One the model
+    # This conversation's own effort, chosen here by a person or the resident
+    # or given by the room it started in (RoomModelDefault), or nil when it runs at the resident's usual effort for the model. One the model
     # has since stopped offering is not used.
     attr_reader :seat_effort
 
@@ -32,7 +32,8 @@ module Agents
       selected = seat&.model_id.presence
       @selected_by_conversation = selected.present? && selected != agent.model_id
       @model_id = selected || agent.model_id
-      @seat_effort = seat&.reasoning_effort.presence if selected && Agent.effort_problem(selected, seat&.reasoning_effort).nil?
+      chosen = seat&.reasoning_effort.presence
+      @seat_effort = chosen if chosen && Agent.effort_problem(@model_id, chosen).nil?
       @problem = agent.model_selection_problem(@model_id, paid: true) if @selected_by_conversation
       resolve! unless @problem
     end
@@ -78,7 +79,7 @@ module Agents
       else
         "This is your default model; this conversation has not selected another."
       end
-      lines << "This conversation chose that effort; your usual effort on #{label} is #{usual_effort_label}." if seat_effort
+      lines << "That effort is set for this conversation; your usual effort on #{label} is #{usual_effort_label}." if seat_effort
       lines << "Models this conversation can select for you: #{agent.model_choices.map { |choice| choice[:label] }.join(', ')}."
       lines << switch_instructions
       lines << "A model change keeps your Chaos session: what came before is still in your context, written by whichever model was running then."

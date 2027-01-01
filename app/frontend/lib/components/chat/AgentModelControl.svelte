@@ -5,6 +5,8 @@
   // relabelled.
   import * as DropdownMenu from '$lib/components/shadcn/dropdown-menu/index.js';
   import { CaretDown, Spinner, Warning } from 'phosphor-svelte';
+  import ModelEffortChoices from '$lib/components/chat/ModelEffortChoices.svelte';
+  import { effortLabel } from '$lib/effort-label.js';
   import { shortModelLabel } from '$lib/short-model-label.js';
 
   let { agent, selection, running = false, runningLabel = null, saving = false, onselect } = $props();
@@ -23,19 +25,11 @@
     selection.seat_model_id ?? (selection.selected_by_conversation ? selection.model_id : DEFAULT_VALUE)
   );
   // A chosen effort is named on the button; the usual one is in the menu.
-  const effortSuffix = $derived(selection.seat_effort ? ` · ${effortLabel(selection.seat_effort)}` : '');
+  const seatEffort = $derived(selection.seat_effort && effortLabel(selection.effort_options, selection.seat_effort));
+  const effortSuffix = $derived(seatEffort ? ` · ${seatEffort}` : '');
   const triggerText = $derived(`${running ? 'Next: ' : ''}${nextLabel}${effortSuffix}`);
   // Phones get the label without the family prefix ("Opus 5.5", "Sol 6.1").
   const shortTriggerText = $derived(`${running ? 'Next: ' : ''}${shortModelLabel(nextLabel)}${effortSuffix}`);
-  // Effort belongs to the model it was chosen with, so choosing one sends the
-  // model too. Without a choice here the resident's usual effort applies: the
-  // one on its settings page for this model, or the model's own default.
-  const effortOptions = $derived(selection.effort_options?.options || []);
-  const effortLabel = (value) => {
-    const effort = !value || value === 'default' ? selection.effort_options?.default : value;
-    return effortOptions.find((option) => option.value === effort)?.label || effort;
-  };
-
   const triggerTitle = $derived.by(() => {
     if (selection.problem) return `${selection.problem}. Choose another model or use ${agent.name}'s default.`;
     if (running) {
@@ -43,18 +37,20 @@
       return `${now}; ${nextLabel} selected for the next turn`;
     }
     if (selection.selected_by_conversation) {
-      const at = selection.seat_effort ? ` at ${effortLabel(selection.seat_effort)} effort` : '';
+      const at = seatEffort ? ` at ${seatEffort} effort` : '';
       return `${nextLabel}${at} selected in this conversation. ${agent.name}'s default is ${selection.default_label}.`;
     }
-    if (selection.seat_effort) {
-      return `${agent.name} uses its default, ${selection.default_label}, at ${effortLabel(selection.seat_effort)} effort in this conversation.`;
+    if (seatEffort) {
+      return `${agent.name} uses its default, ${selection.default_label}, at ${seatEffort} effort in this conversation.`;
     }
     return `${agent.name} uses its default, ${selection.default_label}. Choose a model for this conversation.`;
   });
 
+  // Every choice states both, so an effort goes with the model choice it is
+  // being made for, and choosing a model returns to the usual effort on it.
   function chooseEffort(value) {
     if (saving) return;
-    onselect?.(selection.model_id, value);
+    onselect?.(currentValue, value);
   }
 
   function choose(value) {
@@ -123,23 +119,13 @@
         {/each}
       {/if}
     </DropdownMenu.RadioGroup>
-    {#if effortOptions.length > 1 && !selection.problem}
-      <DropdownMenu.Separator />
-      <DropdownMenu.Label class="text-xs font-normal text-muted-foreground">
-        {selection.effort_options.label} on {nextLabel}
-      </DropdownMenu.Label>
-      <DropdownMenu.RadioGroup
-        value={selection.seat_effort ?? DEFAULT_VALUE}
-        onValueChange={chooseEffort}
-        class="grid grid-cols-2"
-        data-testid="model-effort">
-        <DropdownMenu.RadioItem value={DEFAULT_VALUE} class="col-span-2 text-sm">
-          Usual ({effortLabel(selection.usual_effort)})
-        </DropdownMenu.RadioItem>
-        {#each effortOptions as option (option.value)}
-          <DropdownMenu.RadioItem value={option.value} class="text-sm">{option.label}</DropdownMenu.RadioItem>
-        {/each}
-      </DropdownMenu.RadioGroup>
+    {#if !selection.problem}
+      <ModelEffortChoices
+        config={selection.effort_options}
+        modelLabel={nextLabel}
+        effort={selection.seat_effort}
+        usual={selection.usual_effort}
+        onselect={chooseEffort} />
     {/if}
   </DropdownMenu.Content>
 </DropdownMenu.Root>

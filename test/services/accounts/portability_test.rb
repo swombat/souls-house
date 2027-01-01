@@ -20,7 +20,8 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
 
     @resident.reflexes.create!(name: "Done but not", shape: "Does the post say it is done?", reminder: "Say which part is done.")
     @room = @source.rooms.create!(name: "Workshop #{SecureRandom.hex(2)}", description: "Where things get built")
-    RoomModelDefault.create!(account: @source, room: @room, agent: @resident, model_id: @resident.model_id)
+    @resident.update!(model_id: "anthropic/claude-opus-5.5")
+    RoomModelDefault.create!(account: @source, room: @room, agent: @resident, model_id: @resident.model_id, reasoning_effort: "high")
     @file = @source.field_files.create!(file: fixture_file("test.txt", "text/plain"), title: "Receipts", note: "From the drawer",
       uploaded_by: @user, dated_at: Time.utc(2025, 3, 1))
     @file.change_tags!(by: @user, set: [ "dad" ])
@@ -69,7 +70,7 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
     end
     import = lambda do |_inner, account:, user:, name:|
       @resident_imports += 1
-      account.agents.create!(name: name, runtime: "offline", model_id: "openrouter/auto", active: false, paused: true,
+      account.agents.create!(name: name, runtime: "offline", model_id: @resident.model_id, active: false, paused: true,
         system_prompt: "x", portability_custody: { "export_id" => @inner_export_id })
     end
     Agents::Portability::Archive.stub(:with_upload, with_upload) do
@@ -143,7 +144,8 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
 
     room = @destination.rooms.find_by!(name: @room.name)
     assert_equal "Where things get built", room.description
-    assert_equal @resident.model_id, RoomModelDefault.find_by!(account: @destination, agent: agent, room: room).model_id
+    room_default = RoomModelDefault.find_by!(account: @destination, agent: agent, room: room)
+    assert_equal [ @resident.model_id, "high" ], [ room_default.model_id, room_default.reasoning_effort ]
 
     file = @destination.field_files.sole
     assert_equal "Receipts", file.title
@@ -217,7 +219,7 @@ class Accounts::PortabilityTest < ActiveSupport::TestCase
       key = import.preview["residents"].find { |r| r["status"] == "included" }["key"]
       # What a crash leaves: the pending note, and the copy the resident import committed.
       import.update!(status: "importing", ledger: { "residents" => { key => { "export_id" => @inner_export_id } } })
-      @destination.agents.create!(name: @resident.name, runtime: "offline", model_id: "openrouter/auto", active: false, paused: true,
+      @destination.agents.create!(name: @resident.name, runtime: "offline", model_id: @resident.model_id, active: false, paused: true,
         system_prompt: "x", portability_custody: { "export_id" => @inner_export_id })
       AccountPortability::ImportJob.perform_now(import.id)
     end

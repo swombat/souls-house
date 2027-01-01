@@ -103,6 +103,51 @@ class RoomModelDefaultTest < ActiveSupport::TestCase
     assert_equal "anthropic/claude-fable-5.1", seat(new_chat(room: @build), @agent).model_id
   end
 
+  # Daniel, jyyWaj: Mira on Astra everywhere, medium where things get built and
+  # high where people think.
+  test "a room can set an effort and leave the model to the resident" do
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "default", effort: "max")
+    chat = new_chat(room: @build)
+    assert_nil seat(chat, @agent).model_id, "still follows the resident's default"
+    selection = Agents::ModelSelection.for(@agent, chat: chat)
+    assert_equal [ "anthropic/claude-opus-5.5", "max" ], [ selection.model_id, selection.reasoning_effort ]
+    assert_not_equal "max", Agents::ModelSelection.for(@agent, chat: new_chat).reasoning_effort
+
+    assert_equal [ nil, "max", "Claude Opus 5.5", nil ],
+      RoomModelDefault.sole.as_json.values_at("model_id", "reasoning_effort", "label", "problem")
+    assert_nil RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "default")
+    assert_equal 0, RoomModelDefault.count
+  end
+
+  test "a room's effort beats the resident's own for the model, and a thread's choice beats the room's" do
+    @agent.update!(model_efforts: { "anthropic/claude-fable-5.1" => "low" })
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "anthropic/claude-fable-5.1", effort: "xhigh")
+    chat = new_chat(room: @build)
+    assert_equal "xhigh", Agents::ModelSelection.for(@agent, chat: chat).reasoning_effort
+
+    seat(chat, @agent).select_model!("anthropic/claude-fable-5.1", effort: "medium", by: users(:user_1))
+    assert_equal "medium", Agents::ModelSelection.for(@agent, chat: chat).reasoning_effort
+    seat(chat, @agent).select_model!("anthropic/claude-fable-5.1", by: users(:user_1))
+    assert_equal "low", Agents::ModelSelection.for(@agent, chat: chat).reasoning_effort
+  end
+
+  test "an effort the room's model does not offer is refused, and one that stopped being offered is skipped and reported" do
+    assert_raises(ActiveRecord::RecordInvalid) do
+      RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "default", effort: "turbo")
+    end
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "default", effort: "max")
+    @agent.update!(model_id: "google/gemini-4-neon", switchable_model_ids: [], reasoning_effort: "medium")
+
+    assert_nil seat(new_chat(room: @build), @agent).reasoning_effort
+    assert_match 'does not offer "max" effort', RoomModelDefault.sole.as_json["problem"]
+  end
+
+  test "a room model that left the list takes its effort with it" do
+    RoomModelDefault.set!(account: @account, room: @build, agent: @agent, model_id: "anthropic/claude-fable-5.1", effort: "max")
+    @agent.update!(switchable_model_ids: [])
+    assert_equal [ nil, nil ], seat(new_chat(room: @build), @agent).then { |s| [ s.model_id, s.reasoning_effort ] }
+  end
+
   test "one default per resident per room, Main included" do
     RoomModelDefault.set!(account: @account, room: nil, agent: @agent, model_id: "anthropic/claude-fable-5.1")
     duplicate = RoomModelDefault.new(account: @account, room: nil, agent: @agent, model_id: "anthropic/claude-fable-5.1")

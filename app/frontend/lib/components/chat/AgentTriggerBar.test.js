@@ -553,7 +553,7 @@ const effortOptions = {
   ],
 };
 
-test('choosing an effort sends it with the model it belongs to, and the button names it', async () => {
+test('choosing an effort on the default keeps following the default, and the button names it', async () => {
   const { fireEvent, waitFor } = await import('@testing-library/svelte');
   const before = selection({ reasoning_effort: 'high', usual_effort: 'high', effort_options: effortOptions });
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -572,7 +572,7 @@ test('choosing an effort sends it with the model it belongs to, and the button n
     await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Low' }));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       agent_id: 'one',
-      model_id: 'openai/gpt-6.1-sol',
+      model_id: 'default',
       effort: 'low',
     });
     await waitFor(() => expect(modelTrigger('One')).toHaveTextContent('GPT-6.1 Sol · Low'));
