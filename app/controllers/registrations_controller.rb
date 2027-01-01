@@ -116,6 +116,7 @@ class RegistrationsController < ApplicationController
   end
 
   def redirect_with_invalid_password_request
+    session.delete(:pending_password_user_id)
     redirect_to login_path, alert: "Invalid request. Please log in."
   end
 
@@ -129,6 +130,14 @@ class RegistrationsController < ApplicationController
     end
 
     User.transaction do
+      # The confirmation link can open this form in several sessions. The first
+      # password wins; the lock stops two submissions both being first.
+      @user.lock!
+      if user_already_has_password?
+        redirect_with_invalid_password_request
+        return true
+      end
+
       return false unless @user.update(all_params)
 
       if profile_data.present?

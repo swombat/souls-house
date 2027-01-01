@@ -193,6 +193,28 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a second session from the same link cannot replace the password once one is chosen" do
+    user = User.create!(email_address: "two-sessions@example.com")
+    link = email_confirmation_path(token: user.personal_membership.confirmation_token_for_url)
+    other = open_session
+    other.get link
+    other.assert_redirected_to set_password_path
+
+    get link
+    patch set_password_path, params: { password: "ownerpassword1", password_confirmation: "ownerpassword1" }
+
+    sessions = user.sessions.count
+    other.patch set_password_path, params: {
+      password: "otherpassword1", password_confirmation: "otherpassword1",
+      first_name: "Other", last_name: "Person"
+    }
+    assert user.reload.authenticate("ownerpassword1"), "the second session replaced the password"
+    assert_equal sessions, user.sessions.count
+    other.assert_redirected_to login_path
+    assert_not_equal "Other", user.profile.first_name
+    assert_nil other.session[:pending_password_user_id]
+  end
+
   test "the confirmation link still expires after a day without a password" do
     user = User.create!(email_address: "slow@example.com")
     link = email_confirmation_path(token: user.personal_membership.confirmation_token_for_url)
