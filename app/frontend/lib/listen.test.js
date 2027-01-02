@@ -1,4 +1,4 @@
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 // Listen's page-level owner (Mira's review of #790): its state survives a
@@ -35,6 +35,7 @@ vi.mock('$lib/speech-source', () => ({
 }));
 
 const { listen, listenState, resetListen } = await import('./listen');
+const { soundFloor, LINGER } = await import('./sound-floor');
 
 beforeEach(() => {
   made = [];
@@ -221,4 +222,63 @@ test('without Web Audio, Listen waits for the whole message as before', async ()
   await listen('m1', { stream: () => null });
   expect(given).toBeUndefined();
   expect(get(listenState).m1).toEqual({ status: 'ready', url: 'blob:m1:0' });
+});
+
+test('Listen has the floor from the tap, gives it up when paused or reset, and pauses when another takes it', async () => {
+  vi.useFakeTimers();
+  try {
+    soundFloor.clear();
+    const held = () => {
+      vi.advanceTimersByTime(LINGER);
+      return get(soundFloor.held);
+    };
+    const state = writable({ playing: false });
+    const player = { state, push: vi.fn(), finish: vi.fn(), stop: vi.fn(), pause: vi.fn() };
+    let finish;
+    answers = (id, signal, onAudio) => {
+      onAudio(new Float32Array([0.1]), 24000);
+      return new Promise((resolve) => (finish = resolve));
+    };
+    const pending = listen('m1', { stream: () => player });
+    expect(held()).toBe(true); // before any sound
+    state.set({ playing: true });
+    state.set({ playing: false });
+    expect(held()).toBe(false);
+    state.set({ playing: true });
+    expect(held()).toBe(true);
+
+    soundFloor.take('voice note');
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    soundFloor.release('voice note');
+    state.set({ playing: false });
+    state.set({ playing: true });
+    resetListen();
+    expect(held()).toBe(false);
+    finish({ engine: 'phonon' });
+    await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a Listen that fails gives the floor back', async () => {
+  soundFloor.clear();
+  answers = async () => {
+    throw new Error('no');
+  };
+  await listen('m1', { stream: () => null });
+  await new Promise((resolve) => setTimeout(resolve, LINGER + 50));
+  expect(get(soundFloor.held)).toBe(false);
+});
+
+// Mira's review of #1596: with no stream player to clean up, leaving the
+// conversation while the speech was still being made kept the floor for good.
+test('a reset gives the floor back at once, with or without a stream player', async () => {
+  soundFloor.clear();
+  answers = () => new Promise(() => {});
+  listen('m1', { stream: () => null });
+  expect(get(soundFloor.held)).toBe(true);
+  resetListen();
+  await new Promise((resolve) => setTimeout(resolve, LINGER + 50));
+  expect(get(soundFloor.held)).toBe(false);
 });

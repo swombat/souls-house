@@ -1,4 +1,5 @@
 <script>
+  import { takesFloor } from '$lib/sound-floor';
   import * as Dialog from '$lib/components/shadcn/dialog/index.js';
   import { Button } from '$lib/components/shadcn/button/index.js';
   import { DownloadSimple } from 'phosphor-svelte';
@@ -117,11 +118,17 @@
       {:else if kind === 'image'}
         <img src={file.inline_url} alt={file.filename} class="max-w-full max-h-[70vh] mx-auto object-contain" />
       {:else if kind === 'audio'}
-        <audio controls preload="metadata" src={file.inline_url} class="w-full" data-testid="attachment-preview-audio">
+        <audio
+          use:takesFloor
+          controls
+          preload="metadata"
+          src={file.inline_url}
+          class="w-full"
+          data-testid="attachment-preview-audio">
         </audio>
       {:else if kind === 'video'}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video controls preload="metadata" src={file.inline_url} class="w-full max-h-[70vh]"></video>
+        <video use:takesFloor controls preload="metadata" src={file.inline_url} class="w-full max-h-[70vh]"></video>
       {/if}
     </div>
 

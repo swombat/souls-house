@@ -1,5 +1,6 @@
 <script>
   import { embedUrl, embedHeight, songProviderLabel } from '$lib/field-songs';
+  import { takesFloor } from '$lib/sound-floor';
 
   let { song, activeKey = null, busy = false, onplay } = $props();
   const sources = $derived([
@@ -29,7 +30,7 @@
       </div>
     {/if}
     {#if active.key === 'file'}
-      <audio controls preload="none" src={song.audio.url} class="w-full"></audio>
+      <audio use:takesFloor controls preload="none" src={song.audio.url} class="w-full"></audio>
     {:else}
       <iframe
         title={`${song.title} on ${active.label}`}

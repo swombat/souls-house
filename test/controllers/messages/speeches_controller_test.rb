@@ -25,8 +25,8 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
   end
 
   # The house's key is stubbed only so a test would notice it being used.
-  def speak(message)
-    ElevenLabsTts.stub(:api_key, "house-eleven-key") { get message_speech_path(message) }
+  def speak(message, **params)
+    ElevenLabsTts.stub(:api_key, "house-eleven-key") { get message_speech_path(message, **params) }
   end
 
   test "a resident reply streams back as audio from ElevenLabs, in the resident's voice, uncached" do
@@ -48,7 +48,7 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
       [ charge.account, charge.agent, charge.message, charge.surface, charge.key_source, charge.characters ]
   end
 
-  test "a long reply is cut as voice mode cuts it, and read with the resident's own delivery" do
+  test "a long reply is cut for voice mode, whole for the header's speaker, and read with the resident's own delivery" do
     @agent.update!(voice_delivery: { "model_id" => "eleven_multilingual_v2", "speed" => 0.8 })
     long = @chat.messages.create!(role: "assistant", agent: @agent, content: "A sentence here. " * 120, suppress_automatic_dispatch: true)
     sent = nil
@@ -56,7 +56,9 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
 
     speak(long)
 
-    assert sent["text"].end_with?(VoiceMode::SPEECH_TRUNCATION_NOTE)
+    assert sent["text"].end_with?(Message::SpeechText::TRUNCATION_NOTE)
+    speak(long, for: "read_aloud")
+    assert_equal long.content.strip, sent["text"]
     assert_equal [ "eleven_multilingual_v2", 0.8 ], [ sent["model_id"], sent.dig("voice_settings", "speed") ]
   end
 

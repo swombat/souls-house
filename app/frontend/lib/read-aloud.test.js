@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { writable } from 'svelte/store';
 import { createReadAloud, pageStorage, readAloudStored } from './read-aloud';
+import { createSoundFloor } from './sound-floor';
 import { createEngineReader, createReplyReader } from './voice-mode-reader';
 
 // The real reader, picker and player, with a stand-in <audio> element and a
@@ -49,6 +50,7 @@ function reply(id, extra = {}) {
 
 function setup({ chatId = 'chat1', storage = memoryStorage(), voiceOpen = writable(false), initial = [] } = {}) {
   const audio = fakeAudio();
+  const floor = createSoundFloor({ linger: 0 });
   let page = [...initial];
   const unlock = vi.fn();
   const source = { resolve: async (id) => ({ url: `/speech/${id}` }), close: vi.fn() };
@@ -60,6 +62,7 @@ function setup({ chatId = 'chat1', storage = memoryStorage(), voiceOpen = writab
     voiceOpen,
     unlock,
     storage,
+    floor,
     createReader: (messages, handlers) =>
       createEngineReader(messages, handlers, {
         create: (options) => createReplyReader({ ...options, audio, source }),
@@ -77,7 +80,7 @@ function setup({ chatId = 'chat1', storage = memoryStorage(), voiceOpen = writab
     control.take(page);
     await flush();
   };
-  return { audio, control, unlock, states, storage, voiceOpen, land, update, page: () => page };
+  return { audio, floor, control, unlock, states, storage, voiceOpen, land, update, page: () => page };
 }
 
 test('off by default: replies that land are not read', async () => {
@@ -284,4 +287,59 @@ test('a reply that cannot be read for another reason is a note, not "Tap to play
   await t.land(reply('a'));
   await flush();
   expect(t.control.state).toMatchObject({ blocked: false, note: 'Speech is not available.' });
+});
+
+// Daniel, 2 Jan (JVNmwJ): Listen on one message while the speaker read the
+// next, and the one after that started over both.
+test('something started by hand pauses the reply being read and holds the queue; reading goes on afterwards', async () => {
+  const t = setup();
+  t.control.toggle();
+  await t.land(reply('a'), reply('b'));
+  expect(played(t.audio)).toEqual(['/speech/a']);
+  t.audio.currentTime = 20;
+
+  t.floor.take('listen');
+  expect(t.audio.pause).toHaveBeenCalledTimes(1);
+  expect(t.control.state).toMatchObject({ on: true, speaking: null });
+  t.audio.end();
+  await t.land(reply('c'));
+  expect(played(t.audio)).toEqual(['/speech/a']);
+
+  t.floor.release('listen');
+  await flush();
+  await flush();
+  // a plays on (the same source, from where it paused), then b, then c.
+  expect(t.control.state.speaking).toBe('a');
+  expect(played(t.audio)).toEqual(['/speech/a', '/speech/a']);
+  t.audio.end();
+  await flush();
+  t.audio.end();
+  await flush();
+  expect(played(t.audio)).toEqual(['/speech/a', '/speech/a', '/speech/b', '/speech/c']);
+});
+
+test('switched on while something else is sounding, it waits for it', async () => {
+  const t = setup();
+  t.floor.take('voice note');
+  t.control.toggle();
+  await t.land(reply('a'));
+  expect(played(t.audio)).toEqual([]);
+  t.floor.release('voice note');
+  await flush();
+  await flush();
+  expect(played(t.audio)).toEqual(['/speech/a']);
+});
+
+test('"Tap to play" is asking for the queue: it pauses what was sounding', async () => {
+  const t = setup();
+  t.control.toggle();
+  t.audio.refuse = true;
+  await t.land(reply('a'));
+  t.audio.refuse = false;
+  const pause = vi.fn();
+  t.floor.take('voice note', pause);
+  t.control.playBlocked();
+  await flush();
+  expect(pause).toHaveBeenCalledTimes(1);
+  expect(t.control.state).toMatchObject({ blocked: false, speaking: 'a' });
 });

@@ -1,9 +1,13 @@
 class Message::SpeechText
 
+  # ElevenLabs charges by the character, and Phonon's audio is held in the
+  # person's browser, where a phone has little memory to spare.
   MAX_LENGTH = 5_000
+  TRUNCATION_NOTE = "The rest is on screen."
 
-  def initialize(content)
+  def initialize(content, limit: MAX_LENGTH)
     @text = content.to_s.dup
+    @limit = limit
   end
 
   def to_s
@@ -15,10 +19,22 @@ class Message::SpeechText
     strip_stage_directions
     strip_markdown_formatting
     collapse_whitespace
-    @text.strip.truncate(MAX_LENGTH)
+    cut(@text.strip)
   end
 
   private
+
+  # A message over the limit ends at the last sentence that fits and says so,
+  # so a person listening knows there is more rather than hearing it stop.
+  def cut(text)
+    return text if text.length <= @limit
+
+    room = @limit - TRUNCATION_NOTE.length - 2 # a space, and the … when there is no sentence end
+    head = text[0, room]
+    sentence = head.rindex(/[.!?](\s|\z)/)
+    head = sentence && sentence > room / 3 ? head[0..sentence] : "#{head[/\A.*\s/m]&.rstrip || head}…"
+    "#{head} #{TRUNCATION_NOTE}"
+  end
 
   def strip_code_blocks
     @text.gsub!(/```[\s\S]*?```/, "I've included a code block here.")

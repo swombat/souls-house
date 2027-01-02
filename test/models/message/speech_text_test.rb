@@ -163,4 +163,10 @@ class Message::SpeechTextTest < ActiveSupport::TestCase
     assert_not_includes result, "![image]"
   end
 
+  test "a message over the limit ends at a sentence and says there is more" do
+    text = "A sentence here. " * 400
+    spoken = Message::SpeechText.new(text).to_s
+    assert spoken.end_with?("A sentence here. #{Message::SpeechText::TRUNCATION_NOTE}"), spoken.last(60)
+  end
+
 end

@@ -45,19 +45,23 @@ class Messages::SpeechTextsControllerTest < ActionDispatch::IntegrationTest
     assert_equal hugh.id, text_for(@reply)["voice"]
   end
 
-  test "voice mode gets the capped text, Listen the whole of it" do
+  test "voice mode gets the capped text, Listen and the header's speaker the whole of it" do
     long = @chat.messages.create!(role: "assistant", agent: @agent, content: ("A sentence here. " * 120),
       suppress_automatic_dispatch: true)
 
-    assert text_for(long, "voice_mode")["text"].end_with?(VoiceMode::SPEECH_TRUNCATION_NOTE)
-    assert_operator text_for(long)["text"].length, :>, VoiceMode::SPEECH_CAP + 100
+    assert text_for(long, "voice_mode")["text"].end_with?(Message::SpeechText::TRUNCATION_NOTE)
+    [ nil, "read_aloud" ].each do |mode|
+      assert_equal long.content.strip, text_for(long, mode)["text"]
+    end
   end
 
-  test "voice mode's text needs voice mode; Listen's does not" do
+  test "voice mode's and the header speaker's text need voice mode; Listen's does not" do
     @account.update!(voice_mode_enabled: false)
 
-    get message_speech_text_path(@reply), params: { for: "voice_mode" }, as: :json
-    assert_response :forbidden
+    %w[voice_mode read_aloud].each do |mode|
+      get message_speech_text_path(@reply), params: { for: mode }, as: :json
+      assert_response :forbidden
+    end
 
     assert_equal "phonon", text_for(@reply)["engine"]
   end

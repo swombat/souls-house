@@ -36,6 +36,8 @@ export async function fetchSpeechText(id, { mode = 'voice_mode', signal, request
   return response.json();
 }
 
+// mode: 'voice_mode' gets the text cut short for a spoken conversation;
+// 'read_aloud' (the header's speaker) and 'listen' get the whole message.
 // keep: how many made replies stay playable. Voice mode keeps the last 24;
 // Listen keeps every one it made until the page resets it (lib/listen.js),
 // because a player on the page may still be holding any of them.
@@ -44,7 +46,7 @@ export function createSpeechSource({
   keep: limit = 24,
   fetchText = fetchSpeechText,
   synthesize = phononSynthesize,
-  streamUrl = (id) => messageSpeechPath(id),
+  streamUrl = (id) => `${messageSpeechPath(id)}${mode === 'read_aloud' ? '?for=read_aloud' : ''}`,
   createUrl = (blob) => URL.createObjectURL(blob),
   revokeUrl = (url) => URL.revokeObjectURL(url),
 } = {}) {
@@ -80,7 +82,7 @@ export function createSpeechSource({
           reason: answer.reason,
         });
       if (answer.engine === 'elevenlabs')
-        return { url: mode === 'voice_mode' ? streamUrl(id) : null, engine: 'elevenlabs' };
+        return { url: mode === 'listen' ? null : streamUrl(id), engine: 'elevenlabs' };
       if (!answer.text) throw new SpeechError('There is nothing in this message to read aloud.', { reason: 'empty' });
       const { blob } = await synthesize(answer.text, { voice: answer.voice, signal, ...(onAudio ? { onAudio } : {}) });
       if (closed) throw new SpeechError('Stopped.');

@@ -8,6 +8,8 @@ import { expect, test } from '@playwright/test';
 // player) with the ElevenLabs engine, whose audio the player asks the server
 // for; that request is stubbed, so nothing leaves the machine.
 
+const SPEECH = /\/messages\/[^/]+\/speech(\?|$)/;
+
 // A tenth of a second of 8 kHz mono silence.
 function silentWav() {
   const samples = 800;
@@ -54,8 +56,9 @@ test.describe('read replies aloud', () => {
     ).json();
 
     const speech = [];
-    await page.route('**/messages/*/speech', (route) => {
-      speech.push(new URL(route.request().url()).pathname);
+    await page.route(SPEECH, (route) => {
+      const url = new URL(route.request().url());
+      speech.push(url.pathname + url.search);
       return route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() });
     });
     // Count the element's play() calls, so the test sees the player start.
@@ -92,14 +95,16 @@ test.describe('read replies aloud', () => {
     ).json();
 
     await expect(page.getByText('Landed while reading aloud was on').first()).toBeVisible({ timeout: 10_000 });
-    await expect.poll(() => speech, { timeout: 10_000 }).toContain(`/messages/${landed.message_id}/speech`);
+    await expect
+      .poll(() => speech, { timeout: 10_000 })
+      .toContain(`/messages/${landed.message_id}/speech?for=read_aloud`);
     await expect
       .poll(() => page.evaluate(() => window.__plays.filter((src) => src.includes('/speech')).length), {
         timeout: 10_000,
       })
       .toBe(1);
     // Only the new reply: the two messages already on the page were not asked for.
-    expect(speech).toEqual([`/messages/${landed.message_id}/speech`]);
+    expect(speech).toEqual([`/messages/${landed.message_id}/speech?for=read_aloud`]);
 
     // A reload of this conversation keeps it on.
     await page.reload();
@@ -121,9 +126,7 @@ test.describe('read replies aloud', () => {
       })
     ).json();
 
-    await page.route('**/messages/*/speech', (route) =>
-      route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() })
-    );
+    await page.route(SPEECH, (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() }));
     // While window.__refuse is set, the browser refuses to start a reply, as
     // a phone does when it wants a tap first.
     await page.addInitScript(() => {
