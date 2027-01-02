@@ -677,6 +677,13 @@ class Reporter:
         returncode = proc.returncode
         if reaped is not None:
             returncode = 0 if reaped == "turn.completed" else 1
+        elif returncode != 0 and turn_ended is not None and turn_ended[1] == "turn.completed":
+            # The turn is done; only what Chaos does afterwards failed, such as
+            # stopping its native process (seuros/chaos#213). Same rule (#1597).
+            logging.getLogger(__name__).warning(
+                "chaos exited %s after its turn completed; keeping the turn run_id=%s stderr=%s",
+                returncode, self.run_id, stderr.decode(errors="replace")[-500:])
+            returncode = 0
         completed = subprocess.CompletedProcess(args, returncode,
                                                 (process_started + b"".join(retained)).decode(errors="replace"),
                                                 stderr.decode(errors="replace"))

@@ -804,6 +804,68 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         self.assertFalse(result.reaped_after_turn)
         self.assertEqual(0, result.returncode)
 
+    def run_exit(self, *events, code=1):
+        lines = "".join(f"print({json.dumps(json.dumps(e))},flush=True);" for e in events)
+        script = f"import sys;{lines}print('Cleanup failed: x',file=sys.stderr);sys.exit({code})"
+        self.reporter.cancel_event = threading.Event()
+        return self.reporter.run([sys.executable, "-c", script], "", {"PATH": __import__("os").environ["PATH"]}, 10)
+
+    def test_a_failed_exit_after_a_completed_turn_keeps_the_turn(self):
+        # Chaos exits 1 when its turn finished but its cleanup failed (#1597).
+        with self.assertLogs("runtime_activity", "WARNING") as logs:
+            result = self.run_exit({"type": "turn.started"}, {"type": "turn.completed"})
+        self.assertEqual(0, result.returncode)
+        self.assertFalse(result.reaped_after_turn)
+        self.assertIn("Cleanup failed: x", result.stderr)
+        self.assertIn("Cleanup failed: x", logs.output[0])
+
+    def test_a_failed_exit_without_a_completed_turn_stays_failed(self):
+        completed, started = {"type": "turn.completed"}, {"type": "turn.started"}
+        for events in ([started], [started, {"type": "turn.failed"}], [completed, started], []):
+            with self.subTest(events=events):
+                self.assertEqual(3, self.run_exit(*events, code=3).returncode)
+
+    def test_a_resume_whose_cleanup_failed_is_not_run_again(self):
+        shim = load_shim()
+        if shim is None:
+            self.skipTest("flask not installed")
+        import tempfile
+        work = Path(tempfile.mkdtemp())
+        runs = work / "runs"
+        fake = work / "fake-chaos"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env python3",
+            "import json, sys",
+            "args = sys.argv[1:]",
+            "if 'exec' not in args:",
+            "    sys.exit(0)",
+            "sys.stdin.read()",
+            "resumed = 'resume' in args",
+            f"with open({str(runs)!r}, 'a') as f: f.write(('resume' if resumed else 'fresh') + '\\n')",
+            "pid = args[args.index('resume') + 1] if resumed else 'pid-cleanup'",
+            "for event in ({'type': 'process.started', 'process_id': pid}, {'type': 'turn.started'}, {'type': 'turn.completed'}):",
+            "    print(json.dumps(event), flush=True)",
+            "sys.exit(1)",
+        ]) + "\n")
+        fake.chmod(0o755)
+        previous_bin = shim.CHAOS_BIN
+        shim.CHAOS_BIN = str(fake)
+        shim._activity_context.reporter = self.reporter
+        shim._activity_context.cancel_event = threading.Event()
+        try:
+            with shim.app.app_context():
+                shim.persistent_trigger("sess-cleanup", "REQUEST", None, "test-model", 60)
+                second, status = shim.persistent_trigger("sess-cleanup", "REQUEST 2", "DELTA", "test-model", 60)
+                second = second.get_json()
+        finally:
+            shim._activity_context.reporter = None
+            shim._activity_context.cancel_event = None
+            shim.CHAOS_BIN = previous_bin
+        self.assertEqual(200, status, second)
+        self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
+        # The first run kept its session too, or the second would be fresh.
+        self.assertEqual(["fresh", "resume"], runs.read_text().split())
+
 
 
 if __name__ == "__main__":
