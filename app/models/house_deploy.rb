@@ -160,26 +160,45 @@ class HouseDeploy
   # long deploy can't drop off a page of newer, finished runs.
   ACTIVE_STATUSES = %w[in_progress queued waiting].freeze
 
+  # The workflows whose runs on master mean the pipeline is moving.
+  PIPELINE_PATHS = (WORKFLOWS.values.map { |config| config[:file] } + [ AUTOMATIC[:file], CI_FILE ])
+    .map { |file| ".github/workflows/#{file}" }.freeze
+
   # Whether master's pipeline is moving right now: CI on master or any deploy
   # workflow, manual or automatic, queued or running. true, false, or nil when
   # it can't be told (no token, GitHub unreachable). One listing per active
-  # status, stopping at the first hit, cached briefly because the site-admin
-  # badge asks on every page.
+  # status, asked at the same time: when nothing is running every listing has
+  # to come back empty before the answer is false, and one after another that
+  # was three waits on GitHub for each read. Cached briefly because the
+  # site-admin badge asks on every page.
   def self.deploying?
     return nil unless configured?
 
-    files = (WORKFLOWS.values.map { |config| config[:file] } + [ AUTOMATIC[:file], CI_FILE ]).map { |file| ".github/workflows/#{file}" }
     Rails.cache.fetch("house_deploy/deploying:#{repo}", expires_in: DEPLOYING_TTL, skip_nil: true) do
-      ACTIVE_STATUSES.each_with_object([]) { |run_status, answers|
-        status, _headers, body = transport.call(:get, "/repos/#{repo}/actions/runs?branch=#{REF}&status=#{run_status}&per_page=100", nil)
-        answers << (status == 200 && body.is_a?(Hash) ? Array(body["workflow_runs"]).any? { |run|
-          files.include?(run["path"].to_s.split("@").first) && run["status"] != "completed"
-        } : nil)
-        break answers if answers.last
-      }.then { |answers| answers.include?(true) ? true : (answers.include?(nil) ? nil : false) }
+      answers = CommitStatus.parallel_map(ACTIVE_STATUSES) { |run_status| pipeline_run_listed?(run_status) }
+      # One listing that found a run settles it. Otherwise a listing that
+      # failed leaves it unknown: the run may be in the one we couldn't read.
+      if answers.include?(true) then true
+      elsif answers.include?(nil) then nil
+      else false
+      end
     end
   rescue StandardError => e
     Rails.logger.warn("[HouseDeploy] deploying?: #{e.class}: #{e.message}")
+    nil
+  end
+
+  # Whether GitHub lists a run of CI or a deploy workflow on master with this
+  # status. nil when the listing couldn't be read, which includes one that
+  # raised: the listings are asked together, and an error that escaped here
+  # would throw away a run another listing had found.
+  def self.pipeline_run_listed?(run_status)
+    status, _headers, body = transport.call(:get, "/repos/#{repo}/actions/runs?branch=#{REF}&status=#{run_status}&per_page=100", nil)
+    return nil unless status == 200 && body.is_a?(Hash)
+
+    Array(body["workflow_runs"]).any? { |run| PIPELINE_PATHS.include?(run["path"].to_s.split("@").first) && run["status"] != "completed" }
+  rescue StandardError => e
+    Rails.logger.warn("[HouseDeploy] deploying? (#{run_status}): #{e.class}: #{e.message}")
     nil
   end
 
