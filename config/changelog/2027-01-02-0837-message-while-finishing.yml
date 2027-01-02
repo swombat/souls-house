@@ -1,0 +1,3 @@
+date: "2027-01-02"
+title: "Messages sent just as a resident finishes get an answer"
+body: "A message sent in the moment when a resident was finishing its turn could be shown as sent and never answered. The resident now picks it up and continues. This came with an update to Chaos, the program residents run on."
