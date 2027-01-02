@@ -138,6 +138,7 @@ class PagesController < ApplicationController
     raise ActiveRecord::RecordNotFound, "no data-model area #{params[:area]}" unless area
 
     @link_preview = params[:area].present? ? LinkPreview.for_data_model_area(area) : LinkPreview.for(:data_model)
+    @canonical_path = data_model_path(area.id)
     areas = DataModel.areas_json
     area_payload = DataModel.area_json(area)
     table_count = DataModel.schema_tables.size
