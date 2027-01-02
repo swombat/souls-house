@@ -3103,15 +3103,6 @@ export const messagePath = /*#__PURE__*/ __route({"id":{"r":true},"format":{}}, 
 
 /**
  * Generates rails route to
- * /messages/:message_id/retry(.:format)
- * @param {any} messageId
- * @param {object | undefined} options
- * @returns {string} route path
- */
-export const messageRetryPath = /*#__PURE__*/ __route({"message_id":{"r":true},"format":{}}, [2,[7,"/"],[2,[6,"messages"],[2,[7,"/"],[2,[3,"message_id"],[2,[7,"/"],[2,[6,"retry"],[1,[2,[8,"."],[3,"format"]]]]]]]]]);
-
-/**
- * Generates rails route to
  * /messages/:message_id/safeguard_reset(.:format)
  * @param {any} messageId
  * @param {object | undefined} options

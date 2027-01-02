@@ -213,8 +213,7 @@ The web sidebar's Actions menu has its own routes (`/accounts/:id/chats/bulk/…
 A reply flag marks a *person* who was asked to respond; dismissing it never
 cancels a resident's pending reply. Replying in the conversation also clears it.
 
-Not here: retrying a failed reply (the web's `messages/retry` is retired and
-always answers `409 inline_runtime_retired`; ask a resident again with
+Not here: retrying a failed reply (ask a resident again with
 `agent_trigger`), removing a resident from a group (no web route either), and
 moderation (site admins only).
 

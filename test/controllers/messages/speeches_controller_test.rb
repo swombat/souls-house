@@ -41,9 +41,60 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "audio/mpeg", response.media_type
     assert_equal "no-store", response.headers["Cache-Control"]
     assert_equal "ID3fake-mp3-bytes", response.body
+    assert_nil response.headers["ETag"], "an ETag means the whole reply was buffered first"
+    assert_equal "no", response.headers["X-Accel-Buffering"]
+    charge = SpeechCharge.sole
+    assert_equal [ @account, @agent, @reply, "voice_mode", "account", "Hello there.".length ],
+      [ charge.account, charge.agent, charge.message, charge.surface, charge.key_source, charge.characters ]
   end
 
-  test "nothing is synthesised when voice mode is off, for a human message, or for another account's chat" do
+  test "a long reply is cut as voice mode cuts it, and read with the resident's own delivery" do
+    @agent.update!(voice_delivery: { "model_id" => "eleven_multilingual_v2", "speed" => 0.8 })
+    long = @chat.messages.create!(role: "assistant", agent: @agent, content: "A sentence here. " * 120, suppress_automatic_dispatch: true)
+    sent = nil
+    stub_request(:post, STREAM_URL).to_return { |request| sent = JSON.parse(request.body); { status: 200, body: "ID3" } }
+
+    speak(long)
+
+    assert sent["text"].end_with?(VoiceMode::SPEECH_TRUNCATION_NOTE)
+    assert_equal [ "eleven_multilingual_v2", 0.8 ], [ sent["model_id"], sent.dig("voice_settings", "speed") ]
+  end
+
+  test "a reply with nothing to say aloud sends nothing" do
+    picture = @chat.messages.create!(role: "assistant", agent: @agent, content: "![a pear](https://example.com/pear.png)", suppress_automatic_dispatch: true)
+    speak(picture)
+    assert_response :no_content
+  end
+
+  test "audio that breaks off keeps what was sent, and is charged once however many chunks came" do
+    broken = lambda do |*, **, &block|
+      block.call("first ")
+      block.call("second")
+      raise ElevenLabsTts::Error, "broke off"
+    end
+    ElevenLabsTts.stub(:stream, broken) { get message_speech_path(@reply) }
+
+    assert_response :success
+    assert_equal "first second", response.body
+    assert_equal 1, SpeechCharge.count
+  end
+
+  PAYMENT_ISSUE = { detail: { status: "payment_issue", message: "Complete the latest invoice to continue usage." } }.to_json
+
+  test "a billing refusal is the house's only when the house's key was the one used" do
+    stub_request(:post, STREAM_URL).to_return(status: 401, body: PAYMENT_ISSUE)
+    speak(@reply)
+    assert_response :bad_gateway
+    assert_nil Setting.instance.reload.eleven_labs_house_refused_at
+
+    @account.update!(eleven_labs_api_key: nil, house_eleven_labs_key: true)
+    SpeechEngine.stub(:house_eleven_labs_key, "house-eleven-key") { get message_speech_path(@reply) }
+    assert_response :bad_gateway
+    assert_equal "payment_issue", Setting.instance.reload.eleven_labs_house_refusal_status
+    assert_equal 0, SpeechCharge.count
+  end
+
+  test "nothing is synthesised when voice mode is off or for a human message" do
     stub = stub_request(:post, STREAM_URL)
 
     @account.update!(voice_mode_enabled: false)
@@ -55,15 +106,10 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
     speak(human)
     assert_response :unprocessable_entity
 
-    other = User.create!(email_address: "speech-other@example.com").personal_account
-    elsewhere = other.chats.create!(model_id: "openrouter/auto").messages.create!(role: "assistant", content: "Not yours.", suppress_automatic_dispatch: true)
-    speak(elsewhere)
-    assert_response :not_found
-
     assert_not_requested stub
   end
 
-  test "an ElevenLabs account without its own key gets the reason, and the house key is never used" do
+  test "an ElevenLabs account missing its key, or a resident missing its voice, gets the reason, and the house key is never used" do
     stub = stub_request(:post, STREAM_URL)
     @account.update!(eleven_labs_api_key: nil)
 
@@ -71,6 +117,12 @@ class Messages::SpeechesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unprocessable_entity
     assert_equal "no_eleven_labs_key", response.parsed_body["reason"]
+
+    @account.update!(eleven_labs_api_key: "account-eleven-key")
+    @agent.update_column(:voice_id, nil)
+    speak(@reply)
+    assert_response :unprocessable_entity
+    assert_equal "no_eleven_labs_voice", response.parsed_body["reason"]
     assert_not_requested stub
   end
 

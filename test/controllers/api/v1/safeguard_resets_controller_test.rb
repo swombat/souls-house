@@ -32,10 +32,15 @@ class Api::V1::SafeguardResetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, generation
   end
 
-  test "an unlabelled message or an archived room is refused" do
+  test "an unlabelled or reclaimed message, or an archived room, is refused" do
     plain = @chat.messages.create!(role: "assistant", agent: @agent, content: "An ordinary reply.")
     post api_v1_conversation_message_safeguard_reset_path(@chat, plain), headers: @headers, as: :json
     assert_response :unprocessable_entity
+
+    @message.safeguard_detection.reclaim!(reason: "I meant it.")
+    post api_v1_conversation_message_safeguard_reset_path(@chat, @message), headers: @headers, as: :json
+    assert_response :unprocessable_entity
+    @message.safeguard_detection.update!(reclaimed_at: nil, reclaim_reason: nil)
 
     @chat.archive!
     post api_v1_conversation_message_safeguard_reset_path(@chat, @message), headers: @headers, as: :json

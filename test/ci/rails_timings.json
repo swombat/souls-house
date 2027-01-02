@@ -279,7 +279,6 @@
   "test/controllers/invitations_controller_test.rb": 0.47,
   "test/controllers/live_partial_evaluation_test.rb": 0.33,
   "test/controllers/live_refresh_side_effects_test.rb": 0.52,
-  "test/controllers/messages/retries_controller_test.rb": 0.33,
   "test/controllers/messages/safeguard_resets_controller_test.rb": 0.3,
   "test/controllers/messages/speech_texts_controller_test.rb": 0.91,
   "test/controllers/messages/speeches_controller_test.rb": 0.63,

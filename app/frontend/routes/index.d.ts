@@ -3434,18 +3434,6 @@ export const messagePath: ((
 
 /**
  * Generates rails route to
- * /messages/:message_id/retry(.:format)
- * @param {any} messageId
- * @param {object | undefined} options
- * @returns {string} route path
- */
-export const messageRetryPath: ((
-  messageId: RequiredRouteParameter,
-  options?: {format?: OptionalRouteParameter} & RouteOptions
-) => string) & RouteHelperExtras;
-
-/**
- * Generates rails route to
  * /messages/:message_id/safeguard_reset(.:format)
  * @param {any} messageId
  * @param {object | undefined} options

@@ -423,7 +423,6 @@ Rails.application.routes.draw do
 
   resources :messages, only: [ :update, :destroy ] do
     scope module: :messages do
-      resource :retry, only: :create
       resource :voice, only: :create
       resource :speech, only: :show
       resource :speech_text, only: :show

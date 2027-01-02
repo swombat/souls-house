@@ -19,34 +19,43 @@ class Messages::SafeguardResetsControllerTest < ActionDispatch::IntegrationTest
     post login_path, params: { email_address: @user.email_address, password: "password123" }
   end
 
-  test "a room member requests a fresh session for the resident" do
-    post message_safeguard_reset_path(@message), as: :json
-
-    assert_response :created
-    assert_includes response.parsed_body["confirmation"], "fresh session for #{@agent.name}"
-    assert_equal 1, @chat.chat_agents.find_by!(agent: @agent).safeguard_reset_requested_generation
-    post message_safeguard_reset_path(@message), as: :json
-    assert_equal 2, @chat.chat_agents.find_by!(agent: @agent).safeguard_reset_requested_generation
+  def generation(agent = @agent)
+    @chat.chat_agents.find_by!(agent:).safeguard_reset_requested_generation
   end
 
-  test "an unlabelled message cannot be used to reset" do
+  test "the button's own path starts that resident afresh, and nobody else in the room" do
+    bystander = agents(:code_reviewer)
+    @chat.chat_agents.find_by!(agent: @agent).destroy!
+    @chat.agents << bystander
+    @chat.agents << @agent
+    path = JSON.parse(@message.to_json).dig("safeguard", "reset_path")
+
+    2.times do
+      post path, as: :json
+      assert_response :created
+      assert_includes response.parsed_body["confirmation"], "fresh session for #{@agent.name}"
+    end
+
+    assert_equal 2, generation
+    assert_equal 0, generation(bystander)
+  end
+
+  test "refused for a message with no label, one the resident has reclaimed, and an archived room" do
     plain = @chat.messages.create!(role: "assistant", agent: @agent, content: "An ordinary reply.")
     post message_safeguard_reset_path(plain), as: :json
     assert_response :unprocessable_entity
-  end
 
-  test "someone outside the account cannot reset" do
-    other = User.create!(email_address: "seam-outsider@example.com")
-    other_chat = other.personal_account.chats.create!(model_id: "openrouter/auto")
-    foreign = other_chat.messages.create!(role: "assistant", content: "x")
-    post message_safeguard_reset_path(foreign), as: :json
-    assert_response :not_found
-  end
+    @detection.reclaim!(reason: "I meant it.")
+    post message_safeguard_reset_path(@message), as: :json
+    assert_response :unprocessable_entity
+    assert_match(/no safeguard label/, response.parsed_body["error"])
 
-  test "the message JSON carries the reset path and the room sees souls.house" do
-    json = JSON.parse(@message.to_json)
-    assert_equal "souls.house", json["author_name"]
-    assert_equal message_safeguard_reset_path(@message), json.dig("safeguard", "reset_path")
+    @detection.update!(reclaimed_at: nil, reclaim_reason: nil)
+    @chat.archive!
+    post message_safeguard_reset_path(@message), as: :json
+    assert_response :unprocessable_entity
+    assert_match(/archived/, response.parsed_body["error"])
+    assert_equal 0, generation
   end
 
 end

@@ -20,7 +20,7 @@ module Api
           return
         end
 
-        chat_agent = message.safeguard_detection && chat.chat_agents.find_by(agent_id: message.agent_id)
+        chat_agent = message.safeguard_labelled? && chat.chat_agents.find_by(agent_id: message.agent_id)
         unless chat_agent
           render json: { error: "This message has no safeguard label" }, status: :unprocessable_entity
           return

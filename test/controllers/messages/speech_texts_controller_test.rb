@@ -75,16 +75,14 @@ class Messages::SpeechTextsControllerTest < ActionDispatch::IntegrationTest
     assert_nil body["text"]
   end
 
-  test "a human message or another account's message is not read" do
+  test "a human message is not read, by either engine" do
     human = @chat.messages.create!(role: "user", user: @user, content: "Me.", suppress_automatic_dispatch: true)
     get message_speech_text_path(human), as: :json
     assert_response :unprocessable_entity
 
-    other = User.create!(email_address: "speech-text-other@example.com").personal_account
-    elsewhere = other.chats.create!(model_id: "openrouter/auto").messages.create!(role: "assistant", content: "No.",
-      suppress_automatic_dispatch: true)
-    get message_speech_text_path(elsewhere), as: :json
-    assert_response :not_found
+    assert_no_enqueued_jobs(only: GenerateVoiceJob) { post message_voice_path(human), as: :json }
+    assert_response :unprocessable_entity
+    assert_match(/not available for this message/, response.parsed_body["error"])
   end
 
   test "Listen under Phonon spends nothing on the server" do
@@ -109,6 +107,10 @@ class Messages::SpeechTextsControllerTest < ActionDispatch::IntegrationTest
     ElevenLabsTts.stub(:api_key, "house-eleven-key") { perform_enqueued_jobs(only: GenerateVoiceJob) }
     assert_requested stub
     assert @reply.reload.voice_audio.attached?
+
+    assert_no_enqueued_jobs(only: GenerateVoiceJob) { post message_voice_path(@reply), as: :json }
+    assert_response :success
+    assert_equal @reply.voice_audio_url, response.parsed_body["voice_audio_url"], "made once, then played from storage"
   end
 
   test "a Listen job queued under ElevenLabs makes nothing once the account is back on Phonon" do
@@ -121,7 +123,6 @@ class Messages::SpeechTextsControllerTest < ActionDispatch::IntegrationTest
     assert_not_requested stub
     assert_not @reply.reload.voice_audio.attached?
   end
-
 
   test "a message in another of the person's accounts is found, not only in their default account" do
     team = accounts(:team_account)

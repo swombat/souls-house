@@ -15,9 +15,9 @@ class Api::V1::HostRunner::SeedsControllerTest < ActionDispatch::IntegrationTest
     @enrollment.enroll!(token:, public_key: public_key_b64(@key), reported_server_id: 4242, facts: {}, nonce: SecureRandom.hex(16))
   end
 
-  def fetch(digest, key: @key, runner_id: @enrollment.public_id)
+  def fetch(digest, key: @key, runner_id: @enrollment.public_id, nonce: SecureRandom.hex(16))
     path = "/api/v1/host_runner/seeds/#{digest}"
-    get path, headers: signed_runner_headers(key, path:, body: "", runner_id:, method: "GET")
+    get path, headers: signed_runner_headers(key, path:, body: "", runner_id:, nonce:, method: "GET")
   end
 
   def issue(deliver: true)
@@ -74,15 +74,51 @@ class Api::V1::HostRunner::SeedsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "seed_not_requested", response.parsed_body["error"]
   end
 
+  test "a migration's role home is served by its digest, not the archive its resident was born from" do
+    issue
+    @placement.update!(kind: "migration")
+    @enrollment.update!(last_facts: { "seed_roles" => AgentImportStage::ROLES })
+    RunnerCommand.where(agent_placement_id: @placement.id).delete_all
+    AgentImportStage::ROLES.each do |role|
+      bytes = Zlib.gzip("#{role} moved")
+      @agent.import_stages.create!(role:, archive: bytes, sha256: Digest::SHA256.hexdigest(bytes), bytes: bytes.bytesize)
+    end
+    Agents::VmSeed.new(@agent.reload).issue!.each_value { |command| command.deliver!(now: Time.current) }
+    work = @agent.import_stages.find_by!(role: "work")
+    fetch(work.sha256)
+    assert_response :ok
+    assert_equal work.archive, response.body.b
+  end
+
+  test "a signed fetch works once: the same request sent again is refused" do
+    issue
+    nonce = SecureRandom.hex(16)
+    fetch(@placement.seed_sha256, nonce:)
+    assert_response :ok
+    fetch(@placement.seed_sha256, nonce:)
+    assert_response :unauthorized
+    assert_equal "replayed_nonce", response.parsed_body["error"]
+  end
+
+  test "a runner that was never enrolled is unknown" do
+    issue
+    placement = AgentPlacement.create!(agent: agents(:code_reviewer), backend: "hetzner_cloud", state: "pending")
+    waiting, = RunnerEnrollment.mint!(placement:)
+    fetch(@placement.seed_sha256, runner_id: waiting.public_id)
+    assert_response :unauthorized
+    assert_equal "unknown_runner", response.parsed_body["error"]
+  end
+
   test "a queued, answered or stale-generation seed does not authorise a fetch" do
     queued = issue(deliver: false)
     fetch(@placement.seed_sha256)
     assert_response :not_found
     queued.deliver!(now: Time.current)
-    queued.record_result!({ "outcome" => "done" }, now: Time.current)
+    @placement.update!(generation: 2)
     fetch(@placement.seed_sha256)
     assert_response :not_found
-    @placement.update!(generation: 2)
+    @placement.update!(generation: 1)
+    queued.record_result!({ "outcome" => "done" }, now: Time.current)
     fetch(@placement.seed_sha256)
     assert_response :not_found
   end
