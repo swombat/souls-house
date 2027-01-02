@@ -233,7 +233,52 @@ class HouseDeployTest < ActiveSupport::TestCase
     ] } ]
 
     assert_equal true, HouseDeploy.deploying?
-    assert_equal [ [ :get, "/repos/swombat/souls-house/actions/runs?branch=master&status=in_progress&per_page=100", nil ] ], @calls
+    assert_includes @calls, [ :get, "/repos/swombat/souls-house/actions/runs?branch=master&status=in_progress&per_page=100", nil ]
+  end
+
+  test "deploying asks the three listings at the same time, not one after another" do
+    Rails.cache.clear
+    arrived = Queue.new
+    release = Queue.new
+    HouseDeploy.transport = ->(_method, path, _body) {
+      arrived << path[/status=(\w+)/, 1]
+      release.pop
+      [ 200, {}, { "workflow_runs" => [] } ]
+    }
+
+    asking = Thread.new { HouseDeploy.deploying? }
+    # Each listing holds until released: one after another, only the first
+    # would ever arrive.
+    statuses = Array.new(3) { Timeout.timeout(5) { arrived.pop } }
+    3.times { release << true }
+
+    assert_equal false, asking.value
+    assert_equal %w[in_progress queued waiting], statuses.sort
+  ensure
+    release&.close
+  end
+
+  test "deploying is true when one listing finds a run and another fails" do
+    Rails.cache.clear
+    HouseDeploy.transport = ->(_method, path, _body) {
+      next [ 502, {}, nil ] if path.include?("status=in_progress")
+
+      runs = path.include?("status=queued") ? [ { "path" => ".github/workflows/ci.yml", "status" => "queued" } ] : []
+      [ 200, {}, { "workflow_runs" => runs } ]
+    }
+
+    assert_equal true, HouseDeploy.deploying?
+  end
+
+  test "deploying is unknown, and not an error, when a listing raises" do
+    Rails.cache.clear
+    HouseDeploy.transport = ->(_method, path, _body) {
+      raise IOError, "boom" if path.include?("status=waiting")
+
+      [ 200, {}, { "workflow_runs" => [] } ]
+    }
+
+    assert_nil HouseDeploy.deploying?
   end
 
   test "deploying asks GitHub for active runs only, so a long deploy behind newer finished runs still counts" do
@@ -249,7 +294,7 @@ class HouseDeployTest < ActiveSupport::TestCase
     HouseDeploy.transport = ->(method, path, body) { calls << [ method, path, body ]; replies.fetch(path[/status=(\w+)/, 1]) }
 
     assert_equal true, HouseDeploy.deploying?
-    assert_equal %w[in_progress queued waiting], @calls.map { |call| call[1][/status=(\w+)/, 1] }
+    assert_equal %w[in_progress queued waiting], @calls.map { |call| call[1][/status=(\w+)/, 1] }.sort
     assert(@calls.all? { |call| call[1].include?("branch=master") && call[1].include?("per_page=100") })
   end
 
