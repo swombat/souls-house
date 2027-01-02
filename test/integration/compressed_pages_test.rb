@@ -12,7 +12,7 @@ class CompressedPagesTest < ActionDispatch::IntegrationTest
       get path, headers: BROWSER
       assert_response :success
       assert_equal "gzip", response.headers["content-encoding"], path
-      assert_includes vary, "accept-encoding", path
+      assert_equal 1, vary.count("accept-encoding"), path
     end
 
     get "/changelog.atom"
@@ -39,6 +39,19 @@ class CompressedPagesTest < ActionDispatch::IntegrationTest
     assert_response :not_modified
     assert_plain
     assert_empty response.body
+    assert_equal 1, vary.count("accept-encoding")
+  end
+
+  test "the feed, sitemap and robots say they vary by encoding even when a signed-in reader gets them plain" do
+    sign_in users(:user_1)
+
+    %w[/changelog.atom /sitemap.xml /robots.txt].each do |path|
+      get path, headers: BROWSER
+      assert_response :success
+      assert_plain
+      assert_includes response.headers["cache-control"], "public", path
+      assert_equal 1, vary.count("accept-encoding"), path
+    end
   end
 
   test "deciding doesn't start a session for the sitemap, which shared caches keep" do

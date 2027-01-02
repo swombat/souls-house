@@ -14,9 +14,19 @@ module CompressedWhenPublic
 
   MARK = "souls_house.compressible"
 
-  included { after_action :allow_compression, if: :nothing_private? }
+  included do
+    after_action :vary_by_encoding
+    after_action :allow_compression, if: :nothing_private?
+  end
 
   private
+
+  # On every answer, compressed or not: a shared cache that keeps the feed has
+  # to know there are two forms of it, and Rack::Deflater says so only on the
+  # ones it handles, which leaves out a 304 and a signed-in reader's copy.
+  def vary_by_encoding
+    response.headers["Vary"] = [ response.headers["Vary"].presence, "Accept-Encoding" ].compact.join(", ")
+  end
 
   def allow_compression
     request.env[MARK] = true
