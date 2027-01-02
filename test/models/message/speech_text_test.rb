@@ -167,7 +167,6 @@ class Message::SpeechTextTest < ActiveSupport::TestCase
     text = "A sentence here. " * 400
     spoken = Message::SpeechText.new(text).to_s
     assert spoken.end_with?("A sentence here. #{Message::SpeechText::TRUNCATION_NOTE}"), spoken.last(60)
-    assert_equal text.strip, Message::SpeechText.new(text, limit: Message::SpeechText::PHONON_MAX_LENGTH).to_s
   end
 
 end

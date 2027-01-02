@@ -55,14 +55,6 @@ class Messages::SpeechTextsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "Phonon reads on past the length ElevenLabs is sent" do
-    long = @chat.messages.create!(role: "assistant", agent: @agent, content: "A sentence here. " * 560,
-      suppress_automatic_dispatch: true)
-
-    assert_operator long.content.length, :>, Message::SpeechText::MAX_LENGTH
-    assert_equal long.content.strip, text_for(long, "read_aloud")["text"]
-  end
-
   test "voice mode's and the header speaker's text need voice mode; Listen's does not" do
     @account.update!(voice_mode_enabled: false)
 

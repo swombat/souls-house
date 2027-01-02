@@ -1,10 +1,8 @@
 class Message::SpeechText
 
-  # What ElevenLabs is sent, which charges by the character.
+  # ElevenLabs charges by the character, and Phonon's audio is held in the
+  # person's browser, where a phone has little memory to spare.
   MAX_LENGTH = 5_000
-  # Phonon makes the speech in the person's browser: about a quarter of an
-  # hour, held there as audio, is where a phone's memory asks for an end.
-  PHONON_MAX_LENGTH = 12_000
   TRUNCATION_NOTE = "The rest is on screen."
 
   def initialize(content, limit: MAX_LENGTH)

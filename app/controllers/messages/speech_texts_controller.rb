@@ -27,9 +27,7 @@ class Messages::SpeechTextsController < Messages::BaseController
   private
 
   def spoken_text
-    return VoiceMode.speech_text(@message) if params[:for] == "voice_mode"
-
-    @message.content_for_speech(limit: Message::SpeechText::PHONON_MAX_LENGTH)
+    params[:for] == "voice_mode" ? VoiceMode.speech_text(@message) : @message.content_for_speech
   end
 
 end

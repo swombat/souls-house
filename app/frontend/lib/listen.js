@@ -29,7 +29,8 @@ export const listenState = writable({});
 let source = createSpeechSource({ mode: 'listen', keep: Infinity });
 let generation = 0;
 const inFlight = new Map();
-const streams = new Map(); // stream player -> gives back its floor
+const streams = new Set();
+const floors = new Set(); // gives back the floor, one per Listen that may hold it
 
 // A stream player, or null where the browser has no Web Audio (then Listen
 // waits for the whole message, as before).
@@ -60,10 +61,13 @@ function holdFloor(player) {
     if (playing) take();
     else soundFloor.release(token);
   });
-  return () => {
+  const giveBack = () => {
+    floors.delete(giveBack);
     unsubscribe?.();
     soundFloor.release(token);
   };
+  floors.add(giveBack);
+  return giveBack;
 }
 
 // postVoice(id, { signal }) asks for ElevenLabs' stored audio (POST /voice)
@@ -86,7 +90,7 @@ export async function listen(id, { postVoice, stream = defaultStream } = {}) {
     },
   });
   const giveBack = holdFloor(player);
-  if (player) streams.set(player, giveBack);
+  if (player) streams.add(player);
   const drop = () => {
     giveBack();
     if (!player) return;
@@ -132,10 +136,8 @@ export function resetListen() {
   generation += 1;
   inFlight.forEach((controller) => controller.abort());
   inFlight.clear();
-  streams.forEach((giveBack, player) => {
-    giveBack();
-    player.stop();
-  });
+  floors.forEach((giveBack) => giveBack());
+  streams.forEach((player) => player.stop());
   streams.clear();
   source.close();
   source = createSpeechSource({ mode: 'listen', keep: Infinity });

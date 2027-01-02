@@ -159,6 +159,7 @@ export function createStreamPlayer({
       }
       const from = Math.max(0, Math.min(to, seconds()));
       generation += 1;
+      heardChunks = []; // each seek joins the whole recording: keep only the newest
       for (const node of sources) {
         node.onended = null;
         try {

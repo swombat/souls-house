@@ -1,8 +1,8 @@
 # Voice mode (YMaddY, PR 2): a resident message read aloud in its own voice,
 # streamed from ElevenLabs as it is made so the browser can start playing at
 # the first chunk. Asked for by a browser in voice mode, which gets the text cut
-# short, or by the header's speaker (`for=read_aloud`), which gets the whole
-# message. Nothing is stored.
+# short, or by the header's speaker (`for=read_aloud`), which gets what
+# Listen reads. Nothing is stored.
 #
 # Only when SpeechEngine says this resident speaks through ElevenLabs, and then
 # on the key it resolves: the account's own (jEDyze), or the house's where a

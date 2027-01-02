@@ -270,3 +270,15 @@ test('a Listen that fails gives the floor back', async () => {
   await new Promise((resolve) => setTimeout(resolve, LINGER + 50));
   expect(get(soundFloor.held)).toBe(false);
 });
+
+// Mira's review of #1596: with no stream player to clean up, leaving the
+// conversation while the speech was still being made kept the floor for good.
+test('a reset gives the floor back at once, with or without a stream player', async () => {
+  soundFloor.clear();
+  answers = () => new Promise(() => {});
+  listen('m1', { stream: () => null });
+  expect(get(soundFloor.held)).toBe(true);
+  resetListen();
+  await new Promise((resolve) => setTimeout(resolve, LINGER + 50));
+  expect(get(soundFloor.held)).toBe(false);
+});
