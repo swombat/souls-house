@@ -1,5 +1,7 @@
 class PagesController < ApplicationController
 
+  include CompressedWhenPublic
+
   allow_unauthenticated_access
   after_action only: :home do
     SignupCounts.page(request, "home_view") if response.ok? && !authenticated?

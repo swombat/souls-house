@@ -26,6 +26,11 @@ module SoulsHouse
     config.load_defaults 8.0
     config.middleware.insert_before 0, StoneHosting::Boundary
 
+    # Gzips only what CompressedWhenPublic marked, so nothing else, streams
+    # included, goes through it. Outside the ETag middleware: a 304 stays a 304.
+    config.middleware.insert_after Rack::Head, Rack::Deflater, sync: false,
+      if: ->(env, *) { env["souls_house.compressible"] }
+
     if LocalInstance.current.local?
       config.middleware.use LocalInstance::Middleware
       config.session_store :cookie_store, key: LocalInstance.current.cookie("_souls_house_session")

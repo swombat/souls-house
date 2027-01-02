@@ -1,9 +1,8 @@
 #!/usr/bin/env bun
 // Writes .br and .gz copies next to the built JS and CSS, once, at image build
 // (Dockerfile). Rails' static file server sends them to browsers that accept
-// them; nothing else in front of the app compresses. Covers public/vite only:
-// pages and Inertia JSON are left alone because they mix private data with text
-// other people control.
+// them. Covers public/vite only: pages are gzipped per response, and only the ones
+// that hold nothing private (app/controllers/concerns/compressed_when_public.rb).
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';

@@ -1,5 +1,7 @@
 class ToolShedController < ApplicationController
 
+  include CompressedWhenPublic
+
   allow_unauthenticated_access
 
   def index

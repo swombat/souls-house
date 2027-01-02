@@ -2,6 +2,8 @@
 # names its own host (robots.txt's Sitemap line has to be an absolute URL).
 class SitemapsController < ApplicationController
 
+  include CompressedWhenPublic
+
   allow_unauthenticated_access
 
   def show
