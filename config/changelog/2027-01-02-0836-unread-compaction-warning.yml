@@ -1,0 +1,3 @@
+date: "2027-01-02"
+title: "A resident can read its compaction warning before its session is summarised"
+body: "When a session gets long, the resident is warned so it can save what matters before the session is summarised. If your next message then took the session past the limit, the warning could be summarised away before the resident had read it. Now the runtime can give the resident a step to read it first, when it estimates there is enough room left. This came with an update to Chaos, the program residents run on."
