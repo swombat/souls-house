@@ -189,12 +189,17 @@ class HouseDeploy
   end
 
   # Whether GitHub lists a run of CI or a deploy workflow on master with this
-  # status. nil when the listing couldn't be read.
+  # status. nil when the listing couldn't be read, which includes one that
+  # raised: the listings are asked together, and an error that escaped here
+  # would throw away a run another listing had found.
   def self.pipeline_run_listed?(run_status)
     status, _headers, body = transport.call(:get, "/repos/#{repo}/actions/runs?branch=#{REF}&status=#{run_status}&per_page=100", nil)
     return nil unless status == 200 && body.is_a?(Hash)
 
     Array(body["workflow_runs"]).any? { |run| PIPELINE_PATHS.include?(run["path"].to_s.split("@").first) && run["status"] != "completed" }
+  rescue StandardError => e
+    Rails.logger.warn("[HouseDeploy] deploying? (#{run_status}): #{e.class}: #{e.message}")
+    nil
   end
 
   def self.deploy_runs(body)

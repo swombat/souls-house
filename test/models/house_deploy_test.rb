@@ -255,7 +255,32 @@ class HouseDeployTest < ActiveSupport::TestCase
     assert_equal false, asking.value
     assert_equal %w[in_progress queued waiting], statuses.sort
   ensure
+    # Let any listing still held go, and wait for it, so a timeout above
+    # can't leave a thread calling a transport that teardown has put back.
     release&.close
+    asking&.join
+  end
+
+  test "deploying stays true when a listing found a run and another raised or couldn't be read" do
+    found = [ 200, {}, { "workflow_runs" => [ { "path" => ".github/workflows/ci.yml", "status" => "in_progress" } ] } ]
+    empty = [ 200, {}, { "workflow_runs" => [] } ]
+    {
+      "raised" => -> { raise IOError, "boom" },
+      "a row that is not a run" => -> { [ 200, {}, { "workflow_runs" => [ nil ] } ] }
+    }.each do |what, broken|
+      %w[in_progress queued waiting].permutation(2) do |hit, bad|
+        Rails.cache.clear
+        HouseDeploy.transport = ->(_method, path, _body) {
+          case path[/status=(\w+)/, 1]
+          when hit then found
+          when bad then broken.call
+          else empty
+          end
+        }
+
+        assert_equal true, HouseDeploy.deploying?, "#{hit} found a run, #{bad} #{what}"
+      end
+    end
   end
 
   test "deploying is true when one listing finds a run and another fails" do
