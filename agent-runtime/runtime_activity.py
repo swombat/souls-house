@@ -571,7 +571,7 @@ class Reporter:
                         continue
                     # Before any filtering: a run that acted must not be retried.
                     work_seen = work_seen or is_work_event(event)
-                    turn_ended = self._turn_ended_after(event, turn_ended)
+                    turn_ended = turn_ended_after(event, turn_ended)
                     with self.lock:
                         if self.attempt_id == reader_attempt_id:
                             self.project(event)
@@ -677,6 +677,8 @@ class Reporter:
         returncode = proc.returncode
         if reaped is not None:
             returncode = 0 if reaped == "turn.completed" else 1
+        else:
+            returncode = exit_for_turn(returncode, turn_ended, self.run_id)
         completed = subprocess.CompletedProcess(args, returncode,
                                                 (process_started + b"".join(retained)).decode(errors="replace"),
                                                 stderr.decode(errors="replace"))
@@ -684,20 +686,6 @@ class Reporter:
         completed.source_gap = gap_seen
         completed.reaped_after_turn = reaped is not None
         return completed
-
-    def _turn_ended_after(self, event, turn_ended):
-        kind = event.get("type")
-        if kind in ("turn.completed", "turn.failed"):
-            return (time.monotonic(), kind)
-        if kind == "turn.started":
-            return None
-        if kind == "hook.started" and event.get("event_name") in self.WAKE_HOOK_EVENTS:
-            return None
-        item = event.get("item")
-        if kind in ("item.started", "item.updated", "item.completed") and isinstance(item, dict) \
-                and item.get("type") in self.CATEGORIES:
-            return None
-        return turn_ended
 
     def finish(self, response):
         body_response, status = response if isinstance(response, tuple) else (response, 200)
@@ -888,3 +876,44 @@ class Reporter:
         for event in packet["events"]:
             event["data"].pop("subagents", None)
         return json.dumps(packet, ensure_ascii=False).encode()
+
+
+def turn_ended_after(event, turn_ended):
+    kind = event.get("type")
+    if kind in ("turn.completed", "turn.failed"):
+        return (time.monotonic(), kind)
+    if kind == "turn.started":
+        return None
+    if kind == "hook.started" and event.get("event_name") in Reporter.WAKE_HOOK_EVENTS:
+        return None
+    item = event.get("item")
+    if kind in ("item.started", "item.updated", "item.completed") and isinstance(item, dict) \
+            and item.get("type") in Reporter.CATEGORIES:
+        return None
+    return turn_ended
+
+
+def exit_for_turn(returncode, turn_ended, run_id=None):
+    """A failed exit after a completed turn does not undo the turn: only what
+    Chaos does afterwards failed, such as stopping its native process
+    (seuros/chaos#213). Reported as a failure it would run the turn again
+    (#1597). stderr stays out of the log: it can hold anything."""
+    if returncode == 0 or turn_ended is None or turn_ended[1] != "turn.completed":
+        return returncode
+    logging.getLogger(__name__).warning(
+        "chaos exited %s after its turn completed; keeping the turn run_id=%s", returncode, run_id)
+    return 0
+
+
+def settle_finished_turn(result):
+    """`exit_for_turn` for a run without a Reporter, read from its output."""
+    turn_ended = None
+    for line in (result.stdout or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            turn_ended = turn_ended_after(event, turn_ended)
+    result.returncode = exit_for_turn(result.returncode, turn_ended)
+    return result

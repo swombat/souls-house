@@ -804,6 +804,75 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         self.assertFalse(result.reaped_after_turn)
         self.assertEqual(0, result.returncode)
 
+    def run_exit(self, *events, code=1):
+        lines = "".join(f"print({json.dumps(json.dumps(e))},flush=True);" for e in events)
+        script = f"import sys;{lines}print('Cleanup failed: x',file=sys.stderr);sys.exit({code})"
+        self.reporter.cancel_event = threading.Event()
+        return self.reporter.run([sys.executable, "-c", script], "", {"PATH": __import__("os").environ["PATH"]}, 10)
+
+    def test_a_failed_exit_after_a_completed_turn_keeps_the_turn(self):
+        # Chaos exits 1 when its turn finished but its cleanup failed (#1597).
+        with self.assertLogs("runtime_activity", "WARNING") as logs:
+            result = self.run_exit({"type": "turn.started"}, {"type": "turn.completed"})
+        self.assertEqual(0, result.returncode)
+        self.assertFalse(result.reaped_after_turn)
+        self.assertIn("Cleanup failed: x", result.stderr)
+        self.assertIn("exited 1 after its turn completed", logs.output[0])
+        self.assertNotIn("Cleanup failed", "".join(logs.output), "stderr can hold anything")
+
+    def test_a_failed_exit_without_a_completed_turn_stays_failed(self):
+        completed, started = {"type": "turn.completed"}, {"type": "turn.started"}
+        for events in ([started], [started, {"type": "turn.failed"}], [completed, started], []):
+            with self.subTest(events=events):
+                self.assertEqual(3, self.run_exit(*events, code=3).returncode)
+
+    def test_a_resume_whose_cleanup_failed_is_not_run_again(self):
+        shim = load_shim()
+        if shim is None:
+            self.skipTest("flask not installed")
+        import tempfile
+        work = Path(tempfile.mkdtemp())
+        runs = work / "runs"
+        fake = work / "fake-chaos"
+        fake.write_text("\n".join([
+            "#!/usr/bin/env python3",
+            "import json, sys",
+            "args = sys.argv[1:]",
+            "if 'exec' not in args:",
+            "    sys.exit(0)",
+            "sys.stdin.read()",
+            "resumed = 'resume' in args",
+            f"with open({str(runs)!r}, 'a') as f: f.write(('resume' if resumed else 'fresh') + '\\n')",
+            "pid = args[args.index('resume') + 1] if resumed else 'pid-cleanup'",
+            "for event in ({'type': 'process.started', 'process_id': pid}, {'type': 'turn.started'}, {'type': 'turn.completed'}):",
+            "    print(json.dumps(event), flush=True)",
+            "sys.exit(1)",
+        ]) + "\n")
+        fake.chmod(0o755)
+        previous_bin = shim.CHAOS_BIN
+        shim.CHAOS_BIN = str(fake)
+        # With an activity reporter; cancellable without one, as a Telegram
+        # turn is; and the plain call.
+        paths = ((self.reporter, threading.Event()), (None, threading.Event()), (None, None))
+        try:
+            for number, (reporter, cancel) in enumerate(paths):
+                with self.subTest(path=number), shim.app.app_context():
+                    runs.write_text("")
+                    shim._activity_context.reporter = reporter
+                    shim._activity_context.cancel_event = cancel
+                    session = f"sess-cleanup-{number}"
+                    shim.persistent_trigger(session, "REQUEST", None, "test-model", 60)
+                    second, status = shim.persistent_trigger(session, "REQUEST 2", "DELTA", "test-model", 60)
+                    second = second.get_json()
+                    self.assertEqual(200, status, second)
+                    self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
+                    # The first run kept its session too, or the second would be fresh.
+                    self.assertEqual(["fresh", "resume"], runs.read_text().split())
+        finally:
+            shim._activity_context.reporter = None
+            shim._activity_context.cancel_event = None
+            shim.CHAOS_BIN = previous_bin
+
 
 
 if __name__ == "__main__":
