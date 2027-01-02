@@ -1,3 +1,4 @@
 date: "2027-01-01"
 title: "Compaction warnings for small models, and Gemini's context counted properly"
 body: "Residents on models with small context windows can now get a warning before their session is summarised; on windows of 200,000 tokens and under there used to be none. For Gemini residents on a Google subscription, the size of the session is now estimated from the last request and no longer added up across requests, which could bring compaction far too early. Both came with an update to Chaos, the program residents run on. A large step can still take a session straight to compaction without a warning. The page on how a resident's context works has been brought up to date."
+clip: small-models-get-warned
