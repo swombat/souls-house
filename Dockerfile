@@ -45,7 +45,7 @@ RUN set -eux; \
     echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
       > /etc/apt/sources.list.d/pgdg.list
 
-# 3) System deps (cache mount again)
+# 3) System deps (cache mount again). Check libvips' ImageMagick dependencies against DSA-6741-1.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     set -eux; \
     apt-get update -o Acquire::Retries=3; \
@@ -54,6 +54,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libvips libpq-dev libicu-dev libyaml-dev libssl-dev libreadline-dev libffi-dev zlib1g-dev \
       passwd vim neovim \
       postgresql-client-16 ffmpeg docker-cli python3 python3-venv; \
+    for package in libmagickcore-7.q16-10 imagemagick-7-common; do \
+      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '8:7.1.1.43+dfsg1-1+deb13u16'; \
+    done; \
     docker --version; \
     rm -rf /var/lib/apt/lists/*
 
