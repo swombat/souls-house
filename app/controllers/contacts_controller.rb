@@ -6,6 +6,8 @@
 # becoming a spam relay.
 class ContactsController < ApplicationController
 
+  include CompressedWhenPublic
+
   allow_unauthenticated_access
 
   # The field a person never sees and a form-filling bot usually fills.
