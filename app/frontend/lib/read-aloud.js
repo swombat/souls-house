@@ -1,13 +1,14 @@
 import { createEngineReader } from '$lib/voice-mode-reader';
 import { unlockAudio } from '$lib/voice-mode-playback';
 import { voiceModeOpen } from '$lib/voice-mode-open';
+import { soundFloor } from '$lib/sound-floor';
 
 // "Read replies aloud" for one conversation (eVvVEe): the speaker in the
 // conversation header. While it is on, every resident message that finishes
 // arriving after it was switched on is read once, in page order, with the
 // account's engine. No microphone and no speech detector: this is voice
-// mode's reader (createEngineReader: the reply picker and the one player)
-// without the hold. Daniel, 11 Nov: outdoors, street noise kept the detector
+// mode's reader (createEngineReader: the reply picker and the one player),
+// reading the whole message where voice mode cuts it short (JVNmwJ). Daniel, 11 Nov: outdoors, street noise kept the detector
 // "hearing" and nothing was read.
 //
 // - The reader's boundary is the moment it is made, so switching on makes a
@@ -22,6 +23,9 @@ import { voiceModeOpen } from '$lib/voice-mode-open';
 // - Voice mode owns reading while its panel is open: the reader here is
 //   closed (paused), and a fresh one is made when the panel closes, so what
 //   voice mode read is not read twice and reading resumes from that moment.
+// - While something the person started by hand is sounding (Listen, a voice
+//   note: lib/sound-floor.js), the reply being read pauses and nothing new
+//   starts; when that ends, reading goes on from where it stopped.
 // - Switching off stops what is playing at once.
 // - The choice is per conversation and per device (localStorage), so it
 //   survives a reload; leaving the page closes the reader.
@@ -61,7 +65,8 @@ export function createReadAloud({
   messages,
   onstate,
   voiceOpen = voiceModeOpen,
-  createReader = createEngineReader,
+  createReader = (list, handlers) => createEngineReader(list, handlers, { mode: 'read_aloud' }),
+  floor = soundFloor,
   unlock = unlockAudio,
   storage = pageStorage(),
 }) {
@@ -72,6 +77,7 @@ export function createReadAloud({
   let note = '';
   let reader = null;
   let destroyed = false;
+  let held = false; // someone else has the sound floor
 
   const state = () => ({ on, paused, speaking, blocked: blocked.length > 0, note });
   const emit = () => onstate?.(state());
@@ -93,6 +99,7 @@ export function createReadAloud({
         emit();
       },
     });
+    if (held) reader.speechStarted();
     reader.take(messages());
   }
 
@@ -102,6 +109,13 @@ export function createReadAloud({
     speaking = null;
     blocked = [];
   }
+
+  const unsubscribeFloor = floor.held.subscribe((next) => {
+    if (next === held) return;
+    held = next;
+    if (held) reader?.speechStarted();
+    else reader?.discarded(messages());
+  });
 
   const unsubscribe = voiceOpen.subscribe((open) => {
     paused = Boolean(open);
@@ -121,6 +135,7 @@ export function createReadAloud({
     // the browser refused; never switches reading off.
     playBlocked() {
       if (destroyed || !on || paused || !reader || !blocked.length) return;
+      floor.clear();
       if (!speaking) unlock();
       const ids = blocked;
       blocked = [];
@@ -144,6 +159,7 @@ export function createReadAloud({
     destroy() {
       destroyed = true;
       unsubscribe();
+      unsubscribeFloor();
       stop();
     },
   };

@@ -1,6 +1,8 @@
 # Voice mode (YMaddY, PR 2): a resident message read aloud in its own voice,
 # streamed from ElevenLabs as it is made so the browser can start playing at
-# the first chunk. Asked for only by a browser in voice mode; nothing is stored.
+# the first chunk. Asked for by a browser in voice mode, which gets the text cut
+# short, or by the header's speaker (`for=read_aloud`), which gets the whole
+# message. Nothing is stored.
 #
 # Only when SpeechEngine says this resident speaks through ElevenLabs, and then
 # on the key it resolves: the account's own (jEDyze), or the house's where a
@@ -18,7 +20,7 @@ class Messages::SpeechesController < Messages::BaseController
     return head(:conflict) unless engine.elevenlabs?
     return render(json: engine.as_json, status: :unprocessable_entity) unless engine.available
 
-    text = VoiceMode.speech_text(@message)
+    text = params[:for] == "read_aloud" ? @message.content_for_speech : VoiceMode.speech_text(@message)
     return head(:no_content) if text.blank?
 
     key = SpeechEngine.eleven_labs_key(@chat.account)

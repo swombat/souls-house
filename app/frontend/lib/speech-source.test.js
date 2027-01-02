@@ -40,6 +40,13 @@ test('an ElevenLabs answer in voice mode is the streamed speech URL, and nothing
   expect(synthesize).not.toHaveBeenCalled();
 });
 
+test('reading aloud under ElevenLabs asks for the whole message, voice mode for the short one', async () => {
+  const fetchText = async () => ({ available: true, engine: 'elevenlabs' });
+  const url = async (mode) => (await createSpeechSource({ mode, fetchText }).resolve('m2')).url;
+  expect(await url('read_aloud')).toBe('/messages/m2/speech?for=read_aloud');
+  expect(await url('voice_mode')).toBe('/messages/m2/speech');
+});
+
 test('an ElevenLabs answer for Listen leaves the URL to that surface', async () => {
   const { source, synthesize } = harness({ mode: 'listen', answer: () => ({ available: true, engine: 'elevenlabs' }) });
   expect(await source.resolve('m3')).toEqual({ url: null, engine: 'elevenlabs' });

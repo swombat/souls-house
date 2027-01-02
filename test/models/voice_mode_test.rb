@@ -77,12 +77,12 @@ class VoiceModeTest < ActiveSupport::TestCase
     sentence = "This sentence is about forty-five characters. "
     long = Message.new(role: "assistant", content: sentence * 40)
     spoken = VoiceMode.speech_text(long)
-    assert_operator spoken.length, :<=, VoiceMode::SPEECH_CAP + VoiceMode::SPEECH_TRUNCATION_NOTE.length + 1
-    assert spoken.end_with?("characters. #{VoiceMode::SPEECH_TRUNCATION_NOTE}"), spoken.last(80)
+    assert_operator spoken.length, :<=, VoiceMode::SPEECH_CAP + Message::SpeechText::TRUNCATION_NOTE.length + 1
+    assert spoken.end_with?("characters. #{Message::SpeechText::TRUNCATION_NOTE}"), spoken.last(80)
 
     unbroken = Message.new(role: "assistant", content: "word " * 400)
     assert unbroken.content_for_speech.length > VoiceMode::SPEECH_CAP
-    assert VoiceMode.speech_text(unbroken).end_with?("word… #{VoiceMode::SPEECH_TRUNCATION_NOTE}")
+    assert VoiceMode.speech_text(unbroken).end_with?("word… #{Message::SpeechText::TRUNCATION_NOTE}")
   end
 
   test "a spoken turn has no addressee in a room where every message wakes its resident" do

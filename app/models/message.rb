@@ -467,8 +467,8 @@ class Message < ApplicationRecord
     telemetry
   end
 
-  def content_for_speech
-    Message::SpeechText.new(content).to_s
+  def content_for_speech(limit: Message::SpeechText::MAX_LENGTH)
+    Message::SpeechText.new(content, limit:).to_s
   end
 
   def owned_by?(user)

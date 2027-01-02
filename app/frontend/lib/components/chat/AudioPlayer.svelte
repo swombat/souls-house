@@ -1,5 +1,6 @@
 <script>
   import { Play, Pause } from 'phosphor-svelte';
+  import { takesFloor } from '$lib/sound-floor';
 
   // autoplay: start as soon as the audio is ready (Listen with Phonon, where
   // the tap that asked for it came before the audio was made). A browser that
@@ -112,6 +113,7 @@
 
   <audio
     bind:this={audioEl}
+    use:takesFloor
     {src}
     preload="metadata"
     onplay={() => (playing = true)}

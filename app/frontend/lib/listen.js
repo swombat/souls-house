@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { createSpeechSource } from '$lib/speech-source';
 import { createStreamPlayer } from '$lib/stream-player';
+import { soundFloor } from '$lib/sound-floor';
 
 // Listen on resident messages (SpeechEngine, jEDyze), owned by the page, not
 // by the message objects: a message refresh replaces those, and must not drop
@@ -19,13 +20,16 @@ import { createStreamPlayer } from '$lib/stream-player';
 // reset() (engine change, leaving the conversation) aborts what is being made,
 // ignores anything that finishes later, and releases every URL, so no old
 // audio plays on. Players unmount with their state.
+// The tap takes the sound floor (lib/sound-floor.js) at once, so nothing else
+// speaks while the first sound is being made, and gives it back when this is
+// paused, heard to the end, or comes to nothing.
 
 export const listenState = writable({});
 
 let source = createSpeechSource({ mode: 'listen', keep: Infinity });
 let generation = 0;
 const inFlight = new Map();
-const streams = new Set();
+const streams = new Map(); // stream player -> gives back its floor
 
 // A stream player, or null where the browser has no Web Audio (then Listen
 // waits for the whole message, as before).
@@ -43,6 +47,25 @@ function set(id, value) {
   listenState.update((state) => ({ ...state, [id]: value }));
 }
 
+// The floor for one Listen: taken now, taken again when its stream plays on
+// after a pause, given back when it pauses or ends. Returns the final release.
+function holdFloor(player) {
+  const token = {};
+  const take = () => soundFloor.take(token, () => player?.pause?.());
+  take();
+  let playing = false;
+  const unsubscribe = player?.state?.subscribe((view) => {
+    if (view.playing === playing) return;
+    playing = view.playing;
+    if (playing) take();
+    else soundFloor.release(token);
+  });
+  return () => {
+    unsubscribe?.();
+    soundFloor.release(token);
+  };
+}
+
 // postVoice(id, { signal }) asks for ElevenLabs' stored audio (POST /voice)
 // and resolves to { url } (already made), { pending: true }, or { error }.
 // Call it from the tap: the stream player's sound is allowed only from there.
@@ -56,13 +79,16 @@ export async function listen(id, { postVoice, stream = defaultStream } = {}) {
   let streaming = false;
   const player = stream({
     onended: () => {
+      giveBack();
       streams.delete(player);
       if (!current()) return;
       set(id, { status: 'ready', url: get(listenState)[id]?.url, heard: true });
     },
   });
-  if (player) streams.add(player);
+  const giveBack = holdFloor(player);
+  if (player) streams.set(player, giveBack);
   const drop = () => {
+    giveBack();
     if (!player) return;
     streams.delete(player);
     player.stop();
@@ -106,7 +132,10 @@ export function resetListen() {
   generation += 1;
   inFlight.forEach((controller) => controller.abort());
   inFlight.clear();
-  streams.forEach((player) => player.stop());
+  streams.forEach((giveBack, player) => {
+    giveBack();
+    player.stop();
+  });
   streams.clear();
   source.close();
   source = createSpeechSource({ mode: 'listen', keep: Infinity });

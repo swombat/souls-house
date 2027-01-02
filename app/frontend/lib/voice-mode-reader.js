@@ -17,6 +17,10 @@ import { loadPhonon } from '$lib/phonon-engine';
 // - End (close) is the only thing that drops it.
 export const RESTART_UNDER = 5;
 
+// Read aloud keeps few made replies: they are whole messages, minutes long,
+// and only one the browser refused is ever asked for twice.
+const READ_ALOUD_KEEP = 3;
+
 // The audio for each reply comes from the speech source (SpeechEngine): made
 // here by Phonon, or ElevenLabs' stream, as the server says for that resident.
 // A reply that can't be read is reported through onerror and skipped.
@@ -24,7 +28,8 @@ export function createReplyReader({
   messages = [],
   onchange,
   onerror,
-  source = createSpeechSource({ mode: 'voice_mode' }),
+  mode = 'voice_mode',
+  source = createSpeechSource(mode === 'read_aloud' ? { mode, keep: READ_ALOUD_KEEP } : { mode }),
   audio,
 }) {
   const picker = createReplyPicker(messages);
@@ -89,11 +94,12 @@ export function createReplyReader({
 export function createEngineReader(
   messages,
   { onchange, onnote },
-  { create = createReplyReader, preload = loadPhonon, engine = accountSpeechEngine } = {}
+  { create = createReplyReader, preload = loadPhonon, engine = accountSpeechEngine, mode = 'voice_mode' } = {}
 ) {
   let current = null;
   let reader = null;
   const options = () => ({
+    mode,
     messages: messages(),
     onchange,
     onerror: (id, error) => onnote?.(error?.message || 'This reply could not be read aloud.', { id, error }),

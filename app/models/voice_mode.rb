@@ -50,8 +50,9 @@ module VoiceMode
   # What is read aloud for a resident message in voice mode. A long reply is
   # cut at the last sentence end before the cap and says so, so the person on
   # a walk knows there is more on screen rather than hearing it stop.
+  # Only the spoken conversation is cut here: the header's speaker and Listen
+  # read the whole message (JVNmwJ).
   SPEECH_CAP = 900
-  SPEECH_TRUNCATION_NOTE = "The rest is on screen."
 
   # Who a spoken turn is for, in a room where an untagged message wakes nobody
   # (manual responses). Nobody says "@Mira" aloud, so, in order:
@@ -107,13 +108,7 @@ module VoiceMode
   private_class_method :name_pattern
 
   def self.speech_text(message)
-    text = message.content_for_speech
-    return text if text.length <= SPEECH_CAP
-
-    head = text[0, SPEECH_CAP]
-    cut = head.rindex(/[.!?](\s|\z)/)
-    head = cut && cut > SPEECH_CAP / 3 ? head[0..cut] : "#{head[/\A.*\s/m]&.rstrip || head}…"
-    "#{head} #{SPEECH_TRUNCATION_NOTE}"
+    message.content_for_speech(limit: SPEECH_CAP)
   end
 
 end
