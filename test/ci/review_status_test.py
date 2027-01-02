@@ -15,6 +15,7 @@ review_status = module_from_spec(_spec)
 _loader.exec_module(review_status)
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
+CLEAN = {"path": ["enablePullRequestAutoMerge"], "message": "Pull request Pull request is in clean status"}
 
 
 def pull(state="open", sha=HEAD, draft=False):
@@ -26,11 +27,17 @@ class FakeGitHub:
 
     def __init__(self, pr, statuses=(), pulls_for_sha=()):
         self.pr, self.statuses, self.pulls_for_sha, self.calls = pr, list(statuses), list(pulls_for_sha), []
+        self.arm = {"data": {"enablePullRequestAutoMerge": {
+            "pullRequest": {"number": 7, "autoMergeRequest": {"mergeMethod": "SQUASH"}},
+        }}}
 
     def __call__(self, method, url, auth, body=None):
         if url.endswith("/graphql"):
             name = body["query"].split("{")[1].split("(")[0].strip()
             self.calls.append(("graphql", name))
+            if name == "enablePullRequestAutoMerge":
+                self.mutation = body
+                return self.arm
             return {"data": {}}
         self.calls.append((method, url.split("/repos/")[1].split("/", 2)[2], (body or {}).get("context")))
         if method == "GET" and "/pulls/" in url:
@@ -40,6 +47,33 @@ class FakeGitHub:
         if method == "GET":
             return {"sha": HEAD, "statuses": self.statuses}
         return {}
+
+
+class AlreadyGreen(FakeGitHub):
+    def __init__(self):
+        super().__init__(pull(), [{"context": f"review/{who}", "state": "success"}
+                                  for who in ("lume", "mira", "quorum")])
+        self.arm = {"errors": [CLEAN]}
+        self.fresh = dict(pull(), mergeable_state="clean", base={"ref": "master"})
+        self.combined = {"sha": HEAD, "total_count": 3, "statuses": self.statuses.copy()}
+        self.run = {"name": "CI result", "head_sha": HEAD, "app": {"id": 15368},
+                    "status": "completed", "conclusion": "success"}
+        self.merges = []
+        self.result = {"merged": True, "sha": "a" * 40}
+
+    def __call__(self, method, url, auth, body=None):
+        if method == "PUT":
+            self.merges.append((url, body))
+            return self.result
+        if method == "GET" and hasattr(self, "mutation"):
+            if url.endswith(f"/commits/{HEAD}/check-runs?check_name=CI%20result&filter=latest"):
+                return {"total_count": 1, "check_runs": [self.run]}
+            if url.endswith(f"/commits/{HEAD}/status?per_page=100"):
+                return self.combined
+            if url.endswith("/pulls/7"):
+                return self.fresh
+            raise AssertionError(url)
+        return super().__call__(method, url, auth, body)
 
 
 class ReviewStatusTest(unittest.TestCase):
@@ -144,9 +178,61 @@ class ReviewStatusTest(unittest.TestCase):
         self.assertNotIn("graphql", [c[0] for c in calls])
 
     def test_arming_marks_a_draft_ready_then_enables_auto_merge(self):
-        calls = self.run_with(FakeGitHub(pull(draft=True)), review_status.review, 7, "0123456", "auto-merge", "Lume: builder", "t")
+        fake = FakeGitHub(pull(draft=True))
+        calls = self.arm(fake)
+        self.assertIn("expectedHeadOid: $head", fake.mutation["query"])
+        self.assertEqual(fake.mutation["variables"]["head"], HEAD)
         mutations = [c[1] for c in calls if c[0] == "graphql"]
         self.assertEqual(mutations, ["markPullRequestReadyForReview", "enablePullRequestAutoMerge"])
+
+    def arm(self, fake):
+        return self.run_with(fake, review_status.review, 7, HEAD[:7], "auto-merge", "Lume: builder", "t")
+
+    def test_already_green_squashes_only_the_full_reviewed_head(self):
+        fake = AlreadyGreen()
+        self.arm(fake)
+        self.assertEqual(fake.merges, [(f"{review_status.API}/repos/{review_status.REPO}/pulls/7/merge",
+                                        {"sha": HEAD, "merge_method": "squash"})])
+
+    def test_no_other_error_or_missing_acknowledgement_permits_a_merge(self):
+        for reply in ({"errors": [dict(CLEAN, message="not authorized")]},
+                      {"errors": [dict(CLEAN, path=["other"])]}, {"errors": [CLEAN, CLEAN]}, {"data": {}}):
+            fake = AlreadyGreen()
+            fake.arm = reply
+            with self.subTest(reply=reply), self.assertRaises(review_status.Refused):
+                self.arm(fake)
+            self.assertFalse(fake.merges)
+
+    def test_clean_rechecks_the_pr_slots_quorum_and_ci(self):
+        for field, update in [
+            ("fresh", {"draft": True}), ("fresh", {"state": "closed"}),
+            ("fresh", {"head": {"sha": HEAD[:7] + "f" * 33}}), ("fresh", {"mergeable_state": "blocked"}),
+            ("fresh", {"base": {"ref": "other"}}), ("combined", {"total_count": 4}),
+            ("combined", {"sha": "b" * 40}), ("run", {"app": {"id": 1}}),
+            ("run", {"head_sha": "b" * 40}), ("run", {"conclusion": "failure"}),
+            ("run", {"status": "queued"}),
+        ]:
+            fake = AlreadyGreen()
+            getattr(fake, field).update(update)
+            with self.subTest(field=field, update=update), self.assertRaises(review_status.Refused):
+                self.arm(fake)
+            self.assertFalse(fake.merges)
+        for slots in ({"reed": "failure"}, {"quorum": "pending"}, {"mira": "pending"},
+                      {"lume": "pending", "reed": "success"}):
+            fake = AlreadyGreen()
+            states = {"lume": "success", "mira": "success", "quorum": "success", **slots}
+            fake.combined.update(total_count=len(states), statuses=[
+                {"context": f"review/{who}", "state": state} for who, state in states.items()])
+            with self.subTest(slots=slots), self.assertRaises(review_status.Refused):
+                self.arm(fake)
+            self.assertFalse(fake.merges)
+
+    def test_no_success_or_retry_on_declined_squash(self):
+        fake = AlreadyGreen()
+        fake.result = {"merged": False, "message": "head moved"}
+        with self.assertRaisesRegex(review_status.Refused, "head moved"):
+            self.arm(fake)
+        self.assertEqual(len(fake.merges), 1)
 
     def test_arming_refuses_while_the_head_is_blocked(self):
         # Re-arming would mark the draft ready while quorum may still read green.
