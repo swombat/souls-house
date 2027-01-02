@@ -16,7 +16,8 @@ its status is written: GitHub will not merge a draft and drops its auto-merge,
 and that happens in GitHub's own state, not in a workflow that may be queued.
 The quorum job drafts the PR too when it sees a block written some other way.
 `auto-merge` marks the PR ready again, and refuses while any slot on that
-head still holds a block.
+head still holds a block. If GitHub declines auto-merge because the PR is
+already clean, recheck the gates and squash that exact head instead.
 
     scripts/review-status <pr> <sha> auto-merge "Lume: builder"
     scripts/review-status <pr> <sha> approve "Mira: read the whole diff"
@@ -142,12 +143,65 @@ def mark_ready(pull, auth):
     )
 
 
-def enable_auto_merge(pull, auth):
+def merge_clean_head(number, head, builder, auth):
+    commit = f"{API}/repos/{REPO}/commits/{head}"
+    checks = request("GET", f"{commit}/check-runs?check_name=CI%20result&filter=latest", auth)
+    runs = checks.get("check_runs") or []
+    if checks.get("total_count") != 1 or len(runs) != 1:
+        raise Refused("expected one current CI result")
+    run = runs[0]
+    if (run.get("name") != "CI result" or run.get("head_sha") != head
+            or (run.get("app") or {}).get("id") != 15368  # GitHub Actions, as required on master
+            or run.get("status") != "completed" or run.get("conclusion") != "success"):
+        raise Refused(f"no successful GitHub Actions CI result on {head}")
+
+    combined = request("GET", f"{commit}/status?per_page=100", auth)
+    statuses = combined.get("statuses") or []
+    if combined.get("sha") != head or combined.get("total_count") != len(statuses):
+        raise Refused(f"incomplete review statuses for {head}")
+    state, reason = quorum(statuses)
+    if state != "success":
+        raise Refused(reason)
+    for context in (builder, QUORUM_CONTEXT):
+        if [s.get("state") for s in statuses if s.get("context") == context] != ["success"]:
+            raise Refused(f"{context} not green on {head}")
+
+    url = f"{API}/repos/{REPO}/pulls/{number}"
+    fresh = request("GET", url, auth)
+    check_head(fresh, head)
+    if (fresh.get("draft") is not False or fresh.get("mergeable_state") != "clean"
+            or fresh.get("base", {}).get("ref") != "master"):
+        raise Refused(f"#{number} is not ready and clean against master")
+    result = request("PUT", f"{url}/merge", auth, {"sha": head, "merge_method": "squash"})
+    if result.get("merged") is not True:
+        raise Refused(f"#{number} not merged: {result.get('message')}")
+    print(f"#{number}: already green; squash-merged {head} as {result['sha']}")
+
+
+def enable_auto_merge(pull, builder, auth):
+    head = pull["head"]["sha"]
+    number = pull["number"]
     mutation = (
-        "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH})"
+        "mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge("
+        "input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: SQUASH})"
         " { pullRequest { number autoMergeRequest { mergeMethod } } } }"
     )
-    graphql(mutation, pull["node_id"], auth, f"auto-merge not enabled on #{pull['number']}")
+    result = request("POST", f"{API}/graphql", auth, {
+        "query": mutation, "variables": {"id": pull["node_id"], "head": head},
+    })
+    errors = result.get("errors") or []
+    if errors:
+        error = errors[0]
+        if (len(errors) == 1 and error.get("path") == ["enablePullRequestAutoMerge"]
+                and error.get("message", "").removesuffix(".") in (
+                    "Pull request is in clean status", "Pull request Pull request is in clean status")):
+            return merge_clean_head(number, head, builder, auth)
+        raise Refused(f"auto-merge not enabled on #{number}: {error.get('message')}")
+    queued = (result.get("data") or {}).get("enablePullRequestAutoMerge") or {}
+    pr = queued.get("pullRequest") or {}
+    if pr.get("number") != number or (pr.get("autoMergeRequest") or {}).get("mergeMethod") != "SQUASH":
+        raise Refused(f"auto-merge not confirmed on #{number}")
+    print(f"#{number}: auto-merge (squash) on; GitHub merges when CI result and {QUORUM_CONTEXT} are green")
 
 
 def quorum(statuses):
@@ -210,8 +264,7 @@ def review(number, reviewed_sha, verdict, note, auth):
     print(f"#{number} {head[:12]}: {body['context']} {body['state']} ({body['description']})")
     if verdict == "auto-merge":
         mark_ready(pull, auth)
-        enable_auto_merge(pull, auth)
-        print(f"#{number}: auto-merge (squash) on; GitHub merges when CI result and {QUORUM_CONTEXT} are green")
+        enable_auto_merge(pull, body["context"], auth)
 
 
 def main(argv):
