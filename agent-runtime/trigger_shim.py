@@ -1312,6 +1312,7 @@ def _run_chaos_once(
         if getattr(_activity_context, "listen", False):
             return run_with_listening(reporter, args, exec_args, prompt_text, env, timeout_secs, resume_id)
         return reporter.run(args, prompt_text, env, timeout_secs)
+    from runtime_activity import settle_finished_turn
     cancel = getattr(_activity_context, "cancel_event", None)
     if cancel is not None:
         # Non-conversation wakes have no activity reporter, but require the same
@@ -1354,7 +1355,8 @@ def _run_chaos_once(
                         break
                     try:
                         stdout, stderr = process.communicate(timeout=.5)
-                        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+                        return settle_finished_turn(
+                            subprocess.CompletedProcess(args, process.returncode, stdout, stderr))
                     except subprocess.TimeoutExpired:
                         pass
                 # Out of time or cancelled. Kill the group, then collect what
@@ -1379,14 +1381,14 @@ def _run_chaos_once(
                 if feeder is not None:
                     feeder.join(timeout=2)
                 process.wait(timeout=5)
-    return subprocess.run(
+    return settle_finished_turn(subprocess.run(
         args,
         input=prompt_text,
         capture_output=True,
         text=True,
         timeout=timeout_secs,
         env=env,
-    )
+    ))
 
 
 def can_listen(payload, provider, model, auth_mode):

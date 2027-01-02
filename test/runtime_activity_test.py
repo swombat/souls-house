@@ -817,7 +817,8 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         self.assertEqual(0, result.returncode)
         self.assertFalse(result.reaped_after_turn)
         self.assertIn("Cleanup failed: x", result.stderr)
-        self.assertIn("Cleanup failed: x", logs.output[0])
+        self.assertIn("exited 1 after its turn completed", logs.output[0])
+        self.assertNotIn("Cleanup failed", "".join(logs.output), "stderr can hold anything")
 
     def test_a_failed_exit_without_a_completed_turn_stays_failed(self):
         completed, started = {"type": "turn.completed"}, {"type": "turn.started"}
@@ -850,21 +851,27 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1}}),flush=Tru
         fake.chmod(0o755)
         previous_bin = shim.CHAOS_BIN
         shim.CHAOS_BIN = str(fake)
-        shim._activity_context.reporter = self.reporter
-        shim._activity_context.cancel_event = threading.Event()
+        # With an activity reporter; cancellable without one, as a Telegram
+        # turn is; and the plain call.
+        paths = ((self.reporter, threading.Event()), (None, threading.Event()), (None, None))
         try:
-            with shim.app.app_context():
-                shim.persistent_trigger("sess-cleanup", "REQUEST", None, "test-model", 60)
-                second, status = shim.persistent_trigger("sess-cleanup", "REQUEST 2", "DELTA", "test-model", 60)
-                second = second.get_json()
+            for number, (reporter, cancel) in enumerate(paths):
+                with self.subTest(path=number), shim.app.app_context():
+                    runs.write_text("")
+                    shim._activity_context.reporter = reporter
+                    shim._activity_context.cancel_event = cancel
+                    session = f"sess-cleanup-{number}"
+                    shim.persistent_trigger(session, "REQUEST", None, "test-model", 60)
+                    second, status = shim.persistent_trigger(session, "REQUEST 2", "DELTA", "test-model", 60)
+                    second = second.get_json()
+                    self.assertEqual(200, status, second)
+                    self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
+                    # The first run kept its session too, or the second would be fresh.
+                    self.assertEqual(["fresh", "resume"], runs.read_text().split())
         finally:
             shim._activity_context.reporter = None
             shim._activity_context.cancel_event = None
             shim.CHAOS_BIN = previous_bin
-        self.assertEqual(200, status, second)
-        self.assertEqual("resumed", second["telemetry"]["session"]["outcome"])
-        # The first run kept its session too, or the second would be fresh.
-        self.assertEqual(["fresh", "resume"], runs.read_text().split())
 
 
 
