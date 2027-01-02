@@ -38,6 +38,7 @@ class ContactsController < ApplicationController
 
   def thanks
     @link_preview = LinkPreview.for(:contact)
+    @noindex = true
     plain_page :contact_thanks
     render inertia: "contact-thanks"
   end
@@ -64,6 +65,7 @@ class ContactsController < ApplicationController
 
   def render_plain_failure(values, errors: {}, alert: nil)
     response.headers["Cache-Control"] = "no-store"
+    @noindex = true
     render_contact(values: values, errors: errors, alert: alert, status: :unprocessable_entity)
   end
 

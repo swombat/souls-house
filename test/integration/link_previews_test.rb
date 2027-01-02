@@ -48,7 +48,8 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
       get path
 
       assert_response :success
-      assert_page_card(preview:, path:)
+      canonical_path = key == :data_model ? data_model_path(DataModel.areas.first.id) : path
+      assert_page_card(preview:, path:, canonical_path:)
     end
   end
 
@@ -109,10 +110,51 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
   test "the homepage keeps its film preview and gets no page card" do
     get root_path
 
+    assert_select "link[rel='canonical'][href='http://www.example.com/']"
+    assert_select "meta[name='robots']", count: 0
     assert_select "meta[property='og:video'][content$='/hero/film.mp4']"
     assert_select "meta[name='twitter:card'][content='player']"
     assert_select "meta[name='twitter:card'][content='summary_large_image']", count: 0
     assert_select "meta[property='og:type'][content='website']", count: 0
+  end
+
+  test "canonical links strip query strings on the homepage and public pages" do
+    get "/?utm_source=test&ref=share"
+    assert_response :success
+    assert_select "link[rel='canonical'][href='http://www.example.com/']"
+
+    get "/features?utm_source=test&ref=share"
+    assert_response :success
+    assert_select "link[rel='canonical'][href='http://www.example.com/features']"
+    assert_select "meta[property='og:url'][content='http://www.example.com/features']"
+  end
+
+  test "/data-model points canonical to its first area while keeping its own title and og card" do
+    preview = LinkPreview.for(:data_model)
+    first_area_path = data_model_path(DataModel.areas.first.id)
+
+    get "/data-model"
+
+    assert_response :success
+    assert_page_card(preview:, path: "/data-model", canonical_path: first_area_path)
+  end
+
+  test "/contact/thanks asks crawlers not to index it and omits canonical" do
+    get thanks_contact_path
+
+    assert_response :success
+    assert_select "meta[name='robots'][content='noindex']"
+    assert_select "link[rel='canonical']", count: 0
+  end
+
+  test "a 422 contact validation re-render asks crawlers not to index it and omits canonical" do
+    Setting.instance.update!(contact_email: "operator@example.com")
+
+    post contact_path, params: { contact: { name: "", email: "", message: "" } }
+
+    assert_response :unprocessable_entity
+    assert_select "meta[name='robots'][content='noindex']"
+    assert_select "link[rel='canonical']", count: 0
   end
 
   test "the preview image is in public" do
@@ -134,11 +176,13 @@ class LinkPreviewsTest < ActionDispatch::IntegrationTest
 
   private
 
-  def assert_page_card(preview:, path:)
+  def assert_page_card(preview:, path:, canonical_path: path)
     site = Setting.instance.site_name
     title = preview.page_title(site)
 
     assert_select "title", text: title
+    assert_select "link[rel='canonical'][href=?]", "http://www.example.com#{canonical_path}"
+    assert_select "meta[name='robots']", count: 0
     assert_select "meta[name='description'][content=?]", preview.description
     assert_select "meta[property='og:title'][content=?]", title
     assert_select "meta[property='og:description'][content=?]", preview.description

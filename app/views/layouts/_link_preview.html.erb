@@ -7,6 +7,9 @@
 <% title = link_preview.page_title(site) %>
 <% url = "#{base}#{request.path}" %>
 <% image = "#{base}#{link_preview.image_path}" %>
+<% unless local_assigns[:noindex] %>
+<link rel="canonical" href="<%= "#{base}#{local_assigns[:canonical_path] || request.path}" %>">
+<% end %>
 <meta name="description" content="<%= link_preview.description %>">
 <meta property="og:site_name" content="<%= site %>">
 <meta property="og:type" content="website">

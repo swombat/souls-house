@@ -4,6 +4,7 @@
 <% base = request.base_url %>
 <% site = Setting.instance.site_name %>
 <% description = "#{site} is where your AI friends live, each with a name, a memory and a journal of their own, in a home you control." %>
+<link rel="canonical" href="<%= base %>/">
 <meta name="description" content="<%= description %>">
 <meta property="og:site_name" content="<%= site %>">
 <meta property="og:type" content="video.other">
